@@ -37,6 +37,7 @@ mod pump;
 mod real_eval;
 mod sens;
 mod stmt_exec;
+mod textio;
 mod type_flags;
 mod value_util;
 
@@ -877,232 +878,34 @@ impl Simulator {
             // byte). The buffer may be a subprogram frame slot (a
             // procedure-local `variable l : line`) — those grow to fit,
             // matching VHDL's unconstrained line/string semantics.
-            "$textio_write" => {
-                if let (Some(target), Some(v)) = (args.first(), args.get(1)) {
-                    let text = self.fmt_text_value(&self.eval_expr(v, locals.as_deref()));
-                    let is_slot = matches!(target, Expr::Sig(s) if (*s as usize)
-                        < locals.as_deref().map_or(0, Vec::len));
-                    let (w, add) = if is_slot {
-                        // Dynamic line: always take the full text.
-                        (usize::MAX, text.len())
-                    } else {
-                        let w = self
-                            .width_of_target(target, locals.as_deref())
-                            .unwrap_or(1)
-                            .max(1);
-                        (w, text.len().min(w / 8))
-                    };
-                    if add == 0 {
-                        return;
-                    }
-                    let shift = add * 8;
-                    let old = self.eval_expr(target, locals.as_deref()).bits;
-                    // Freshly declared lines hold X bits — treat those as
-                    // empty so the appended text is not prefixed with X bytes.
-                    let buf_w = if is_slot {
-                        old.len().max(shift).max(8)
-                    } else {
-                        w
-                    };
-                    let mut nb = vec![V0; buf_w];
-                    for i in 0..old.len() {
-                        if i + shift < buf_w && (old[i] == V0 || old[i] == V1) {
-                            nb[i + shift] = old[i];
-                        }
-                    }
-                    for (bi, &b) in text.as_bytes()[..add].iter().enumerate() {
-                        for j in 0..8 {
-                            nb[(add - 1 - bi) * 8 + j] = if (b >> j) & 1 == 1 { V1 } else { V0 };
-                        }
-                    }
-                    self.store_value(
-                        target,
-                        Value {
-                            bits: nb,
-                            real: false,
-                        },
-                        locals.as_deref_mut(),
-                    );
-                }
-            }
+            "$textio_write" => self.textio_write(&args, &mut locals),
+
             // `writeline(f, l)` — print the line (stdout) or append to the file.
-            "$textio_writeline" => {
-                let mut path = args
-                    .first()
-                    .map(|a| string_of(&self.eval_expr(a, locals.as_deref())))
-                    .unwrap_or_else(|| "stdout".to_string());
-                if let Some(p) = self.open_files.get(&path) {
-                    path = p.clone();
-                }
-                let text = match args.get(1) {
-                    Some(e) => string_of(&self.eval_expr(e, locals.as_deref())),
-                    None => String::new(),
-                };
-                if path == "stdout" || path.is_empty() {
-                    self.emit(SimEvent::Message {
-                        scope: None,
-                        text: format!("{}\n", text),
-                        time_fs: self.time,
-                        span: self.cur_span,
-                        severity: None,
-                    });
-                } else {
-                    use std::io::Write;
-                    match std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&path)
-                    {
-                        Ok(mut f) => {
-                            let _ = f.write_all(format!("{}\n", text).as_bytes());
-                        }
-                        Err(_) => self.emit(SimEvent::Message {
-                            scope: self.cur_scope(),
-                            text: format!(
-                                "error: cannot write textio file '{}' at t={}\n",
-                                path, self.time
-                            ),
-                            time_fs: self.time,
-                            span: self.cur_span,
-                            severity: Some(MessageSeverity::Error),
-                        }),
-                    }
-                }
-                // WRITELINE leaves the line null (std.textio: `L: inout
-                // LINE` is consumed by the write). Without the reset the
-                // next `write(l, …)` appends to the printed content and a
-                // `l.all /= to_string(x)` guard sees the whole history.
-                if let Some(e) = args.get(1) {
-                    self.store_value(
-                        e,
-                        Value {
-                            bits: Vec::new(),
-                            real: false,
-                        },
-                        locals.as_deref_mut(),
-                    );
-                }
-            }
+            "$textio_writeline" => self.textio_writeline(&args, &mut locals),
+
             // `file_open([status,] f, path, mode)` — bind the path to the
             // file's marker (path-less declarations lower to a unique
             // `$file:…` constant) or to a literal-path declaration's path.
             // `write_mode` (file_open_kind 1) truncates, matching VHDL open
             // semantics; read/append keep existing content.
-            "$textio_file_open" => {
-                let mut it = args.iter();
-                let status = if args.len() >= 4 { it.next() } else { None };
-                if let (Some(ftarget), Some(p)) = (it.next(), it.next()) {
-                    let fkey = string_of(&self.eval_expr(ftarget, locals.as_deref()));
-                    let path = string_of(&self.eval_expr(p, locals.as_deref()));
-                    let mode = match it.next() {
-                        Some(m) => self.eval_expr(m, locals.as_deref()).to_u64(),
-                        None => None,
-                    };
-                    if mode == Some(1) {
-                        let _ = std::fs::File::create(&path);
-                    }
-                    if !fkey.is_empty() {
-                        self.open_files.insert(fkey, path);
-                    }
-                    if let Some(st) = status {
-                        // file_open_status: open_ok = 0.
-                        self.store_value(st, Value::from_u64(32, 0), locals.as_deref_mut());
-                    }
-                }
-            }
+            "$textio_file_open" => self.textio_file_open(&args, &mut locals),
+
             // `file_close(f)` — drop the binding; writes are flushed per
             // writeline, so there is no buffered handle to close.
-            "$textio_file_close" => {
-                if let Some(ftarget) = args.first() {
-                    let fkey = string_of(&self.eval_expr(ftarget, locals.as_deref()));
-                    self.open_files.remove(&fkey);
-                }
-            }
+            "$textio_file_close" => self.textio_file_close(&args, &mut locals),
+
             // `readline(f, l)` — read the next line of the file into `l`.
-            "$textio_readline" => {
-                let mut path = args
-                    .first()
-                    .map(|a| string_of(&self.eval_expr(a, locals.as_deref())))
-                    .unwrap_or_else(|| "stdin".to_string());
-                if let Some(p) = self.open_files.get(&path) {
-                    path = p.clone();
-                }
-                let line = self.textio_read_line(&path);
-                if let (Some(target), Some(text)) = (args.get(1), line) {
-                    let w = match target {
-                        Expr::Sig(sig) => {
-                            let i = *sig as usize;
-                            if i < locals.as_deref().map_or(0, Vec::len) {
-                                locals.as_deref().map(|l| l[i].width()).unwrap_or(1)
-                            } else {
-                                self.flat.signals[i].width
-                            }
-                        }
-                        _ => 1,
-                    }
-                    .max(1);
-                    self.store_value(
-                        target,
-                        pack_str_value(&text).resize(w),
-                        locals.as_deref_mut(),
-                    );
-                }
-            }
+            "$textio_readline" => self.textio_readline(&args, &mut locals),
+
             // `read(l, v)` — parse the first whitespace-delimited token of the
             // line into `v` (decimal integer, or string for wide targets).
             // Both targets may be subprogram frame slots.
-            "$textio_read" => {
-                if let (Some(ltarget), Some(vtarget)) = (args.first(), args.get(1)) {
-                    if matches!(ltarget, Expr::Sig(_)) && matches!(vtarget, Expr::Sig(_)) {
-                        let content = string_of(&self.eval_expr(ltarget, locals.as_deref()));
-                        let (tok, rest) = match content.find(char::is_whitespace) {
-                            Some(i) => (
-                                content[..i].to_string(),
-                                content[i..].trim_start().to_string(),
-                            ),
-                            None => (content.clone(), String::new()),
-                        };
-                        let lw = self
-                            .width_of_target(ltarget, locals.as_deref())
-                            .unwrap_or(1)
-                            .max(1);
-                        self.store_value(
-                            ltarget,
-                            pack_str_value(&rest).resize(lw),
-                            locals.as_deref_mut(),
-                        );
-                        let vw = self
-                            .width_of_target(vtarget, locals.as_deref())
-                            .unwrap_or(1)
-                            .max(1);
-                        let v = match tok.parse::<u64>() {
-                            Ok(n) => Value::from_u64(vw, n),
-                            Err(_) => match tok.parse::<i64>() {
-                                Ok(n) => Value::from_u64(vw, n as u64),
-                                // Not a number: read it as a string into a
-                                // byte-multiple target.
-                                Err(_) if vw % 8 == 0 => pack_str_value(&tok).resize(vw),
-                                Err(_) => Value::x(vw),
-                            },
-                        };
-                        self.store_value(vtarget, v, locals.as_deref_mut());
-                    }
-                }
-            }
+            "$textio_read" => self.textio_read(&args, &mut locals),
+
             // `deallocate(l)` — TEXTIO line: set the accessed buffer empty
             // (null access). Subsequent writes append from scratch.
-            "deallocate" => {
-                if let Some(target) = args.first() {
-                    self.store_value(
-                        target,
-                        Value {
-                            bits: Vec::new(),
-                            real: false,
-                        },
-                        locals.as_deref_mut(),
-                    );
-                }
-            }
+            "deallocate" => self.textio_deallocate(&args, &mut locals),
+
             _ => {
                 // User procedure / SV task called as a statement, if
                 // registered: run with full side effects (syscalls, signal
@@ -1160,71 +963,6 @@ impl Simulator {
             )
         } else {
             Some(self.flat.signals.get(i)?.width)
-        }
-    }
-
-    /// Read the next line of a textio file (`stdin` marker → process stdin),
-    /// advancing the stored read position. None at end of file.
-    fn textio_read_line(&self, path: &str) -> Option<String> {
-        if path == "stdin" {
-            use std::io::BufRead;
-            let mut lock = std::io::stdin().lock();
-            let mut s = String::new();
-            let n = lock.read_line(&mut s).ok()?;
-            if n == 0 {
-                return None;
-            }
-            return Some(s.trim_end_matches(['\n', '\r']).to_string());
-        }
-        let mut pos = self.textio_pos.borrow_mut();
-        let n = pos.entry(path.to_string()).or_insert(0);
-        let text = std::fs::read_to_string(path).ok()?;
-        let line = text.lines().nth(*n).map(|l| l.to_string());
-        if line.is_some() {
-            *n += 1;
-        }
-        line
-    }
-
-    /// Format a value for textio `write(l, v)`: byte-multiple all-printable →
-    /// the string itself; ≤32 bits → decimal; wider → hex.
-    fn fmt_text_value(&self, v: &Value) -> String {
-        let w = v.width();
-        if w > 0 && w % 8 == 0 && w <= 8 * 1024 {
-            let bytes: Vec<u8> = v
-                .bits
-                .chunks(8)
-                .rev()
-                .map(|c| {
-                    let mut b = 0u8;
-                    for (j, &x) in c.iter().enumerate() {
-                        if x == V1 {
-                            b |= 1 << j;
-                        }
-                    }
-                    b
-                })
-                .collect();
-            // Oversized return slots zero-pad on the MSB side: strip the
-            // leading NUL bytes so a padded string renders as its text
-            // (`to_string(v)` landing in a 64-bit slot prints "1234", not
-            // hex of 0x31323334). All-NUL stays non-text so integer 0
-            // still prints "0".
-            let payload = match bytes.iter().position(|&b| b != 0) {
-                Some(i) => &bytes[i..],
-                None => &bytes[bytes.len()..],
-            };
-            if !payload.is_empty() && payload.iter().all(|&b| b.is_ascii_graphic() || b == b' ') {
-                return String::from_utf8_lossy(payload).into_owned();
-            }
-        }
-        // VHDL integers are 32-bit two's complement: TEXTIO `write(l, -122)`
-        // spells "-122", not the unsigned bit pattern.
-        match v.to_u64() {
-            Some(n) if w == 32 && n > i32::MAX as u64 => (n as u32 as i32).to_string(),
-            Some(n) if w <= 32 => n.to_string(),
-            Some(n) => format!("0x{:x}", n),
-            None => "X".to_string(),
         }
     }
 
