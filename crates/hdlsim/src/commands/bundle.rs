@@ -39,6 +39,27 @@ struct BundleArgs {
     files: Vec<PathBuf>,
 }
 
+/// Bundle under construction: accumulated entries plus their total size,
+/// checked against the 256 MB cap on every push.
+#[derive(Default)]
+struct BundleBuilder {
+    entries: Vec<BundleEntry>,
+    size: u64,
+}
+
+impl BundleBuilder {
+    fn push(&mut self, path: String, data: Vec<u8>) -> anyhow::Result<()> {
+        self.size += data.len() as u64;
+        if self.size > SIZE_CAP {
+            return Err(anyhow::anyhow!(
+                "bundle exceeds 256 MB — refusing to pack (is a build dir mapped?)"
+            ));
+        }
+        self.entries.push(BundleEntry { path, data });
+        Ok(())
+    }
+}
+
 /// Build the reproducer bundle entries (shared by `hdlsim bundle` and
 /// `--report`): `src/` files, `libs/<name>/` library dirs, `inc/`, a generated
 /// `hdlsim.ini`, and a `REPRO.md` with the reproduce command.
@@ -49,8 +70,59 @@ pub fn build_bundle_entries(
     files: &[PathBuf],
     out_name: &str,
 ) -> anyhow::Result<Vec<BundleEntry>> {
-    // Library mappings: from the config file (explicit --config or
-    // ./hdlsim.ini), then -L flags; first mapping wins per name.
+    let BundleLibs { libs, config: cfg } = collect_libraries(opts)?;
+    let mut b = BundleBuilder::default();
+    // src/: explicit files that are not inside any mapped library dir.
+    let lib_dirs: Vec<PathBuf> = libs
+        .iter()
+        .map(|(_, p)| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+        .collect();
+    let src_files = add_src_files(&mut b, &lib_dirs, files)?;
+    // libs/<name>/: full recursive copy of each library directory.
+    for (n, p) in &libs {
+        if !p.is_dir() {
+            continue;
+        }
+        let safe = sanitize(n);
+        walk_files(p, p, &format!("libs/{}", safe), &mut b.entries, &mut b.size)
+            .map_err(anyhow::Error::msg)?;
+    }
+    // inc/<i>/: include search dirs.
+    for (idx, d) in opts.incdirs.iter().enumerate() {
+        if d.is_dir() {
+            walk_files(d, d, &format!("inc/{}", idx), &mut b.entries, &mut b.size)
+                .map_err(anyhow::Error::msg)?;
+        }
+    }
+    // Generated hdlsim.ini pointing into the bundle.
+    let ini = render_bundle_ini(&src_files, &libs);
+    b.push("hdlsim.ini".to_string(), ini.into_bytes())
+        .map_err(anyhow::Error::msg)?;
+    // Original config for reference.
+    if let Some(c) = &cfg {
+        if let Ok(text) = std::fs::read(c) {
+            b.push("hdlsim.ini.orig".to_string(), text)
+                .map_err(anyhow::Error::msg)?;
+        }
+    }
+    // REPRO.md with everything needed to reproduce and file an issue.
+    let repro = render_repro_md(top, label, files, out_name);
+    b.push("REPRO.md".to_string(), repro.into_bytes())
+        .map_err(anyhow::Error::msg)?;
+    Ok(b.entries)
+}
+
+/// The library mappings the bundle packs, plus the original config path
+/// (packed later as `hdlsim.ini.orig`).
+struct BundleLibs {
+    libs: Vec<(String, PathBuf)>,
+    config: Option<PathBuf>,
+}
+
+/// Library mappings for the bundle: from the config file (explicit
+/// `--config` or `./hdlsim.ini`), then `-L` flags; first mapping wins per
+/// name.
+fn collect_libraries(opts: &CommonOpts) -> anyhow::Result<BundleLibs> {
     let cfg = match &opts.config {
         Some(c) => Some(c.clone()),
         None => {
@@ -74,30 +146,16 @@ pub fn build_bundle_entries(
             libs.push((n.clone(), p.clone()));
         }
     }
+    Ok(BundleLibs { libs, config: cfg })
+}
 
-    let mut entries: Vec<BundleEntry> = Vec::new();
-    let mut size: u64 = 0;
-    fn push(
-        entries: &mut Vec<BundleEntry>,
-        size: &mut u64,
-        path: String,
-        data: Vec<u8>,
-    ) -> anyhow::Result<()> {
-        *size += data.len() as u64;
-        if *size > SIZE_CAP {
-            return Err(anyhow::anyhow!(
-                "bundle exceeds 256 MB — refusing to pack (is a build dir mapped?)"
-            ));
-        }
-        entries.push(BundleEntry { path, data });
-        Ok(())
-    }
-
-    // src/: explicit files that are not inside any mapped library dir.
-    let lib_dirs: Vec<PathBuf> = libs
-        .iter()
-        .map(|(_, p)| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
-        .collect();
+/// Pack the explicit files that are not already inside a mapped library
+/// directory as `src/<rel>`; returns their relative paths for the ini.
+fn add_src_files(
+    b: &mut BundleBuilder,
+    lib_dirs: &[PathBuf],
+    files: &[PathBuf],
+) -> anyhow::Result<Vec<String>> {
     let mut src_files: Vec<String> = Vec::new();
     for f in files {
         let canon = std::fs::canonicalize(f).unwrap_or_else(|_| f.clone());
@@ -111,56 +169,29 @@ pub fn build_bundle_entries(
             &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         );
         src_files.push(rel.clone());
-        push(&mut entries, &mut size, format!("src/{}", rel), data).map_err(anyhow::Error::msg)?;
-    }
-
-    // libs/<name>/: full recursive copy of each library directory.
-    for (n, p) in &libs {
-        if !p.is_dir() {
-            continue;
-        }
-        let safe = sanitize(n);
-        walk_files(p, p, &format!("libs/{}", safe), &mut entries, &mut size)
+        b.push(format!("src/{}", rel), data)
             .map_err(anyhow::Error::msg)?;
     }
+    Ok(src_files)
+}
 
-    // inc/<i>/: include search dirs.
-    for (idx, d) in opts.incdirs.iter().enumerate() {
-        if d.is_dir() {
-            walk_files(d, d, &format!("inc/{}", idx), &mut entries, &mut size)
-                .map_err(anyhow::Error::msg)?;
-        }
-    }
-
-    // Generated hdlsim.ini pointing into the bundle.
+/// The generated library map pointing into the archive directories.
+fn render_bundle_ini(src_files: &[String], libs: &[(String, PathBuf)]) -> String {
     let mut ini = String::from(
         "# Generated by `hdlsim bundle` — library paths are inside this archive.\n[Library]\n",
     );
     if !src_files.is_empty() {
         ini.push_str("bundle_src = src\n");
     }
-    for (n, _) in &libs {
+    for (n, _) in libs {
         ini.push_str(&format!("{} = libs/{}\n", n, sanitize(n)));
     }
-    push(
-        &mut entries,
-        &mut size,
-        "hdlsim.ini".to_string(),
-        ini.into_bytes(),
-    )
-    .map_err(anyhow::Error::msg)?;
+    ini
+}
 
-    // Original config for reference.
-    if let Some(c) = &cfg {
-        if let Ok(text) = std::fs::read(c) {
-            push(&mut entries, &mut size, "hdlsim.ini.orig".to_string(), text)
-                .map_err(anyhow::Error::msg)?;
-        }
-    }
-
-    // REPRO.md with everything needed to reproduce and file an issue.
-    let argv: Vec<String> = std::env::args().collect();
-    let repro_files = if files.is_empty() {
+/// The command-line file list as one string (or the note when empty).
+fn repro_file_list(files: &[PathBuf]) -> String {
+    if files.is_empty() {
         "(none — everything resolves from the bundled libraries)".to_string()
     } else {
         files
@@ -168,12 +199,23 @@ pub fn build_bundle_entries(
             .map(|f| f.display().to_string())
             .collect::<Vec<_>>()
             .join(" ")
-    };
-    let run_cmd = match &top {
+    }
+}
+
+/// The reproduce line for REPRO.md: with `--top`, or with the file list.
+fn repro_run_command(top: Option<&str>, repro_files: &str) -> String {
+    match top {
         Some(t) => format!("hdlsim run --top {}", t),
         None => format!("hdlsim run {}", repro_files),
-    };
-    let repro = format!(
+    }
+}
+
+/// REPRO.md: what the bundle contains and the exact commands to rerun it.
+fn render_repro_md(top: Option<&str>, label: &str, files: &[PathBuf], out_name: &str) -> String {
+    let argv: Vec<String> = std::env::args().collect();
+    let repro_files = repro_file_list(files);
+    let run_cmd = repro_run_command(top, &repro_files);
+    format!(
         "# hdlsim reproducer bundle\n\n\
          - created: {} UTC\n\
          - hdlsim version: {}\n\
@@ -208,16 +250,7 @@ pub fn build_bundle_entries(
         },
         out = out_name,
         run = run_cmd,
-    );
-    push(
-        &mut entries,
-        &mut size,
-        "REPRO.md".to_string(),
-        repro.into_bytes(),
     )
-    .map_err(anyhow::Error::msg)?;
-
-    Ok(entries)
 }
 
 pub struct Bundle;

@@ -11,6 +11,7 @@ use super::{
 use clap::Parser;
 use hdl_ir::elab;
 use hdl_ir::Design;
+use hdl_lib::LibraryManager;
 use hdl_sim::coverage::{CoverageCollector, SharedCollector};
 use hdl_sim::{Observer, SimEvent, Simulator};
 use std::cell::RefCell;
@@ -93,35 +94,7 @@ impl Command for Regress {
         };
         let coverage = a.coverage;
         let tops = a.tops;
-        let mut tests: Vec<TestSpec> = Vec::new();
-        if let Some(lf) = &list {
-            let text = std::fs::read_to_string(lf)
-                .map_err(|e| anyhow::anyhow!("cannot read {}: {}", lf.display(), e))?;
-            for line in text.lines() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                let mut toks = line.split_whitespace();
-                let first = toks
-                    .next()
-                    .expect("the line is trimmed and non-empty, so there is at least one token");
-                // `name=top` sets a distinct test name; otherwise name == top.
-                let (name, top) = match first.split_once('=') {
-                    Some((n, t)) => (n.to_string(), t.to_string()),
-                    None => (first.to_string(), first.to_string()),
-                };
-                let files = toks.map(PathBuf::from).collect();
-                tests.push(TestSpec { name, top, files });
-            }
-        }
-        for t in tops {
-            tests.push(TestSpec {
-                name: t.clone(),
-                top: t,
-                files: Vec::new(),
-            });
-        }
+        let tests = parse_test_list(list.as_ref(), tops)?;
         if tests.is_empty() {
             return Err(anyhow::anyhow!(
                 "no tests: pass top names and/or --list FILE"
@@ -164,17 +137,51 @@ impl Command for Regress {
     }
 }
 
-fn run_one(opts: &CommonOpts, spec: &TestSpec, max_time_fs: u64, coverage: bool) -> TestResult {
-    let t0 = Instant::now();
-    let fail = |detail: String| TestResult {
-        name: spec.name.clone(),
-        passed: false,
-        secs: t0.elapsed().as_secs_f64(),
-        detail,
-        coverage: None,
-    };
+/// The test list: entries from `--list FILE` (`name=top` renames the case,
+/// extra tokens are per-test files; blank lines and `#` comments are
+/// skipped) followed by the bare top arguments.
+fn parse_test_list(list: Option<&PathBuf>, tops: Vec<String>) -> anyhow::Result<Vec<TestSpec>> {
+    let mut tests: Vec<TestSpec> = Vec::new();
+    if let Some(lf) = list {
+        let text = std::fs::read_to_string(lf)
+            .map_err(|e| anyhow::anyhow!("cannot read {}: {}", lf.display(), e))?;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut toks = line.split_whitespace();
+            let first = toks
+                .next()
+                .expect("the line is trimmed and non-empty, so there is at least one token");
+            // `name=top` sets a distinct test name; otherwise name == top.
+            let (name, top) = match first.split_once('=') {
+                Some((n, t)) => (n.to_string(), t.to_string()),
+                None => (first.to_string(), first.to_string()),
+            };
+            let files = toks.map(PathBuf::from).collect();
+            tests.push(TestSpec { name, top, files });
+        }
+    }
+    for t in tops {
+        tests.push(TestSpec {
+            name: t.clone(),
+            top: t,
+            files: Vec::new(),
+        });
+    }
+    Ok(tests)
+}
+
+/// Build a fresh manager for the test (designs never leak between tests),
+/// compile and elaborate its top. `Err` carries the one-line detail for the
+/// summary line and JUnit report.
+fn build_and_elaborate(
+    opts: &CommonOpts,
+    spec: &TestSpec,
+) -> Result<(LibraryManager, Design, elab::Flat), String> {
     let Ok((mut mgr, root)) = build_manager(opts) else {
-        return fail("cannot build library manager".to_string());
+        return Err("cannot build library manager".to_string());
     };
     let files: Vec<PathBuf> = spec
         .files
@@ -184,33 +191,42 @@ fn run_one(opts: &CommonOpts, spec: &TestSpec, max_time_fs: u64, coverage: bool)
     let mut design = Design::default();
     mgr.compile_files(&mut design, &files);
     if mgr.diags().has_errors() {
-        return fail(
-            mgr.diags()
-                .render_all(mgr.db())
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_string(),
-        );
+        return Err(mgr
+            .diags()
+            .render_all(mgr.db())
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string());
     }
-    let flat = match elab::elaborate_with(&mut design, &spec.top, &mut mgr) {
-        Ok(f) => f,
-        Err(e) => return fail(format!("elaboration error: {}", e)),
-    };
+    let flat = elab::elaborate_with(&mut design, &spec.top, &mut mgr)
+        .map_err(|e| format!("elaboration error: {}", e))?;
     if mgr.diags().has_errors() {
-        return fail(
-            mgr.diags()
-                .render_all(mgr.db())
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_string(),
-        );
+        return Err(mgr
+            .diags()
+            .render_all(mgr.db())
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string());
     }
-    match Simulator::alloc_report(&flat) {
-        Ok(()) => {}
-        Err(report) => return fail(report),
-    }
+    Simulator::alloc_report(&flat)?;
+    Ok((mgr, design, flat))
+}
+
+fn run_one(opts: &CommonOpts, spec: &TestSpec, max_time_fs: u64, coverage: bool) -> TestResult {
+    let t0 = Instant::now();
+    let fail = |detail: String| TestResult {
+        name: spec.name.clone(),
+        passed: false,
+        secs: t0.elapsed().as_secs_f64(),
+        detail,
+        coverage: None,
+    };
+    let (mgr, design, flat) = match build_and_elaborate(opts, spec) {
+        Ok(t) => t,
+        Err(detail) => return fail(detail),
+    };
     let mut sim = Simulator::new(flat);
     let cap = Rc::new(RefCell::new(Capture {
         failures: Vec::new(),
