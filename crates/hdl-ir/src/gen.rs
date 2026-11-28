@@ -59,6 +59,18 @@ fn verilog_tb(m: &ModuleIr) -> String {
         m.name
     ));
     s.push_str(&format!("module {};\n", tb));
+    s.push_str(&verilog_port_decls(m));
+    s.push('\n');
+    s.push_str(&verilog_dut_instantiation(m));
+    if has_clk(m) {
+        s.push_str("    always #5 clk = ~clk;\n\n");
+    }
+    s.push_str(&verilog_stimulus(m, &tb));
+    s
+}
+
+fn verilog_port_decls(m: &ModuleIr) -> String {
+    let mut s = String::new();
     for p in &m.ports {
         let w = width_of(m, p);
         let range = if w > 1 {
@@ -77,7 +89,11 @@ fn verilog_tb(m: &ModuleIr) -> String {
         };
         s.push_str(&format!("    {} {}{}{};\n", kw, range, p.name, init));
     }
-    s.push('\n');
+    s
+}
+
+fn verilog_dut_instantiation(m: &ModuleIr) -> String {
+    let mut s = String::new();
     if m.params.is_empty() {
         s.push_str(&format!("    {} dut (\n", m.name));
     } else {
@@ -96,9 +112,11 @@ fn verilog_tb(m: &ModuleIr) -> String {
         s.push_str(&format!("        .{}({}){}\n", p.name, p.name, comma));
     }
     s.push_str("    );\n\n");
-    if has_clk(m) {
-        s.push_str("    always #5 clk = ~clk;\n\n");
-    }
+    s
+}
+
+fn verilog_stimulus(m: &ModuleIr, tb: &str) -> String {
+    let mut s = String::new();
     s.push_str("    initial begin\n");
     let resets: Vec<&PortIr> = m
         .ports
