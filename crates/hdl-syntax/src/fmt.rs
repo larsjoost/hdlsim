@@ -339,62 +339,78 @@ pub fn format_tokens(lang: Language, text: &str, tokens: &[Token]) -> String {
             out.push('\n');
             continue;
         }
-        // Leading closers/print-only keywords dedent this line.
-        let mut li = indent;
-        for it in &line.items {
-            let w = it.text.to_ascii_lowercase();
-            if is_closer(lang, &w) || is_print_only(lang, &w) {
-                li -= 1;
-            } else {
-                break;
-            }
-        }
-        let li = li.max(0) as usize;
+        let li = line_indent(lang, indent, line);
+        emit_line_items(&mut out, lang, line, li);
         if !line.directive {
-            out.push_str(&"  ".repeat(li));
-        }
-        let mut prev: Option<&Item> = None;
-        let mut prevprev: Option<&Item> = None;
-        for it in &line.items {
-            if let Some(p) = prev {
-                if needs_space(lang, p, prevprev, it) {
-                    out.push(' ');
-                }
-            }
-            out.push_str(&it.text);
-            prevprev = prev;
-            prev = Some(it);
-        }
-        out.push('\n');
-        if line.directive {
-            continue;
-        }
-        // VHDL `if g generate` / `case x generate`: the single `end generate;`
-        // closes both, so do not count the if/case opener on that line.
-        let has_generate = line
-            .items
-            .iter()
-            .any(|i| i.kind == TokenKind::Ident && i.text.eq_ignore_ascii_case("generate"));
-        let mut closed = false;
-        for it in &line.items {
-            if it.kind != TokenKind::Ident {
-                continue;
-            }
-            let w = it.text.to_ascii_lowercase();
-            if is_closer(lang, &w) {
-                indent -= 1;
-                // `end entity;` / `end process;` repeat the opener keyword
-                // after `end` — do not count it as a new block.
-                closed = true;
-            } else if !closed
-                && is_opener(lang, &w)
-                && !(has_generate && matches!(w.as_str(), "if" | "case"))
-            {
-                indent += 1;
-            }
+            indent = next_indent(lang, indent, line);
         }
     }
     out
+}
+
+/// Indent of one line: the block level, dedented once per leading closer /
+/// print-only keyword (`end`, `else`, `when`, ...), floored at 0.
+fn line_indent(lang: Language, indent: i32, line: &Line) -> usize {
+    let mut li = indent;
+    for it in &line.items {
+        let w = it.text.to_ascii_lowercase();
+        if is_closer(lang, &w) || is_print_only(lang, &w) {
+            li -= 1;
+        } else {
+            break;
+        }
+    }
+    li.max(0) as usize
+}
+
+/// Emit one line's items with the spacing rules; directives are printed at
+/// column 0. Always ends with a newline.
+fn emit_line_items(out: &mut String, lang: Language, line: &Line, li: usize) {
+    if !line.directive {
+        out.push_str(&"  ".repeat(li));
+    }
+    let mut prev: Option<&Item> = None;
+    let mut prevprev: Option<&Item> = None;
+    for it in &line.items {
+        if let Some(p) = prev {
+            if needs_space(lang, p, prevprev, it) {
+                out.push(' ');
+            }
+        }
+        out.push_str(&it.text);
+        prevprev = prev;
+        prev = Some(it);
+    }
+    out.push('\n');
+}
+
+/// Block level after the line: closers dedent, openers indent. `end entity;`
+/// / `end process;` repeat the opener keyword after `end` — not counted as a
+/// new block; and the single `end generate;` of a VHDL `if g generate` /
+/// `case x generate` must not double count the if/case opener.
+fn next_indent(lang: Language, indent: i32, line: &Line) -> i32 {
+    let has_generate = line
+        .items
+        .iter()
+        .any(|i| i.kind == TokenKind::Ident && i.text.eq_ignore_ascii_case("generate"));
+    let mut closed = false;
+    let mut indent = indent;
+    for it in &line.items {
+        if it.kind != TokenKind::Ident {
+            continue;
+        }
+        let w = it.text.to_ascii_lowercase();
+        if is_closer(lang, &w) {
+            indent -= 1;
+            closed = true;
+        } else if !closed
+            && is_opener(lang, &w)
+            && !(has_generate && matches!(w.as_str(), "if" | "case"))
+        {
+            indent += 1;
+        }
+    }
+    indent
 }
 
 #[cfg(test)]
