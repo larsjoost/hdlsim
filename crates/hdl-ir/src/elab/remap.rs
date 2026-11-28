@@ -25,18 +25,7 @@ pub fn remap_expr(e: &Expr, map: &[FlatSigId]) -> Expr {
             t: Box::new(remap_expr(t, map)),
             e: Box::new(remap_expr(e, map)),
         },
-        Expr::Call { name, args, shapes } => Expr::Call {
-            name: name.clone(),
-            args: args.iter().map(|a| remap_expr(a, map)).collect(),
-            shapes: shapes
-                .iter()
-                .map(|b| ShapeBind {
-                    formal: b.formal,
-                    lo: remap_expr(&b.lo, map),
-                    asc: remap_expr(&b.asc, map),
-                })
-                .collect(),
-        },
+        Expr::Call { name, args, shapes } => remap_call(name, args, shapes, map),
         Expr::Concat(parts) => Expr::Concat(parts.iter().map(|p| remap_expr(p, map)).collect()),
         Expr::Stream { e, slice } => Expr::Stream {
             e: Box::new(remap_expr(e, map)),
@@ -64,15 +53,46 @@ pub fn remap_expr(e: &Expr, map: &[FlatSigId]) -> Expr {
             sig: map[*sig as usize],
             attr,
         },
-        Expr::Sel { e, msb, lsb } => Expr::Sel {
-            e: Box::new(remap_expr(e, map)),
-            msb: Box::new(remap_expr(msb, map)),
-            lsb: Box::new(remap_expr(lsb, map)),
-        },
-        Expr::Idx { e, i } => Expr::Idx {
-            e: Box::new(remap_expr(e, map)),
-            i: Box::new(remap_expr(i, map)),
-        },
+        Expr::Sel { e, msb, lsb } => remap_sel(e, msb, lsb, map),
+        Expr::Idx { e, i } => remap_idx(e, i, map),
+    }
+}
+
+/// A call remaps its name (unchanged), every argument, and every shape binding.
+fn remap_call(name: &str, args: &[Expr], shapes: &[ShapeBind], map: &[FlatSigId]) -> Expr {
+    Expr::Call {
+        name: name.to_string(),
+        args: args.iter().map(|a| remap_expr(a, map)).collect(),
+        shapes: remap_shapes(shapes, map),
+    }
+}
+
+/// Shape bindings remap their range bounds; the formal name is untouched.
+fn remap_shapes(shapes: &[ShapeBind], map: &[FlatSigId]) -> Vec<ShapeBind> {
+    shapes
+        .iter()
+        .map(|b| ShapeBind {
+            formal: b.formal,
+            lo: remap_expr(&b.lo, map),
+            asc: remap_expr(&b.asc, map),
+        })
+        .collect()
+}
+
+/// A bit-select remaps its base and both bounds.
+fn remap_sel(e: &Expr, msb: &Expr, lsb: &Expr, map: &[FlatSigId]) -> Expr {
+    Expr::Sel {
+        e: Box::new(remap_expr(e, map)),
+        msb: Box::new(remap_expr(msb, map)),
+        lsb: Box::new(remap_expr(lsb, map)),
+    }
+}
+
+/// An indexed element remaps its base and its index.
+fn remap_idx(e: &Expr, i: &Expr, map: &[FlatSigId]) -> Expr {
+    Expr::Idx {
+        e: Box::new(remap_expr(e, map)),
+        i: Box::new(remap_expr(i, map)),
     }
 }
 
