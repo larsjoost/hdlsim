@@ -70,37 +70,10 @@ impl Command for Ir {
             println!("hdlsim ir: {} error(s)", diags.items.len());
             return Ok(1);
         }
-        // One top candidate: the top is unambiguous. VHDL compiles an entity
-        // and its architecture as two modules named `e` and `e/arch`, so
-        // candidates collapse to the entity root before counting.
-        let top = match &a.top {
-            Some(t) => t.clone(),
-            None => {
-                let mut roots: Vec<&str> = design
-                    .modules
-                    .iter()
-                    .map(|m| m.name.split('/').next().unwrap_or(&m.name))
-                    .collect();
-                roots.sort_unstable();
-                roots.dedup();
-                match roots.as_slice() {
-                    [one] => (*one).to_string(),
-                    _ => anyhow::bail!(
-                        "no --top given and {} candidate units: {}; pass --top <name>",
-                        roots.len(),
-                        roots.join(", ")
-                    ),
-                }
-            }
-        };
+        // One top candidate: the top is unambiguous (see `pick_top`).
+        let top = pick_top(&design, a.top.as_deref())?;
         let elab_phase = crate::phase::Phase::start("elaborate");
-        let mut generics: Vec<(String, String)> = Vec::new();
-        for g in &a.generic {
-            let Some((n, v)) = g.split_once('=') else {
-                return Err(anyhow::anyhow!("bad --generic '{g}' (expected NAME=VALUE)"));
-            };
-            generics.push((n.trim().to_string(), v.trim().to_string()));
-        }
+        let generics = parse_generics(&a.generic)?;
         let flat = elab::elaborate_with_opts(&mut design, &top, &mut mgr, true, &generics)
             .with_context(|| format!("elaborating '{top}'"))?;
         elab_phase.done(format!(
@@ -117,14 +90,61 @@ impl Command for Ir {
         } else {
             serde_json::to_string_pretty(&flat)?
         };
-        if let Some(out) = &a.out {
-            std::fs::write(out, json).with_context(|| format!("writing {}", out.display()))?;
-            println!("hdlsim ir: wrote {}", out.display());
-        } else {
-            println!("{json}");
-        }
+        write_json(json, a.out.as_deref())?;
         Ok(0)
     }
+}
+
+/// The top to dump: the `--top` value, or the single root candidate among
+/// the compiled modules. VHDL compiles an entity and its architecture as
+/// two modules named `e` and `e/arch`, so candidates collapse to the
+/// entity root before counting.
+fn pick_top(design: &Design, top: Option<&str>) -> anyhow::Result<String> {
+    match top {
+        Some(t) => Ok(t.to_string()),
+        None => {
+            let mut roots: Vec<&str> = design
+                .modules
+                .iter()
+                .map(|m| m.name.split('/').next().unwrap_or(&m.name))
+                .collect();
+            roots.sort_unstable();
+            roots.dedup();
+            match roots.as_slice() {
+                [one] => Ok((*one).to_string()),
+                _ => anyhow::bail!(
+                    "no --top given and {} candidate units: {}; pass --top <name>",
+                    roots.len(),
+                    roots.join(", ")
+                ),
+            }
+        }
+    }
+}
+
+/// Repeated `-g NAME=VALUE` flags → `(name, value)` pairs; an entry without
+/// `=` is a usage error.
+fn parse_generics(args: &[String]) -> anyhow::Result<Vec<(String, String)>> {
+    args.iter()
+        .map(|g| {
+            g.split_once('=')
+                .map(|(n, v)| (n.trim().to_string(), v.trim().to_string()))
+                .ok_or_else(|| anyhow::anyhow!("bad --generic '{g}' (expected NAME=VALUE)"))
+        })
+        .collect()
+}
+
+/// Write the finished JSON document to `out`, or print it; both report
+/// where the dump went.
+fn write_json(json: String, out: Option<&std::path::Path>) -> anyhow::Result<()> {
+    match out {
+        Some(out) => {
+            std::fs::write(out, json).with_context(|| format!("writing {}", out.display()))?;
+            println!("hdlsim ir: wrote {}", out.display());
+        }
+        None => println!("{json}"),
+    }
+    Ok(())
 }
 
 /// The `--dump-maps` view: the flat IR wrapped with the lower-side maps

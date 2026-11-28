@@ -41,55 +41,63 @@ impl Command for Fmt {
             Ok(a) => a,
             Err(code) => return Ok(code),
         };
-        let check = a.check;
-        let write = a.write;
         if a.files.is_empty() {
             return Err(anyhow::anyhow!(
                 "usage: hdlsim fmt [--check] [-w] <file.v|file.vhd> ..."
             ));
         }
-        if check && write {
+        if a.check && a.write {
             return Err(anyhow::anyhow!("--check and -w are mutually exclusive"));
         }
-        if !check && !write && a.files.len() > 1 {
+        if !a.check && !a.write && a.files.len() > 1 {
             return Err(anyhow::anyhow!(
                 "multiple files need --check or -w (default prints one file to stdout)"
             ));
         }
         let mut unformatted = 0;
         for f in &a.files {
-            let text = std::fs::read_to_string(f)
-                .map_err(|e| anyhow::anyhow!("cannot read {}: {}", f.display(), e))?;
-            let lang = Language::from_path(f)
-                .ok_or_else(|| format!("unknown file extension: {}", f.display()))
-                .map_err(anyhow::Error::msg)?;
-            let (out, diags) = hdl_syntax::fmt::format_source(lang, &text);
-            let errs = diags
-                .iter()
-                .filter(|d| d.severity == Severity::Error)
-                .count();
-            if errs > 0 {
-                eprintln!(
-                    "hdlsim fmt: {}: {} lex error(s) (formatted anyway)",
-                    f.display(),
-                    errs
-                );
-            }
-            if check {
-                if out != text {
-                    println!("{}", f.display());
-                    unformatted += 1;
-                }
-            } else if write {
-                if out != text {
-                    std::fs::write(f, &out)
-                        .map_err(|e| anyhow::anyhow!("cannot write {}: {}", f.display(), e))?;
-                    println!("reformatted {}", f.display());
-                }
-            } else {
-                print!("{}", out);
+            if fmt_file(f, a.check, a.write)? {
+                unformatted += 1;
             }
         }
-        Ok(if check && unformatted > 0 { 1 } else { 0 })
+        Ok(if a.check && unformatted > 0 { 1 } else { 0 })
     }
+}
+
+/// Format one file: report lex errors (formatted anyway), then apply the
+/// mode — compare for `--check` (returns whether the file would change),
+/// rewrite for `-w`, print the formatted text to stdout otherwise.
+fn fmt_file(f: &std::path::Path, check: bool, write: bool) -> anyhow::Result<bool> {
+    let text = std::fs::read_to_string(f)
+        .map_err(|e| anyhow::anyhow!("cannot read {}: {}", f.display(), e))?;
+    let lang = Language::from_path(f)
+        .ok_or_else(|| format!("unknown file extension: {}", f.display()))
+        .map_err(anyhow::Error::msg)?;
+    let (out, diags) = hdl_syntax::fmt::format_source(lang, &text);
+    let errs = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .count();
+    if errs > 0 {
+        eprintln!(
+            "hdlsim fmt: {}: {} lex error(s) (formatted anyway)",
+            f.display(),
+            errs
+        );
+    }
+    if check {
+        if out != text {
+            println!("{}", f.display());
+            return Ok(true);
+        }
+    } else if write {
+        if out != text {
+            std::fs::write(f, &out)
+                .map_err(|e| anyhow::anyhow!("cannot write {}: {}", f.display(), e))?;
+            println!("reformatted {}", f.display());
+        }
+    } else {
+        print!("{}", out);
+    }
+    Ok(false)
 }
