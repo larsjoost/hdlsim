@@ -310,15 +310,15 @@ fn instances_table(m: &ModuleIr, page_of: &HashMap<String, String>) -> String {
 
 /// Generate the HTML docs for `design` into `out_dir`. `files` are the source
 /// files of the compilation (used for declaration lines and highlighting).
-pub fn generate_docs(
+/// Project each module to its `DocUnit`, locating the source file and line
+/// that declares it (first file with a matching `module`/`entity` name;
+/// case-insensitive for VHDL). Returns the units and, parallel to them, the
+/// index of the file each unit was found in (`None` = not found).
+fn collect_units(
     design: &Design,
-    files: &[PathBuf],
-    out_dir: &Path,
-) -> Result<DocSummary, String> {
-    fs::create_dir_all(out_dir)
-        .map_err(|e| format!("cannot create {}: {}", out_dir.display(), e))?;
-    let infos: Vec<FileInfo> = files.iter().filter_map(|p| load_file(p)).collect();
-    let mut used: HashMap<String, usize> = HashMap::new();
+    infos: &[FileInfo],
+    used: &mut HashMap<String, usize>,
+) -> (Vec<DocUnit>, Vec<Option<usize>>) {
     let mut units = Vec::with_capacity(design.modules.len());
     let mut file_idx: Vec<Option<usize>> = Vec::with_capacity(design.modules.len());
     for m in &design.modules {
@@ -342,7 +342,7 @@ pub fn generate_docs(
             ),
             None => (Language::Verilog, String::from("?"), 0, None),
         };
-        let page = page_name(&m.name, &mut used);
+        let page = page_name(&m.name, used);
         units.push(DocUnit {
             name: m.name.clone(),
             lang,
@@ -352,6 +352,21 @@ pub fn generate_docs(
         });
         file_idx.push(fi);
     }
+    (units, file_idx)
+}
+
+/// Generate the HTML docs for `design` into `out_dir`. `files` are the source
+/// files of the compilation (used for declaration lines and highlighting).
+pub fn generate_docs(
+    design: &Design,
+    files: &[PathBuf],
+    out_dir: &Path,
+) -> Result<DocSummary, String> {
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("cannot create {}: {}", out_dir.display(), e))?;
+    let infos: Vec<FileInfo> = files.iter().filter_map(|p| load_file(p)).collect();
+    let mut used: HashMap<String, usize> = HashMap::new();
+    let (units, file_idx) = collect_units(design, &infos, &mut used);
     let page_of: HashMap<String, String> = units
         .iter()
         .map(|u| (u.name.to_lowercase(), u.page.clone()))
