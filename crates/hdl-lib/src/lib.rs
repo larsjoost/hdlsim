@@ -618,11 +618,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn cross_file_architecture_binds_regardless_of_order() {
-        let dir = std::env::temp_dir().join(format!("hdlsim_xfile_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+    /// Write the entity file and its architecture file into `dir`; returns
+    /// them in that order.
+    fn write_entity_and_arch(dir: &Path) -> (PathBuf, PathBuf) {
         let entity = dir.join("ent.vhd");
         let arch = dir.join("arch.vhd");
         std::fs::write(
@@ -635,6 +633,43 @@ mod tests {
             "architecture rtl of top is\n    signal s : bit;\nbegin\n    q <= s;\nend architecture;\n",
         )
         .unwrap();
+        (entity, arch)
+    }
+
+    /// Compile `paths` and assert the architecture body attached to the
+    /// entity module regardless of file order: no errors, the `s` signal and
+    /// the concurrent assign are on module `top`.
+    fn assert_architecture_attached(
+        mgr: &mut LibraryManager,
+        design: &mut Design,
+        paths: &[PathBuf],
+    ) {
+        mgr.compile_files(design, paths);
+        assert!(
+            !mgr.diags().has_errors(),
+            "{:?}: {}",
+            paths,
+            mgr.diags().render_all(mgr.db())
+        );
+        let m = design
+            .modules
+            .iter()
+            .find(|m| m.name == "top")
+            .expect("entity lowered");
+        assert!(
+            m.signals.iter().any(|s| s.name == "s"),
+            "architecture body attached: {:?}",
+            m.signals
+        );
+        assert_eq!(m.assigns.len(), 1, "concurrent assign attached");
+    }
+
+    #[test]
+    fn cross_file_architecture_binds_regardless_of_order() {
+        let dir = std::env::temp_dir().join(format!("hdlsim_xfile_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (entity, arch) = write_entity_and_arch(&dir);
         // Architecture file first or second: binding must be order-independent.
         for paths in [
             vec![arch.clone(), entity.clone()],
@@ -642,24 +677,7 @@ mod tests {
         ] {
             let mut mgr = LibraryManager::new();
             let mut design = Design::default();
-            mgr.compile_files(&mut design, &paths);
-            assert!(
-                !mgr.diags().has_errors(),
-                "{:?}: {}",
-                paths,
-                mgr.diags().render_all(mgr.db())
-            );
-            let m = design
-                .modules
-                .iter()
-                .find(|m| m.name == "top")
-                .expect("entity lowered");
-            assert!(
-                m.signals.iter().any(|s| s.name == "s"),
-                "architecture body attached: {:?}",
-                m.signals
-            );
-            assert_eq!(m.assigns.len(), 1, "concurrent assign attached");
+            assert_architecture_attached(&mut mgr, &mut design, &paths);
         }
         // A genuinely unknown entity name still errors, with a did-you-mean.
         std::fs::write(
