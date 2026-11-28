@@ -7,7 +7,7 @@
 //! nothing inside drives it. Findings are lint-style codes, explained by
 //! `hdlsim explain`.
 
-use crate::ir::{Conn, Design, Dir, Expr, ModuleIr, Sens, SigId, SigKind, Stmt};
+use crate::ir::{Conn, Design, Dir, Edge, Expr, ModuleIr, Sens, SigId, SigKind, Stmt};
 use hdl_syntax::diagnostic::Severity;
 use std::collections::HashSet;
 
@@ -75,83 +75,37 @@ fn walk_stmt(s: &Stmt, driven: &mut HashSet<SigId>, reads: &mut HashSet<SigId>) 
                 walk_stmt(s, driven, reads);
             }
         }
-        Stmt::If { cond, then, els } => {
-            read(cond, reads);
-            walk_stmt(then, driven, reads);
-            if let Some(e) = els {
-                walk_stmt(e, driven, reads);
-            }
-        }
+        Stmt::If { cond, then, els } => walk_if(cond, then, els.as_deref(), driven, reads),
         Stmt::Case {
             expr,
             items,
             default,
             ..
-        } => {
-            read(expr, reads);
-            for (pats, body) in items {
-                for p in pats {
-                    read(p, reads);
-                }
-                walk_stmt(body, driven, reads);
-            }
-            if let Some(d) = default {
-                walk_stmt(d, driven, reads);
-            }
-        }
-        Stmt::Assign { lhs, rhs, .. } => {
-            lhs_roots(lhs, driven);
-            read(rhs, reads);
-        }
-        Stmt::ProcContAssign { lhs, rhs } => {
-            lhs_roots(lhs, driven);
-            read(rhs, reads);
-        }
+        } => walk_case(expr, items, default.as_deref(), driven, reads),
+        Stmt::Assign { lhs, rhs, .. } => assign_reads(lhs, rhs, None, driven, reads),
+        Stmt::ProcContAssign { lhs, rhs } => assign_reads(lhs, rhs, None, driven, reads),
         // `deassign` stops driving the target; it neither reads nor drives.
         Stmt::Deassign { .. } => {}
         Stmt::AssignDelayed { lhs, rhs, delay } => {
-            lhs_roots(lhs, driven);
-            read(rhs, reads);
-            read(delay, reads);
+            assign_reads(lhs, rhs, Some(delay), driven, reads)
         }
         Stmt::Delay { stmt, .. } => walk_stmt(stmt, driven, reads),
         Stmt::Wait { sens, body } => {
-            for e in sens {
-                reads.insert(e.sig);
-            }
+            edge_reads(sens, reads);
             walk_stmt(body, driven, reads);
         }
         Stmt::WaitUntil {
             cond,
             sens,
             timeout,
-        } => {
-            for e in sens {
-                reads.insert(e.sig);
-            }
-            if let Some(c) = cond {
-                read(c, reads);
-            }
-            if let Some(t) = timeout {
-                read(t, reads);
-            }
-        }
-        Stmt::SysCall { args, .. } => {
-            for a in args {
-                read(a, reads);
-            }
-        }
+        } => walk_wait_until(cond.as_ref(), sens, timeout.as_ref(), reads),
+        Stmt::SysCall { args, .. } => syscall_reads(args, reads),
         Stmt::For {
             init,
             cond,
             step,
             body,
-        } => {
-            walk_stmt(init, driven, reads);
-            read(cond, reads);
-            walk_stmt(step, driven, reads);
-            walk_stmt(body, driven, reads);
-        }
+        } => walk_for(init, cond, step, body, driven, reads),
         Stmt::Repeat { count, body } => {
             read(count, reads);
             walk_stmt(body, driven, reads);
@@ -160,6 +114,103 @@ fn walk_stmt(s: &Stmt, driven: &mut HashSet<SigId>, reads: &mut HashSet<SigId>) 
         Stmt::Break | Stmt::Continue | Stmt::Null => {}
         Stmt::Spanned { inner, .. } => walk_stmt(inner, driven, reads),
     }
+}
+
+/// An `if` reads its condition and walks both branches.
+fn walk_if(
+    cond: &Expr,
+    then: &Stmt,
+    els: Option<&Stmt>,
+    driven: &mut HashSet<SigId>,
+    reads: &mut HashSet<SigId>,
+) {
+    read(cond, reads);
+    walk_stmt(then, driven, reads);
+    if let Some(e) = els {
+        walk_stmt(e, driven, reads);
+    }
+}
+
+/// A case reads its selector, every choice expression, and walks every body.
+fn walk_case(
+    expr: &Expr,
+    items: &[(Vec<Expr>, Stmt)],
+    default: Option<&Stmt>,
+    driven: &mut HashSet<SigId>,
+    reads: &mut HashSet<SigId>,
+) {
+    read(expr, reads);
+    for (pats, body) in items {
+        for p in pats {
+            read(p, reads);
+        }
+        walk_stmt(body, driven, reads);
+    }
+    if let Some(d) = default {
+        walk_stmt(d, driven, reads);
+    }
+}
+
+/// Procedural/continuous/delayed assignment: drive the LHS roots, read the
+/// RHS — plus the delay expression of a delayed assignment.
+fn assign_reads(
+    lhs: &Expr,
+    rhs: &Expr,
+    delay: Option<&Expr>,
+    driven: &mut HashSet<SigId>,
+    reads: &mut HashSet<SigId>,
+) {
+    lhs_roots(lhs, driven);
+    read(rhs, reads);
+    if let Some(d) = delay {
+        read(d, reads);
+    }
+}
+
+/// A wait parks on the listed edges: every edge's signal is read.
+fn edge_reads(sens: &[Edge], reads: &mut HashSet<SigId>) {
+    for e in sens {
+        reads.insert(e.sig);
+    }
+}
+
+/// `wait until cond [for T]` reads the edge signals, the resume condition,
+/// and the timeout expression.
+fn walk_wait_until(
+    cond: Option<&Expr>,
+    sens: &[Edge],
+    timeout: Option<&Expr>,
+    reads: &mut HashSet<SigId>,
+) {
+    edge_reads(sens, reads);
+    if let Some(c) = cond {
+        read(c, reads);
+    }
+    if let Some(t) = timeout {
+        read(t, reads);
+    }
+}
+
+/// A system call reads every argument expression.
+fn syscall_reads(args: &[Expr], reads: &mut HashSet<SigId>) {
+    for a in args {
+        read(a, reads);
+    }
+}
+
+/// A `for` loop reads its condition; init, step, and body are walked.
+fn walk_for(
+    init: &Stmt,
+    cond: &Expr,
+    step: &Stmt,
+    body: &Stmt,
+    driven: &mut HashSet<SigId>,
+    reads: &mut HashSet<SigId>,
+) {
+    walk_stmt(init, driven, reads);
+    read(cond, reads);
+    walk_stmt(step, driven, reads);
+    walk_stmt(body, driven, reads);
 }
 
 fn analyze_module(m: &ModuleIr) -> Vec<Finding> {
