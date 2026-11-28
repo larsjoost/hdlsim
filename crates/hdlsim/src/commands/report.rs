@@ -341,6 +341,33 @@ fn create_issue(
         ));
         return;
     };
+    run_gh_issue_create(
+        &gh,
+        repo,
+        title,
+        body_path,
+        bref,
+        local_bundle,
+        bundle_path,
+        run,
+    );
+}
+
+/// Run `gh issue create` with the drafted body and report the outcome:
+/// created (with the URL), gh failure (with the manual-file fallback), or
+/// spawn error.
+// All eight params are used verbatim in the gh invocation / failure hints.
+#[allow(clippy::too_many_arguments)]
+fn run_gh_issue_create(
+    gh: &std::path::Path,
+    repo: &str,
+    title: &str,
+    body_path: &std::path::Path,
+    bref: &BundleRef,
+    local_bundle: Option<&std::path::Path>,
+    bundle_path: &std::path::Path,
+    run: &dyn Fn(String),
+) {
     let out = Command::new(gh)
         .args([
             "issue",
