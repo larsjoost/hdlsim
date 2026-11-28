@@ -11,8 +11,10 @@ use super::{
 use clap::Parser;
 use hdl_ir::elab;
 use hdl_ir::Design;
+use hdl_lib::LibraryManager;
 use hdl_sim::debug::{fmt_time, fmt_value, Watcher};
 use hdl_sim::Simulator;
+use hdl_syntax::source::SourceDb;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -81,121 +83,173 @@ impl Command for Debug {
         let opts = a.common.into_opts()?;
         let top = a.top.ok_or(
             "debug needs --top TB (file arguments may be omitted when libraries are configured)",
-        ).map_err(anyhow::Error::msg)?;
-        let watches = a.watch;
-        let drivers = a.driver;
-        let mems = a.mem;
-        let all = a.all;
-        let dump = a.dump;
+        )
+        .map_err(anyhow::Error::msg)?;
         let max_time_fs = match &a.max_time {
             Some(v) => parse_time(v)?,
             None => u64::MAX,
         };
-        let seed = a.seed;
-        let when = a.when;
-        let examine = a.examine;
-        let files: Vec<PathBuf> = a.files;
         let (mut mgr, root) = build_manager(&opts)?;
-        let files: Vec<PathBuf> = files.iter().map(|f| remap_into_bundle(f, &root)).collect();
-        let mut design = Design::default();
-        let compile_phase = crate::phase::Phase::start("compile");
-        mgr.compile_files(&mut design, &files);
-        compile_phase.done(format!("{} modules", design.modules.len()));
-        if mgr.diags().has_errors() {
-            emit_diags(mgr.diags(), mgr.db());
+        let files: Vec<PathBuf> = a
+            .files
+            .iter()
+            .map(|f| remap_into_bundle(f, &root))
+            .collect();
+        let Some(flat) = compile_and_elaborate(&mut mgr, &files, &top)? else {
             return Ok(1);
-        }
-        let elab_phase = crate::phase::Phase::start("elaborate");
-        let flat = elab::elaborate_with(&mut design, &top, &mut mgr)
-            .map_err(|e| anyhow::anyhow!("elaboration error: {}", e))?;
-        elab_phase.done(format!(
-            "{} signals, {} processes, {} assigns",
-            flat.signals.len(),
-            flat.procs.len(),
-            flat.assigns.len()
-        ));
-        if !mgr.diags().is_empty() {
-            emit_diags(mgr.diags(), mgr.db());
-        }
+        };
         // Refuse runaway allocations with the top-allocator report instead
         // of aborting inside the first big `vec![…]`.
         Simulator::alloc_report(&flat).map_err(anyhow::Error::msg)?;
         let init_phase = crate::phase::Phase::start("sim-init");
         let mut sim = Simulator::new(flat);
-        if let Some(s) = seed {
-            sim.set_seed(s);
-        }
-        if opts.progress {
-            // `--progress` also ticks in-simulation, as in `run`.
-            sim.set_progress_ticks(true);
-        }
-        sim.set_when_rules(&when).map_err(anyhow::Error::msg)?;
-        sim.set_examine_rules(&examine)
-            .map_err(anyhow::Error::msg)?;
-        sim.set_trace_assigns(&a.trace_assign)
-            .map_err(anyhow::Error::msg)?;
+        arm_probes(
+            &mut sim,
+            a.seed,
+            opts.progress,
+            &a.when,
+            &a.examine,
+            &a.trace_assign,
+        )?;
         init_phase.done("state initialized");
-        if dump {
+        if a.dump {
             print!("{}", sim.dump_design());
         }
-        let mut watcher = Watcher::new(sim.flat()).echo(true);
-        if all {
-            watcher = watcher.watch_all();
-        }
-        for w in &watches {
-            watcher = watcher.watch(w);
-        }
-        sim.add_observer(Box::new(watcher));
-        sim.add_observer(Box::new(Transcript::new(mgr.db().clone())));
+        attach_watchers(&mut sim, &a.watch, a.all, mgr.db());
         let sim_phase = crate::phase::Phase::start("simulate");
         sim.run(max_time_fs);
         sim.examine_flush_final();
         sim_phase.done(format!("t={}", fmt_time(sim.time())));
         println!("hdlsim debug: stopped at t={}", fmt_time(sim.time()));
         if sim.failures() > 0 {
-            let mut msg = format!("hdlsim debug: FAILED — {} test failure(s)", sim.failures());
-            if let Some(span) = sim.first_failure_span() {
-                msg = format!("{} (first at {})", msg, super::span_loc(mgr.db(), span));
-            }
-            println!("{}", msg);
-            return Ok(1);
+            return Ok(failure_exit(&sim, mgr.db()));
         }
-        for d in &drivers {
-            let Some(id) = sim.signal_id(d) else {
-                eprintln!("hdlsim debug: no signal named '{}'", d);
-                continue;
-            };
-            match sim.driver_of(id) {
-                Some((t, origin)) => println!(
-                    "driver of {}: {} (last write at t={})",
-                    sim.signal_name(id),
-                    origin,
-                    fmt_time(t)
-                ),
-                None => println!("driver of {}: never driven", sim.signal_name(id)),
-            }
-        }
-        for m in &mems {
-            let Some(id) = sim.signal_id(m) else {
-                eprintln!("hdlsim debug: no signal named '{}'", m);
-                continue;
-            };
-            if !sim.signal_is_mem(id) {
-                println!(
-                    "{} = {} (not a memory)",
-                    sim.signal_name(id),
-                    fmt_value(&sim.signal_value(id))
-                );
-                continue;
-            }
-            println!("mem {} ({} words):", sim.signal_name(id), sim.mem_len(id));
-            for w in 0..sim.mem_len(id) {
-                let v = sim
-                    .mem_word(id, w)
-                    .expect("w < mem_len(id), so the word exists");
-                println!("  [{}] = {}", w, fmt_value(&v));
-            }
-        }
+        report_drivers(&sim, &a.driver);
+        dump_mems(&sim, &a.mem);
         Ok(0)
+    }
+}
+
+/// Compile the files and elaborate `top`, printing the compile/elaborate
+/// phase lines and any diagnostics. `None` = compile errors (exit 1).
+fn compile_and_elaborate(
+    mgr: &mut LibraryManager,
+    files: &[PathBuf],
+    top: &str,
+) -> anyhow::Result<Option<elab::Flat>> {
+    let mut design = Design::default();
+    let compile_phase = crate::phase::Phase::start("compile");
+    mgr.compile_files(&mut design, files);
+    compile_phase.done(format!("{} modules", design.modules.len()));
+    if mgr.diags().has_errors() {
+        emit_diags(mgr.diags(), mgr.db());
+        return Ok(None);
+    }
+    let elab_phase = crate::phase::Phase::start("elaborate");
+    let flat = elab::elaborate_with(&mut design, top, mgr)
+        .map_err(|e| anyhow::anyhow!("elaboration error: {}", e))?;
+    elab_phase.done(format!(
+        "{} signals, {} processes, {} assigns",
+        flat.signals.len(),
+        flat.procs.len(),
+        flat.assigns.len()
+    ));
+    if !mgr.diags().is_empty() {
+        emit_diags(mgr.diags(), mgr.db());
+    }
+    Ok(Some(flat))
+}
+
+/// Arm the pre-run probes: seed, `--progress` in-simulation ticks, and the
+/// when/examine/trace-assign rules from their CLI spec lists.
+fn arm_probes(
+    sim: &mut Simulator,
+    seed: Option<u64>,
+    progress: bool,
+    when: &[String],
+    examine: &[String],
+    trace_assign: &[String],
+) -> anyhow::Result<()> {
+    if let Some(s) = seed {
+        sim.set_seed(s);
+    }
+    if progress {
+        // `--progress` also ticks in-simulation, as in `run`.
+        sim.set_progress_ticks(true);
+    }
+    sim.set_when_rules(when).map_err(anyhow::Error::msg)?;
+    sim.set_examine_rules(examine).map_err(anyhow::Error::msg)?;
+    sim.set_trace_assigns(trace_assign)
+        .map_err(anyhow::Error::msg)?;
+    Ok(())
+}
+
+/// Echo watchers: everything (`--all`), the named `--watch` signals, plus
+/// the transcript observer every debug run carries.
+fn attach_watchers(sim: &mut Simulator, watches: &[String], all: bool, db: &SourceDb) {
+    let mut watcher = Watcher::new(sim.flat()).echo(true);
+    if all {
+        watcher = watcher.watch_all();
+    }
+    for w in watches {
+        watcher = watcher.watch(w);
+    }
+    sim.add_observer(Box::new(watcher));
+    sim.add_observer(Box::new(Transcript::new(db.clone())));
+}
+
+/// Exit code for a run with test failures: the FAILED line names the first
+/// failure's `file:line`.
+fn failure_exit(sim: &Simulator, db: &SourceDb) -> i32 {
+    let mut msg = format!("hdlsim debug: FAILED — {} test failure(s)", sim.failures());
+    if let Some(span) = sim.first_failure_span() {
+        msg = format!("{} (first at {})", msg, super::span_loc(db, span));
+    }
+    println!("{}", msg);
+    1
+}
+
+/// `--driver NAME...`: print what drives each named signal.
+fn report_drivers(sim: &Simulator, drivers: &[String]) {
+    for d in drivers {
+        let Some(id) = sim.signal_id(d) else {
+            eprintln!("hdlsim debug: no signal named '{}'", d);
+            continue;
+        };
+        match sim.driver_of(id) {
+            Some((t, origin)) => println!(
+                "driver of {}: {} (last write at t={})",
+                sim.signal_name(id),
+                origin,
+                fmt_time(t)
+            ),
+            None => println!("driver of {}: never driven", sim.signal_name(id)),
+        }
+    }
+}
+
+/// `--mem NAME...`: dump each named memory word by word; non-memories print
+/// their scalar value instead.
+fn dump_mems(sim: &Simulator, mems: &[String]) {
+    for m in mems {
+        let Some(id) = sim.signal_id(m) else {
+            eprintln!("hdlsim debug: no signal named '{}'", m);
+            continue;
+        };
+        if !sim.signal_is_mem(id) {
+            println!(
+                "{} = {} (not a memory)",
+                sim.signal_name(id),
+                fmt_value(&sim.signal_value(id))
+            );
+            continue;
+        }
+        println!("mem {} ({} words):", sim.signal_name(id), sim.mem_len(id));
+        for w in 0..sim.mem_len(id) {
+            let v = sim
+                .mem_word(id, w)
+                .expect("w < mem_len(id), so the word exists");
+            println!("  [{}] = {}", w, fmt_value(&v));
+        }
     }
 }

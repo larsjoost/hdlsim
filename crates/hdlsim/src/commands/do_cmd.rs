@@ -91,21 +91,25 @@ impl Command for DoCmd {
             Flow::Quit(c) => c,
             _ => 0,
         };
-        if code != 0 {
-            return Ok(code);
-        }
-        // Like `hdlsim run`: exit 1 if any test failed; otherwise a
-        // std.env.finish(status) argument becomes the exit code (0..=255).
-        let sim = session.sim.as_ref();
-        if sim.map(|s| s.failures()).unwrap_or(0) > 0 {
-            return Ok(1);
-        }
-        let finish_exit = sim.and_then(|s| s.finish_status());
-        if finish_exit.is_some() {
-            super::mark_design_finish_exit();
-        }
-        Ok(finish_exit.map_or(0, |c| c & 0xFF))
+        Ok(script_exit_code(session.sim.as_ref(), code))
     }
+}
+
+/// Exit code for a finished do-file: the script's `quit N` code wins; then,
+/// like `hdlsim run`, exit 1 if any test failed; otherwise a
+/// std.env.finish(status) argument becomes the exit code (0..=255).
+fn script_exit_code(sim: Option<&Simulator>, quit_code: i32) -> i32 {
+    if quit_code != 0 {
+        return quit_code;
+    }
+    if sim.map(|s| s.failures()).unwrap_or(0) > 0 {
+        return 1;
+    }
+    let finish_exit = sim.and_then(|s| s.finish_status());
+    if finish_exit.is_some() {
+        super::mark_design_finish_exit();
+    }
+    finish_exit.map_or(0, |c| c & 0xFF)
 }
 
 struct DoSession {
@@ -168,68 +172,8 @@ impl DoSession {
 
     fn command(&mut self, args: &[String]) -> anyhow::Result<Flow> {
         match args.first().map(|s| s.as_str()) {
-            Some("run") => {
-                if self.sim.is_none() {
-                    self.build_sim()?;
-                }
-                let (t, bytes) = {
-                    let sim = self
-                        .sim
-                        .as_mut()
-                        .expect("build_sim() leaves self.sim set on Ok");
-                    match args.get(1).map(|s| s.as_str()) {
-                        None | Some("-all") => sim.run_until(self.max_time_fs),
-                        Some(t) => {
-                            let d = parse_time(t).map_err(anyhow::Error::msg)?;
-                            let target = sim.time().saturating_add(d);
-                            sim.run_until(target);
-                        }
-                    }
-                    (sim.time(), sim.save_checkpoint_bytes())
-                };
-                self.history.push((t, bytes));
-                Ok(Flow::Continue)
-            }
-            Some("back") => {
-                // Reverse debug: undo the last `run` step (or N steps).
-                let n = match args.get(1).map(|s| s.as_str()) {
-                    None => 1usize,
-                    Some(t) => t
-                        .parse::<usize>()
-                        .map_err(|_| anyhow::anyhow!("back: bad step count '{}'", t))?,
-                };
-                if n == 0 || n >= self.history.len() {
-                    return Err(anyhow::anyhow!(
-                        "back: only {} step(s) of history",
-                        self.history.len().saturating_sub(1)
-                    ));
-                }
-                self.history.truncate(self.history.len() - n);
-                let (t, bytes) = self
-                    .history
-                    .last()
-                    .expect("the guard requires n < history.len(), so history is non-empty")
-                    .clone();
-                let flat = match &self.sim {
-                    Some(s) => s.flat().clone(),
-                    None => {
-                        return Err(anyhow::anyhow!(
-                            "back: simulation not started (use `run` first)"
-                        ))
-                    }
-                };
-                let mut sim = Simulator::restore_checkpoint_bytes(flat, &bytes)
-                    .map_err(anyhow::Error::msg)?;
-                sim.add_observer(Box::new(Transcript::new(
-                    self.db.clone().unwrap_or_default(),
-                )));
-                if let Some(p) = &self.vcd_path {
-                    attach_vcd(&mut sim, p)?;
-                }
-                self.sim = Some(sim);
-                println!("hdlsim do: back to t={}", hdl_sim::debug::fmt_time(t));
-                Ok(Flow::Continue)
-            }
+            Some("run") => self.cmd_run(args),
+            Some("back") => self.cmd_back(args),
             Some("restart") => {
                 self.sim = None;
                 self.history.clear();
@@ -237,98 +181,180 @@ impl DoSession {
                 Ok(Flow::Continue)
             }
             Some("vcd") if args.get(1).map(|s| s.as_str()) == Some("dumpfile") => {
-                let path = args
-                    .get(2)
-                    .ok_or("vcd dumpfile needs a path")
-                    .map_err(anyhow::Error::msg)?
-                    .clone();
-                let p = PathBuf::from(&path);
-                self.vcd_path = Some(p.clone());
-                if let Some(sim) = self.sim.as_mut() {
-                    attach_vcd(sim, &p)?;
-                }
-                Ok(Flow::Continue)
+                self.cmd_vcd_dumpfile(args)
             }
-            Some("seed") => {
-                let s: u64 = args
-                    .get(1)
-                    .ok_or("seed needs a u64 value")
-                    .map_err(anyhow::Error::msg)?
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("seed needs a u64 value"))?;
-                self.seed = Some(s);
-                if let Some(sim) = self.sim.as_ref() {
-                    sim.set_seed(s);
-                }
-                println!("hdlsim do: seed = {}", s);
-                Ok(Flow::Continue)
-            }
-            Some("examine") => {
-                let name = args
-                    .get(1)
-                    .ok_or("examine needs a signal name")
-                    .map_err(anyhow::Error::msg)?;
-                let sim = self
-                    .sim
-                    .as_ref()
-                    .ok_or("examine: simulation not started (use `run` first)")
-                    .map_err(anyhow::Error::msg)?;
-                match sim.signal_id(name) {
-                    Some(id) => println!(
-                        "{} = {}",
-                        name,
-                        hdl_sim::debug::fmt_value(&sim.signal_value(id))
-                    ),
-                    None => return Err(anyhow::anyhow!("examine: no signal '{}'", name)),
-                }
-                Ok(Flow::Continue)
-            }
-            Some("checkpoint") => {
-                let path = args
-                    .get(1)
-                    .ok_or("checkpoint needs a path")
-                    .map_err(anyhow::Error::msg)?;
-                let sim = self
-                    .sim
-                    .as_mut()
-                    .ok_or("checkpoint: simulation not started (use `run` first)")
-                    .map_err(anyhow::Error::msg)?;
-                sim.save_checkpoint(std::path::Path::new(path))
-                    .map_err(|e| anyhow::anyhow!("checkpoint: {}", e))
-                    .map_err(anyhow::Error::msg)?;
-                println!("hdlsim do: checkpoint written to {}", path);
-                Ok(Flow::Continue)
-            }
-            Some("restore") => {
-                let path = args
-                    .get(1)
-                    .ok_or("restore needs a path")
-                    .map_err(anyhow::Error::msg)?;
-                if self.sim.is_none() {
-                    self.build_sim()?;
-                }
-                let flat = self
-                    .sim
-                    .as_ref()
-                    .expect("build_sim() leaves self.sim set on Ok")
-                    .flat()
-                    .clone();
-                let mut sim = Simulator::restore_checkpoint(flat, std::path::Path::new(path))
-                    .map_err(anyhow::Error::msg)?;
-                sim.add_observer(Box::new(Transcript::new(
-                    self.db.clone().unwrap_or_default(),
-                )));
-                if let Some(p) = &self.vcd_path {
-                    attach_vcd(&mut sim, p)?;
-                }
-                self.sim = Some(sim);
-                self.history.clear();
-                println!("hdlsim do: restored checkpoint {}", path);
-                Ok(Flow::Continue)
-            }
+            Some("seed") => self.cmd_seed(args),
+            Some("examine") => self.cmd_examine(args),
+            Some("checkpoint") => self.cmd_checkpoint(args),
+            Some("restore") => self.cmd_restore(args),
             Some(other) => Err(anyhow::anyhow!("unknown do-file command '{}'", other)),
             None => Ok(Flow::Continue),
         }
+    }
+
+    /// `run [time|-all]`: build the sim on first use, advance it, and push
+    /// the (time, checkpoint) step onto the reverse-debug history.
+    fn cmd_run(&mut self, args: &[String]) -> anyhow::Result<Flow> {
+        if self.sim.is_none() {
+            self.build_sim()?;
+        }
+        let (t, bytes) = {
+            let sim = self
+                .sim
+                .as_mut()
+                .expect("build_sim() leaves self.sim set on Ok");
+            match args.get(1).map(|s| s.as_str()) {
+                None | Some("-all") => sim.run_until(self.max_time_fs),
+                Some(t) => {
+                    let d = parse_time(t).map_err(anyhow::Error::msg)?;
+                    let target = sim.time().saturating_add(d);
+                    sim.run_until(target);
+                }
+            }
+            (sim.time(), sim.save_checkpoint_bytes())
+        };
+        self.history.push((t, bytes));
+        Ok(Flow::Continue)
+    }
+
+    /// `back [N]`: reverse debug — undo the last N `run` steps by
+    /// truncating the history and restoring the new last entry.
+    fn cmd_back(&mut self, args: &[String]) -> anyhow::Result<Flow> {
+        let n = match args.get(1).map(|s| s.as_str()) {
+            None => 1usize,
+            Some(t) => t
+                .parse::<usize>()
+                .map_err(|_| anyhow::anyhow!("back: bad step count '{}'", t))?,
+        };
+        if n == 0 || n >= self.history.len() {
+            return Err(anyhow::anyhow!(
+                "back: only {} step(s) of history",
+                self.history.len().saturating_sub(1)
+            ));
+        }
+        self.history.truncate(self.history.len() - n);
+        let (t, bytes) = self
+            .history
+            .last()
+            .expect("the guard requires n < history.len(), so history is non-empty")
+            .clone();
+        let Some(sim_flat) = self.sim.as_ref().map(|s| s.flat().clone()) else {
+            return Err(anyhow::anyhow!(
+                "back: simulation not started (use `run` first)"
+            ));
+        };
+        let mut sim =
+            Simulator::restore_checkpoint_bytes(sim_flat, &bytes).map_err(anyhow::Error::msg)?;
+        sim.add_observer(Box::new(Transcript::new(
+            self.db.clone().unwrap_or_default(),
+        )));
+        if let Some(p) = &self.vcd_path {
+            attach_vcd(&mut sim, p)?;
+        }
+        self.sim = Some(sim);
+        println!("hdlsim do: back to t={}", hdl_sim::debug::fmt_time(t));
+        Ok(Flow::Continue)
+    }
+
+    /// `vcd dumpfile PATH`: attach a VCD sink now and for rebuilt sims.
+    fn cmd_vcd_dumpfile(&mut self, args: &[String]) -> anyhow::Result<Flow> {
+        let path = args
+            .get(2)
+            .ok_or("vcd dumpfile needs a path")
+            .map_err(anyhow::Error::msg)?
+            .clone();
+        let p = PathBuf::from(&path);
+        self.vcd_path = Some(p.clone());
+        if let Some(sim) = self.sim.as_mut() {
+            attach_vcd(sim, &p)?;
+        }
+        Ok(Flow::Continue)
+    }
+
+    /// `seed N`: set the `$random` seed now and for (re)built sims.
+    fn cmd_seed(&mut self, args: &[String]) -> anyhow::Result<Flow> {
+        let s: u64 = args
+            .get(1)
+            .ok_or("seed needs a u64 value")
+            .map_err(anyhow::Error::msg)?
+            .parse()
+            .map_err(|_| anyhow::anyhow!("seed needs a u64 value"))?;
+        self.seed = Some(s);
+        if let Some(sim) = self.sim.as_ref() {
+            sim.set_seed(s);
+        }
+        println!("hdlsim do: seed = {}", s);
+        Ok(Flow::Continue)
+    }
+
+    /// `examine NAME`: print a signal's current value.
+    fn cmd_examine(&mut self, args: &[String]) -> anyhow::Result<Flow> {
+        let name = args
+            .get(1)
+            .ok_or("examine needs a signal name")
+            .map_err(anyhow::Error::msg)?;
+        let sim = self
+            .sim
+            .as_ref()
+            .ok_or("examine: simulation not started (use `run` first)")
+            .map_err(anyhow::Error::msg)?;
+        match sim.signal_id(name) {
+            Some(id) => println!(
+                "{} = {}",
+                name,
+                hdl_sim::debug::fmt_value(&sim.signal_value(id))
+            ),
+            None => return Err(anyhow::anyhow!("examine: no signal '{}'", name)),
+        }
+        Ok(Flow::Continue)
+    }
+
+    /// `checkpoint PATH`: save the live simulator state to a file.
+    fn cmd_checkpoint(&mut self, args: &[String]) -> anyhow::Result<Flow> {
+        let path = args
+            .get(1)
+            .ok_or("checkpoint needs a path")
+            .map_err(anyhow::Error::msg)?;
+        let sim = self
+            .sim
+            .as_mut()
+            .ok_or("checkpoint: simulation not started (use `run` first)")
+            .map_err(anyhow::Error::msg)?;
+        sim.save_checkpoint(std::path::Path::new(path))
+            .map_err(|e| anyhow::anyhow!("checkpoint: {}", e))
+            .map_err(anyhow::Error::msg)?;
+        println!("hdlsim do: checkpoint written to {}", path);
+        Ok(Flow::Continue)
+    }
+
+    /// `restore PATH`: rebuild the sim from a checkpoint file; the
+    /// reverse-debug history resets.
+    fn cmd_restore(&mut self, args: &[String]) -> anyhow::Result<Flow> {
+        let path = args
+            .get(1)
+            .ok_or("restore needs a path")
+            .map_err(anyhow::Error::msg)?;
+        if self.sim.is_none() {
+            self.build_sim()?;
+        }
+        let flat = self
+            .sim
+            .as_ref()
+            .expect("build_sim() leaves self.sim set on Ok")
+            .flat()
+            .clone();
+        let mut sim = Simulator::restore_checkpoint(flat, std::path::Path::new(path))
+            .map_err(anyhow::Error::msg)?;
+        sim.add_observer(Box::new(Transcript::new(
+            self.db.clone().unwrap_or_default(),
+        )));
+        if let Some(p) = &self.vcd_path {
+            attach_vcd(&mut sim, p)?;
+        }
+        self.sim = Some(sim);
+        self.history.clear();
+        println!("hdlsim do: restored checkpoint {}", path);
+        Ok(Flow::Continue)
     }
 }
 
