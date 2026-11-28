@@ -73,7 +73,7 @@ impl Command for Ir {
         // One top candidate: the top is unambiguous (see `pick_top`).
         let top = pick_top(&design, a.top.as_deref())?;
         let elab_phase = crate::phase::Phase::start("elaborate");
-        let generics = parse_generics(&a.generic)?;
+        let generics = super::parse_generics(&a.generic)?;
         let flat = elab::elaborate_with_opts(&mut design, &top, &mut mgr, true, &generics)
             .with_context(|| format!("elaborating '{top}'"))?;
         elab_phase.done(format!(
@@ -120,18 +120,6 @@ fn pick_top(design: &Design, top: Option<&str>) -> anyhow::Result<String> {
             }
         }
     }
-}
-
-/// Repeated `-g NAME=VALUE` flags → `(name, value)` pairs; an entry without
-/// `=` is a usage error.
-fn parse_generics(args: &[String]) -> anyhow::Result<Vec<(String, String)>> {
-    args.iter()
-        .map(|g| {
-            g.split_once('=')
-                .map(|(n, v)| (n.trim().to_string(), v.trim().to_string()))
-                .ok_or_else(|| anyhow::anyhow!("bad --generic '{g}' (expected NAME=VALUE)"))
-        })
-        .collect()
 }
 
 /// Write the finished JSON document to `out`, or print it; both report

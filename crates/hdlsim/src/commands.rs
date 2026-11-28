@@ -357,6 +357,18 @@ pub fn parse_wall_secs(s: &str) -> anyhow::Result<f64> {
     Ok(secs)
 }
 
+/// Repeated `-g NAME=VALUE` flags → `(name, value)` pairs; an entry without
+/// `=` is a usage error.
+pub fn parse_generics(args: &[String]) -> anyhow::Result<Vec<(String, String)>> {
+    args.iter()
+        .map(|g| {
+            g.split_once('=')
+                .map(|(n, v)| (n.trim().to_string(), v.trim().to_string()))
+                .ok_or_else(|| anyhow::anyhow!("bad --generic '{g}' (expected NAME=VALUE)"))
+        })
+        .collect()
+}
+
 /// Registry of all subcommands. Add one line per new command.
 pub const COMMANDS: &[&dyn Command] = &[
     &Help,
