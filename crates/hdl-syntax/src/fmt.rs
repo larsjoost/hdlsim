@@ -247,40 +247,12 @@ fn is_op_pair(a: &str, b: &str) -> bool {
 fn needs_space(lang: Language, prev: &Item, prevprev: Option<&Item>, cur: &Item) -> bool {
     let a = prev.text.as_str();
     let b = cur.text.as_str();
-    // Macro references (`` `W ``) attach tightly to neighbors; compiler
-    // directives (`` `define ``) keep normal spacing.
-    if (prev.kind == TokenKind::Directive && !is_directive_name(&prev.text))
-        || (cur.kind == TokenKind::Directive && !is_directive_name(&cur.text))
-    {
-        return false;
-    }
-    // No space before these closers.
-    if matches!(b, "," | ";" | ")" | "]" | ".") {
-        return false;
-    }
-    if lang == Language::Verilog && (a == ":" || b == ":") {
-        return false;
-    }
-    if a == "@" {
-        return false;
-    }
-    // No space after these openers.
-    if matches!(a, "(" | "[" | ".") {
-        return false;
+    if let Some(space) = attaches_tight(lang, prev, cur, a, b) {
+        return space;
     }
     // Parens: `foo(` calls, but `if (` keywords keep a space.
     if b == "(" {
-        if prev.kind == TokenKind::SysTask {
-            return false;
-        }
-        if prev.kind == TokenKind::Ident {
-            let w = a.to_ascii_lowercase();
-            if paren_space_kw(lang, &w) {
-                return true;
-            }
-            return false;
-        }
-        return true;
+        return space_before_paren(lang, prev, a);
     }
     // Multi-char operators from two puncts.
     if prev.kind == TokenKind::Punct && cur.kind == TokenKind::Punct {
@@ -294,21 +266,67 @@ fn needs_space(lang: Language, prev: &Item, prevprev: Option<&Item>, cur: &Item)
         return false;
     }
     // Unary `~ ! - +`: no space after when in prefix position.
-    if prev.kind == TokenKind::Punct && matches!(a, "~" | "!" | "-" | "+") {
-        let prefix = match prevprev {
-            None => true,
-            Some(p) => {
-                p.kind == TokenKind::Punct
-                    || p.kind == TokenKind::Directive
-                    || matches!(p.text.as_str(), "," | ";")
-                    || is_opener(lang, &p.text.to_ascii_lowercase())
-            }
-        };
-        if prefix {
-            return false;
-        }
+    if prev.kind == TokenKind::Punct
+        && matches!(a, "~" | "!" | "-" | "+")
+        && unary_prefix(lang, prevprev)
+    {
+        return false;
     }
     true
+}
+
+/// Attachment rules that decide spacing on their own: macro references
+/// (`` `W ``) attach tightly to neighbors while compiler directives
+/// (`` `define ``) keep normal spacing, no space around closers, Verilog
+/// labels, `@`, and openers. `None` when none of them applies.
+fn attaches_tight(lang: Language, prev: &Item, cur: &Item, a: &str, b: &str) -> Option<bool> {
+    if (prev.kind == TokenKind::Directive && !is_directive_name(&prev.text))
+        || (cur.kind == TokenKind::Directive && !is_directive_name(&cur.text))
+    {
+        return Some(false);
+    }
+    // No space before these closers.
+    if matches!(b, "," | ";" | ")" | "]" | ".") {
+        return Some(false);
+    }
+    if lang == Language::Verilog && (a == ":" || b == ":") {
+        return Some(false);
+    }
+    if a == "@" {
+        return Some(false);
+    }
+    // No space after these openers.
+    if matches!(a, "(" | "[" | ".") {
+        return Some(false);
+    }
+    None
+}
+
+/// Space before `(`: `foo(` calls attach, system tasks attach, but keyword
+/// openers (`if (`, `module m (`) keep a space.
+fn space_before_paren(lang: Language, prev: &Item, a: &str) -> bool {
+    if prev.kind == TokenKind::SysTask {
+        return false;
+    }
+    if prev.kind == TokenKind::Ident {
+        let w = a.to_ascii_lowercase();
+        return paren_space_kw(lang, &w);
+    }
+    true
+}
+
+/// Is a punct operand (`~ ! - +` as `prev`) in prefix position? Prefix when
+/// nothing precedes it or after an opener/punct/separator.
+fn unary_prefix(lang: Language, prevprev: Option<&Item>) -> bool {
+    match prevprev {
+        None => true,
+        Some(p) => {
+            p.kind == TokenKind::Punct
+                || p.kind == TokenKind::Directive
+                || matches!(p.text.as_str(), "," | ";")
+                || is_opener(lang, &p.text.to_ascii_lowercase())
+        }
+    }
 }
 
 /// Format an already-lexed token stream.
