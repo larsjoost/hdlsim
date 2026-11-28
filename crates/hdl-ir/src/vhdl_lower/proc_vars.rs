@@ -52,20 +52,9 @@ impl<'a> Lower<'a> {
             Some(tm) => self.resolve_type(tm, constraint, span),
             None => (32, false, None, false),
         };
-        let init_v = init.and_then(|e| {
-            // A string target's `(others => ' ')` replicate must cover the
-            // whole object; without the target context it baked a fixed
-            // 32-bit count (see `agg_target_w`).
-            let saved_w = self.agg_target_w;
-            if e.kind() == SyntaxKind::Aggregate
-                && type_mark.is_some_and(|tm| self.string_typed(tm))
-            {
-                self.agg_target_w = Some(width);
-            }
-            let ex = self.lower_expr(&e, &self.consts.clone());
-            self.agg_target_w = saved_w;
-            self.ce(&ex)
-        });
+        let init_v = init
+            .as_ref()
+            .and_then(|e| self.lower_const_object_init(e, type_mark, width));
         for n in &names {
             let id = module.signals.len() as SigId;
             module.signals.push(SignalIr {
@@ -79,31 +68,64 @@ impl<'a> Lower<'a> {
             self.sig_signed.insert(id, signed);
             self.sig_width.insert(id, width);
             self.record_obj_shape(id, type_mark, constraint);
-            if let Some(tn) = &type_name {
-                if let Some(rn) = self.as_record(tn) {
-                    self.sig_rec.insert(id, rn.clone());
-                    module
-                        .real_ranges
-                        .insert(n.clone(), self.record_real_ranges(&rn));
-                }
-                if let Some(en) = self.as_elem_record(tn) {
-                    self.sig_elem_rec.insert(id, en);
-                }
-                // Protected-type object local: member selects placeholder.
-                if matches!(self.types.get(tn), Some(TypeInfo::Handle)) {
-                    self.sig_prot.insert(id, tn.clone());
-                }
-                if let Some(TypeInfo::Array { dims, .. }) = self.types.get(tn) {
-                    if !dims.is_empty() {
-                        let dd = match constraint {
-                            Some(c) => self.constraint_dims(c),
-                            None => dims.clone(),
-                        };
-                        self.sig_dims.insert(id, dd);
-                    }
+            self.record_var_object_shape(module, id, n, type_name.as_ref(), constraint);
+            bound.push((n.clone(), self.names.insert(n.clone(), id)));
+        }
+    }
+
+    /// Lower a constant object's initializer (`:= expr`) and const-eval it,
+    /// with the string-target aggregate context armed: a string target's
+    /// `(others => ' ')` replicate must cover the whole object, and without
+    /// the target context it baked a fixed 32-bit count (see
+    /// `agg_target_w`).
+    fn lower_const_object_init(
+        &mut self,
+        e: &SyntaxNode,
+        type_mark: Option<&SyntaxNode>,
+        width: usize,
+    ) -> Option<Value> {
+        let saved_w = self.agg_target_w;
+        if e.kind() == SyntaxKind::Aggregate && type_mark.is_some_and(|tm| self.string_typed(tm)) {
+            self.agg_target_w = Some(width);
+        }
+        let ex = self.lower_expr(e, &self.consts.clone());
+        self.agg_target_w = saved_w;
+        self.ce(&ex)
+    }
+
+    /// Record a process-local variable slot's type-derived maps: record
+    /// element type, element-record, protected handle, and array dims.
+    fn record_var_object_shape(
+        &mut self,
+        module: &mut ModuleIr,
+        id: SigId,
+        n: &str,
+        type_name: Option<&String>,
+        constraint: Option<&SyntaxNode>,
+    ) {
+        if let Some(tn) = type_name {
+            if let Some(rn) = self.as_record(tn) {
+                self.sig_rec.insert(id, rn.clone());
+                module
+                    .real_ranges
+                    .insert(n.to_string(), self.record_real_ranges(&rn));
+            }
+            if let Some(en) = self.as_elem_record(tn) {
+                self.sig_elem_rec.insert(id, en);
+            }
+            // Protected-type object local: member selects placeholder.
+            if matches!(self.types.get(tn), Some(TypeInfo::Handle)) {
+                self.sig_prot.insert(id, tn.clone());
+            }
+            if let Some(TypeInfo::Array { dims, .. }) = self.types.get(tn) {
+                if !dims.is_empty() {
+                    let dd = match constraint {
+                        Some(c) => self.constraint_dims(c),
+                        None => dims.clone(),
+                    };
+                    self.sig_dims.insert(id, dd);
                 }
             }
-            bound.push((n.clone(), self.names.insert(n.clone(), id)));
         }
     }
 }
