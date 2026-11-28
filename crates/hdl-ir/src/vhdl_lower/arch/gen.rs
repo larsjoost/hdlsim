@@ -374,3 +374,166 @@ impl<'a> Lower<'a> {
         self.for_range_attr_bounds(&bn, reverse)
     }
 }
+
+/// One if-generate branch: the leading keyword (`if`/`elsif`/`else`), its
+/// (optional) condition, and the body split. `else` carries no condition.
+struct GenIfSeg {
+    kw: String,
+    cond: Option<SyntaxNode>,
+    decls: Vec<SyntaxNode>,
+    stmts: Vec<SyntaxNode>,
+}
+
+impl<'a> Lower<'a> {
+    /// Split an if-generate into branches at if/elsif/else. Within a branch
+    /// the condition comes before `generate`, declarations between
+    /// `generate` and `begin`, and statements after `begin`.
+    fn gen_if_segments(&self, kids: &[SyntaxNode]) -> Vec<GenIfSeg> {
+        let mut segs: Vec<GenIfSeg> = Vec::new();
+        let mut seen_generate = false;
+        for k in kids {
+            let w = if k.kind() == SyntaxKind::Ident {
+                self.kw(k)
+            } else {
+                String::new()
+            };
+            match w.as_str() {
+                "if" | "elsif" | "else" => {
+                    segs.push(GenIfSeg {
+                        kw: w,
+                        cond: None,
+                        decls: Vec::new(),
+                        stmts: Vec::new(),
+                    });
+                    seen_generate = false;
+                }
+                "generate" => seen_generate = true,
+                _ => {
+                    if let Some(seg) = segs.last_mut() {
+                        if !seen_generate && seg.cond.is_none() && is_expr_node(k.kind()) {
+                            seg.cond = Some(k.clone());
+                        } else if k.kind() != SyntaxKind::Ident {
+                            if is_decl_kind(k.kind()) {
+                                seg.decls.push(k.clone());
+                            } else {
+                                seg.stmts.push(k.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        segs
+    }
+
+    /// `if cond generate … [elsif …] [else …] end if generate;` — the first
+    /// branch whose condition is constant-true is lowered.
+    pub(super) fn lower_gen_if(
+        &mut self,
+        module: &mut ModuleIr,
+        s: &SyntaxNode,
+        proc_idx: &mut usize,
+    ) {
+        let kids = real_children(s);
+        for seg in self.gen_if_segments(&kids) {
+            let take = if seg.kw == "else" {
+                true
+            } else {
+                seg.cond
+                    .map(|c| {
+                        let env = self.consts.clone();
+                        let e = self.lower_expr(&c, &env);
+                        self.ce_env(&e, &env)
+                            .and_then(|v| v.to_u64())
+                            .map(|n| n != 0)
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false)
+            };
+            if take {
+                self.lower_scoped(module, &seg.decls, &seg.stmts, proc_idx);
+                return;
+            }
+        }
+    }
+}
+
+/// One case-generate alternative: lowered choice expressions, the body
+/// split, and the `when others` fallback flag.
+struct GenCaseArm {
+    choices: Vec<Expr>,
+    decls: Vec<SyntaxNode>,
+    stmts: Vec<SyntaxNode>,
+    others: bool,
+}
+
+impl<'a> Lower<'a> {
+    /// Lower one `when c => body` alternative: the choice expressions, the
+    /// body split at `=>`, and whether it is `when others`.
+    fn gen_case_arm(&mut self, item: &SyntaxNode, env: &Rc<HashMap<String, Value>>) -> GenCaseArm {
+        let ik = real_children(item);
+        let others = ik.iter().any(|k| k.kind() == SyntaxKind::Others);
+        let choices: Vec<Expr> = ik
+            .iter()
+            .filter(|k| is_expr_node(k.kind()) && k.kind() != SyntaxKind::Others)
+            .map(|k| self.lower_expr(k, env))
+            .collect();
+        let arrow = ik
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "=")
+            .unwrap_or(ik.len());
+        let after_arrow = if arrow < ik.len() {
+            &ik[arrow + 1..]
+        } else {
+            &ik[arrow..]
+        };
+        let (decls, stmts) = self.gen_body(after_arrow);
+        GenCaseArm {
+            choices,
+            decls,
+            stmts,
+            others,
+        }
+    }
+
+    /// `case sel generate when c => … [when others => …] end case generate;`
+    /// — first matching alternative is lowered.
+    pub(super) fn lower_gen_case(
+        &mut self,
+        module: &mut ModuleIr,
+        s: &SyntaxNode,
+        proc_idx: &mut usize,
+    ) {
+        let kids = real_children(s);
+        let env = self.consts.clone();
+        let sel_pos = kids
+            .iter()
+            .position(|k| is_expr_node(k.kind()))
+            .unwrap_or(kids.len());
+        let sel = self.lower_expr(&kids[sel_pos], &env);
+        let sel_v = self.ce_env(&sel, &env).and_then(|v| v.to_u64());
+        let mut others: Option<GenCaseArm> = None;
+        for item in kids.iter().filter(|k| k.kind() == SyntaxKind::CaseItem) {
+            let arm = self.gen_case_arm(item, &env);
+            let matches = arm.others
+                || sel_v
+                    .map(|sv| {
+                        arm.choices
+                            .iter()
+                            .any(|c| self.ce_env(c, &env).and_then(|v| v.to_u64()) == Some(sv))
+                    })
+                    .unwrap_or(false);
+            if matches {
+                let GenCaseArm { decls, stmts, .. } = arm;
+                self.lower_scoped(module, &decls, &stmts, proc_idx);
+                return;
+            }
+            if arm.others {
+                others = Some(arm);
+            }
+        }
+        if let Some(arm) = others {
+            self.lower_scoped(module, &arm.decls, &arm.stmts, proc_idx);
+        }
+    }
+}
