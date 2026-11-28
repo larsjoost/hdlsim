@@ -4,6 +4,29 @@
 
 use super::*;
 
+/// Scope-table names snapshotted before the entity declarative part: the
+/// entries added while lowering it become the entity's exported maps
+/// (`entity_*` SigMaps fields, visible to its architectures).
+struct ScopeSet {
+    consts: std::collections::HashSet<String>,
+    types: std::collections::HashSet<String>,
+    aliases: std::collections::HashSet<String>,
+    alias_rec: std::collections::HashSet<String>,
+    obj_dims: std::collections::HashSet<String>,
+    obj_asc: std::collections::HashSet<String>,
+}
+
+/// The `map` entries whose keys are not in `before`.
+fn new_entries<V: Clone>(
+    map: &HashMap<String, V>,
+    before: &std::collections::HashSet<String>,
+) -> HashMap<String, V> {
+    map.iter()
+        .filter(|(k, _)| !before.contains(*k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
 impl<'a> Lower<'a> {
     pub(super) fn lower_entity(&mut self, e: &SyntaxNode) -> ModuleIr {
         let kids = real_children(e);
@@ -34,33 +57,49 @@ impl<'a> Lower<'a> {
         self.cur_scope = module.name.clone();
         // Snapshot scope so the entity declarative part's constants/types can
         // be exported to the entity's architectures (SigMaps).
-        let consts_before: std::collections::HashSet<String> =
-            self.consts.keys().cloned().collect();
-        let types_before: std::collections::HashSet<String> = self.types.keys().cloned().collect();
-        let aliases_before: std::collections::HashSet<String> =
-            self.aliases.keys().cloned().collect();
-        let alias_rec_before: std::collections::HashSet<String> =
-            self.alias_rec.keys().cloned().collect();
-        let obj_dims_before: std::collections::HashSet<String> =
-            self.obj_dims.keys().cloned().collect();
-        let obj_asc_before: std::collections::HashSet<String> =
-            self.obj_asc.keys().cloned().collect();
-        for k in &kids {
+        let before = self.snapshot_scope();
+        self.lower_entity_decls(&mut module, &kids);
+        // Rebuild names from signals (ports registered above).
+        self.names = module
+            .signals
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.name.clone(), i as SigId))
+            .collect();
+        self.export_new_scope_entries(&before);
+        // Snapshot the dims the lowerer believed for this unit BEFORE
+        // snapshot_entity_maps clears the per-signal maps (the arch path
+        // re-installs the entity's maps via install_entity_maps).
+        module.sig_dims_debug = Some(self.sig_dims.clone());
+        self.snapshot_entity_maps(&module.name);
+        if let Some(v) = &self.variant {
+            if v.entity == module.name.to_ascii_lowercase() {
+                module.name = format!("{}{}", module.name, v.suffix);
+            }
+        }
+        module
+    }
+
+    /// The entity declarative part: generic/port clauses and every object,
+    /// type, alias, attribute, use, and instantiation item; hidden signals
+    /// allocated per item are appended to `module.signals`.
+    fn lower_entity_decls(&mut self, module: &mut ModuleIr, kids: &[SyntaxNode]) {
+        for k in kids {
             // Arm the hidden-signal allocator for this phase (ports/generics
             // push directly into `module.signals`, so re-arm per item).
             self.extra_base = module.signals.len();
             self.extra_signals.clear();
             match k.kind() {
-                SyntaxKind::GenericClause => self.lower_generic_clause(&mut module, k),
-                SyntaxKind::PortClause => self.lower_port_clause(&mut module, k),
+                SyntaxKind::GenericClause => self.lower_generic_clause(module, k),
+                SyntaxKind::PortClause => self.lower_port_clause(module, k),
                 SyntaxKind::ConstantDecl => self.lower_constant_decl(k),
                 // Entity-level signals/variables are real module signals: an
                 // architecture sees the entity's declarative region, so e.g.
                 // `signal TransRec : RecType(...);` in the entity is usable
                 // (and its record member selects resolve) in every
                 // architecture of the entity.
-                SyntaxKind::SignalDecl => self.lower_signal_decl(&mut module, k),
-                SyntaxKind::VariableDecl => self.lower_signal_decl(&mut module, k),
+                SyntaxKind::SignalDecl => self.lower_signal_decl(module, k),
+                SyntaxKind::VariableDecl => self.lower_signal_decl(module, k),
                 SyntaxKind::TypeDecl => self.lower_type_decl(k),
                 SyntaxKind::SubtypeDecl => self.lower_subtype_decl(k),
                 SyntaxKind::ViewDecl => self.lower_view_decl(k),
@@ -78,60 +117,29 @@ impl<'a> Lower<'a> {
             }
             self.extra_base = module.signals.len();
         }
-        // Rebuild names from signals (ports registered above).
-        self.names = module
-            .signals
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.name.clone(), i as SigId))
-            .collect();
-        self.entity_consts = self
-            .consts
-            .iter()
-            .filter(|(k, _)| !consts_before.contains(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        self.entity_types = self
-            .types
-            .iter()
-            .filter(|(k, _)| !types_before.contains(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        self.entity_obj_dims = self
-            .obj_dims
-            .iter()
-            .filter(|(k, _)| !obj_dims_before.contains(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        self.entity_obj_asc = self
-            .obj_asc
-            .iter()
-            .filter(|(k, _)| !obj_asc_before.contains(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        self.entity_aliases = self
-            .aliases
-            .iter()
-            .filter(|(k, _)| !aliases_before.contains(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        self.entity_alias_rec = self
-            .alias_rec
-            .iter()
-            .filter(|(k, _)| !alias_rec_before.contains(*k))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        // Snapshot the dims the lowerer believed for this unit BEFORE
-        // snapshot_entity_maps clears the per-signal maps (the arch path
-        // re-installs the entity's maps via install_entity_maps).
-        module.sig_dims_debug = Some(self.sig_dims.clone());
-        self.snapshot_entity_maps(&module.name);
-        if let Some(v) = &self.variant {
-            if v.entity == module.name.to_ascii_lowercase() {
-                module.name = format!("{}{}", module.name, v.suffix);
-            }
+    }
+
+    /// Names present in each scope table right now.
+    fn snapshot_scope(&self) -> ScopeSet {
+        ScopeSet {
+            consts: self.consts.keys().cloned().collect(),
+            types: self.types.keys().cloned().collect(),
+            aliases: self.aliases.keys().cloned().collect(),
+            alias_rec: self.alias_rec.keys().cloned().collect(),
+            obj_dims: self.obj_dims.keys().cloned().collect(),
+            obj_asc: self.obj_asc.keys().cloned().collect(),
         }
-        module
+    }
+
+    /// Names added to each scope table since `before`, exported to the
+    /// entity's architectures (see [`ScopeSet`]).
+    fn export_new_scope_entries(&mut self, before: &ScopeSet) {
+        self.entity_consts = new_entries(&self.consts, &before.consts);
+        self.entity_types = new_entries(&self.types, &before.types);
+        self.entity_aliases = new_entries(&self.aliases, &before.aliases);
+        self.entity_alias_rec = new_entries(&self.alias_rec, &before.alias_rec);
+        self.entity_obj_dims = new_entries(&self.obj_dims, &before.obj_dims);
+        self.entity_obj_asc = new_entries(&self.obj_asc, &before.obj_asc);
     }
 
     pub(super) fn lower_generic_clause(&mut self, module: &mut ModuleIr, g: &SyntaxNode) {
