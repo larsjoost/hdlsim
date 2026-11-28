@@ -59,8 +59,15 @@ fn section<'a>(sections: &'a [(String, String)], name: &str) -> &'a str {
 #[test]
 fn coding_standards_configuration_is_wired() {
     let root = workspace_root();
+    assert_workspace_lints(&root);
+    assert_every_crate_opts_in(&root);
+    assert_ci_gates(&root);
+}
 
-    let sections = toml_sections(&read(&root, "Cargo.toml"));
+/// The workspace lint baseline (no-unsafe, the warn-gated clippy standards)
+/// and the clippy threshold split lines exist.
+fn assert_workspace_lints(root: &Path) {
+    let sections = toml_sections(&read(root, "Cargo.toml"));
     let rust_lints = section(&sections, "[workspace.lints.rust]");
     assert!(
         rust_lints.contains("unsafe_code = \"deny\""),
@@ -79,7 +86,7 @@ fn coding_standards_configuration_is_wired() {
         );
     }
 
-    let clippy_toml = read(&root, "clippy.toml");
+    let clippy_toml = read(root, "clippy.toml");
     assert!(
         clippy_toml.contains("too-many-lines-threshold = 50"),
         "function-length split line missing: {clippy_toml}"
@@ -88,8 +95,10 @@ fn coding_standards_configuration_is_wired() {
         clippy_toml.contains("cognitive-complexity-threshold = 30"),
         "complexity split line missing: {clippy_toml}"
     );
+}
 
-    // Every workspace crate must opt in — including crates added later.
+/// Every workspace crate must opt in — including crates added later.
+fn assert_every_crate_opts_in(root: &Path) {
     let crates = fs::read_dir(root.join("crates")).expect("crates dir exists");
     for entry in crates {
         let path = entry.expect("crate entry readable").path();
@@ -97,15 +106,19 @@ fn coding_standards_configuration_is_wired() {
             continue;
         }
         let name = path.file_name().expect("dir has a name").to_string_lossy();
-        let sections = toml_sections(&read(&root, &format!("crates/{name}/Cargo.toml")));
+        let sections = toml_sections(&read(root, &format!("crates/{name}/Cargo.toml")));
         let lints = section(&sections, "[lints]");
         assert!(
             lints.contains("workspace = true"),
             "crate {name} does not opt in to the workspace lints: {lints}"
         );
     }
+}
 
-    let ci = read(&root, ".github/workflows/ci.yml");
+/// The CI workflow carries all three gates, and the ratchet script measures
+/// the two clippy rules (the lint names live there now, not in the workflow).
+fn assert_ci_gates(root: &Path) {
+    let ci = read(root, ".github/workflows/ci.yml");
     assert!(
         ci.contains("cargo clippy --all-targets -- -D warnings"),
         "the all-targets zero-findings gate is missing"
@@ -118,8 +131,7 @@ fn coding_standards_configuration_is_wired() {
         ci.contains("scripts/standards-baseline.sh --check"),
         "the ratchet check is not wired into CI"
     );
-    // The lint names live in the ratchet script now, not in the workflow.
-    let ratchet = read(&root, "scripts/standards-baseline.sh");
+    let ratchet = read(root, "scripts/standards-baseline.sh");
     for lint in ["clippy::too_many_lines", "clippy::cognitive_complexity"] {
         assert!(ratchet.contains(lint), "the ratchet must measure {lint}");
     }

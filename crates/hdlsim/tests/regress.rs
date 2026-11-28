@@ -32,14 +32,17 @@ fn regress_runs_tests_and_writes_junit() {
     std::fs::create_dir_all(&dir).unwrap();
     write(&dir, "tb_pass.v", TB_PASS);
     write(&dir, "tb_fail.v", TB_FAIL);
-    let junit = dir.join("junit.xml");
+    let lib = format!("work={}", dir.display());
 
+    // One passing + one failing test: exit 1, and the JUnit report records
+    // both cases with the failure message.
+    let junit = dir.join("junit.xml");
     let code = dispatch(&[
         "regress".to_string(),
         "--junit".to_string(),
         junit.to_string_lossy().to_string(),
         "-L".to_string(),
-        format!("work={}", dir.display()),
+        lib.clone(),
         "tb_pass".to_string(),
         "tb_fail".to_string(),
     ])
@@ -59,20 +62,28 @@ fn regress_runs_tests_and_writes_junit() {
     let code = dispatch(&[
         "regress".to_string(),
         "-L".to_string(),
-        format!("work={}", dir.display()),
+        lib,
         "tb_pass".to_string(),
     ])
     .unwrap();
     assert_eq!(code, 0);
 
     // --list file form: `name=top` lines.
+    list_form_renames_the_case(&dir);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `--list FILE` with `name=top` lines runs the listed top under the case
+/// name and reports zero failures.
+fn list_form_renames_the_case(dir: &std::path::Path) {
     let list = dir.join("tests.txt");
     std::fs::write(&list, "# comment\n\nmy_pass=tb_pass\n").unwrap();
-    let junit2 = dir.join("junit2.xml");
+    let junit = dir.join("junit2.xml");
     let code = dispatch(&[
         "regress".to_string(),
         "--junit".to_string(),
-        junit2.to_string_lossy().to_string(),
+        junit.to_string_lossy().to_string(),
         "--list".to_string(),
         list.to_string_lossy().to_string(),
         "-L".to_string(),
@@ -80,12 +91,10 @@ fn regress_runs_tests_and_writes_junit() {
     ])
     .unwrap();
     assert_eq!(code, 0);
-    let xml = std::fs::read_to_string(&junit2).unwrap();
+    let xml = std::fs::read_to_string(&junit).unwrap();
     assert!(
         xml.contains(r#"name="my_pass""#) && xml.contains(r#"failures="0""#),
         "{}",
         xml
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -24,8 +24,9 @@ fn dump_lines(stderr: &str) -> Vec<&str> {
     stderr.lines().filter(|l| l.starts_with("cd ")).collect()
 }
 
-#[test]
-fn dump_consts_text() {
+/// One `run --dump-consts` on the fixture; the run must succeed and stderr
+/// (which carries the dump) is returned.
+fn run_dump() -> String {
     let out = hdlsim()
         .args(["run", "--dump-consts", "--top", "dmp_tb"])
         .arg(fixture("vhdl_dump_consts_tb.vhd"))
@@ -37,7 +38,12 @@ fn dump_consts_text() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn dump_consts_text() {
+    let stderr = run_dump();
     let lines = dump_lines(&stderr);
     // Off by default: no records without the flag.
     let quiet = hdlsim()
@@ -46,6 +52,14 @@ fn dump_consts_text() {
         .output()
         .expect("runs");
     assert!(dump_lines(&String::from_utf8_lossy(&quiet.stderr)).is_empty());
+    assert_constant_records(&lines);
+    assert_generic_and_fold_records(&lines);
+}
+
+/// Package-level constants: the known constant's scope/kind/width/status/
+/// hex value, the string constant's ASCII rendering, and the declaration's
+/// source line.
+fn assert_constant_records(lines: &[&str]) {
     // Known constant: scope, kind, width, status, hex value.
     assert!(
         lines
@@ -67,6 +81,13 @@ fn dump_consts_text() {
             .any(|l| l.contains("C_ANSWER") && l.contains("vhdl_dump_consts_tb.vhd:10")),
         "{lines:?}"
     );
+}
+
+/// Generics (override and default, unset) and folded/unfolded architecture
+/// constants: real `**` folds like every other real operator; a procedure
+/// that fails elaboration aborts the fold so the initializer stays unfolded
+/// (a *successful* procedure call folds — see vhdl_proc_ce_tb).
+fn assert_generic_and_fold_records(lines: &[&str]) {
     // Generic override and default, one record per variant re-lowering.
     assert!(
         lines.iter().any(|l| l.contains("dmp_unit.G_W")
@@ -95,10 +116,6 @@ fn dump_consts_text() {
             && l.contains("1.4142135623730951")),
         "{lines:?}"
     );
-    // A procedure that fails elaboration (failure-severity report) aborts
-    // the fold, so the initializer stays unfolded. A *successful* procedure
-    // call folds since const-eval executes procedure bodies (see
-    // vhdl_proc_ce_tb).
     assert!(
         lines
             .iter()

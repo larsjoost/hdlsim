@@ -4,7 +4,7 @@
 //! and analog output in the wave sinks (VCD `r` values, HTML polyline data,
 //! `.hwf` real flag, FST `FST_VT_VCD_REAL` vars).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn hdlsim() -> Command {
@@ -100,6 +100,21 @@ fn real_signals_in_all_wave_formats() {
     for p in [&vcd, &html, &hwf, &fst] {
         let _ = std::fs::remove_file(p);
     }
+    run_with_sinks(&f, &vcd, &html, &hwf, &fst);
+    assert_vcd_real(&vcd);
+    let page = std::fs::read_to_string(&html).unwrap();
+    assert_html_real(&page);
+    assert_hwf_real(&hwf);
+    assert_hwf_replay(&hwf, &tag);
+    assert_fst_real(&fst, &tag);
+
+    for p in [&f, &vcd, &html, &hwf, &fst] {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// One run with every wave sink attached.
+fn run_with_sinks(f: &Path, vcd: &Path, html: &Path, hwf: &Path, fst: &Path) {
     let out = hdlsim()
         .args([
             "run",
@@ -122,9 +137,11 @@ fn real_signals_in_all_wave_formats() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
 
-    // VCD: real vars declared with `$var real`, changes as `r<value>`.
-    let vcd_text = std::fs::read_to_string(&vcd).unwrap();
+/// VCD: real vars declared with `$var real`, changes as `r<value>`.
+fn assert_vcd_real(vcd: &Path) {
+    let vcd_text = std::fs::read_to_string(vcd).unwrap();
     assert!(vcd_text.contains("$var real 64"), "{}", vcd_text);
     assert!(
         vcd_text.contains("r7.5 "),
@@ -136,18 +153,21 @@ fn real_signals_in_all_wave_formats() {
         "real change value missing: {}",
         vcd_text
     );
+}
 
-    // HTML viewer: real flag in the signal table + decimal event values.
-    let page = std::fs::read_to_string(&html).unwrap();
+/// HTML viewer: real flag in the signal table + decimal event values.
+fn assert_html_real(page: &str) {
     assert!(page.contains("\"real\":true"), "real flag missing");
     assert!(page.contains("\"7.5\""), "decimal real event missing");
     assert!(
         page.contains("class: 'analog'") || page.contains(".analog"),
         "analog css missing"
     );
+}
 
-    // .hwf v2: real flag round-trips through read_hwf; values decode as f64.
-    let hwf_bytes = std::fs::read(&hwf).unwrap();
+/// .hwf v2: real flag round-trips through read_hwf; values decode as f64.
+fn assert_hwf_real(hwf: &Path) {
+    let hwf_bytes = std::fs::read(hwf).unwrap();
     assert_eq!(&hwf_bytes[..8], b"HDLHWF02", "hwf v2 magic");
     let (flat, events) = hdl_wave::sinks::hwf::read_hwf(&hwf_bytes).unwrap();
     let real_sig = flat
@@ -168,8 +188,10 @@ fn real_signals_in_all_wave_formats() {
         })
         .collect();
     assert_eq!(r_changes, vec![1.5, 3.75, 7.5], "real change stream");
+}
 
-    // `hdlsim wave` on the .hwf renders real signals into the HTML viewer.
+/// `hdlsim wave` on the .hwf renders real signals into the HTML viewer.
+fn assert_hwf_replay(hwf: &Path, tag: &str) {
     let html2 = tmp(&format!("{}_t2.html", tag));
     let out = hdlsim()
         .args(["wave", hwf.to_str().unwrap(), "-o", html2.to_str().unwrap()])
@@ -186,11 +208,14 @@ fn real_signals_in_all_wave_formats() {
         "real flag missing after replay"
     );
     assert!(page2.contains("\"7.5\""));
+    let _ = std::fs::remove_file(&html2);
+}
 
-    // FST: real signals are FST_VT_VCD_REAL (geom width 0, 8-byte doubles);
-    // read_fst reconstructs SigKind::Real + f64 values, and `wave` renders the
-    // analog trace.
-    let fst_bytes = std::fs::read(&fst).unwrap();
+/// FST: real signals are FST_VT_VCD_REAL (geom width 0, 8-byte doubles);
+/// read_fst reconstructs SigKind::Real + f64 values, and `wave` renders the
+/// analog trace.
+fn assert_fst_real(fst: &Path, tag: &str) {
+    let fst_bytes = std::fs::read(fst).unwrap();
     let (flat_f, events_f) = hdl_wave::fst::read_fst(&fst_bytes).unwrap();
     let h = flat_f
         .signals
@@ -229,8 +254,5 @@ fn real_signals_in_all_wave_formats() {
         page3.contains("\"7.5\""),
         "decimal real value after fst replay"
     );
-
-    for p in [&f, &vcd, &html, &hwf, &fst, &html2, &html3] {
-        let _ = std::fs::remove_file(p);
-    }
+    let _ = std::fs::remove_file(&html3);
 }
