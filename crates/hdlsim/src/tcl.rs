@@ -539,24 +539,29 @@ fn tokenize(script: &str) -> Result<Vec<Vec<Word>>, String> {
             pos = next;
             continue;
         }
-        // Plain word: to next whitespace/separator; `[` and `]` are their
-        // own words so `[command]` substitution can span words.
-        if c == b'[' || c == b']' {
-            cur.push(Word::Plain(script[pos..pos + 1].to_string()));
-            pos += 1;
-            continue;
-        }
-        let start = pos;
-        while pos < b.len() && !matches!(b[pos], b' ' | b'\t' | b'\r' | b'\n' | b';' | b'[' | b']')
-        {
-            pos += 1;
-        }
-        cur.push(Word::Plain(script[start..pos].to_string()));
+        // Plain word (or a bare `[`/`]`): to the next separator.
+        let (word, next) = scan_plain(script, b, pos);
+        cur.push(Word::Plain(word));
+        pos = next;
     }
     if !cur.is_empty() {
         commands.push(cur);
     }
     Ok(commands)
+}
+
+/// A plain word: to the next whitespace/separator; `[` and `]` are their own
+/// words so `[command]` substitution can span words.
+fn scan_plain(script: &str, b: &[u8], pos: usize) -> (String, usize) {
+    if b[pos] == b'[' || b[pos] == b']' {
+        return (script[pos..pos + 1].to_string(), pos + 1);
+    }
+    let start = pos;
+    let mut pos = pos;
+    while pos < b.len() && !matches!(b[pos], b' ' | b'\t' | b'\r' | b'\n' | b';' | b'[' | b']') {
+        pos += 1;
+    }
+    (script[start..pos].to_string(), pos)
 }
 
 #[cfg(test)]
