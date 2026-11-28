@@ -4,7 +4,7 @@
 //! other file, and the rustc-style summary must end with a newline so the
 //! report hint is not glued onto it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn hdlsim() -> Command {
@@ -55,7 +55,7 @@ fn assert_caret_under_name(stderr: &str) {
 }
 
 /// The `-->` header points at the name's line:column in the RTL source.
-fn assert_location_points_at_name(stderr: &str, rtl: &PathBuf) {
+fn assert_location_points_at_name(stderr: &str, rtl: &Path) {
     let rtl_src = std::fs::read_to_string(rtl).unwrap();
     let (line_no, line) = rtl_src
         .lines()

@@ -4,7 +4,7 @@
 //! and analog output in the wave sinks (VCD `r` values, HTML polyline data,
 //! `.hwf` real flag, FST `FST_VT_VCD_REAL` vars).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn hdlsim() -> Command {
@@ -114,7 +114,7 @@ fn real_signals_in_all_wave_formats() {
 }
 
 /// One run with every wave sink attached.
-fn run_with_sinks(f: &PathBuf, vcd: &PathBuf, html: &PathBuf, hwf: &PathBuf, fst: &PathBuf) {
+fn run_with_sinks(f: &Path, vcd: &Path, html: &Path, hwf: &Path, fst: &Path) {
     let out = hdlsim()
         .args([
             "run",
@@ -140,7 +140,7 @@ fn run_with_sinks(f: &PathBuf, vcd: &PathBuf, html: &PathBuf, hwf: &PathBuf, fst
 }
 
 /// VCD: real vars declared with `$var real`, changes as `r<value>`.
-fn assert_vcd_real(vcd: &PathBuf) {
+fn assert_vcd_real(vcd: &Path) {
     let vcd_text = std::fs::read_to_string(vcd).unwrap();
     assert!(vcd_text.contains("$var real 64"), "{}", vcd_text);
     assert!(
@@ -166,7 +166,7 @@ fn assert_html_real(page: &str) {
 }
 
 /// .hwf v2: real flag round-trips through read_hwf; values decode as f64.
-fn assert_hwf_real(hwf: &PathBuf) {
+fn assert_hwf_real(hwf: &Path) {
     let hwf_bytes = std::fs::read(hwf).unwrap();
     assert_eq!(&hwf_bytes[..8], b"HDLHWF02", "hwf v2 magic");
     let (flat, events) = hdl_wave::sinks::hwf::read_hwf(&hwf_bytes).unwrap();
@@ -191,7 +191,7 @@ fn assert_hwf_real(hwf: &PathBuf) {
 }
 
 /// `hdlsim wave` on the .hwf renders real signals into the HTML viewer.
-fn assert_hwf_replay(hwf: &PathBuf, tag: &str) {
+fn assert_hwf_replay(hwf: &Path, tag: &str) {
     let html2 = tmp(&format!("{}_t2.html", tag));
     let out = hdlsim()
         .args(["wave", hwf.to_str().unwrap(), "-o", html2.to_str().unwrap()])
@@ -214,7 +214,7 @@ fn assert_hwf_replay(hwf: &PathBuf, tag: &str) {
 /// FST: real signals are FST_VT_VCD_REAL (geom width 0, 8-byte doubles);
 /// read_fst reconstructs SigKind::Real + f64 values, and `wave` renders the
 /// analog trace.
-fn assert_fst_real(fst: &PathBuf, tag: &str) {
+fn assert_fst_real(fst: &Path, tag: &str) {
     let fst_bytes = std::fs::read(fst).unwrap();
     let (flat_f, events_f) = hdl_wave::fst::read_fst(&fst_bytes).unwrap();
     let h = flat_f
