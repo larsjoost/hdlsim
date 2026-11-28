@@ -35,22 +35,7 @@ impl<'a> Lower<'a> {
                 | SyntaxKind::AliasDecl
                 | SyntaxKind::AttrDecl => {
                     // Process-local declarations.
-                    match k.kind() {
-                        SyntaxKind::VariableDecl => {
-                            self.lower_process_var(module, k, idx, &mut bound_vars);
-                        }
-                        SyntaxKind::ConstantDecl => {
-                            self.lower_constant_decl(k);
-                            self.materialize_const(module, k);
-                        }
-                        SyntaxKind::TypeDecl => self.lower_type_decl(k),
-                        SyntaxKind::SubtypeDecl => self.lower_subtype_decl(k),
-                        SyntaxKind::AliasDecl => self.lower_alias_decl(k),
-                        SyntaxKind::AttrDecl => {
-                            self.register_attr_decl(k);
-                        }
-                        _ => {}
-                    }
+                    self.lower_process_decl(module, k, idx, &mut bound_vars);
                 }
                 SyntaxKind::UseClause => self.merge_use_clause(k),
                 SyntaxKind::PackageInst => self.register_package_inst(k),
@@ -61,31 +46,14 @@ impl<'a> Lower<'a> {
         }
         // Process-local functions (`function prefix return string is ...`):
         // register them so bare parameterless calls (`prefix & "..."`) resolve.
-        for k in &local_fns {
-            if let Some(fi) = self.lower_function_node(k) {
-                self.register_func(fi);
-            }
-        }
+        self.register_local_fns(&local_fns);
         self.extra_base = module.signals.len();
         self.extra_signals.clear();
-        let body = if stmt_nodes.len() == 1 {
-            self.lower_seq_stmt(&stmt_nodes[0])
-        } else {
-            Stmt::Block(stmt_nodes.iter().map(|k| self.lower_seq_stmt(k)).collect())
-        };
+        let body = self.process_body(&stmt_nodes);
         // Un-bind this process's variables (reverse order undoes shadowing
         // within the process too): later processes and the architecture
         // must resolve those names to their own declarations again.
-        for (n, prev) in bound_vars.iter().rev() {
-            match prev {
-                Some(id) => {
-                    self.names.insert(n.clone(), *id);
-                }
-                None => {
-                    self.names.remove(n);
-                }
-            }
-        }
+        self.restore_bound_vars(&bound_vars);
         for sig in self.extra_signals.drain(..) {
             module.signals.push(sig);
         }
@@ -94,19 +62,7 @@ impl<'a> Lower<'a> {
         // whenever they reach the end, suspending only at wait statements
         // (empty sens list = bare `always`, re-queued immediately).
         let kind = ProcKind::Always;
-        // Name the process by source location in diagnostics — an AI reading
-        // the transcript can jump straight to the source. (The parser drops
-        // `label :` before building the node, so labels don't reach the CST.)
-        let sp = p.span();
-        let origin = {
-            let f = self.db.file(sp.file);
-            format!(
-                "process #{} at {}:{}",
-                idx,
-                f.name(),
-                f.line_col(sp.start).0
-            )
-        };
+        let origin = self.process_origin(p, idx);
         ProcessIr {
             kind,
             sens,
@@ -117,6 +73,82 @@ impl<'a> Lower<'a> {
             // Verilog `always @(...)` which waits for the first event.
             initial: true,
         }
+    }
+
+    /// Process-local functions (`function prefix return string is ...`):
+    /// register them so bare parameterless calls (`prefix & "..."`) resolve.
+    fn register_local_fns(&mut self, local_fns: &[SyntaxNode]) {
+        for k in local_fns {
+            if let Some(fi) = self.lower_function_node(k) {
+                self.register_func(fi);
+            }
+        }
+    }
+
+    /// One process-local declarative item (variable, constant, type,
+    /// subtype, alias, or attribute).
+    fn lower_process_decl(
+        &mut self,
+        module: &mut ModuleIr,
+        k: &SyntaxNode,
+        idx: usize,
+        bound_vars: &mut Vec<(String, Option<SigId>)>,
+    ) {
+        match k.kind() {
+            SyntaxKind::VariableDecl => {
+                self.lower_process_var(module, k, idx, bound_vars);
+            }
+            SyntaxKind::ConstantDecl => {
+                self.lower_constant_decl(k);
+                self.materialize_const(module, k);
+            }
+            SyntaxKind::TypeDecl => self.lower_type_decl(k),
+            SyntaxKind::SubtypeDecl => self.lower_subtype_decl(k),
+            SyntaxKind::AliasDecl => self.lower_alias_decl(k),
+            SyntaxKind::AttrDecl => {
+                self.register_attr_decl(k);
+            }
+            _ => {}
+        }
+    }
+
+    /// The process body: one statement → that statement; several → a block.
+    fn process_body(&mut self, stmt_nodes: &[SyntaxNode]) -> Stmt {
+        if stmt_nodes.len() == 1 {
+            self.lower_seq_stmt(&stmt_nodes[0])
+        } else {
+            Stmt::Block(stmt_nodes.iter().map(|k| self.lower_seq_stmt(k)).collect())
+        }
+    }
+
+    /// Un-bind this process's variables (reverse order undoes shadowing
+    /// within the process too): later processes and the architecture must
+    /// resolve those names to their own declarations again.
+    fn restore_bound_vars(&mut self, bound_vars: &[(String, Option<SigId>)]) {
+        for (n, prev) in bound_vars.iter().rev() {
+            match prev {
+                Some(id) => {
+                    self.names.insert(n.clone(), *id);
+                }
+                None => {
+                    self.names.remove(n);
+                }
+            }
+        }
+    }
+
+    /// Name the process by source location in diagnostics — an AI reading
+    /// the transcript can jump straight to the source. (The parser drops
+    /// `label :` before building the node, so labels don't reach the CST.)
+    fn process_origin(&self, p: &SyntaxNode, idx: usize) -> String {
+        let sp = p.span();
+        let f = self.db.file(sp.file);
+        format!(
+            "process #{} at {}:{}",
+            idx,
+            f.name(),
+            f.line_col(sp.start).0
+        )
     }
 
     pub(super) fn lower_sens_list(&mut self, s: &SyntaxNode) -> Sens {
