@@ -33,6 +33,7 @@ mod prove;
 mod regress;
 pub mod report;
 mod run;
+mod transcript;
 mod wave;
 
 use self::help::{Help, HelpCmd};

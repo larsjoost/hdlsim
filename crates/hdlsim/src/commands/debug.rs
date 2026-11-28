@@ -4,7 +4,7 @@
 //! Also usable as a library: `hdl_sim::debug::Watcher` is an `Observer` you can
 //! attach to any `Simulator` in your own tooling.
 
-use super::run::Transcript;
+use super::transcript::Transcript;
 use super::{
     build_manager, emit_diags, parse_time, parse_with, remap_into_bundle, Command, CommonArgs,
 };

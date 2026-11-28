@@ -12,7 +12,7 @@
 //! - `seed N` — set the `$random` RNG seed (reproducible stimulus)
 //! - `quit`/`exit [code]` — stop the script (Tcl builtin)
 
-use super::run::Transcript;
+use super::transcript::Transcript;
 use super::{
     build_manager, parse_time, parse_with, remap_into_bundle, Command, CommonArgs, CommonOpts,
 };
