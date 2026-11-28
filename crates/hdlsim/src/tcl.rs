@@ -94,124 +94,152 @@ impl Interp {
         let name = self.expand(&words[0])?;
         let rest = &words[1..];
         match name.as_str() {
-            "set" => {
-                let all = self.expand_slice(rest)?;
-                let n = all[0].clone();
-                let v = match all.get(1) {
-                    Some(v) => v.clone(),
-                    None => self
-                        .vars
-                        .get(&n)
-                        .cloned()
-                        .ok_or_else(|| format!("set: no such variable '{}'", n))?,
-                };
-                self.vars.insert(n, v.clone());
-                self.last_result = v;
-                Ok(Flow::Continue)
-            }
-            "unset" => {
-                let all = self.expand_slice(rest)?;
-                let n = all[0].clone();
-                self.vars.remove(&n);
-                Ok(Flow::Continue)
-            }
-            "puts" | "echo" => {
-                let args = self.expand_slice(rest)?;
-                let line = args.join(" ");
-                println!("{}", line);
-                self.log.push(line);
-                self.last_result = String::new();
-                Ok(Flow::Continue)
-            }
-            "expr" => {
-                let raw: Vec<String> = rest
-                    .iter()
-                    .map(|w| match w {
-                        Word::Brace(b) => b.clone(),
-                        Word::Plain(p) => p.clone(),
-                    })
-                    .collect();
-                let text = self.subst(&raw.join(" "))?;
-                let v = eval_expr(&text)?;
-                self.last_result = v.to_string();
-                Ok(Flow::Continue)
-            }
+            "set" => self.cmd_set(rest),
+            "unset" => self.cmd_unset(rest),
+            "puts" | "echo" => self.cmd_puts(rest),
+            "expr" => self.cmd_expr(rest),
             "if" => self.cmd_if(rest, cmd),
-            "while" => {
-                let cond = &rest[0];
-                let body = &rest[1];
-                loop {
-                    if !self.truthy(cond)? {
-                        break;
-                    }
-                    match self.eval_body(body, cmd)? {
-                        Flow::Continue | Flow::LoopContinue => {}
-                        Flow::Break => break,
-                        other => return Ok(other),
-                    }
-                }
-                Ok(Flow::Continue)
-            }
-            "for" => {
-                let init = &rest[0];
-                let cond = &rest[1];
-                let step = &rest[2];
-                let body = &rest[3];
-                self.eval_body(init, cmd)?;
-                loop {
-                    if !self.truthy(cond)? {
-                        break;
-                    }
-                    match self.eval_body(body, cmd)? {
-                        Flow::Continue => {}
-                        Flow::LoopContinue => {}
-                        Flow::Break => break,
-                        other => return Ok(other),
-                    }
-                    self.eval_body(step, cmd)?;
-                }
-                Ok(Flow::Continue)
-            }
-            "incr" => {
-                let all = self.expand_slice(rest)?;
-                let n = all[0].clone();
-                let d: i64 = match all.get(1) {
-                    Some(v) => v.parse().map_err(|_| "incr: bad delta")?,
-                    None => 1,
-                };
-                let cur: i64 = self
-                    .vars
-                    .get(&n)
-                    .and_then(|v| v.parse().ok())
-                    .ok_or_else(|| format!("incr: no such variable '{}'", n))?;
-                let v = cur + d;
-                self.vars.insert(n, v.to_string());
-                self.last_result = v.to_string();
-                Ok(Flow::Continue)
-            }
+            "while" => self.cmd_while(rest, cmd),
+            "for" => self.cmd_for(rest, cmd),
+            "incr" => self.cmd_incr(rest),
             "break" => Ok(Flow::Break),
             "continue" => Ok(Flow::LoopContinue),
-            "source" => {
-                let all = self.expand_slice(rest)?;
-                let path = all[0].clone();
-                let text = std::fs::read_to_string(&path)
-                    .map_err(|e| format!("source: cannot read {}: {}", path, e))?;
-                self.eval(&text, cmd)
-            }
-            "quit" | "exit" => {
-                let all = self.expand_slice(rest)?;
-                let code = match all.first() {
-                    Some(v) => v.parse().map_err(|_| "quit: bad exit code")?,
-                    None => 0,
-                };
-                Ok(Flow::Quit(code))
-            }
+            "source" => self.cmd_source(rest, cmd),
+            "quit" | "exit" => self.cmd_quit(rest),
             _ => {
                 let mut args = vec![name];
                 args.extend(self.expand_slice(rest)?);
                 cmd(self, &args)
             }
         }
+    }
+
+    /// `set var ?value?` — assign, or (without `value`) read the variable and
+    /// return it as the command result, like Tcl.
+    fn cmd_set(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let all = self.expand_slice(rest)?;
+        let n = all[0].clone();
+        let v = match all.get(1) {
+            Some(v) => v.clone(),
+            None => self
+                .vars
+                .get(&n)
+                .cloned()
+                .ok_or_else(|| format!("set: no such variable '{}'", n))?,
+        };
+        self.vars.insert(n, v.clone());
+        self.last_result = v;
+        Ok(Flow::Continue)
+    }
+
+    /// `unset var` — forget a variable.
+    fn cmd_unset(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let all = self.expand_slice(rest)?;
+        let n = all[0].clone();
+        self.vars.remove(&n);
+        Ok(Flow::Continue)
+    }
+
+    /// `puts`/`echo ...` — print the joined arguments and log the line.
+    fn cmd_puts(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let args = self.expand_slice(rest)?;
+        let line = args.join(" ");
+        println!("{}", line);
+        self.log.push(line);
+        self.last_result = String::new();
+        Ok(Flow::Continue)
+    }
+
+    /// `expr ...` — substitute, then evaluate as an integer expression.
+    fn cmd_expr(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let raw: Vec<String> = rest
+            .iter()
+            .map(|w| match w {
+                Word::Brace(b) => b.clone(),
+                Word::Plain(p) => p.clone(),
+            })
+            .collect();
+        let text = self.subst(&raw.join(" "))?;
+        let v = eval_expr(&text)?;
+        self.last_result = v.to_string();
+        Ok(Flow::Continue)
+    }
+
+    /// `while {cond} {body}` — re-evaluate the condition every round.
+    fn cmd_while(&mut self, rest: &[Word], cmd: &mut Cmd) -> Result<Flow, String> {
+        let cond = &rest[0];
+        let body = &rest[1];
+        loop {
+            if !self.truthy(cond)? {
+                break;
+            }
+            match self.eval_body(body, cmd)? {
+                Flow::Continue | Flow::LoopContinue => {}
+                Flow::Break => break,
+                other => return Ok(other),
+            }
+        }
+        Ok(Flow::Continue)
+    }
+
+    /// `for {init} {cond} {step} {body}` — Tcl's C-style loop.
+    fn cmd_for(&mut self, rest: &[Word], cmd: &mut Cmd) -> Result<Flow, String> {
+        let init = &rest[0];
+        let cond = &rest[1];
+        let step = &rest[2];
+        let body = &rest[3];
+        self.eval_body(init, cmd)?;
+        loop {
+            if !self.truthy(cond)? {
+                break;
+            }
+            match self.eval_body(body, cmd)? {
+                Flow::Continue => {}
+                Flow::LoopContinue => {}
+                Flow::Break => break,
+                other => return Ok(other),
+            }
+            self.eval_body(step, cmd)?;
+        }
+        Ok(Flow::Continue)
+    }
+
+    /// `incr var ?delta?` — add `delta` (default 1) to an integer variable.
+    fn cmd_incr(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let all = self.expand_slice(rest)?;
+        let n = all[0].clone();
+        let d: i64 = match all.get(1) {
+            Some(v) => v.parse().map_err(|_| "incr: bad delta")?,
+            None => 1,
+        };
+        let cur: i64 = self
+            .vars
+            .get(&n)
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| format!("incr: no such variable '{}'", n))?;
+        let v = cur + d;
+        self.vars.insert(n, v.to_string());
+        self.last_result = v.to_string();
+        Ok(Flow::Continue)
+    }
+
+    /// `source path` — evaluate another script file in this interpreter.
+    fn cmd_source(&mut self, rest: &[Word], cmd: &mut Cmd) -> Result<Flow, String> {
+        let all = self.expand_slice(rest)?;
+        let path = all[0].clone();
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("source: cannot read {}: {}", path, e))?;
+        self.eval(&text, cmd)
+    }
+
+    /// `quit`/`exit ?code?` — stop the script with the given exit code.
+    fn cmd_quit(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let all = self.expand_slice(rest)?;
+        let code = match all.first() {
+            Some(v) => v.parse().map_err(|_| "quit: bad exit code")?,
+            None => 0,
+        };
+        Ok(Flow::Quit(code))
     }
 
     fn cmd_if(&mut self, rest: &[Word], cmd: &mut Cmd) -> Result<Flow, String> {
