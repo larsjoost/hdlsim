@@ -45,7 +45,8 @@ impl<W: Write> VcdSink<W> {
         }
     }
 
-    fn write_header(&mut self, flat: &Flat) {
+    /// `$date`/`$version`/`$timescale` prologue of the VCD header.
+    fn write_preamble(&mut self) {
         let _ = writeln!(self.w, "$date");
         let _ = writeln!(self.w, "    hdlsim");
         let _ = writeln!(self.w, "$end");
@@ -53,7 +54,11 @@ impl<W: Write> VcdSink<W> {
         let _ = writeln!(self.w, "    hdlsim {}", env!("CARGO_PKG_VERSION"));
         let _ = writeln!(self.w, "$end");
         let _ = writeln!(self.w, "$timescale 1fs $end");
-        // Scope tree.
+    }
+
+    /// `$scope`/`$upscope` tree for the flat scopes (pre-order; the walk
+    /// closes scopes whose children are done).
+    fn write_scope_tree(&mut self, flat: &Flat) {
         let mut scope_stack: Vec<u32> = Vec::new();
         for (id, scope) in flat.scopes.iter().enumerate() {
             while scope_stack.len() > 1 && scope.parent != scope_stack.last().copied() {
@@ -72,8 +77,11 @@ impl<W: Write> VcdSink<W> {
         for _ in 1..scope_stack.len() {
             let _ = writeln!(self.w, "$upscope $end");
         }
-        // Vars: one per signal, named by its last path component; scope is flat
-        // here for phase 1 (full nesting in the HTML viewer).
+    }
+
+    /// `$var` declarations: one per signal, named by its last path component;
+    /// scope is flat here for phase 1 (full nesting in the HTML viewer).
+    fn write_vars(&mut self, flat: &Flat) {
         for (i, sig) in flat.signals.iter().enumerate() {
             let name = sig.name.rsplit('.').next().unwrap_or(&sig.name);
             let w = sig.width.max(1);
@@ -83,9 +91,12 @@ impl<W: Write> VcdSink<W> {
                 let _ = writeln!(self.w, "$var wire {} {} {} $end", w, self.ids[i], name);
             }
         }
+    }
+
+    /// `$dumpvars` section: initial values at time 0.
+    fn write_dumpvars(&mut self, flat: &Flat) {
         let _ = writeln!(self.w, "$enddefinitions $end");
         let _ = writeln!(self.w, "$dumpvars");
-        // Initial values at time 0.
         for (i, sig) in flat.signals.iter().enumerate() {
             let _ = write!(
                 self.w,
@@ -100,6 +111,13 @@ impl<W: Write> VcdSink<W> {
             );
         }
         let _ = writeln!(self.w);
+    }
+
+    fn write_header(&mut self, flat: &Flat) {
+        self.write_preamble();
+        self.write_scope_tree(flat);
+        self.write_vars(flat);
+        self.write_dumpvars(flat);
         self.started = true;
     }
 
