@@ -30,20 +30,8 @@ impl<'a> Lower<'a> {
             .unwrap_or_default();
         let midx = *entities.get(&entity_name)?;
         // Variant re-lowering: name the arch module after the variant entity.
-        let disp = self
-            .variant
-            .as_ref()
-            .filter(|v| v.entity == entity_name.to_ascii_lowercase())
-            .map(|v| format!("{}{}", entity_name.to_ascii_lowercase(), v.suffix))
-            .unwrap_or_else(|| entity_name.clone());
-        let idents: Vec<&SyntaxNode> = kids
-            .iter()
-            .filter(|k| k.kind() == SyntaxKind::Ident)
-            .collect();
-        let arch_name = idents
-            .get(1)
-            .map(|k| self.text(k).to_ascii_lowercase())
-            .unwrap_or_default();
+        let disp = self.arch_display_name(&entity_name);
+        let arch_name = self.arch_name_of(&kids);
         let mut module_owned = modules[midx].clone();
         module_owned.name = format!("{disp}/{arch_name}");
         self.cur_scope = module_owned.name.clone();
@@ -55,28 +43,7 @@ impl<'a> Lower<'a> {
             .map(|(i, s)| (s.name.clone(), i as SigId))
             .collect();
         self.install_entity_maps(&entity_name);
-        // Entity generics are constants in the architecture (also when the
-        // architecture was deferred to a pending pass with a fresh scope).
-        // A generic's type name is restored into `const_types` so
-        // `G_PARAM.field` selects resolve out-of-file and a signed-integer
-        // generic keeps its signedness at use sites (the record's
-        // `TypeInfo` arrives via the entity's context clauses above).
-        for prm in &modules[midx].params {
-            let key = prm.name.to_ascii_lowercase();
-            Rc::make_mut(&mut self.consts)
-                .entry(key.clone())
-                .or_insert_with(|| prm.default.clone());
-            // Mirror the per-instance marker (see `lower_generic_decls`):
-            // this path restores the entity's generics into a fresh Lower
-            // for an out-of-file architecture, so without it the suppression
-            // never sees the unbound formals.
-            if self.consts.get(&key).is_some_and(|v| !v.is_known()) {
-                self.per_instance_names.insert(key.clone());
-            }
-            if let Some(ty) = &prm.ty {
-                self.const_types.entry(key).or_insert_with(|| ty.clone());
-            }
-        }
+        self.restore_arch_generics(modules, midx);
         // Declarative part: everything before `begin`.
         let begin_pos = kids
             .iter()
@@ -94,22 +61,97 @@ impl<'a> Lower<'a> {
             self.aliases.extend(m.aliases.clone());
             self.alias_rec.extend(m.alias_rec.clone());
         }
-        // Pre-register function stubs: a recursive call inside a body (or a
-        // forward reference to a later-declared sibling) must lower as a
-        // call, not as an index of the function-name result slot. Real
-        // bodies overwrite the stub in lower_function_decl (same mechanism
-        // as process-local functions).
-        for d in &decls {
+        self.pre_register_fn_stubs(&decls);
+        let config_specs = self.lower_arch_decls(module, &decls);
+        self.rebuild_arch_names(module);
+        // Concurrent statements: after `begin`.
+        let stmts: Vec<&SyntaxNode> = match begin_pos {
+            Some(b) => kids[b + 1..].iter().collect(),
+            None => Vec::new(),
+        };
+        let mut proc_idx = 0;
+        for s in &stmts {
+            self.lower_conc_stmt(module, s, &mut proc_idx);
+        }
+        // Protected-type methods + ctors lowered from arch-level type bodies.
+        module.functions.append(&mut self.pending_funcs);
+        self.apply_config_specs(module, &config_specs);
+        module_owned.sig_dims_debug = Some(self.sig_dims.clone());
+        modules.push(module_owned);
+        Some((disp, arch_name))
+    }
+
+    /// The architecture's own name: the second Ident of the architecture
+    /// node (`architecture NAME of ENTITY is`).
+    fn arch_name_of(&self, kids: &[SyntaxNode]) -> String {
+        kids.iter()
+            .filter(|k| k.kind() == SyntaxKind::Ident)
+            .nth(1)
+            .map(|k| self.text(k).to_ascii_lowercase())
+            .unwrap_or_default()
+    }
+
+    /// Variant re-lowering: name the arch module after the variant entity.
+    fn arch_display_name(&self, entity_name: &str) -> String {
+        self.variant
+            .as_ref()
+            .filter(|v| v.entity == entity_name.to_ascii_lowercase())
+            .map(|v| format!("{}{}", entity_name.to_ascii_lowercase(), v.suffix))
+            .unwrap_or_else(|| entity_name.to_string())
+    }
+
+    /// Entity generics are constants in the architecture (also when the
+    /// architecture was deferred to a pending pass with a fresh scope).
+    /// A generic's type name is restored into `const_types` so
+    /// `G_PARAM.field` selects resolve out-of-file and a signed-integer
+    /// generic keeps its signedness at use sites (the record's
+    /// `TypeInfo` arrives via the entity's context clauses above).
+    fn restore_arch_generics(&mut self, modules: &[ModuleIr], midx: usize) {
+        for prm in &modules[midx].params {
+            let key = prm.name.to_ascii_lowercase();
+            Rc::make_mut(&mut self.consts)
+                .entry(key.clone())
+                .or_insert_with(|| prm.default.clone());
+            // Mirror the per-instance marker (see `lower_generic_decls`):
+            // this path restores the entity's generics into a fresh Lower
+            // for an out-of-file architecture, so without it the suppression
+            // never sees the unbound formals.
+            if self.consts.get(&key).is_some_and(|v| !v.is_known()) {
+                self.per_instance_names.insert(key.clone());
+            }
+            if let Some(ty) = &prm.ty {
+                self.const_types.entry(key).or_insert_with(|| ty.clone());
+            }
+        }
+    }
+
+    /// Pre-register function stubs: a recursive call inside a body (or a
+    /// forward reference to a later-declared sibling) must lower as a
+    /// call, not as an index of the function-name result slot. Real
+    /// bodies overwrite the stub in lower_function_decl (same mechanism
+    /// as process-local functions).
+    fn pre_register_fn_stubs(&mut self, decls: &[&SyntaxNode]) {
+        for d in decls {
             if d.kind() == SyntaxKind::Function {
                 if let Some(stub) = self.subprogram_stub(d) {
                     self.register_func(stub);
                 }
             }
         }
+    }
+
+    /// The architecture's declarative part: lower each item, arming the
+    /// hidden-signal allocator per item (declarations push directly into
+    /// `module.signals`, so the base moves between items), and collect
+    /// configuration specifications (`for label : comp use …;`) for the
+    /// instance rebinding pass.
+    fn lower_arch_decls<'d>(
+        &mut self,
+        module: &mut ModuleIr,
+        decls: &[&'d SyntaxNode],
+    ) -> Vec<&'d SyntaxNode> {
         let mut config_specs: Vec<&SyntaxNode> = Vec::new();
-        for d in &decls {
-            // Arm the hidden-signal allocator per declarative item (decls push
-            // directly into `module.signals`, so the base moves between items).
+        for d in decls {
             self.extra_base = module.signals.len();
             self.extra_signals.clear();
             match d.kind() {
@@ -140,7 +182,12 @@ impl<'a> Lower<'a> {
             }
             self.extra_base = module.signals.len();
         }
-        // Rebuild names (signals added); re-apply whole-signal aliases.
+        config_specs
+    }
+
+    /// Rebuild the name→signal map after the declarative pass added signals,
+    /// and re-apply whole-signal aliases on top.
+    fn rebuild_arch_names(&mut self, module: &ModuleIr) {
         self.names = module
             .signals
             .iter()
@@ -152,19 +199,11 @@ impl<'a> Lower<'a> {
                 self.names.insert(n.clone(), *id);
             }
         }
-        // Concurrent statements: after `begin`.
-        let stmts: Vec<&SyntaxNode> = match begin_pos {
-            Some(b) => kids[b + 1..].iter().collect(),
-            None => Vec::new(),
-        };
-        let mut proc_idx = 0;
-        for s in &stmts {
-            self.lower_conc_stmt(module, s, &mut proc_idx);
-        }
-        // Protected-type methods + ctors lowered from arch-level type bodies.
-        module.functions.append(&mut self.pending_funcs);
-        // Configuration specifications rebind the matching instance label.
-        for fs in &config_specs {
+    }
+
+    /// Configuration specifications rebind the matching instance label.
+    fn apply_config_specs(&mut self, module: &mut ModuleIr, specs: &[&SyntaxNode]) {
+        for fs in specs {
             let fk = real_children(fs);
             let Some(label) = fk
                 .iter()
@@ -190,9 +229,6 @@ impl<'a> Lower<'a> {
                 }
             }
         }
-        module_owned.sig_dims_debug = Some(self.sig_dims.clone());
-        modules.push(module_owned);
-        Some((disp, arch_name))
     }
 
     /// Lower one concurrent statement (architecture body, block, or generate
