@@ -1,14 +1,16 @@
 //! `hdlsim run` — compile (with libraries) and simulate one design.
 
+use super::transcript::Transcript;
 use super::{
     build_manager, emit_diags, parse_time, parse_with, remap_into_bundle, Command, CommonArgs,
+    CommonOpts,
 };
 use clap::Parser;
 use hdl_ir::elab;
 use hdl_ir::Design;
-use hdl_sim::{Observer, SimEvent, Simulator};
-use hdl_syntax::source::Span;
-use std::path::PathBuf;
+use hdl_lib::LibraryManager;
+use hdl_sim::Simulator;
+use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
 #[command(
@@ -125,107 +127,6 @@ struct RunArgs {
     files: Vec<PathBuf>,
 }
 
-/// Prints `$display`/`report` messages to stdout, like a simulator transcript.
-/// Failure/warning lines that carry a source span are prefixed with
-/// `file:line: `, so the transcript line is a jump-to location (the span is
-/// resolved through the compilation's `SourceDb`).
-pub(crate) struct Transcript {
-    db: hdl_syntax::source::SourceDb,
-}
-
-impl Transcript {
-    pub(crate) fn new(db: hdl_syntax::source::SourceDb) -> Transcript {
-        Transcript { db }
-    }
-
-    /// `file:line: ` prefix for a span, or "" when the span is unknown.
-    fn loc(db: &hdl_syntax::source::SourceDb, span: Option<hdl_syntax::source::Span>) -> String {
-        match span {
-            Some(sp) => format!("{}: ", super::span_loc(db, sp)),
-            None => String::new(),
-        }
-    }
-}
-
-impl Transcript {
-    /// One located message line — `file:line: [severity] body (at scope)` —
-    /// painted by severity level. The explicit tag keeps the level legible
-    /// without color; the scope suffix names the emitting instance path
-    /// (matches signal names) so a duplicated component is attributable.
-    fn located_message(
-        &self,
-        color: bool,
-        span: Option<Span>,
-        sev: hdl_sim::MessageSeverity,
-        text: &str,
-        scope: Option<&String>,
-    ) -> String {
-        // The kernel marks note/warning report text with a leading ": " —
-        // drop it under the location.
-        let body = text.strip_prefix(": ").unwrap_or(text);
-        let (line, nl) = body.strip_suffix('\n').map_or((body, ""), |l| (l, "\n"));
-        let at = scope.map(|s| format!(" (at {s})")).unwrap_or_default();
-        let located = format!(
-            "{}[{}] {}{}{}",
-            Self::loc(&self.db, span),
-            sev.name(),
-            line,
-            at,
-            nl
-        );
-        match sev {
-            hdl_sim::MessageSeverity::Error | hdl_sim::MessageSeverity::Failure => {
-                hdl_syntax::diagnostic::paint(color, "1;31", &located)
-            }
-            hdl_sim::MessageSeverity::Warning => {
-                hdl_syntax::diagnostic::paint(color, "1;33", &located)
-            }
-            hdl_sim::MessageSeverity::Note => located,
-        }
-    }
-}
-
-impl Observer for Transcript {
-    fn on_event(&mut self, ev: &SimEvent) {
-        let color = hdl_syntax::diagnostic::color_enabled();
-        if let SimEvent::Message {
-            text,
-            span,
-            severity,
-            scope,
-            ..
-        } = ev
-        {
-            // Legacy text sniff for lines without an explicit severity —
-            // kernel guards predate the field, and replayed .hwf transcripts
-            // lose it (like the span). Their level is in the text.
-            let t = text.trim_start();
-            let sniffed = if t.starts_with("error")
-                || t.starts_with("fatal")
-                || t.contains("assertion failed")
-            {
-                Some(hdl_sim::MessageSeverity::Error)
-            } else if t.starts_with("warning") {
-                Some(hdl_sim::MessageSeverity::Warning)
-            } else {
-                None
-            };
-            match severity.or(sniffed) {
-                Some(sev) => {
-                    let painted = self.located_message(color, *span, sev, text, scope.as_ref());
-                    print!("{}", painted);
-                }
-                // Plain transcript text ($display, textio echo) stays raw.
-                None => print!("{}", text),
-            }
-            use std::io::Write;
-            let _ = std::io::stdout().flush();
-        }
-        // TestFailed is not printed here: its text also arrives as a
-        // Message (colorized above) — printing both would duplicate it.
-    }
-}
-
 pub struct Run;
 
 impl Command for Run {
@@ -241,13 +142,6 @@ impl Command for Run {
             Err(code) => return Ok(code),
         };
         let opts = a.common.into_opts()?;
-        let top = a.top;
-        let vcd = a.vcd;
-        let hwf = a.hwf;
-        let fst = a.fst;
-        let wave = a.wave;
-        let live = a.live;
-        let port = a.port;
         let max_time_fs = match &a.max_time {
             Some(v) => parse_time(v)?,
             None => u64::MAX,
@@ -256,316 +150,440 @@ impl Command for Run {
             Some(v) => Some(crate::commands::parse_wall_secs(v)?),
             None => None,
         };
-        let checkpoint = a.checkpoint;
-        let restore = a.restore;
-        let coverage = a.coverage;
-        let coverage_out = a.coverage_out;
-        let seed = a.seed;
-        let files: Vec<PathBuf> = a.files;
         // Files may be omitted when --top is given: the top (and its
         // dependencies) are then resolved on demand from the libraries.
-        if files.is_empty() && top.is_none() {
+        if a.files.is_empty() && a.top.is_none() {
             return Err(anyhow::anyhow!(
                 "no input files (or pass --top to resolve from libraries)"
             ));
         }
-        // Compile the explicit files, then let elaboration pull in any missing
-        // design units from the configured libraries on demand.
-        let (mut mgr, root) = build_manager(&opts)?;
-        let files: Vec<PathBuf> = files.iter().map(|f| remap_into_bundle(f, &root)).collect();
-        let mut design = Design::default();
-        let compile_phase = crate::phase::Phase::start("compile");
-        mgr.compile_files(&mut design, &files);
-        compile_phase.done(format!("{} modules", design.modules.len()));
-        if mgr.diags().has_errors() {
-            emit_diags(mgr.diags(), mgr.db());
-            return Ok(1);
-        }
-        if crate::phase::over_mem_limit("compile") {
-            return Ok(1);
-        }
-        let top_name = match top {
+        let (mgr, design, flat) = match compile_and_elaborate(&opts, &a)? {
             Some(t) => t,
-            None => super::pick_default_top(&design)?,
+            None => return Ok(1),
         };
-        // `-g NAME=VALUE` overrides for the top's generics; a spec without
-        // '=' is a usage error before any elaboration work.
-        let mut generics: Vec<(String, String)> = Vec::new();
-        for g in &a.generic {
-            let Some((n, v)) = g.split_once('=') else {
-                return Err(anyhow::anyhow!("bad --generic '{g}' (expected NAME=VALUE)"));
-            };
-            generics.push((n.trim().to_string(), v.trim().to_string()));
-        }
-        let elab_phase = crate::phase::Phase::start("elaborate");
-        let flat = elab::elaborate_with_opts(&mut design, &top_name, &mut mgr, true, &generics)
-            .map_err(|e| anyhow::anyhow!("elaboration error: {}", e))?;
-        elab_phase.done(format!(
-            "{} signals, {} processes, {} assigns, max-mem-depth {}",
-            flat.signals.len(),
-            flat.procs.len(),
-            flat.assigns.len(),
-            flat.signals.iter().filter_map(|s| s.mem).max().unwrap_or(0)
-        ));
-        if crate::phase::over_mem_limit("elaborate") {
+        let Some(mut sim) = build_sim(flat, a.restore.as_ref())? else {
             return Ok(1);
-        }
-        if !mgr.diags().is_empty() {
-            emit_diags(mgr.diags(), mgr.db());
-        }
-        if mgr.diags().has_errors() {
-            // On-demand resolution compiles dependencies during elaboration;
-            // their errors must stop the run here — simulating a design that
-            // failed to compile produces garbage results (or hangs).
-            return Ok(1);
-        }
-        let init_phase = crate::phase::Phase::start("sim-init");
-        let mut sim = match &restore {
-            Some(p) => Simulator::restore_checkpoint(flat, p).map_err(anyhow::Error::msg)?,
-            None => {
-                // Refuse runaway allocations with the top-allocator report
-                // instead of aborting inside the first big `vec![…]`.
-                Simulator::alloc_report(&flat).map_err(anyhow::Error::msg)?;
-                Simulator::new(flat)
-            }
         };
-        init_phase.done("state initialized");
-        if crate::phase::over_mem_limit("sim-init") {
-            return Ok(1);
+        if let Some(code) = list_signals_exit(&sim, a.list_signals.as_ref()) {
+            return Ok(code);
         }
-        // `--list-signals`: a query, not a run — print the (optionally
-        // filtered) signal names and exit before any simulation. The names
-        // come from the same flat list `--watch` matches against, so a
-        // copied name always watches. Matches go to stdout (grep-able),
-        // the count to stderr.
-        if let Some(pattern) = &a.list_signals {
-            let mut names = sim.signal_names();
-            if !pattern.is_empty() {
-                let p = pattern.to_ascii_lowercase();
-                names.retain(|n| n.to_ascii_lowercase().contains(&p));
-            }
-            for n in &names {
-                println!("{n}");
-            }
-            if pattern.is_empty() {
-                eprintln!("hdlsim: {} signal(s)", names.len());
-            } else {
-                eprintln!("hdlsim: {} signal(s) matching '{}'", names.len(), pattern);
-            }
-            return Ok(0);
-        }
-        // Kernel-side traces and guard overrides (`apply_global_args`
-        // armed the process-global knobs; these are Simulator fields, so
-        // they follow the (possibly restored) instance).
-        let ro = crate::commands::run_options();
-        sim.set_trace(
-            ro.trace_scheduler,
-            ro.trace_dispatch,
-            ro.trace_picked,
-            ro.trace_calls,
-        );
-        if let Some(n) = ro.max_proc_steps {
-            sim.set_max_proc_steps(n);
-        }
-        if let Some(n) = ro.max_func_depth {
-            sim.set_max_func_depth(n);
-        }
-        if let Some(n) = ro.max_fn_calls {
-            sim.set_max_fn_calls(n);
-        }
-        if let Some(s) = seed {
-            sim.set_seed(s);
-        }
-        if opts.progress {
-            // `--progress` also ticks in-simulation: decile lines against
-            // --max-time on stderr (see hdl_sim's progress module).
-            sim.set_progress_ticks(true);
-        }
-        sim.add_observer(Box::new(Transcript::new(mgr.db().clone())));
-        // Coverage collector, kept behind a shared handle so we can report
-        // after the run.
-        let cov = if coverage {
-            let widths: Vec<usize> = sim.flat().signals.iter().map(|s| s.width).collect();
-            let c = std::rc::Rc::new(std::cell::RefCell::new(
-                hdl_sim::coverage::CoverageCollector::new(&design, &widths),
-            ));
-            sim.add_observer(Box::new(hdl_sim::coverage::SharedCollector(c.clone())));
-            Some(c)
+        configure_sim(&mut sim, &opts, a.seed, mgr.db());
+        let cov = if a.coverage {
+            attach_coverage(&mut sim, &design)
         } else {
             None
         };
-        if let Some(path) = vcd {
-            let file = std::fs::File::create(&path)
-                .map_err(|e| anyhow::anyhow!("cannot create {}: {}", path.display(), e))?;
-            let sink = hdl_wave::sinks::vcd::VcdSink::new(file, sim.flat());
-            sim.add_observer(Box::new(hdl_wave::SinkAdapter {
-                sink,
-                flat: sim.flat().clone(),
-            }));
+        let (live_bus, live_port) = attach_wave_sinks(&mut sim, &a)?;
+        let interrupt_flag = arm_interrupt_guard(&mut sim, max_wall);
+        arm_probes(&mut sim, &a)?;
+        simulate_phase(&mut sim, max_time_fs);
+        let code = run_exit_code(&mut sim, mgr.db(), &a, cov.as_ref())?;
+        if code != 0 {
+            return Ok(code);
         }
-        if let Some(path) = hwf {
-            let file = std::fs::File::create(&path)
-                .map_err(|e| anyhow::anyhow!("cannot create {}: {}", path.display(), e))?;
-            let sink = hdl_wave::sinks::hwf::HwfSink::new(file, sim.flat());
-            sim.add_observer(Box::new(hdl_wave::SinkAdapter {
-                sink,
-                flat: sim.flat().clone(),
-            }));
-            println!("hdlsim: .hwf waves will be written to {}", path.display());
-        }
-        if let Some(path) = fst {
-            let file = std::fs::File::create(&path)
-                .map_err(|e| anyhow::anyhow!("cannot create {}: {}", path.display(), e))?;
-            let sink = hdl_wave::sinks::fst::FstSink::new(file, sim.flat());
-            sim.add_observer(Box::new(hdl_wave::SinkAdapter {
-                sink,
-                flat: sim.flat().clone(),
-            }));
-            println!("hdlsim: .fst waves will be written to {}", path.display());
-        }
-        if let Some(path) = wave {
-            let file = std::fs::File::create(&path)
-                .map_err(|e| anyhow::anyhow!("cannot create {}: {}", path.display(), e))?;
-            let sink = hdl_wave::sinks::html::HtmlSink::new(file, path.clone(), sim.flat());
-            sim.add_observer(Box::new(hdl_wave::SinkAdapter {
-                sink,
-                flat: sim.flat().clone(),
-            }));
-            println!("hdlsim: wave viewer will be written to {}", path.display());
-        }
-        let (live_bus, live_port) = if live {
-            let bus = hdl_wave::sinks::live::LiveBus::new(sim.flat());
-            let (bound, _server) = hdl_wave::sinks::live::spawn_live_server(bus.clone(), port)
-                .map_err(|e| anyhow::anyhow!("cannot start live server on port {}: {}", port, e))?;
-            sim.set_stop_flag(bus.stop_flag());
-            sim.add_observer(Box::new(hdl_wave::SinkAdapter {
-                sink: hdl_wave::sinks::live::LiveSink::new(bus.clone()),
-                flat: sim.flat().clone(),
-            }));
-            println!(
-                "hdlsim: live waves at http://127.0.0.1:{}/ (Ctrl-C or Stop button to end)",
-                bound
-            );
-            (Some(bus), Some(bound))
-        } else {
-            (None, None)
-        };
-        // Ctrl-C / SIGTERM: the handler only sets a flag (safe from the
-        // signal context); the kernel dumps the location at a safe point.
-        let interrupt_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        {
-            let f = interrupt_flag.clone();
-            if ctrlc::set_handler(move || f.store(true, std::sync::atomic::Ordering::Relaxed))
-                .is_err()
-            {
-                eprintln!("hdlsim: note: Ctrl-C handler unavailable; interrupt dumps disabled");
-            }
-        }
-        sim.set_interrupt_flag(interrupt_flag.clone(), 130);
-        if let Some(secs) = max_wall {
-            sim.set_wall_budget(std::time::Duration::from_secs_f64(secs));
-        }
-        if let Some(spec) = &a.watch {
-            sim.set_watch(spec, a.watch_x, a.watch_deltas, a.watch_max)
-                .map_err(anyhow::Error::msg)?;
-        }
-        sim.set_when_rules(&a.when).map_err(anyhow::Error::msg)?;
-        sim.set_examine_rules(&a.examine)
-            .map_err(anyhow::Error::msg)?;
-        sim.set_trace_assigns(&a.trace_assign)
-            .map_err(anyhow::Error::msg)?;
-        let sim_phase = crate::phase::Phase::start("simulate");
-        sim.run(max_time_fs);
-        sim.examine_flush_final();
-        sim_phase.done(format!("t={}", hdl_ir::fmt_time(sim.time())));
-        println!(
-            "hdlsim: simulation stopped at t={} ({} signals, {} processes)",
-            hdl_ir::fmt_time(sim.time()),
-            sim.flat().signals.len(),
-            sim.flat().procs.len()
-        );
-        // Ended by SIGINT/SIGTERM or --max-wall: the dump is already in the
-        // transcript; map it to the conventional exit code (130 / 124).
-        if let Some((reason, rc)) = sim.interrupt_info() {
-            println!("hdlsim: {reason} — exit code {rc}");
-            return Ok(rc);
-        }
-        if let Some(p) = &checkpoint {
-            sim.save_checkpoint(p)
-                .map_err(|e| anyhow::anyhow!("cannot write checkpoint {}: {}", p.display(), e))?;
-            println!("hdlsim: checkpoint written to {}", p.display());
-        }
-        if let Some(cov) = &cov {
-            let report = cov.borrow().report(mgr.db());
-            match &coverage_out {
-                Some(p) => {
-                    std::fs::write(p, &report)
-                        .map_err(|e| anyhow::anyhow!("cannot write {}: {}", p.display(), e))?;
-                    println!("hdlsim: coverage report written to {}", p.display());
-                }
-                None => print!("{}", report),
-            }
-        }
-        // A failed unit test (assert/report severity error|failure, $error/$fatal)
-        // makes the whole run fail: exit code 1 so CI/scripts catch it.
-        if sim.failures() > 0 {
-            let mut msg = format!("hdlsim: FAILED — {} test failure(s)", sim.failures());
-            // First failure gets a jump-to location when the kernel latched
-            // the failing statement's span.
-            if let Some(span) = sim.first_failure_span() {
-                msg = format!("{} (first at {})", msg, super::span_loc(mgr.db(), span));
-            }
-            println!(
-                "{}",
-                hdl_syntax::diagnostic::paint(
-                    hdl_syntax::diagnostic::color_enabled(),
-                    "1;31",
-                    &msg
-                )
-            );
-            return Ok(1);
-        }
-        if sim.error_stopped() {
-            // Stopped by an internal guard (combinational loop, delta-cycle or
-            // process-step limit): the transcript already carries the `error:`
-            // line — fail the run so CI does not read a truncated run as pass.
-            return Ok(1);
-        }
-        // std.env.finish(status): the STATUS argument becomes the process exit
-        // code (OS exit codes are 0..=255; values are truncated to that range).
-        if let Some(status) = sim.finish_status() {
-            // The tb chose this exit code — main must not print the
-            // issue-reporting hint for it. Name it in the transcript:
-            // hdlsim's own exit-code contract reserves 2 for usage errors,
-            // and a tb-chosen status is not an hdlsim failure.
-            println!(
-                "hdlsim: testbench std.env.finish({status}) — exit code {}",
-                status & 0xFF
-            );
-            super::mark_design_finish_exit();
-            return Ok(status & 0xFF);
-        }
-        if let Some(bus) = &live_bus {
-            // End the SSE streams (they drain their backlog first), but keep
-            // the HTTP server up so the finished waves stay in the browser
-            // until Ctrl-C.
-            bus.close();
-            if let Some(port) = live_port {
-                println!(
-                    "hdlsim: waves still viewable at http://127.0.0.1:{}/ — press Ctrl-C to exit",
-                    port
-                );
-                // The Ctrl-C handler is flag-based, so watch the flag here
-                // (short sleep slices) instead of relying on the default
-                // signal death to end the server.
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    if interrupt_flag.load(std::sync::atomic::Ordering::Relaxed) {
-                        break;
-                    }
-                }
-            }
-        }
+        wait_for_live_viewer(&live_bus, live_port, &interrupt_flag);
         Ok(0)
+    }
+}
+
+/// Compile the explicit files, then elaborate the top: a `--top` value or the
+/// default top pick. `None` = compile/elaborate errors or a phase memory
+/// limit — the diagnostics are already printed, exit 1.
+fn compile_and_elaborate(
+    opts: &CommonOpts,
+    a: &RunArgs,
+) -> anyhow::Result<Option<(LibraryManager, Design, elab::Flat)>> {
+    let (mut mgr, root) = build_manager(opts)?;
+    let files: Vec<PathBuf> = a
+        .files
+        .iter()
+        .map(|f| remap_into_bundle(f, &root))
+        .collect();
+    let mut design = Design::default();
+    let compile_phase = crate::phase::Phase::start("compile");
+    mgr.compile_files(&mut design, &files);
+    compile_phase.done(format!("{} modules", design.modules.len()));
+    if mgr.diags().has_errors() {
+        emit_diags(mgr.diags(), mgr.db());
+        return Ok(None);
+    }
+    if crate::phase::over_mem_limit("compile") {
+        return Ok(None);
+    }
+    let top_name = match &a.top {
+        Some(t) => t.clone(),
+        None => super::pick_default_top(&design)?,
+    };
+    let generics = super::parse_generics(&a.generic)?;
+    let flat = elaborate_top(&mut design, &top_name, &mut mgr, &generics)?;
+    if crate::phase::over_mem_limit("elaborate") {
+        return Ok(None);
+    }
+    if !mgr.diags().is_empty() {
+        emit_diags(mgr.diags(), mgr.db());
+    }
+    if mgr.diags().has_errors() {
+        // On-demand resolution compiles dependencies during elaboration;
+        // their errors must stop the run here — simulating a design that
+        // failed to compile produces garbage results (or hangs).
+        return Ok(None);
+    }
+    Ok(Some((mgr, design, flat)))
+}
+
+/// Re-lower the top with `-g NAME=VALUE` overrides applied and report the
+/// elaborate phase line.
+fn elaborate_top(
+    design: &mut Design,
+    top_name: &str,
+    mgr: &mut LibraryManager,
+    generics: &[(String, String)],
+) -> anyhow::Result<elab::Flat> {
+    let elab_phase = crate::phase::Phase::start("elaborate");
+    let flat = elab::elaborate_with_opts(design, top_name, mgr, true, generics)
+        .map_err(|e| anyhow::anyhow!("elaboration error: {}", e))?;
+    elab_phase.done(format!(
+        "{} signals, {} processes, {} assigns, max-mem-depth {}",
+        flat.signals.len(),
+        flat.procs.len(),
+        flat.assigns.len(),
+        flat.signals.iter().filter_map(|s| s.mem).max().unwrap_or(0)
+    ));
+    Ok(flat)
+}
+
+/// Restore from `--restore`, or build fresh after the allocation guard.
+/// `None` = the `sim-init` phase crossed the memory limit.
+fn build_sim(flat: elab::Flat, restore: Option<&PathBuf>) -> anyhow::Result<Option<Simulator>> {
+    let init_phase = crate::phase::Phase::start("sim-init");
+    let sim = match restore {
+        Some(p) => Simulator::restore_checkpoint(flat, p).map_err(anyhow::Error::msg)?,
+        None => {
+            // Refuse runaway allocations with the top-allocator report
+            // instead of aborting inside the first big `vec![…]`.
+            Simulator::alloc_report(&flat).map_err(anyhow::Error::msg)?;
+            Simulator::new(flat)
+        }
+    };
+    init_phase.done("state initialized");
+    if crate::phase::over_mem_limit("sim-init") {
+        return Ok(None);
+    }
+    Ok(Some(sim))
+}
+
+/// `--list-signals`: a query, not a run — print the (optionally filtered)
+/// signal names and exit before any simulation. The names come from the same
+/// flat list `--watch` matches against, so a copied name always watches.
+/// Matches go to stdout (grep-able), the count to stderr.
+fn list_signals_exit(sim: &Simulator, pattern: Option<&String>) -> Option<i32> {
+    let pattern = pattern?;
+    let mut names = sim.signal_names();
+    if !pattern.is_empty() {
+        let p = pattern.to_ascii_lowercase();
+        names.retain(|n| n.to_ascii_lowercase().contains(&p));
+    }
+    for n in &names {
+        println!("{n}");
+    }
+    if pattern.is_empty() {
+        eprintln!("hdlsim: {} signal(s)", names.len());
+    } else {
+        eprintln!("hdlsim: {} signal(s) matching '{}'", names.len(), pattern);
+    }
+    Some(0)
+}
+
+/// Kernel-side traces and guard overrides (`apply_global_args` armed the
+/// process-global knobs; these are Simulator fields, so they follow the
+/// (possibly restored) instance), the seed, `--progress` ticks, and the
+/// transcript observer every run carries.
+fn configure_sim(
+    sim: &mut Simulator,
+    opts: &CommonOpts,
+    seed: Option<u64>,
+    db: &hdl_syntax::source::SourceDb,
+) {
+    let ro = crate::commands::run_options();
+    sim.set_trace(
+        ro.trace_scheduler,
+        ro.trace_dispatch,
+        ro.trace_picked,
+        ro.trace_calls,
+    );
+    if let Some(n) = ro.max_proc_steps {
+        sim.set_max_proc_steps(n);
+    }
+    if let Some(n) = ro.max_func_depth {
+        sim.set_max_func_depth(n);
+    }
+    if let Some(n) = ro.max_fn_calls {
+        sim.set_max_fn_calls(n);
+    }
+    if let Some(s) = seed {
+        sim.set_seed(s);
+    }
+    if opts.progress {
+        // `--progress` also ticks in-simulation: decile lines against
+        // --max-time on stderr (see hdl_sim's progress module).
+        sim.set_progress_ticks(true);
+    }
+    sim.add_observer(Box::new(Transcript::new(db.clone())));
+}
+
+/// The coverage collector, kept behind a shared handle so the report can be
+/// written after the run.
+fn attach_coverage(
+    sim: &mut Simulator,
+    design: &Design,
+) -> Option<std::rc::Rc<std::cell::RefCell<hdl_sim::coverage::CoverageCollector>>> {
+    let widths: Vec<usize> = sim.flat().signals.iter().map(|s| s.width).collect();
+    let c = std::rc::Rc::new(std::cell::RefCell::new(
+        hdl_sim::coverage::CoverageCollector::new(design, &widths),
+    ));
+    sim.add_observer(Box::new(hdl_sim::coverage::SharedCollector(c.clone())));
+    Some(c)
+}
+
+/// Create a wave output file (shared by the sink blocks).
+fn create_wave_file(path: &Path) -> anyhow::Result<std::fs::File> {
+    std::fs::File::create(path)
+        .map_err(|e| anyhow::anyhow!("cannot create {}: {}", path.display(), e))
+}
+
+/// Attach the wave sinks (`--vcd`/`--hwf`/`--fst`/`--wave`) after the
+/// transcript and coverage observers. Returns the live bus and bound port
+/// when `--live` was given; the post-run path closes the bus there.
+fn attach_wave_sinks(
+    sim: &mut Simulator,
+    a: &RunArgs,
+) -> anyhow::Result<(Option<hdl_wave::sinks::live::LiveBus>, Option<u16>)> {
+    if let Some(path) = &a.vcd {
+        let sink = hdl_wave::sinks::vcd::VcdSink::new(create_wave_file(path)?, sim.flat());
+        sim.add_observer(Box::new(hdl_wave::SinkAdapter {
+            sink,
+            flat: sim.flat().clone(),
+        }));
+    }
+    if let Some(path) = &a.hwf {
+        let sink = hdl_wave::sinks::hwf::HwfSink::new(create_wave_file(path)?, sim.flat());
+        sim.add_observer(Box::new(hdl_wave::SinkAdapter {
+            sink,
+            flat: sim.flat().clone(),
+        }));
+        println!("hdlsim: .hwf waves will be written to {}", path.display());
+    }
+    if let Some(path) = &a.fst {
+        let sink = hdl_wave::sinks::fst::FstSink::new(create_wave_file(path)?, sim.flat());
+        sim.add_observer(Box::new(hdl_wave::SinkAdapter {
+            sink,
+            flat: sim.flat().clone(),
+        }));
+        println!("hdlsim: .fst waves will be written to {}", path.display());
+    }
+    if let Some(path) = &a.wave {
+        let sink =
+            hdl_wave::sinks::html::HtmlSink::new(create_wave_file(path)?, path.clone(), sim.flat());
+        sim.add_observer(Box::new(hdl_wave::SinkAdapter {
+            sink,
+            flat: sim.flat().clone(),
+        }));
+        println!("hdlsim: wave viewer will be written to {}", path.display());
+    }
+    if a.live {
+        let (bus, bound) = attach_live_sink(sim, a.port)?;
+        return Ok((Some(bus), Some(bound)));
+    }
+    Ok((None, None))
+}
+
+/// `--live`: serve the live wave viewer over HTTP+SSE. The server handle is
+/// dropped here (it stays alive as a background task); the bus is returned
+/// so the post-run path can end the SSE streams.
+fn attach_live_sink(
+    sim: &mut Simulator,
+    port: u16,
+) -> anyhow::Result<(hdl_wave::sinks::live::LiveBus, u16)> {
+    let bus = hdl_wave::sinks::live::LiveBus::new(sim.flat());
+    let (bound, _server) = hdl_wave::sinks::live::spawn_live_server(bus.clone(), port)
+        .map_err(|e| anyhow::anyhow!("cannot start live server on port {}: {}", port, e))?;
+    sim.set_stop_flag(bus.stop_flag());
+    sim.add_observer(Box::new(hdl_wave::SinkAdapter {
+        sink: hdl_wave::sinks::live::LiveSink::new(bus.clone()),
+        flat: sim.flat().clone(),
+    }));
+    println!(
+        "hdlsim: live waves at http://127.0.0.1:{}/ (Ctrl-C or Stop button to end)",
+        bound
+    );
+    Ok((bus, bound))
+}
+
+/// Ctrl-C / SIGTERM: the handler only sets a flag (safe from the signal
+/// context); the kernel dumps the location at a safe point. Also arms the
+/// `--max-wall` budget. Returns the flag the `--live` wait polls.
+fn arm_interrupt_guard(
+    sim: &mut Simulator,
+    max_wall: Option<f64>,
+) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    let interrupt_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let f = interrupt_flag.clone();
+        if ctrlc::set_handler(move || f.store(true, std::sync::atomic::Ordering::Relaxed)).is_err()
+        {
+            eprintln!("hdlsim: note: Ctrl-C handler unavailable; interrupt dumps disabled");
+        }
+    }
+    sim.set_interrupt_flag(interrupt_flag.clone(), 130);
+    if let Some(secs) = max_wall {
+        sim.set_wall_budget(std::time::Duration::from_secs_f64(secs));
+    }
+    interrupt_flag
+}
+
+/// The in-simulation probes: `--watch` (with x/deltas/cap) and the
+/// when/examine/trace-assign rule lists.
+fn arm_probes(sim: &mut Simulator, a: &RunArgs) -> anyhow::Result<()> {
+    if let Some(spec) = &a.watch {
+        sim.set_watch(spec, a.watch_x, a.watch_deltas, a.watch_max)
+            .map_err(anyhow::Error::msg)?;
+    }
+    sim.set_when_rules(&a.when).map_err(anyhow::Error::msg)?;
+    sim.set_examine_rules(&a.examine)
+        .map_err(anyhow::Error::msg)?;
+    sim.set_trace_assigns(&a.trace_assign)
+        .map_err(anyhow::Error::msg)?;
+    Ok(())
+}
+
+/// The simulate phase: run to the time budget, flush the final examines, and
+/// print the stopped line with the design size.
+fn simulate_phase(sim: &mut Simulator, max_time_fs: u64) {
+    let sim_phase = crate::phase::Phase::start("simulate");
+    sim.run(max_time_fs);
+    sim.examine_flush_final();
+    sim_phase.done(format!("t={}", hdl_ir::fmt_time(sim.time())));
+    println!(
+        "hdlsim: simulation stopped at t={} ({} signals, {} processes)",
+        hdl_ir::fmt_time(sim.time()),
+        sim.flat().signals.len(),
+        sim.flat().procs.len()
+    );
+}
+
+/// The post-run exit code: SIGINT/SIGTERM/`--max-wall` map to 130/124, a
+/// failed unit test or an internal-guard stop exits 1, and
+/// std.env.finish(status) becomes the process exit code. On the paths that
+/// reach them, the `--checkpoint` file and the coverage report are written.
+fn run_exit_code(
+    sim: &mut Simulator,
+    db: &hdl_syntax::source::SourceDb,
+    a: &RunArgs,
+    cov: Option<&std::rc::Rc<std::cell::RefCell<hdl_sim::coverage::CoverageCollector>>>,
+) -> anyhow::Result<i32> {
+    // Ended by SIGINT/SIGTERM or --max-wall: the dump is already in the
+    // transcript; map it to the conventional exit code (130 / 124).
+    if let Some((reason, rc)) = sim.interrupt_info() {
+        println!("hdlsim: {reason} — exit code {rc}");
+        return Ok(rc);
+    }
+    if let Some(p) = &a.checkpoint {
+        sim.save_checkpoint(p)
+            .map_err(|e| anyhow::anyhow!("cannot write checkpoint {}: {}", p.display(), e))?;
+        println!("hdlsim: checkpoint written to {}", p.display());
+    }
+    if let Some(cov) = cov {
+        report_coverage(cov, db, a.coverage_out.as_ref())?;
+    }
+    if let Some(code) = failures_exit(sim, db) {
+        return Ok(code);
+    }
+    if sim.error_stopped() {
+        // Stopped by an internal guard (combinational loop, delta-cycle or
+        // process-step limit): the transcript already carries the `error:`
+        // line — fail the run so CI does not read a truncated run as pass.
+        return Ok(1);
+    }
+    if let Some(code) = finish_status_exit(sim) {
+        return Ok(code);
+    }
+    Ok(0)
+}
+
+/// The `--coverage` report: written to `--coverage-out`, or printed.
+fn report_coverage(
+    cov: &std::rc::Rc<std::cell::RefCell<hdl_sim::coverage::CoverageCollector>>,
+    db: &hdl_syntax::source::SourceDb,
+    out: Option<&PathBuf>,
+) -> anyhow::Result<()> {
+    let report = cov.borrow().report(db);
+    match out {
+        Some(p) => {
+            std::fs::write(p, &report)
+                .map_err(|e| anyhow::anyhow!("cannot write {}: {}", p.display(), e))?;
+            println!("hdlsim: coverage report written to {}", p.display());
+        }
+        None => print!("{}", report),
+    }
+    Ok(())
+}
+
+/// Exit 1 with the FAILED line (and the first failure's jump-to location)
+/// when a unit test failed: a failed test (assert/report severity
+/// error|failure, `$error`/`$fatal`) makes the whole run fail so CI and
+/// scripts catch it.
+fn failures_exit(sim: &Simulator, db: &hdl_syntax::source::SourceDb) -> Option<i32> {
+    (sim.failures() > 0).then(|| {
+        let mut msg = format!("hdlsim: FAILED — {} test failure(s)", sim.failures());
+        // First failure gets a jump-to location when the kernel latched
+        // the failing statement's span.
+        if let Some(span) = sim.first_failure_span() {
+            msg = format!("{} (first at {})", msg, super::span_loc(db, span));
+        }
+        println!(
+            "{}",
+            hdl_syntax::diagnostic::paint(hdl_syntax::diagnostic::color_enabled(), "1;31", &msg)
+        );
+        1
+    })
+}
+
+/// std.env.finish(status): the STATUS argument becomes the process exit code
+/// (OS exit codes are 0..=255). The tb chose this exit code — main must not
+/// print the issue-reporting hint for it: hdlsim's own exit-code contract
+/// reserves 2 for usage errors, and a tb-chosen status is not an hdlsim
+/// failure.
+fn finish_status_exit(sim: &Simulator) -> Option<i32> {
+    let status = sim.finish_status()?;
+    println!(
+        "hdlsim: testbench std.env.finish({status}) — exit code {}",
+        status & 0xFF
+    );
+    super::mark_design_finish_exit();
+    Some(status & 0xFF)
+}
+
+/// `--live`: end the SSE streams (they drain their backlog first), but keep
+/// the HTTP server up so the finished waves stay in the browser until
+/// Ctrl-C. The Ctrl-C handler is flag-based, so watch the flag here (short
+/// sleep slices) instead of relying on the default signal death to end the
+/// server.
+fn wait_for_live_viewer(
+    bus: &Option<hdl_wave::sinks::live::LiveBus>,
+    port: Option<u16>,
+    interrupt_flag: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    let Some(bus) = bus else { return };
+    bus.close();
+    let Some(port) = port else { return };
+    println!(
+        "hdlsim: waves still viewable at http://127.0.0.1:{}/ — press Ctrl-C to exit",
+        port
+    );
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if interrupt_flag.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
     }
 }

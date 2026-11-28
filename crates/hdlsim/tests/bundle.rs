@@ -125,8 +125,20 @@ fn bundle_multilibrary_vhdl_project_roundtrip() {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // The archive must contain both libraries plus the generated config.
-    let bytes = std::fs::read(&tar).unwrap();
+    assert_archive_contents(&tar);
+    // Run testbenches from the bundle alone, from an unrelated cwd: tb_alu
+    // pulls `rv32i.alu` across the library boundary, tb_cpu_fib runs a whole
+    // program on the cpu (which pulls alu/decode/regfile/imem/dmem).
+    for tb in ["tb_alu", "tb_cpu_fib"] {
+        run_tb_from_bundle(&tar, tb);
+    }
+    let _ = std::fs::remove_file(&tar);
+}
+
+/// The archive must contain both libraries plus the generated config, and
+/// the config must map both library names.
+fn assert_archive_contents(tar: &std::path::Path) {
+    let bytes = std::fs::read(tar).unwrap();
     let entries = hdl_lib::bundle::read_tar(&bytes).unwrap();
     let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
     for expected in [
@@ -144,34 +156,31 @@ fn bundle_multilibrary_vhdl_project_roundtrip() {
     let ini_text = String::from_utf8_lossy(&ini.data);
     assert!(ini_text.contains("rv32i = libs/rv32i"), "{}", ini_text);
     assert!(ini_text.contains("work = libs/work"), "{}", ini_text);
+}
 
-    // Run testbenches from the bundle alone, from an unrelated cwd: tb_alu
-    // pulls `rv32i.alu` across the library boundary, tb_cpu_fib runs a whole
-    // program on the cpu (which pulls alu/decode/regfile/imem/dmem).
-    for tb in ["tb_alu", "tb_cpu_fib"] {
-        let out = hdlsim()
-            .current_dir(std::env::temp_dir())
-            .args([
-                "run",
-                "--bundle",
-                tar.to_str().unwrap(),
-                "--top",
-                tb,
-                "--max-time",
-                "10us",
-            ])
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            out.status.success() && stdout.contains("PASS"),
-            "run --bundle --top {} failed ({:?}):\n{}",
+/// One testbench run from the bundle alone, from an unrelated cwd.
+fn run_tb_from_bundle(tar: &std::path::Path, tb: &str) {
+    let out = hdlsim()
+        .current_dir(std::env::temp_dir())
+        .args([
+            "run",
+            "--bundle",
+            tar.to_str().unwrap(),
+            "--top",
             tb,
-            out.status,
-            stdout
-        );
-    }
-    let _ = std::fs::remove_file(&tar);
+            "--max-time",
+            "10us",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("PASS"),
+        "run --bundle --top {} failed ({:?}):\n{}",
+        tb,
+        out.status,
+        stdout
+    );
 }
 
 #[test]

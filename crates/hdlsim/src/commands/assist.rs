@@ -91,24 +91,18 @@ fn hits(ws: &[String], kws: &[&str]) -> bool {
     kws.iter().any(|k| ws.iter().any(|w| w == k))
 }
 
-/// Route a prompt to a task. `top` is the `--top` unit if given; `files` are
-/// the file-like tokens extracted from the prompt. Pure: no I/O, so the
-/// routing table is unit-testable.
-pub fn route(prompt: &str, top: Option<&str>, files: &[String]) -> Suggestion {
-    let ws = words(prompt);
-    let top_or = top.unwrap_or("<top>");
-    // 1. A diagnostic code in the prompt: explain it inline.
-    if let Some(code) = extract_code(prompt) {
-        return Suggestion {
-            command: vec!["explain".to_string(), code.clone()],
-            rationale: format!("the prompt mentions diagnostic code {}", code),
-            inline: true,
-        };
-    }
-    // 2. Run the testbenches as a regression with a JUnit report.
-    if hits(
-        &ws,
-        &[
+/// One routing rule: the keywords that trigger it (any word hit routes) and
+/// the command builder, called with (`--top`, file tokens, `--top` or the
+/// `<top>` placeholder).
+struct Rule {
+    keywords: &'static [&'static str],
+    build: fn(top: Option<&str>, files: &[String], top_or: &str) -> Suggestion,
+}
+
+/// The keyword routing table, in priority order (first matching rule wins).
+static RULES: &[Rule] = &[
+    Rule {
+        keywords: &[
             "test",
             "tests",
             "testbench",
@@ -117,35 +111,14 @@ pub fn route(prompt: &str, top: Option<&str>, files: &[String]) -> Suggestion {
             "regression",
             "junit",
         ],
-    ) {
-        let mut command = vec![
-            "regress".to_string(),
-            "--junit".to_string(),
-            "results.xml".to_string(),
-        ];
-        if let Some(t) = top {
-            command.push(t.to_string());
-        }
-        return Suggestion {
-            command,
-            rationale: "run the testbenches and write a JUnit XML report".to_string(),
-            inline: false,
-        };
-    }
-    // 3. Lint, applying the safe automatic fixes.
-    if hits(&ws, &["lint", "linter"]) {
-        let mut command = vec!["lint".to_string(), "--fix".to_string()];
-        command.extend(files.iter().cloned());
-        return Suggestion {
-            command,
-            rationale: "lint the mentioned files and apply safe fixes".to_string(),
-            inline: false,
-        };
-    }
-    // 4. Format the mentioned files in place.
-    if hits(
-        &ws,
-        &[
+        build: route_regress,
+    },
+    Rule {
+        keywords: &["lint", "linter"],
+        build: route_lint,
+    },
+    Rule {
+        keywords: &[
             "format",
             "formatting",
             "fmt",
@@ -153,20 +126,10 @@ pub fn route(prompt: &str, top: Option<&str>, files: &[String]) -> Suggestion {
             "prettify",
             "beautify",
         ],
-    ) {
-        let mut command = vec!["fmt".to_string(), "-w".to_string()];
-        command.extend(files.iter().cloned());
-        return Suggestion {
-            command,
-            rationale: "format the mentioned files in place".to_string(),
-            inline: false,
-        };
-    }
-    // 5. Check/compile (e.g. "why does tb.v fail"): run check in-process on
-    //    the mentioned files and explain every diagnostic inline.
-    if hits(
-        &ws,
-        &[
+        build: route_fmt,
+    },
+    Rule {
+        keywords: &[
             "check",
             "compile",
             "compilation",
@@ -180,21 +143,10 @@ pub fn route(prompt: &str, top: Option<&str>, files: &[String]) -> Suggestion {
             "diagnose",
             "diagnostics",
         ],
-    ) {
-        let mut command = vec!["check".to_string()];
-        command.extend(files.iter().cloned());
-        let inline = !files.is_empty();
-        return Suggestion {
-            command,
-            rationale: "compile the mentioned files and report diagnostics (explained inline)"
-                .to_string(),
-            inline,
-        };
-    }
-    // 6. Dependency listing.
-    if hits(
-        &ws,
-        &[
+        build: route_check,
+    },
+    Rule {
+        keywords: &[
             "depend",
             "depends",
             "dependency",
@@ -206,19 +158,10 @@ pub fn route(prompt: &str, top: Option<&str>, files: &[String]) -> Suggestion {
             "include",
             "includes",
         ],
-    ) {
-        let mut command = vec!["deps".to_string(), "--top".to_string(), top_or.to_string()];
-        command.extend(files.iter().cloned());
-        return Suggestion {
-            command,
-            rationale: "list every file the top unit depends on, transitively".to_string(),
-            inline: false,
-        };
-    }
-    // 7. Waveform dump.
-    if hits(
-        &ws,
-        &[
+        build: route_deps,
+    },
+    Rule {
+        keywords: &[
             "wave",
             "waves",
             "waveform",
@@ -228,43 +171,14 @@ pub fn route(prompt: &str, top: Option<&str>, files: &[String]) -> Suggestion {
             "dump",
             "gtkwave",
         ],
-    ) {
-        let mut command = vec![
-            "run".to_string(),
-            "--top".to_string(),
-            top_or.to_string(),
-            "--vcd".to_string(),
-            "waves.vcd".to_string(),
-        ];
-        command.extend(files.iter().cloned());
-        return Suggestion {
-            command,
-            rationale: "simulate the top and dump a VCD waveform".to_string(),
-            inline: false,
-        };
-    }
-    // 8. Run a do-file script.
-    if hits(
-        &ws,
-        &["script", "scripts", "tcl", "do-file", "dofile", "macro"],
-    ) {
-        let mut command = vec![
-            "do".to_string(),
-            "script.do".to_string(),
-            "--top".to_string(),
-            top_or.to_string(),
-        ];
-        command.extend(files.iter().cloned());
-        return Suggestion {
-            command,
-            rationale: "run a mini-Tcl do-file against the top".to_string(),
-            inline: false,
-        };
-    }
-    // 9. Editor (LSP) integration.
-    if hits(
-        &ws,
-        &[
+        build: route_wave,
+    },
+    Rule {
+        keywords: &["script", "scripts", "tcl", "do-file", "dofile", "macro"],
+        build: route_script,
+    },
+    Rule {
+        keywords: &[
             "lsp",
             "editor",
             "editors",
@@ -274,12 +188,133 @@ pub fn route(prompt: &str, top: Option<&str>, files: &[String]) -> Suggestion {
             "completion",
             "autocomplete",
         ],
-    ) {
+        build: route_lsp,
+    },
+];
+
+/// Run the testbenches as a regression with a JUnit report.
+fn route_regress(top: Option<&str>, _files: &[String], _top_or: &str) -> Suggestion {
+    let mut command = vec![
+        "regress".to_string(),
+        "--junit".to_string(),
+        "results.xml".to_string(),
+    ];
+    if let Some(t) = top {
+        command.push(t.to_string());
+    }
+    Suggestion {
+        command,
+        rationale: "run the testbenches and write a JUnit XML report".to_string(),
+        inline: false,
+    }
+}
+
+/// Lint the mentioned files, applying the safe automatic fixes.
+fn route_lint(_top: Option<&str>, files: &[String], _top_or: &str) -> Suggestion {
+    let mut command = vec!["lint".to_string(), "--fix".to_string()];
+    command.extend(files.iter().cloned());
+    Suggestion {
+        command,
+        rationale: "lint the mentioned files and apply safe fixes".to_string(),
+        inline: false,
+    }
+}
+
+/// Format the mentioned files in place.
+fn route_fmt(_top: Option<&str>, files: &[String], _top_or: &str) -> Suggestion {
+    let mut command = vec!["fmt".to_string(), "-w".to_string()];
+    command.extend(files.iter().cloned());
+    Suggestion {
+        command,
+        rationale: "format the mentioned files in place".to_string(),
+        inline: false,
+    }
+}
+
+/// Check/compile (e.g. "why does tb.v fail"): run check on the mentioned
+/// files and explain every diagnostic inline (only when files were named).
+fn route_check(_top: Option<&str>, files: &[String], _top_or: &str) -> Suggestion {
+    let mut command = vec!["check".to_string()];
+    command.extend(files.iter().cloned());
+    Suggestion {
+        command,
+        rationale: "compile the mentioned files and report diagnostics (explained inline)"
+            .to_string(),
+        inline: !files.is_empty(),
+    }
+}
+
+/// Dependency listing.
+fn route_deps(_top: Option<&str>, files: &[String], top_or: &str) -> Suggestion {
+    let mut command = vec!["deps".to_string(), "--top".to_string(), top_or.to_string()];
+    command.extend(files.iter().cloned());
+    Suggestion {
+        command,
+        rationale: "list every file the top unit depends on, transitively".to_string(),
+        inline: false,
+    }
+}
+
+/// Waveform dump.
+fn route_wave(_top: Option<&str>, files: &[String], top_or: &str) -> Suggestion {
+    let mut command = vec![
+        "run".to_string(),
+        "--top".to_string(),
+        top_or.to_string(),
+        "--vcd".to_string(),
+        "waves.vcd".to_string(),
+    ];
+    command.extend(files.iter().cloned());
+    Suggestion {
+        command,
+        rationale: "simulate the top and dump a VCD waveform".to_string(),
+        inline: false,
+    }
+}
+
+/// Run a do-file script.
+fn route_script(_top: Option<&str>, files: &[String], top_or: &str) -> Suggestion {
+    let mut command = vec![
+        "do".to_string(),
+        "script.do".to_string(),
+        "--top".to_string(),
+        top_or.to_string(),
+    ];
+    command.extend(files.iter().cloned());
+    Suggestion {
+        command,
+        rationale: "run a mini-Tcl do-file against the top".to_string(),
+        inline: false,
+    }
+}
+
+/// Editor (LSP) integration.
+fn route_lsp(_top: Option<&str>, _files: &[String], _top_or: &str) -> Suggestion {
+    Suggestion {
+        command: vec!["lsp".to_string()],
+        rationale: "start the language server over stdio for editor integration".to_string(),
+        inline: false,
+    }
+}
+
+/// Route a prompt to a task. `top` is the `--top` unit if given; `files` are
+/// the file-like tokens extracted from the prompt. Pure: no I/O, so the
+/// routing table is unit-testable.
+pub fn route(prompt: &str, top: Option<&str>, files: &[String]) -> Suggestion {
+    let ws = words(prompt);
+    // 1. A diagnostic code in the prompt: explain it inline.
+    if let Some(code) = extract_code(prompt) {
         return Suggestion {
-            command: vec!["lsp".to_string()],
-            rationale: "start the language server over stdio for editor integration".to_string(),
-            inline: false,
+            command: vec!["explain".to_string(), code.clone()],
+            rationale: format!("the prompt mentions diagnostic code {}", code),
+            inline: true,
         };
+    }
+    // 2.–9. Keyword rules, first match wins.
+    for rule in RULES {
+        if hits(&ws, rule.keywords) {
+            return (rule.build)(top, files, top.unwrap_or("<top>"));
+        }
     }
     // 10. Help or unmatched: print the task list inline.
     let known = hits(&ws, &["help", "tasks", "overview"]) || prompt.contains("what can");
