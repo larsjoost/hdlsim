@@ -628,63 +628,76 @@ impl<'a> Lower<'a> {
         if let Some(base) = base {
             let span = d.span();
             let base_name = self.kw(&base);
-            let (w, signed, mem, is_real) = self.resolve_type(&base, constraint.as_ref(), span);
-            let _ = mem;
-            // Keep record/array base types as-is; a REAL subtype stays REAL
-            // (LRM 1076 §5.3: a subtype has its base's type — the range
-            // constraint does not change the representation, so
-            // `subtype POSITIVE_REAL is REAL range 0.0 to REAL'HIGH`
-            // must still be a 64-bit real, not a width-from-range vector).
-            match self.types.get(&base_name).cloned() {
-                Some(mut ti @ (TypeInfo::Record { .. } | TypeInfo::Array { .. })) => {
-                    // An array subtype's constraint bounds its objects:
-                    // carry it in the dims so signal declarations,
-                    // aggregates, and `'length` see the subtype's range,
-                    // not the unconstrained base's. A box `<>` constraint
-                    // adds nothing — keep the base dims.
-                    if let TypeInfo::Array { depth, dims, .. } = &mut ti {
-                        if let Some(c) = &constraint {
+            let (w, signed, _, is_real) = self.resolve_type(&base, constraint.as_ref(), span);
+            self.register_subtype_type(name, &base_name, constraint.as_ref(), w, signed, is_real);
+        }
+    }
+
+    /// Register the subtype name from its resolved base. Record/array bases
+    /// keep their TypeInfo (an array's constraint bounds its dims); a REAL
+    /// base stays REAL (LRM 1076 §5.3: a subtype has its base's type — the
+    /// range constraint does not change the representation, so
+    /// `subtype POSITIVE_REAL is REAL range 0.0 to REAL'HIGH` must still be
+    /// a 64-bit real, not a width-from-range vector); anything else becomes
+    /// a width-constrained vector.
+    fn register_subtype_type(
+        &mut self,
+        name: String,
+        base_name: &str,
+        constraint: Option<&SyntaxNode>,
+        w: usize,
+        signed: bool,
+        is_real: bool,
+    ) {
+        match self.types.get(base_name).cloned() {
+            Some(mut ti @ (TypeInfo::Record { .. } | TypeInfo::Array { .. })) => {
+                // An array subtype's constraint bounds its objects:
+                // carry it in the dims so signal declarations,
+                // aggregates, and `'length` see the subtype's range,
+                // not the unconstrained base's. A box `<>` constraint
+                // adds nothing — keep the base dims.
+                if let TypeInfo::Array { depth, dims, .. } = &mut ti {
+                    if let Some(c) = constraint {
+                        if !self.text(c).contains("<>") {
+                            let cd = self.constraint_dims(c);
+                            if !cd.is_empty() {
+                                *depth = cd.iter().map(|(_, s)| (*s).max(1)).product();
+                                *dims = cd;
+                            }
+                        }
+                    }
+                }
+                self.types.insert(name, ti);
+            }
+            _ if is_real => {
+                self.types.insert(name, TypeInfo::Real);
+            }
+            _ => {
+                if constraint.is_some() {
+                    self.type_widths.insert(name.clone(), w.max(1));
+                    // Keep the constrained range for vector subtypes:
+                    // aggregates onto such signals and their `'range`
+                    // loops need the low bound, not only the width.
+                    if matches!(self.types.get(base_name), Some(TypeInfo::Vector { .. })) {
+                        if let Some(c) = constraint {
                             if !self.text(c).contains("<>") {
                                 let cd = self.constraint_dims(c);
                                 if !cd.is_empty() {
-                                    *depth = cd.iter().map(|(_, s)| (*s).max(1)).product();
-                                    *dims = cd;
+                                    self.type_dims.insert(name.clone(), cd);
                                 }
                             }
                         }
                     }
-                    self.types.insert(name, ti);
                 }
-                _ if is_real => {
-                    self.types.insert(name, TypeInfo::Real);
+                // Element width of a Vector-based subtype: `string`
+                // subtypes are character arrays (8), others 1 —
+                // `array_elem_width` consults this for value-shape
+                // folds (`dims_from_init`). Recorded before `name`
+                // moves into `types`.
+                if let Some(e) = self.array_elem_width(base_name) {
+                    self.type_elem.insert(name.clone(), e);
                 }
-                _ => {
-                    if constraint.is_some() {
-                        self.type_widths.insert(name.clone(), w.max(1));
-                        // Keep the constrained range for vector subtypes:
-                        // aggregates onto such signals and their `'range`
-                        // loops need the low bound, not only the width.
-                        if matches!(self.types.get(&base_name), Some(TypeInfo::Vector { .. })) {
-                            if let Some(c) = &constraint {
-                                if !self.text(c).contains("<>") {
-                                    let cd = self.constraint_dims(c);
-                                    if !cd.is_empty() {
-                                        self.type_dims.insert(name.clone(), cd);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // Element width of a Vector-based subtype: `string`
-                    // subtypes are character arrays (8), others 1 —
-                    // `array_elem_width` consults this for value-shape
-                    // folds (`dims_from_init`). Recorded before `name`
-                    // moves into `types`.
-                    if let Some(e) = self.array_elem_width(&base_name) {
-                        self.type_elem.insert(name.clone(), e);
-                    }
-                    self.types.insert(name, TypeInfo::Vector { signed });
-                }
+                self.types.insert(name, TypeInfo::Vector { signed });
             }
         }
     }
