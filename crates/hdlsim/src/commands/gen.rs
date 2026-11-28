@@ -9,6 +9,7 @@ use clap::Parser;
 use hdl_ir::elab::UnitResolver;
 use hdl_ir::gen;
 use hdl_ir::Design;
+use hdl_lib::LibraryManager;
 use hdl_syntax::language::Language;
 use std::path::PathBuf;
 
@@ -74,45 +75,57 @@ impl Command for Gen {
         if !files.is_empty() {
             mgr.compile_files(&mut design, &files);
         }
-        // Resolve the top from the libraries if it was not among the given
-        // files. (No full elaboration: a DUT with ports is not a valid sim
-        // top, and we only need its ModuleIr.)
-        if design.modules.iter().all(|m| m.name != top) {
-            if let Err(e) = mgr.resolve(&mut design, &top) {
-                eprintln!("hdlsim gen: {}", e);
-                return Ok(1);
-            }
-        }
-        if design.modules.iter().all(|m| m.name != top) {
-            eprintln!("hdlsim gen: no module named '{}'", top);
-            return Ok(1);
-        }
-        if mgr.diags().has_errors() {
-            eprint!("{}", mgr.diags().render_all(mgr.db()));
-            return Ok(1);
-        }
-        let lang = match lang {
-            Some(l) => l,
-            None => mgr
-                .unit_file(&top)
-                .and_then(|p| Language::from_path(&p))
-                .or_else(|| files.first().and_then(|f| Language::from_path(f)))
-                .unwrap_or(Language::Verilog),
-        };
-        let src = gen::testbench(&design, &top, lang).map_err(anyhow::Error::msg)?;
-        match &out {
-            Some(p) => {
-                std::fs::write(p, &src)
-                    .map_err(|e| anyhow::anyhow!("cannot write {}: {}", p.display(), e))?;
-                println!(
-                    "wrote {} ({} lines, {})",
-                    p.display(),
-                    src.lines().count(),
-                    lang.name()
-                );
-            }
-            None => print!("{}", src),
-        }
-        Ok(0)
+        write_testbench(&mut mgr, &mut design, &top, lang, out, &files)
     }
+}
+
+/// Resolve `top` (from the given files or the libraries), pick the output
+/// language (override or inferred), generate the testbench skeleton and
+/// write it to `out` (stdout when `None`). (No full elaboration: a DUT with
+/// ports is not a valid sim top, and we only need its ModuleIr.)
+fn write_testbench(
+    mgr: &mut LibraryManager,
+    design: &mut Design,
+    top: &str,
+    lang: Option<Language>,
+    out: Option<PathBuf>,
+    files: &[PathBuf],
+) -> anyhow::Result<i32> {
+    if design.modules.iter().all(|m| m.name != top) {
+        if let Err(e) = mgr.resolve(design, top) {
+            eprintln!("hdlsim gen: {}", e);
+            return Ok(1);
+        }
+    }
+    if design.modules.iter().all(|m| m.name != top) {
+        eprintln!("hdlsim gen: no module named '{}'", top);
+        return Ok(1);
+    }
+    if mgr.diags().has_errors() {
+        eprint!("{}", mgr.diags().render_all(mgr.db()));
+        return Ok(1);
+    }
+    let lang = match lang {
+        Some(l) => l,
+        None => mgr
+            .unit_file(top)
+            .and_then(|p| Language::from_path(&p))
+            .or_else(|| files.first().and_then(|f| Language::from_path(f)))
+            .unwrap_or(Language::Verilog),
+    };
+    let src = gen::testbench(design, top, lang).map_err(anyhow::Error::msg)?;
+    match &out {
+        Some(p) => {
+            std::fs::write(p, &src)
+                .map_err(|e| anyhow::anyhow!("cannot write {}: {}", p.display(), e))?;
+            println!(
+                "wrote {} ({} lines, {})",
+                p.display(),
+                src.lines().count(),
+                lang.name()
+            );
+        }
+        None => print!("{}", src),
+    }
+    Ok(0)
 }
