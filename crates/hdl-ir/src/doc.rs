@@ -231,7 +231,18 @@ fn module_page(
         html_escape(&u.file),
         u.line
     );
-    body.push_str("<h2>Parameters</h2>\n");
+    body.push_str(&params_table(m));
+    body.push_str(&ports_table(m));
+    body.push_str(&instances_table(m, page_of));
+    body.push_str("<h2>Source</h2>\n<pre class=\"src\">");
+    body.push_str(src_html);
+    body.push_str("</pre>\n");
+    shell(&format!("hdlsim docs \u{2014} {}", m.name), &body)
+}
+
+/// The `<h2>Parameters</h2>` section: name/default table, or "none".
+fn params_table(m: &ModuleIr) -> String {
+    let mut body = String::from("<h2>Parameters</h2>\n");
     if m.params.is_empty() {
         body.push_str("<p class=\"meta\">none</p>\n");
     } else {
@@ -245,7 +256,12 @@ fn module_page(
         }
         body.push_str("</table>\n");
     }
-    body.push_str("<h2>Ports</h2>\n");
+    body
+}
+
+/// The `<h2>Ports</h2>` section: name/direction/width table, or "none".
+fn ports_table(m: &ModuleIr) -> String {
+    let mut body = String::from("<h2>Ports</h2>\n");
     if m.ports.is_empty() {
         body.push_str("<p class=\"meta\">none</p>\n");
     } else {
@@ -261,7 +277,13 @@ fn module_page(
         }
         body.push_str("</table>\n");
     }
-    body.push_str("<h2>Instances</h2>\n");
+    body
+}
+
+/// The `<h2>Instances</h2>` section; an instance links to the page of the
+/// instantiated unit when that unit is part of the design.
+fn instances_table(m: &ModuleIr, page_of: &HashMap<String, String>) -> String {
+    let mut body = String::from("<h2>Instances</h2>\n");
     if m.instances.is_empty() {
         body.push_str("<p class=\"meta\">none</p>\n");
     } else {
@@ -283,10 +305,7 @@ fn module_page(
         }
         body.push_str("</table>\n");
     }
-    body.push_str("<h2>Source</h2>\n<pre class=\"src\">");
-    body.push_str(src_html);
-    body.push_str("</pre>\n");
-    shell(&format!("hdlsim docs \u{2014} {}", m.name), &body)
+    body
 }
 
 /// Generate the HTML docs for `design` into `out_dir`. `files` are the source
