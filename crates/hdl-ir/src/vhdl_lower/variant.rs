@@ -315,9 +315,71 @@ pub fn lower_entity_variant(
     overrides: &HashMap<String, Value>,
     suffix: &str,
 ) -> Vec<ModuleIr> {
+    let mut lx = pkg_seeded_lowerer(db, diags, pkgs, pkg_funcs, cfgs, &[root], root);
+    let lname = entity_name.to_ascii_lowercase();
+    lx.variant = Some(VariantSpec {
+        entity: lname.clone(),
+        suffix: suffix.to_string(),
+        overrides: overrides.clone(),
+    });
+    let mut modules: Vec<ModuleIr> = Vec::new();
+    let mut entities: HashMap<String, usize> = HashMap::new();
+    variant_entity_modules(&mut lx, root, &lname, &mut modules, &mut entities);
+    if modules.is_empty() {
+        return modules;
+    }
+    let vent = format!("{lname}{suffix}");
+    let mut last_arch: HashMap<String, String> = HashMap::new();
+    lower_archs_of_entity(
+        &mut lx,
+        root,
+        db,
+        &lname,
+        &mut modules,
+        &entities,
+        &mut last_arch,
+    );
+    // Architectures in sibling files: a fresh scope per file (the entity's
+    // context clauses plus the file's own), bound to the variant entity
+    // module just lowered.
+    let ent_maps = lx.entity_maps.clone();
+    let ent_maps_by_dir = lx.entity_maps_by_dir.clone();
+    for r in arch_roots {
+        let mut lax = pkg_seeded_lowerer(db, diags, pkgs, pkg_funcs, cfgs, &[root, r], r);
+        // The entity's signal/type snapshot (record fields, signedness,
+        // entity constants and types) — an architecture in another file
+        // needs it to resolve field selects (LRM 1076 §1.2).
+        lax.entity_maps = ent_maps.clone();
+        lax.entity_maps_by_dir = ent_maps_by_dir.clone();
+        lax.variant = Some(VariantSpec {
+            entity: lname.clone(),
+            suffix: suffix.to_string(),
+            overrides: overrides.clone(),
+        });
+        let ents: HashMap<String, usize> = [(lname.clone(), 0usize)].into_iter().collect();
+        lower_archs_of_entity(&mut lax, r, db, &lname, &mut modules, &ents, &mut last_arch);
+    }
+    let mut ventities: HashMap<String, usize> = HashMap::new();
+    ventities.insert(vent, 0);
+    apply_default_archs(&mut modules, &ventities, &last_arch, &HashMap::new(), None);
+    modules
+}
+
+/// A fresh `Lower` scope seeded with builtin types, the compiled
+/// package/config tables (name-keyed case-insensitively), and the context
+/// clauses of `roots` in order; `file_root` names the file being lowered.
+fn pkg_seeded_lowerer<'a>(
+    db: &'a SourceDb,
+    diags: &'a mut Vec<Diagnostic>,
+    pkgs: &HashMap<String, Rc<PackageIr>>,
+    pkg_funcs: &std::rc::Rc<HashMap<String, Vec<std::rc::Rc<FuncIr>>>>,
+    cfgs: &HashMap<String, Rc<ConfigIr>>,
+    roots: &[&SyntaxNode],
+    file_root: &SyntaxNode,
+) -> Lower<'a> {
     let mut lx = Lower::new(db, diags);
     lx.register_builtin_types();
-    lx.file_root = Some(root.clone());
+    lx.file_root = Some(file_root.clone());
     lx.pkgs = pkgs
         .iter()
         .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
@@ -327,15 +389,21 @@ pub fn lower_entity_variant(
         .iter()
         .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
         .collect();
-    lx.apply_context_clauses(root);
-    let lname = entity_name.to_ascii_lowercase();
-    lx.variant = Some(VariantSpec {
-        entity: lname.clone(),
-        suffix: suffix.to_string(),
-        overrides: overrides.clone(),
-    });
-    let mut modules: Vec<ModuleIr> = Vec::new();
-    let mut entities: HashMap<String, usize> = HashMap::new();
+    for r in roots {
+        lx.apply_context_clauses(r);
+    }
+    lx
+}
+
+/// Lower the `root` file's entities named `lname` into `modules`, indexing
+/// them in `entities` (a variant re-lowers exactly one entity).
+fn variant_entity_modules(
+    lx: &mut Lower<'_>,
+    root: &SyntaxNode,
+    lname: &str,
+    modules: &mut Vec<ModuleIr>,
+    entities: &mut HashMap<String, usize>,
+) {
     for child in real_children(root) {
         if child.kind() == SyntaxKind::Entity {
             let ename = real_children(&child)
@@ -346,79 +414,36 @@ pub fn lower_entity_variant(
                 })
                 .map(|k| lx.kw(k))
                 .unwrap_or_default();
-            if ename.eq_ignore_ascii_case(&lname) {
-                entities.insert(lname.clone(), modules.len());
+            if ename.eq_ignore_ascii_case(lname) {
+                entities.insert(lname.to_string(), modules.len());
                 modules.push(lx.lower_entity(&child));
             }
         }
     }
-    if modules.is_empty() {
-        return modules;
-    }
-    let vent = format!("{lname}{suffix}");
-    let mut last_arch: HashMap<String, String> = HashMap::new();
+}
+
+/// Lower every architecture in `root` that belongs to entity `lname`,
+/// recording each bound (entity, arch name) pair in `last_arch`.
+fn lower_archs_of_entity(
+    lx: &mut Lower<'_>,
+    root: &SyntaxNode,
+    db: &SourceDb,
+    lname: &str,
+    modules: &mut Vec<ModuleIr>,
+    entities: &HashMap<String, usize>,
+    last_arch: &mut HashMap<String, String>,
+) {
     for child in real_children(root) {
         if child.kind() == SyntaxKind::Architecture {
             if let Some((_, en)) = arch_entity(&child, db) {
-                if en.eq_ignore_ascii_case(&lname) {
-                    if let Some((ent, arch)) =
-                        lx.lower_architecture(&child, &mut modules, &entities)
-                    {
+                if en.eq_ignore_ascii_case(lname) {
+                    if let Some((ent, arch)) = lx.lower_architecture(&child, modules, entities) {
                         last_arch.insert(ent, arch);
                     }
                 }
             }
         }
     }
-    // Architectures in sibling files: a fresh scope per file (the entity's
-    // context clauses plus the file's own), bound to the variant entity
-    // module just lowered.
-    let ent_maps = lx.entity_maps.clone();
-    let ent_maps_by_dir = lx.entity_maps_by_dir.clone();
-    for r in arch_roots {
-        let mut lax = Lower::new(db, diags);
-        lax.register_builtin_types();
-        lax.file_root = Some(r.clone());
-        lax.pkgs = pkgs
-            .iter()
-            .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
-            .collect();
-        lax.funcs_ce = pkg_funcs.clone();
-        lax.cfgs = cfgs
-            .iter()
-            .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
-            .collect();
-        // The entity's signal/type snapshot (record fields, signedness,
-        // entity constants and types) — an architecture in another file
-        // needs it to resolve field selects (LRM 1076 §1.2).
-        lax.entity_maps = ent_maps.clone();
-        lax.entity_maps_by_dir = ent_maps_by_dir.clone();
-        lax.apply_context_clauses(root);
-        lax.apply_context_clauses(r);
-        lax.variant = Some(VariantSpec {
-            entity: lname.clone(),
-            suffix: suffix.to_string(),
-            overrides: overrides.clone(),
-        });
-        let ents: HashMap<String, usize> = [(lname.clone(), 0usize)].into_iter().collect();
-        for child in real_children(r) {
-            if child.kind() == SyntaxKind::Architecture {
-                if let Some((_, en)) = arch_entity(&child, db) {
-                    if en.eq_ignore_ascii_case(&lname) {
-                        if let Some((ent, arch)) =
-                            lax.lower_architecture(&child, &mut modules, &ents)
-                        {
-                            last_arch.insert(ent, arch);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let mut ventities: HashMap<String, usize> = HashMap::new();
-    ventities.insert(vent, 0);
-    apply_default_archs(&mut modules, &ventities, &last_arch, &HashMap::new(), None);
-    modules
 }
 
 /// The entity an architecture belongs to (`architecture NAME of ENTITY is ...`)
