@@ -11,7 +11,8 @@
 use hdl_ir::value::{Value, VX};
 use hdl_ir::{Expr, FormalShape, ShapeBind, SigId};
 
-use super::{FnRunner, ProcRunner, Simulator};
+use super::runners::{FnRunner, ProcRunner};
+use super::Simulator;
 
 impl Simulator {
     /// Execute function `fi` with the given argument expressions; returns
