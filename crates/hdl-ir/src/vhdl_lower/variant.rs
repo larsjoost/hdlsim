@@ -122,14 +122,14 @@ pub fn lower_pending_architectures(
     entity_roots: &HashMap<String, SyntaxNode>,
     entity_maps: &HashMap<String, SigMaps>,
     entity_maps_by_dir: &HashMap<(String, String), SigMaps>,
-    entity_by_lib: &HashMap<(String, String), usize>,
-    entity_by_dir: &HashMap<(String, String), usize>,
+    libs: &HashMap<(String, String), usize>,
+    dirs: &HashMap<(String, String), usize>,
     // (canonical dir, stem key, entity name) → module index — the
     // sibling-file convention (`foo.vhd` entity ↔ `foo_rtl.vhd` arch).
     // Tried before the dir/library maps: a whole-tree library holds several
     // same-named entities, and stem matching is the only signal that pins
     // an architecture file to ITS entity.
-    entity_by_stem: &HashMap<(String, String, String), usize>,
+    stems: &HashMap<(String, String, String), usize>,
     // Out: (module index, architecture source file) for every module this
     // call appended, so callers can stamp source provenance — variant
     // re-lowering and wave/origin attribution must find the file the user
@@ -152,90 +152,10 @@ pub fn lower_pending_architectures(
     // other, see apply_default_archs).
     let mut arch_bases: HashMap<String, usize> = HashMap::new();
     for p in pending {
-        let mut lx = Lower::new(db, diags);
-        lx.register_builtin_types();
-        lx.file_root = Some(p.root.clone());
+        let mut lx = pending_lowerer(&p, db, diags, pkgs, pkg_funcs, cfgs, entity_roots);
         lx.entity_maps = entity_maps.clone();
         lx.entity_maps_by_dir = entity_maps_by_dir.clone();
-        lx.pkgs = pkgs
-            .iter()
-            .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
-            .collect();
-        lx.funcs_ce = pkg_funcs.clone();
-        lx.cfgs = cfgs
-            .iter()
-            .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
-            .collect();
-        // An architecture sees its entity's context clauses even when the
-        // entity lives in another file (LRM 1076 §13.3).
-        if let Some((_, ename)) = arch_entity(&p.arch, db) {
-            if let Some(er) = entity_roots.get(&ename) {
-                lx.apply_context_clauses(er);
-            }
-        }
-        lx.apply_context_clauses(&p.root);
-        // Bind to the entity from the arch's own source directory first
-        // (whole-tree libraries like `work = .` hold same-named entities from
-        // several directories; sibling files belong together), then to the
-        // entity compiled for the arch's own library (LRM 11.2). The
-        // design-wide name lookup applies only when the resolver had no
-        // provenance for this file. All of this waits for the final pass
-        // while a compile batch is still running (`!bind_eager`): the
-        // provenance maps only cover the files compiled so far, and binding
-        // to a same-named entity compiled earlier in the batch would latch
-        // onto the wrong twin.
-        let ents: HashMap<String, usize> = if !bind_eager {
-            HashMap::new()
-        } else {
-            match arch_entity(&p.arch, db) {
-                Some((_, en)) => {
-                    let key = en.to_ascii_lowercase();
-                    let arch_dir: Option<String> = file_dir(db, &p.root);
-                    let arch_file = db.file(p.root.span().file).name().to_string();
-                    // 1. Sibling-file convention: the arch file's stem with
-                    //    the role suffix stripped matches the entity file's
-                    //    stem (`reg-b.vhd` belongs to `reg.vhd`, even when
-                    //    several entities named `reg` share the directory).
-                    let stem_idx = arch_dir.as_ref().and_then(|d| {
-                        entity_by_stem.get(&(d.clone(), stem_key(&arch_file), key.clone()))
-                    });
-                    // 2. Same directory, last entity compiled; 3. same library.
-                    let dir_idx = arch_dir
-                        .as_ref()
-                        .and_then(|d| entity_by_dir.get(&(d.clone(), key.clone())));
-                    let lib_idx = p.lib.as_ref().and_then(|lib| {
-                        entity_by_lib.get(&(lib.to_ascii_lowercase(), key.clone()))
-                    });
-                    match stem_idx.or(dir_idx).or(lib_idx) {
-                        Some(&i) => [(en, i)].into_iter().collect(),
-                        None if p.lib.is_none() && arch_dir.is_none() => match entities.get(&en) {
-                            Some(&i) => [(en, i)].into_iter().collect(),
-                            None => HashMap::new(),
-                        },
-                        // Provenance lookup failed. Bind design-wide by name
-                        // only when the name is unambiguous — exactly one such
-                        // entity was compiled (possibly in another directory).
-                        // With several same-named entities and no scope match,
-                        // stay pending: a later file may still provide the
-                        // right one.
-                        None => {
-                            let matches: Vec<usize> = modules
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, m)| m.name.eq_ignore_ascii_case(&en))
-                                .map(|(i, _)| i)
-                                .collect();
-                            if matches.len() == 1 {
-                                [(en.clone(), matches[0])].into_iter().collect()
-                            } else {
-                                HashMap::new()
-                            }
-                        }
-                    }
-                }
-                None => HashMap::new(),
-            }
-        };
+        let ents = arch_entity_targets(&p, db, bind_eager, &entities, stems, dirs, libs, modules);
         let first_new = modules.len();
         match lx.lower_architecture(&p.arch, modules, &ents) {
             Some((ent, arch)) => {
@@ -265,6 +185,112 @@ pub fn lower_pending_architectures(
         Some(&arch_bases),
     );
     still_pending
+}
+
+/// A fresh `Lower` scope for one pending architecture: builtin types, the
+/// compiled package/config tables (name-keyed case-insensitively), and the
+/// context clauses of the arch's entity file when visible, then the arch
+/// file's own (LRM 1076 §13.3).
+#[allow(clippy::too_many_arguments)]
+fn pending_lowerer<'a>(
+    p: &PendingArch,
+    db: &'a SourceDb,
+    diags: &'a mut Vec<Diagnostic>,
+    pkgs: &HashMap<String, Rc<PackageIr>>,
+    pkg_funcs: &std::rc::Rc<HashMap<String, Vec<std::rc::Rc<FuncIr>>>>,
+    cfgs: &HashMap<String, Rc<ConfigIr>>,
+    entity_roots: &HashMap<String, SyntaxNode>,
+) -> Lower<'a> {
+    let mut lx = Lower::new(db, diags);
+    lx.register_builtin_types();
+    lx.file_root = Some(p.root.clone());
+    lx.pkgs = pkgs
+        .iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
+        .collect();
+    lx.funcs_ce = pkg_funcs.clone();
+    lx.cfgs = cfgs
+        .iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
+        .collect();
+    // An architecture sees its entity's context clauses even when the
+    // entity lives in another file (LRM 1076 §13.3).
+    if let Some((_, ename)) = arch_entity(&p.arch, db) {
+        if let Some(er) = entity_roots.get(&ename) {
+            lx.apply_context_clauses(er);
+        }
+    }
+    lx.apply_context_clauses(&p.root);
+    lx
+}
+
+/// The entity a pending architecture binds to, as `name -> module index`:
+/// sibling-file stem match first, then the arch's own directory, then its
+/// library (LRM 11.2); only when no provenance matches does the design-wide
+/// name lookup apply, and only when the name is unambiguous. Empty while a
+/// compile batch is still running (`!bind_eager`): the provenance maps only
+/// cover the files compiled so far, and binding to a same-named entity
+/// compiled earlier in the batch would latch onto the wrong twin.
+#[allow(clippy::too_many_arguments)]
+fn arch_entity_targets(
+    p: &PendingArch,
+    db: &SourceDb,
+    bind_eager: bool,
+    entities: &HashMap<String, usize>,
+    stems: &HashMap<(String, String, String), usize>,
+    dirs: &HashMap<(String, String), usize>,
+    libs: &HashMap<(String, String), usize>,
+    modules: &[ModuleIr],
+) -> HashMap<String, usize> {
+    if !bind_eager {
+        return HashMap::new();
+    }
+    let Some((_, en)) = arch_entity(&p.arch, db) else {
+        return HashMap::new();
+    };
+    let key = en.to_ascii_lowercase();
+    let arch_dir: Option<String> = file_dir(db, &p.root);
+    let arch_file = db.file(p.root.span().file).name().to_string();
+    // 1. Sibling-file convention: the arch file's stem with the role suffix
+    //    stripped matches the entity file's stem (`reg-b.vhd` belongs to
+    //    `reg.vhd`, even when several entities named `reg` share the
+    //    directory).
+    let stem_idx = arch_dir
+        .as_ref()
+        .and_then(|d| stems.get(&(d.clone(), stem_key(&arch_file), key.clone())));
+    // 2. Same directory, last entity compiled; 3. same library.
+    let dir_idx = arch_dir
+        .as_ref()
+        .and_then(|d| dirs.get(&(d.clone(), key.clone())));
+    let lib_idx = p
+        .lib
+        .as_ref()
+        .and_then(|lib| libs.get(&(lib.to_ascii_lowercase(), key.clone())));
+    match stem_idx.or(dir_idx).or(lib_idx) {
+        Some(&i) => [(en, i)].into_iter().collect(),
+        None if p.lib.is_none() && arch_dir.is_none() => match entities.get(&en) {
+            Some(&i) => [(en, i)].into_iter().collect(),
+            None => HashMap::new(),
+        },
+        // Provenance lookup failed. Bind design-wide by name only when the
+        // name is unambiguous — exactly one such entity was compiled
+        // (possibly in another directory). With several same-named entities
+        // and no scope match, stay pending: a later file may still provide
+        // the right one.
+        None => {
+            let matches: Vec<usize> = modules
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.name.eq_ignore_ascii_case(&en))
+                .map(|(i, _)| i)
+                .collect();
+            if matches.len() == 1 {
+                [(en.clone(), matches[0])].into_iter().collect()
+            } else {
+                HashMap::new()
+            }
+        }
+    }
 }
 
 /// Re-lower one entity and its architectures with `generic map` overrides
