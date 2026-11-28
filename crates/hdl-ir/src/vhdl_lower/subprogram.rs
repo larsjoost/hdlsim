@@ -515,13 +515,7 @@ impl<'a> Lower<'a> {
                 SyntaxKind::TypeDecl => self.lower_type_decl(d),
                 SyntaxKind::SubtypeDecl => self.lower_subtype_decl(d),
                 SyntaxKind::ViewDecl => self.lower_view_decl(d),
-                SyntaxKind::ConstantDecl => self.lower_fn_local_constant(
-                    d,
-                    &mut fd.slots,
-                    &mut fd.locals,
-                    &mut fd.local_types,
-                    &mut fd.pending_const_inits,
-                ),
+                SyntaxKind::ConstantDecl => self.lower_fn_local_constant(d, fd),
                 SyntaxKind::AliasDecl => self.lower_alias_decl(d),
                 SyntaxKind::AttrDecl => {
                     self.register_attr_decl(d);
