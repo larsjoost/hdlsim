@@ -420,13 +420,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn configuration_as_top_applies_block_bindings() {
-        // top instantiates "child" as u0; `configuration cfg of top` binds
-        // `for u0 : child use entity work.other(rtl);` — elaborating the
-        // configuration as top must instantiate other/rtl under u0.
-        use crate::vhdl_lower::{Binding, BlockCfg, ConfigIr};
-        let mut d = two_module_design();
+    /// The `other/rtl` module the block binding swaps in: one output driven
+    /// by a literal, so the elaborated scope names identify which module won.
+    fn other_rtl_module() -> ModuleIr {
         let mut other = ModuleIr {
             name: "other/rtl".into(),
             params: vec![],
@@ -449,26 +445,39 @@ mod tests {
             lhs: Expr::Sig(0),
             rhs: Expr::Lit(Value::from_u64(8, 7)),
         });
-        d.modules.push(other);
-        d.configurations.insert(
-            "cfg".into(),
-            std::rc::Rc::new(ConfigIr {
-                name: "cfg".into(),
-                entity: "top".into(),
-                arch: None,
-                blocks: vec![BlockCfg {
-                    path: vec!["u0".into(), "child".into()],
-                    all: false,
-                    others: false,
-                    binding: Binding::Entity {
-                        name: "other".into(),
-                        arch: Some("rtl".into()),
-                        generic_map: vec![],
-                        port_map: vec![],
-                    },
-                }],
-            }),
-        );
+        other
+    }
+
+    /// `configuration cfg of top` binding the `u0 : child` instance to
+    /// `other(rtl)` via a block configuration.
+    fn cfg_of_top() -> std::rc::Rc<crate::vhdl_lower::ConfigIr> {
+        use crate::vhdl_lower::{Binding, BlockCfg, ConfigIr};
+        std::rc::Rc::new(ConfigIr {
+            name: "cfg".into(),
+            entity: "top".into(),
+            arch: None,
+            blocks: vec![BlockCfg {
+                path: vec!["u0".into(), "child".into()],
+                all: false,
+                others: false,
+                binding: Binding::Entity {
+                    name: "other".into(),
+                    arch: Some("rtl".into()),
+                    generic_map: vec![],
+                    port_map: vec![],
+                },
+            }],
+        })
+    }
+
+    #[test]
+    fn configuration_as_top_applies_block_bindings() {
+        // top instantiates "child" as u0; `configuration cfg of top` binds
+        // `for u0 : child use entity work.other(rtl);` — elaborating the
+        // configuration as top must instantiate other/rtl under u0.
+        let mut d = two_module_design();
+        d.modules.push(other_rtl_module());
+        d.configurations.insert("cfg".into(), cfg_of_top());
         let f = elaborate(&d, "cfg").unwrap();
         let scope_names: Vec<&str> = f.scopes.iter().map(|s| s.name.as_str()).collect();
         assert!(
