@@ -20,10 +20,12 @@ mod codec;
 mod ir;
 mod op;
 mod state;
+mod stmt;
 
 use codec::{R, W};
-use ir::{r_expr, r_stmt, w_expr, w_stmt};
+use ir::{r_expr, w_expr};
 use op::{r_binop, r_unop, w_binop, w_unop};
+use stmt::{r_stmt, w_stmt};
 
 pub(crate) use state::{load, save};
 
