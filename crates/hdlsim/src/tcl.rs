@@ -366,64 +366,8 @@ impl Interp {
                     });
                     i += 2;
                 }
-                b'$' => {
-                    let start = i + 1;
-                    let mut end = start;
-                    if end < b.len() && b[end] == b'{' {
-                        end += 1;
-                        while end < b.len() && b[end] != b'}' {
-                            end += 1;
-                        }
-                        if end >= b.len() {
-                            return Err("unterminated ${...}".to_string());
-                        }
-                        let name = &s[start + 1..end];
-                        let v = self
-                            .vars
-                            .get(name)
-                            .cloned()
-                            .ok_or_else(|| format!("no such variable '{}'", name))?;
-                        out.push_str(&v);
-                        i = end + 1;
-                    } else {
-                        while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
-                            end += 1;
-                        }
-                        if end == start {
-                            return Err("bad $ substitution".to_string());
-                        }
-                        let name = &s[start..end];
-                        let v = self
-                            .vars
-                            .get(name)
-                            .cloned()
-                            .ok_or_else(|| format!("no such variable '{}'", name))?;
-                        out.push_str(&v);
-                        i = end;
-                    }
-                }
-                b'[' => {
-                    // Command substitution: find the matching ']'.
-                    let mut depth = 1;
-                    let mut j = i + 1;
-                    while j < b.len() && depth > 0 {
-                        if b[j] == b'[' {
-                            depth += 1;
-                        } else if b[j] == b']' {
-                            depth -= 1;
-                        }
-                        j += 1;
-                    }
-                    if depth != 0 {
-                        return Err("unterminated [command]".to_string());
-                    }
-                    let inner = &s[i + 1..j - 1];
-                    let inner = self.subst(inner)?;
-                    let flow = self.eval(&inner, &mut |_i, _a| Ok(Flow::Continue))?;
-                    let _ = flow;
-                    out.push_str(&self.last_result.clone());
-                    i = j;
-                }
+                b'$' => i = self.subst_var(s, b, i, &mut out)?,
+                b'[' => i = self.subst_command(s, b, i, &mut out)?,
                 _ => {
                     // Copy one UTF-8 char.
                     let ch = s[i..]
@@ -436,6 +380,83 @@ impl Interp {
             }
         }
         Ok(out)
+    }
+
+    /// `$var`/`${var}` at `b[i] == b'$'`: append the variable's value and
+    /// return the index just past the reference.
+    fn subst_var(
+        &mut self,
+        s: &str,
+        b: &[u8],
+        i: usize,
+        out: &mut String,
+    ) -> Result<usize, String> {
+        let start = i + 1;
+        let mut end = start;
+        if end < b.len() && b[end] == b'{' {
+            end += 1;
+            while end < b.len() && b[end] != b'}' {
+                end += 1;
+            }
+            if end >= b.len() {
+                return Err("unterminated ${...}".to_string());
+            }
+            let name = &s[start + 1..end];
+            let v = self
+                .vars
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("no such variable '{}'", name))?;
+            out.push_str(&v);
+            Ok(end + 1)
+        } else {
+            while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
+                end += 1;
+            }
+            if end == start {
+                return Err("bad $ substitution".to_string());
+            }
+            let name = &s[start..end];
+            let v = self
+                .vars
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("no such variable '{}'", name))?;
+            out.push_str(&v);
+            Ok(end)
+        }
+    }
+
+    /// `[command]` at `b[i] == b'['`: find the matching `]`, substitute and
+    /// evaluate the inner script, append its result, and return the index
+    /// just past the closing bracket.
+    fn subst_command(
+        &mut self,
+        s: &str,
+        b: &[u8],
+        i: usize,
+        out: &mut String,
+    ) -> Result<usize, String> {
+        // Command substitution: find the matching ']'.
+        let mut depth = 1;
+        let mut j = i + 1;
+        while j < b.len() && depth > 0 {
+            if b[j] == b'[' {
+                depth += 1;
+            } else if b[j] == b']' {
+                depth -= 1;
+            }
+            j += 1;
+        }
+        if depth != 0 {
+            return Err("unterminated [command]".to_string());
+        }
+        let inner = &s[i + 1..j - 1];
+        let inner = self.subst(inner)?;
+        let flow = self.eval(&inner, &mut |_i, _a| Ok(Flow::Continue))?;
+        let _ = flow;
+        out.push_str(&self.last_result.clone());
+        Ok(j)
     }
 }
 
