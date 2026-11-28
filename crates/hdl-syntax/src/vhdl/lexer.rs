@@ -47,112 +47,114 @@ fn is_ident_continue(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// VHDL-2008 reserved words (a `'` after one of these is not a tick,
-/// e.g. `when '1' =>` starts a char literal, not an attribute).
+/// VHDL-2008 reserved words, sorted for [`str::binary_search`] (a `'` after
+/// one of these is not a tick, e.g. `when '1' =>` starts a char literal, not
+/// an attribute).
+const RESERVED_WORDS: &[&str] = &[
+    "abs",
+    "access",
+    "after",
+    "alias",
+    "all",
+    "and",
+    "architecture",
+    "array",
+    "assert",
+    "attribute",
+    "begin",
+    "block",
+    "body",
+    "buffer",
+    "bus",
+    "case",
+    "component",
+    "configuration",
+    "constant",
+    "disconnect",
+    "downto",
+    "else",
+    "elsif",
+    "end",
+    "entity",
+    "exit",
+    "file",
+    "for",
+    "force",
+    "function",
+    "generate",
+    "generic",
+    "group",
+    "guarded",
+    "if",
+    "impure",
+    "in",
+    "inertial",
+    "inout",
+    "is",
+    "label",
+    "library",
+    "linkage",
+    "literal",
+    "loop",
+    "map",
+    "mod",
+    "nand",
+    "new",
+    "next",
+    "nor",
+    "not",
+    "null",
+    "of",
+    "on",
+    "open",
+    "or",
+    "others",
+    "out",
+    "package",
+    "port",
+    "postponed",
+    "procedure",
+    "process",
+    "protected",
+    "pure",
+    "range",
+    "record",
+    "register",
+    "reject",
+    "release",
+    "rem",
+    "report",
+    "return",
+    "rol",
+    "ror",
+    "select",
+    "severity",
+    "shared",
+    "signal",
+    "sla",
+    "sll",
+    "sra",
+    "srl",
+    "subtype",
+    "then",
+    "to",
+    "transport",
+    "type",
+    "unaffected",
+    "units",
+    "until",
+    "use",
+    "variable",
+    "wait",
+    "when",
+    "while",
+    "with",
+    "xnor",
+    "xor",
+];
+
 fn is_reserved_word(w: &str) -> bool {
-    matches!(
-        w,
-        "abs"
-            | "access"
-            | "after"
-            | "alias"
-            | "all"
-            | "and"
-            | "architecture"
-            | "array"
-            | "assert"
-            | "attribute"
-            | "begin"
-            | "block"
-            | "body"
-            | "buffer"
-            | "bus"
-            | "case"
-            | "component"
-            | "configuration"
-            | "constant"
-            | "disconnect"
-            | "downto"
-            | "else"
-            | "elsif"
-            | "end"
-            | "entity"
-            | "exit"
-            | "file"
-            | "for"
-            | "force"
-            | "function"
-            | "generate"
-            | "generic"
-            | "group"
-            | "guarded"
-            | "if"
-            | "impure"
-            | "in"
-            | "inertial"
-            | "inout"
-            | "is"
-            | "label"
-            | "library"
-            | "linkage"
-            | "literal"
-            | "loop"
-            | "map"
-            | "mod"
-            | "nand"
-            | "new"
-            | "next"
-            | "nor"
-            | "not"
-            | "null"
-            | "of"
-            | "on"
-            | "open"
-            | "or"
-            | "others"
-            | "out"
-            | "package"
-            | "port"
-            | "postponed"
-            | "procedure"
-            | "process"
-            | "protected"
-            | "pure"
-            | "range"
-            | "record"
-            | "register"
-            | "reject"
-            | "release"
-            | "rem"
-            | "report"
-            | "return"
-            | "rol"
-            | "ror"
-            | "select"
-            | "severity"
-            | "signal"
-            | "shared"
-            | "sla"
-            | "sll"
-            | "sra"
-            | "srl"
-            | "subtype"
-            | "then"
-            | "to"
-            | "transport"
-            | "type"
-            | "unaffected"
-            | "units"
-            | "until"
-            | "use"
-            | "variable"
-            | "wait"
-            | "when"
-            | "while"
-            | "with"
-            | "xnor"
-            | "xor"
-    )
+    RESERVED_WORDS.binary_search(&w).is_ok()
 }
 
 impl<'a> Lexer<'a> {
@@ -405,6 +407,15 @@ impl<'a> Lexer<'a> {
 mod tests {
     use super::*;
     use crate::source::SourceDb;
+
+    #[test]
+    fn reserved_words_are_sorted_for_binary_search() {
+        for pair in RESERVED_WORDS.windows(2) {
+            assert!(pair[0] < pair[1], "not sorted: {} >= {}", pair[0], pair[1]);
+        }
+        assert!(is_reserved_word("when"));
+        assert!(!is_reserved_word("my_signal"));
+    }
 
     fn lex_str(src: &str) -> (Vec<Token>, crate::source::SourceDb) {
         let mut db = SourceDb::new();
