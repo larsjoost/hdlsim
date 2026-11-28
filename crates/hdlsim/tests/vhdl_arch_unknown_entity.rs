@@ -4,7 +4,7 @@
 //! other file, and the rustc-style summary must end with a newline so the
 //! report hint is not glued onto it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn hdlsim() -> Command {
@@ -17,29 +17,24 @@ fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{}", name))
 }
 
-#[test]
-fn unknown_entity_error_points_at_name_and_ends_with_newline() {
-    let entity = fixture("arch_unknown/edge_detector_entity.vhd");
-    let rtl = fixture("arch_unknown/edge_detector_rtl.vhd");
+/// Run `hdlsim check --no-color` on the files; the command must fail.
+/// Returns stderr for the message assertions.
+fn run_check_stderr(files: &[PathBuf]) -> String {
     let out = hdlsim()
         .arg("check")
         // --no-color: the test measures caret columns in the rendered text;
         // colors are on by default now (see tests/color.rs).
         .arg("--no-color")
-        .arg(&entity)
-        .arg(&rtl)
+        .args(files)
         .output()
         .expect("runs");
     assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("architecture for unknown entity 'edge_detector'"),
-        "{}",
-        stderr
-    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
 
-    // The caret must underline exactly the entity name on the architecture
-    // line (same column, same width) — not the whole line.
+/// The caret must underline exactly the entity name on the architecture
+/// line (same column, same width) — not the whole line.
+fn assert_caret_under_name(stderr: &str) {
     let src_line = stderr
         .lines()
         .find(|l| l.contains("ARCHITECTURE rtl OF edge_detector IS"))
@@ -57,9 +52,11 @@ fn unknown_entity_error_points_at_name_and_ends_with_newline() {
         "caret width:\n{}",
         stderr
     );
+}
 
-    // The `-->` header points at the name's line:column.
-    let rtl_src = std::fs::read_to_string(&rtl).unwrap();
+/// The `-->` header points at the name's line:column in the RTL source.
+fn assert_location_points_at_name(stderr: &str, rtl: &Path) {
+    let rtl_src = std::fs::read_to_string(rtl).unwrap();
     let (line_no, line) = rtl_src
         .lines()
         .enumerate()
@@ -73,6 +70,20 @@ fn unknown_entity_error_points_at_name_and_ends_with_newline() {
         col,
         stderr
     );
+}
+
+#[test]
+fn unknown_entity_error_points_at_name_and_ends_with_newline() {
+    let entity = fixture("arch_unknown/edge_detector_entity.vhd");
+    let rtl = fixture("arch_unknown/edge_detector_rtl.vhd");
+    let stderr = run_check_stderr(&[entity, rtl.clone()]);
+    assert!(
+        stderr.contains("architecture for unknown entity 'edge_detector'"),
+        "{}",
+        stderr
+    );
+    assert_caret_under_name(&stderr);
+    assert_location_points_at_name(&stderr, &rtl);
 
     // Did-you-mean help suggests the entity declared in the other file.
     assert!(
