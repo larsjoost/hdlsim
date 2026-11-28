@@ -42,6 +42,14 @@ fn sev_code(sev: Severity) -> &'static str {
     }
 }
 
+/// One-based line/column of a span start plus the rendered line-number gutter
+/// width — the shared geometry for the location, snippet, and help lines.
+struct LinePos {
+    line: u32,
+    col: u32,
+    w: usize,
+}
+
 /// One diagnostic. `span` is `None` for file-level messages.
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
@@ -108,48 +116,81 @@ impl Diagnostic {
             self.message
         );
         if let Some(span) = self.span {
-            let file = db.file(span.file);
-            let (line, col) = file.line_col(span.start);
-            let w = line.to_string().len(); // gutter width = line-number digits
-            let loc = format!("--> {}:{}:{}", file.name(), line, col);
-            let _ = write!(out, "\n{}{}", " ".repeat(w + 1), paint(color, "1", &loc));
-            // Source line with tabs expanded (caret column is computed on the
-            // expanded text so it stays aligned).
-            let raw = db.line_of(span.file, span.start);
-            let text = raw.replace('\t', "    ");
-            let disp_col = {
-                let mut c = 1usize;
-                for ch in raw.chars().take((col - 1) as usize) {
-                    c += if ch == '\t' { 4 } else { 1 };
-                }
-                c
-            };
-            let _ = write!(out, "\n{} |", " ".repeat(w + 1));
-            let _ = write!(out, "\n {:>w$} | {}", line, text, w = w);
-            // Caret run: span clamped to the first line.
-            let line_end = span.start as usize + raw.len();
-            let caret_end = (span.end as usize)
-                .min(line_end)
-                .max(span.start as usize + 1);
-            let caret_len = (caret_end - span.start as usize).max(1);
-            let _ = write!(
-                out,
-                "\n{} | {}{}",
-                " ".repeat(w + 1),
-                " ".repeat(disp_col - 1),
-                paint(color, sev_code(self.severity), &"^".repeat(caret_len))
-            );
-            let _ = write!(out, "\n{} |", " ".repeat(w + 1));
-            if let Some(help) = &self.help {
-                let _ = write!(
-                    out,
-                    "\n{} {}",
-                    " ".repeat(w + 1),
-                    paint(color, "1;36", &format!("= help: {}", help))
-                );
-            }
+            self.render_span(db, color, span, &mut out);
         }
         out
+    }
+
+    /// The `--> file:line:col` location, the quoted source line with its caret
+    /// run, and the optional `= help:` note — everything under the header of a
+    /// spanned diagnostic.
+    fn render_span(&self, db: &SourceDb, color: bool, span: Span, out: &mut String) {
+        let file = db.file(span.file);
+        let (line, col) = file.line_col(span.start);
+        let pos = LinePos {
+            line,
+            col,
+            w: line.to_string().len(), // gutter width = line-number digits
+        };
+        let loc = format!("--> {}:{}:{}", file.name(), pos.line, pos.col);
+        let _ = write!(
+            out,
+            "\n{}{}",
+            " ".repeat(pos.w + 1),
+            paint(color, "1", &loc)
+        );
+        self.render_snippet(db, color, span, &pos, out);
+        self.render_help(color, pos.w, out);
+    }
+
+    /// The `= help:` note under the snippet, when present.
+    fn render_help(&self, color: bool, w: usize, out: &mut String) {
+        if let Some(help) = &self.help {
+            let _ = write!(
+                out,
+                "\n{} {}",
+                " ".repeat(w + 1),
+                paint(color, "1;36", &format!("= help: {}", help))
+            );
+        }
+    }
+
+    /// The source line under a diagnostic — tabs expanded (the caret column
+    /// is computed on the expanded text so it stays aligned) — with the gutter
+    /// and the caret run clamped to the first line.
+    fn render_snippet(
+        &self,
+        db: &SourceDb,
+        color: bool,
+        span: Span,
+        pos: &LinePos,
+        out: &mut String,
+    ) {
+        let raw = db.line_of(span.file, span.start);
+        let text = raw.replace('\t', "    ");
+        let disp_col = {
+            let mut c = 1usize;
+            for ch in raw.chars().take((pos.col - 1) as usize) {
+                c += if ch == '\t' { 4 } else { 1 };
+            }
+            c
+        };
+        let _ = write!(out, "\n{} |", " ".repeat(pos.w + 1));
+        let _ = write!(out, "\n {:>w$} | {}", pos.line, text, w = pos.w);
+        // Caret run: span clamped to the first line.
+        let line_end = span.start as usize + raw.len();
+        let caret_end = (span.end as usize)
+            .min(line_end)
+            .max(span.start as usize + 1);
+        let caret_len = (caret_end - span.start as usize).max(1);
+        let _ = write!(
+            out,
+            "\n{} | {}{}",
+            " ".repeat(pos.w + 1),
+            " ".repeat(disp_col - 1),
+            paint(color, sev_code(self.severity), &"^".repeat(caret_len))
+        );
+        let _ = write!(out, "\n{} |", " ".repeat(pos.w + 1));
     }
 
     /// Machine-readable rendering (one JSON object, no trailing newline) for
