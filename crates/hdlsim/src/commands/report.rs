@@ -165,60 +165,10 @@ fn compose_issue(
     repo: &str,
     gist: Option<&str>,
 ) -> (String, String, BundleRef) {
-    let first = message.lines().next().unwrap_or("").trim();
-    let title = format!(
-        "[hdlsim] {}",
-        if first.len() > 80 {
-            format!("{}\u{2026}", &first[..80])
-        } else if first.is_empty() {
-            "command failed".to_string()
-        } else {
-            first.to_string()
-        }
-    );
-    // Cap the embedded output so a huge log cannot blow up the issue body.
-    const OUTPUT_CAP: usize = 16_000;
-    let mut shown = output.trim_end().to_string();
-    if shown.len() > OUTPUT_CAP {
-        let cut = floor_char_boundary(&shown, OUTPUT_CAP);
-        shown = format!(
-            "{}\n... [truncated {} bytes; full output in the bundle's OUTPUT.txt]",
-            &shown[..cut],
-            output.len() - cut
-        );
-    }
-    let note = match gist {
-        Some(url) => format!(
-            "The reproducer bundle ({tar_len} bytes) was uploaded as a gist: {url}\n\
-             Raw bundle (base64 tar): `{url}/raw/hdlsim-repro.tar.b64` — decode with \
-             `... | base64 -d > repro.tar`, then rerun per REPRO.md inside.\n\
-             (The gist is unlisted but linked from this PUBLIC issue, so treat the bundle as\n\
-             public; if it contains code you cannot share, edit this issue to remove the link.)\n"
-        ),
-        None => format!(
-            "The reproducer bundle ({tar_len} bytes) was saved as `hdlsim-repro.tar` in the \
-             working directory — attach it to this issue.\n"
-        ),
-    };
-    let codes_section = {
-        let codes = diagnostic_codes(output);
-        if codes.is_empty() {
-            String::new()
-        } else {
-            let mut s = String::from(
-                "## Diagnostic codes\n\n\
-                 Scanned from the output above (`hdlsim explain <code>` prints the same text):\n\n",
-            );
-            for c in &codes {
-                match hdl_syntax::diagnostic::explain_code(c) {
-                    Some(ex) => s.push_str(&format!("- `{c}`: {ex}\n")),
-                    None => s.push_str(&format!("- `{c}`\n")),
-                }
-            }
-            s.push('\n');
-            s
-        }
-    };
+    let title = issue_title(message);
+    let shown = cap_output(output);
+    let note = bundle_note(gist, tar_len);
+    let codes_section = codes_section(output);
     let body = format!(
         "## Problem\n\n{message}\n\n## Command\n\n```\nhdlsim {}\n```\n\n\
          ## Output\n\n```\n{shown}\n```\n\n\
@@ -239,6 +189,77 @@ fn compose_issue(
         None => BundleRef::Local,
     };
     (title, body, bref)
+}
+
+/// `[hdlsim] <first line>` — the issue title, first line truncated at 80
+/// chars (or the generic title when the message is empty).
+fn issue_title(message: &str) -> String {
+    let first = message.lines().next().unwrap_or("").trim();
+    format!(
+        "[hdlsim] {}",
+        if first.len() > 80 {
+            format!("{}\u{2026}", &first[..80])
+        } else if first.is_empty() {
+            "command failed".to_string()
+        } else {
+            first.to_string()
+        }
+    )
+}
+
+/// The command output embedded in the issue body, capped so a huge log
+/// cannot blow up the body (the full output lives in the bundle).
+fn cap_output(output: &str) -> String {
+    const OUTPUT_CAP: usize = 16_000;
+    let mut shown = output.trim_end().to_string();
+    if shown.len() > OUTPUT_CAP {
+        let cut = floor_char_boundary(&shown, OUTPUT_CAP);
+        shown = format!(
+            "{}\n... [truncated {} bytes; full output in the bundle's OUTPUT.txt]",
+            &shown[..cut],
+            output.len() - cut
+        );
+    }
+    shown
+}
+
+/// The `## Reproducer bundle` paragraph: gist link, or the local-file note.
+fn bundle_note(gist: Option<&str>, tar_len: usize) -> String {
+    match gist {
+        Some(url) => format!(
+            "The reproducer bundle ({tar_len} bytes) was uploaded as a gist: {url}\n\
+             Raw bundle (base64 tar): `{url}/raw/hdlsim-repro.tar.b64` — decode with \
+             `... | base64 -d > repro.tar`, then rerun per REPRO.md inside.\n\
+             (The gist is unlisted but linked from this PUBLIC issue, so treat the bundle as\n\
+             public; if it contains code you cannot share, edit this issue to remove the link.)\n"
+        ),
+        None => format!(
+            "The reproducer bundle ({tar_len} bytes) was saved as `hdlsim-repro.tar` in the \
+             working directory — attach it to this issue.\n"
+        ),
+    }
+}
+
+/// `## Diagnostic codes` section built from the captured output; empty when
+/// the output contains no `[E....]`/`[W....]` codes.
+fn codes_section(output: &str) -> String {
+    let codes = diagnostic_codes(output);
+    if codes.is_empty() {
+        String::new()
+    } else {
+        let mut s = String::from(
+            "## Diagnostic codes\n\n\
+             Scanned from the output above (`hdlsim explain <code>` prints the same text):\n\n",
+        );
+        for c in &codes {
+            match hdl_syntax::diagnostic::explain_code(c) {
+                Some(ex) => s.push_str(&format!("- `{c}`: {ex}\n")),
+                None => s.push_str(&format!("- `{c}`\n")),
+            }
+        }
+        s.push('\n');
+        s
+    }
 }
 
 /// How the reproducer bundle is referenced from the issue.
