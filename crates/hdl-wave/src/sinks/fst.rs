@@ -17,6 +17,8 @@ use hdl_sim::events::SimEvent;
 use std::collections::BTreeMap;
 use std::io::Write;
 
+mod layout;
+
 const WRITER_STR: &str = concat!("hdlsim ", env!("CARGO_PKG_VERSION"));
 const TIMESCALE_FS: i8 = -15;
 
@@ -102,89 +104,9 @@ fn event_time(ev: &SimEvent) -> Option<u64> {
 fn build_fst(flat: &Flat, events: &[SimEvent]) -> Vec<u8> {
     let n = flat.signals.len();
 
-    // Handle order = hierarchy emission order (pre-order scope walk, signals in
-    // flat order within each scope). Everything (bits, records, geom, hier) is
-    // indexed by handle = position in this order + 1.
-    fn scope_paths(scopes: &[hdl_ir::elab::Scope]) -> Vec<String> {
-        fn path_of(scopes: &[hdl_ir::elab::Scope], paths: &[String], id: usize) -> String {
-            let s = &scopes[id];
-            match s.parent {
-                None => s.name.clone(),
-                Some(p) => {
-                    let pp = &paths[p as usize];
-                    if pp.is_empty() {
-                        s.name.clone()
-                    } else {
-                        format!("{}.{}", pp, s.name)
-                    }
-                }
-            }
-        }
-        let mut paths: Vec<String> = Vec::with_capacity(scopes.len());
-        for i in 0..scopes.len() {
-            let p = path_of(scopes, &paths, i);
-            paths.push(p);
-        }
-        paths
-    }
-    let scope_path = scope_paths(&flat.scopes);
-    let mut children: Vec<Vec<usize>> = vec![Vec::new(); flat.scopes.len()];
-    for (i, s) in flat.scopes.iter().enumerate() {
-        if let Some(p) = s.parent {
-            children[p as usize].push(i);
-        }
-    }
-    let mut order: Vec<usize> = Vec::with_capacity(n);
-    fn emit_scope(
-        id: usize,
-        flat: &Flat,
-        children: &Vec<Vec<usize>>,
-        order: &mut Vec<usize>,
-        emitted: &mut Vec<usize>,
-    ) {
-        emitted.push(id);
-        for (i, sig) in flat.signals.iter().enumerate() {
-            if sig.scope as usize == id {
-                order.push(i);
-            }
-        }
-        for &ch in &children[id] {
-            emit_scope(ch, flat, children, order, emitted);
-        }
-    }
-    let mut emitted_scopes: Vec<usize> = Vec::new();
-    if !flat.scopes.is_empty() {
-        emit_scope(
-            flat.top_scope as usize,
-            flat,
-            &children,
-            &mut order,
-            &mut emitted_scopes,
-        );
-    }
-    // Signals in unreachable scopes (shouldn't happen) still get handles.
-    for i in 0..n {
-        if !order.contains(&i) {
-            order.push(i);
-        }
-    }
-    let handle_of: Vec<usize> = {
-        let mut h = vec![0usize; n];
-        for (pos, &sig) in order.iter().enumerate() {
-            h[sig] = pos;
-        }
-        h
-    };
-    let widths: Vec<usize> = order
-        .iter()
-        .map(|&i| flat.signals[i].width.max(1))
-        .collect();
-    // Real signals: FST stores them as FST_VT_VCD_REAL with 8 raw f64 bytes
-    // (geom width 0), not as bit chars.
-    let reals: Vec<bool> = order
-        .iter()
-        .map(|&i| flat.signals[i].kind == hdl_ir::SigKind::Real)
-        .collect();
+    let lay = layout::layout(flat);
+    let scope_path = layout::scope_paths(&flat.scopes);
+    let children = layout::child_scopes(flat);
 
     // Time table: sorted unique event times.
     let mut tindex: BTreeMap<u64, usize> = BTreeMap::new();
@@ -204,7 +126,8 @@ fn build_fst(flat: &Flat, events: &[SimEvent]) -> Vec<u8> {
         .expect("the empty case is replaced with [0] above");
 
     // Values at the section start time + record chains per handle.
-    let mut cur: Vec<Value> = order
+    let mut cur: Vec<Value> = lay
+        .order
         .iter()
         .map(|&i| {
             flat.signals[i]
@@ -220,7 +143,7 @@ fn build_fst(flat: &Flat, events: &[SimEvent]) -> Vec<u8> {
             sig, new, time_fs, ..
         } = ev
         {
-            let h = handle_of[*sig as usize];
+            let h = lay.handle_of[*sig as usize];
             let ti = tindex[time_fs];
             if ti == 0 {
                 cur[h] = new.clone();
@@ -233,28 +156,28 @@ fn build_fst(flat: &Flat, events: &[SimEvent]) -> Vec<u8> {
 
     // Bits array: initial values, MSB-first chars per variable.
     let mut bits: Vec<u8> = Vec::new();
-    for h in 0..n {
-        if reals[h] {
-            let f = cur[h].to_f64().unwrap_or(f64::NAN);
+    for (h, val) in cur.iter().enumerate() {
+        if lay.reals[h] {
+            let f = val.to_f64().unwrap_or(f64::NAN);
             bits.extend_from_slice(&f.to_le_bytes());
         } else {
-            bits.extend_from_slice(&fst_chars(&cur[h], widths[h]));
+            bits.extend_from_slice(&fst_chars(val, lay.widths[h]));
         }
     }
 
     // Record chains.
     let mut rec_bytes: Vec<Vec<u8>> = Vec::with_capacity(n);
-    for h in 0..n {
+    for (h, recs) in records.iter().enumerate() {
         let mut rb = Vec::new();
-        for (td, val) in &records[h] {
-            if reals[h] {
+        for (td, val) in recs {
+            if lay.reals[h] {
                 let f = val.to_f64().unwrap_or(f64::NAN);
                 put_varint(&mut rb, ((*td as u64) << 1) | 1);
                 rb.extend_from_slice(&f.to_le_bytes());
                 continue;
             }
-            let chars = fst_chars(val, widths[h]);
-            if widths[h] == 1 {
+            let chars = fst_chars(val, lay.widths[h]);
+            if lay.widths[h] == 1 {
                 let c = chars[0];
                 let rcv = match c {
                     b'0' => (*td as u64) << 2,
@@ -264,11 +187,11 @@ fn build_fst(flat: &Flat, events: &[SimEvent]) -> Vec<u8> {
                 put_varint(&mut rb, rcv);
             } else if chars.iter().all(|&c| c == b'0' || c == b'1') {
                 put_varint(&mut rb, (*td as u64) << 1);
-                for j in 0..widths[h].div_ceil(8) {
+                for j in 0..lay.widths[h].div_ceil(8) {
                     let mut acc = 0u8;
                     for k in 0..8 {
                         let ci = 8 * j + k;
-                        if ci < widths[h] && chars[ci] == b'1' {
+                        if ci < lay.widths[h] && chars[ci] == b'1' {
                             acc |= 1 << (7 - k);
                         }
                     }
@@ -340,7 +263,14 @@ fn build_fst(flat: &Flat, events: &[SimEvent]) -> Vec<u8> {
     let mut geom_data: Vec<u8> = Vec::new();
     for h in 0..n {
         // geom encodes reals as a zero-width varint
-        put_varint(&mut geom_data, if reals[h] { 0 } else { widths[h] as u64 });
+        put_varint(
+            &mut geom_data,
+            if lay.reals[h] {
+                0
+            } else {
+                lay.widths[h] as u64
+            },
+        );
     }
     let geom_z = zlib_store(&geom_data);
     let mut geom_block = vec![3u8];
@@ -413,9 +343,9 @@ fn build_fst(flat: &Flat, events: &[SimEvent]) -> Vec<u8> {
             flat,
             &children,
             &scope_path,
-            &order,
-            &handle_of,
-            &widths,
+            &lay.order,
+            &lay.handle_of,
+            &lay.widths,
             &mut hier,
             &mut hier_scopes,
         );
