@@ -1,4 +1,4 @@
-//! Object-declaration lowering: aliases, signals, files, constants (module- and function-local), and protected-method stubs.
+//! Object-declaration lowering: files and the shared declaration child modules (aliases, signals, constants, protected-method stubs).
 //!
 //! Extracted verbatim from vhdl_lower.rs (pure move, no logic changes).
 
@@ -6,6 +6,7 @@ use super::*;
 
 mod alias;
 mod constant;
+mod prot;
 mod signal;
 
 impl<'a> Lower<'a> {
@@ -45,73 +46,5 @@ impl<'a> Lower<'a> {
             };
             Rc::make_mut(&mut self.consts).insert(n, string_value(&p));
         }
-    }
-
-    /// Register one protected-type method as a stub `FuncIr` (signature only,
-    /// empty body) so calls `obj.method(...)` resolve at lower time.
-    pub(super) fn protected_method_stub(&mut self, f: &SyntaxNode) {
-        let kids = real_children(f);
-        let mut name = String::new();
-        let mut ret_mark: Option<SyntaxNode> = None;
-        let mut param_decls: Vec<SyntaxNode> = Vec::new();
-        let mut seen_return = false;
-        let mut seen_begin = false;
-        for k in &kids {
-            match k.kind() {
-                SyntaxKind::Ident if self.kw(k) == "return" => seen_return = true,
-                SyntaxKind::Ident if self.kw(k) == "begin" => seen_begin = true,
-                SyntaxKind::Name if !seen_return && name.is_empty() => name = self.text(k),
-                SyntaxKind::Name if seen_return && !seen_begin && ret_mark.is_none() => {
-                    ret_mark = Some(k.clone())
-                }
-                SyntaxKind::PortDecl if !seen_begin => param_decls.push(k.clone()),
-                _ => {}
-            }
-        }
-        if name.is_empty() {
-            return;
-        }
-        let ret_width = ret_mark
-            .map(|tm| self.resolve_type(&tm, None, f.span()).0)
-            .unwrap_or(32);
-        let mut args: Vec<(String, usize, String)> = Vec::new();
-        for pd in &param_decls {
-            let pk = real_children(pd);
-            let colon = pk
-                .iter()
-                .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ":");
-            let names: Vec<String> = pk[..colon.unwrap_or(pk.len())]
-                .iter()
-                .filter(|k| k.kind() == SyntaxKind::Name)
-                .map(|k| self.text(k))
-                .collect();
-            let tmark = colon
-                .and_then(|c| pk.get(c + 1))
-                .filter(|k| k.kind() == SyntaxKind::Name);
-            let w = tmark
-                .map(|tm| self.resolve_type(tm, None, pd.span()).0)
-                .unwrap_or(32);
-            for n in names {
-                args.push((
-                    n,
-                    w,
-                    tmark
-                        .as_ref()
-                        .map(|tm| self.text(tm).to_ascii_lowercase())
-                        .unwrap_or_default(),
-                ));
-            }
-        }
-        self.register_func(FuncIr {
-            name,
-            ret_width: ret_width.max(1),
-            args,
-            defaults: Vec::new(),
-            modes: Vec::new(),
-            locals: Vec::new(),
-            dyn_locals: Vec::new(),
-            body: Stmt::Null,
-            hidden: Vec::new(),
-        });
     }
 }
