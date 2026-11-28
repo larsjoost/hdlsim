@@ -104,108 +104,169 @@ pub fn remap_stmt(s: &Stmt, map: &[FlatSigId]) -> Stmt {
         },
         Stmt::Block(ss) => Stmt::Block(ss.iter().map(|s| remap_stmt(s, map)).collect()),
         Stmt::Return(e) => Stmt::Return(Box::new(remap_expr(e, map))),
-        Stmt::If { cond, then, els } => Stmt::If {
-            cond: remap_expr(cond, map),
-            then: Box::new(remap_stmt(then, map)),
-            els: els.as_ref().map(|e| Box::new(remap_stmt(e, map))),
-        },
+        Stmt::If { cond, then, els } => remap_if(cond, then, els.as_deref(), map),
         Stmt::Case {
             expr,
             items,
             default,
             matching,
-        } => Stmt::Case {
-            expr: remap_expr(expr, map),
-            items: items
-                .iter()
-                .map(|(cs, b)| {
-                    (
-                        cs.iter().map(|c| remap_expr(c, map)).collect(),
-                        remap_stmt(b, map),
-                    )
-                })
-                .collect(),
-            default: default.as_ref().map(|d| Box::new(remap_stmt(d, map))),
-            matching: *matching,
-        },
-        Stmt::Assign { lhs, rhs, nba } => Stmt::Assign {
-            lhs: remap_expr(lhs, map),
-            rhs: remap_expr(rhs, map),
-            nba: *nba,
-        },
-        Stmt::ProcContAssign { lhs, rhs } => Stmt::ProcContAssign {
-            lhs: remap_expr(lhs, map),
-            rhs: remap_expr(rhs, map),
-        },
-        Stmt::Deassign { lhs } => Stmt::Deassign {
-            lhs: remap_expr(lhs, map),
-        },
-        Stmt::AssignDelayed { lhs, rhs, delay } => Stmt::AssignDelayed {
-            lhs: remap_expr(lhs, map),
-            rhs: remap_expr(rhs, map),
-            delay: remap_expr(delay, map),
-        },
-        Stmt::Delay { time_fs, stmt } => Stmt::Delay {
-            time_fs: *time_fs,
-            stmt: Box::new(remap_stmt(stmt, map)),
-        },
-        Stmt::Wait { sens, body } => Stmt::Wait {
-            sens: sens
-                .iter()
-                .map(|e| Edge {
-                    sig: map[e.sig as usize],
-                    kind: e.kind,
-                    iff: e.iff.as_ref().map(|c| remap_expr(c, map)),
-                })
-                .collect(),
-            body: Box::new(remap_stmt(body, map)),
-        },
+        } => remap_case(expr, items, default.as_deref(), *matching, map),
+        Stmt::Assign { lhs, rhs, nba } => remap_assign(lhs, rhs, *nba, map),
+        Stmt::ProcContAssign { lhs, rhs } => remap_proc_cont_assign(lhs, rhs, map),
+        Stmt::Deassign { lhs } => remap_deassign(lhs, map),
+        Stmt::AssignDelayed { lhs, rhs, delay } => remap_assign_delayed(lhs, rhs, delay, map),
+        Stmt::Delay { time_fs, stmt } => remap_delay(*time_fs, stmt, map),
+        Stmt::Wait { sens, body } => remap_wait(sens, body, map),
         Stmt::WaitUntil {
             cond,
             sens,
             timeout,
-        } => Stmt::WaitUntil {
-            cond: cond.as_ref().map(|c| remap_expr(c, map)),
-            sens: sens
-                .iter()
-                .map(|e| Edge {
-                    sig: map[e.sig as usize],
-                    kind: e.kind,
-                    iff: e.iff.as_ref().map(|c| remap_expr(c, map)),
-                })
-                .collect(),
-            timeout: timeout.as_ref().map(|t| remap_expr(t, map)),
-        },
-        Stmt::SysCall { name, args, shapes } => Stmt::SysCall {
-            name: name.clone(),
-            args: args.iter().map(|a| remap_expr(a, map)).collect(),
-            shapes: shapes
-                .iter()
-                .map(|b| ShapeBind {
-                    formal: b.formal,
-                    lo: remap_expr(&b.lo, map),
-                    asc: remap_expr(&b.asc, map),
-                })
-                .collect(),
-        },
+        } => remap_wait_until(cond.as_ref(), sens, timeout.as_ref(), map),
+        Stmt::SysCall { name, args, shapes } => remap_syscall(name, args, shapes, map),
         Stmt::For {
             init,
             cond,
             step,
             body,
-        } => Stmt::For {
-            init: Box::new(remap_stmt(init, map)),
-            cond: remap_expr(cond, map),
-            step: Box::new(remap_stmt(step, map)),
-            body: Box::new(remap_stmt(body, map)),
-        },
-        Stmt::Repeat { count, body } => Stmt::Repeat {
-            count: remap_expr(count, map),
-            body: Box::new(remap_stmt(body, map)),
-        },
+        } => remap_for(init, cond, step, body, map),
+        Stmt::Repeat { count, body } => remap_repeat(count, body, map),
         Stmt::Break => Stmt::Break,
         Stmt::Continue => Stmt::Continue,
         Stmt::ExprStmt(e) => Stmt::ExprStmt(remap_expr(e, map)),
         Stmt::Null => Stmt::Null,
     }
+}
+
+/// An `if` remaps its condition and both branches.
+fn remap_if(cond: &Expr, then: &Stmt, els: Option<&Stmt>, map: &[FlatSigId]) -> Stmt {
+    Stmt::If {
+        cond: remap_expr(cond, map),
+        then: Box::new(remap_stmt(then, map)),
+        els: els.map(|e| Box::new(remap_stmt(e, map))),
+    }
+}
+
+/// A case remaps its selector, every choice list, every body, and the default.
+fn remap_case(
+    expr: &Expr,
+    items: &[(Vec<Expr>, Stmt)],
+    default: Option<&Stmt>,
+    matching: bool,
+    map: &[FlatSigId],
+) -> Stmt {
+    Stmt::Case {
+        expr: remap_expr(expr, map),
+        items: items
+            .iter()
+            .map(|(cs, b)| {
+                (
+                    cs.iter().map(|c| remap_expr(c, map)).collect(),
+                    remap_stmt(b, map),
+                )
+            })
+            .collect(),
+        default: default.map(|d| Box::new(remap_stmt(d, map))),
+        matching,
+    }
+}
+
+/// A procedural assignment remaps both sides and keeps its nonblocking flag.
+fn remap_assign(lhs: &Expr, rhs: &Expr, nba: bool, map: &[FlatSigId]) -> Stmt {
+    Stmt::Assign {
+        lhs: remap_expr(lhs, map),
+        rhs: remap_expr(rhs, map),
+        nba,
+    }
+}
+
+/// A procedural continuous assignment remaps both sides.
+fn remap_proc_cont_assign(lhs: &Expr, rhs: &Expr, map: &[FlatSigId]) -> Stmt {
+    Stmt::ProcContAssign {
+        lhs: remap_expr(lhs, map),
+        rhs: remap_expr(rhs, map),
+    }
+}
+
+/// `deassign` remaps its target.
+fn remap_deassign(lhs: &Expr, map: &[FlatSigId]) -> Stmt {
+    Stmt::Deassign {
+        lhs: remap_expr(lhs, map),
+    }
+}
+
+/// A delayed assignment remaps both sides and the delay expression.
+fn remap_assign_delayed(lhs: &Expr, rhs: &Expr, delay: &Expr, map: &[FlatSigId]) -> Stmt {
+    Stmt::AssignDelayed {
+        lhs: remap_expr(lhs, map),
+        rhs: remap_expr(rhs, map),
+        delay: remap_expr(delay, map),
+    }
+}
+
+/// A delay control keeps its time and remaps the delayed statement.
+fn remap_delay(time_fs: u64, stmt: &Stmt, map: &[FlatSigId]) -> Stmt {
+    Stmt::Delay {
+        time_fs,
+        stmt: Box::new(remap_stmt(stmt, map)),
+    }
+}
+
+/// A wait remaps its edge list and body.
+fn remap_wait(sens: &[Edge], body: &Stmt, map: &[FlatSigId]) -> Stmt {
+    Stmt::Wait {
+        sens: remap_edges(sens, map),
+        body: Box::new(remap_stmt(body, map)),
+    }
+}
+
+/// `wait until` remaps its resume condition, edge list, and timeout.
+fn remap_wait_until(
+    cond: Option<&Expr>,
+    sens: &[Edge],
+    timeout: Option<&Expr>,
+    map: &[FlatSigId],
+) -> Stmt {
+    Stmt::WaitUntil {
+        cond: cond.map(|c| remap_expr(c, map)),
+        sens: remap_edges(sens, map),
+        timeout: timeout.map(|t| remap_expr(t, map)),
+    }
+}
+
+/// A system call remaps its name (unchanged), arguments, and shape bindings.
+fn remap_syscall(name: &str, args: &[Expr], shapes: &[ShapeBind], map: &[FlatSigId]) -> Stmt {
+    Stmt::SysCall {
+        name: name.to_string(),
+        args: args.iter().map(|a| remap_expr(a, map)).collect(),
+        shapes: remap_shapes(shapes, map),
+    }
+}
+
+/// A `for` loop remaps init, condition, step, and body.
+fn remap_for(init: &Stmt, cond: &Expr, step: &Stmt, body: &Stmt, map: &[FlatSigId]) -> Stmt {
+    Stmt::For {
+        init: Box::new(remap_stmt(init, map)),
+        cond: remap_expr(cond, map),
+        step: Box::new(remap_stmt(step, map)),
+        body: Box::new(remap_stmt(body, map)),
+    }
+}
+
+/// A repeat loop remaps its count expression and body.
+fn remap_repeat(count: &Expr, body: &Stmt, map: &[FlatSigId]) -> Stmt {
+    Stmt::Repeat {
+        count: remap_expr(count, map),
+        body: Box::new(remap_stmt(body, map)),
+    }
+}
+
+/// Event edges remap their signal and optional `iff` guard; kind is copied.
+fn remap_edges(sens: &[Edge], map: &[FlatSigId]) -> Vec<Edge> {
+    sens.iter()
+        .map(|e| Edge {
+            sig: map[e.sig as usize],
+            kind: e.kind,
+            iff: e.iff.as_ref().map(|c| remap_expr(c, map)),
+        })
+        .collect()
 }
