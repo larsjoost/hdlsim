@@ -1,0 +1,382 @@
+//! The frame-stack machine: activating queued processes, running their
+//! explicit frame stacks (`exec_frames`), and the loop markers that
+//! `break`/`continue` reshape. Statements themselves are interpreted by
+//! `sim/stmt_exec.rs`; this module owns the activation and resume flow.
+//!
+//! Child module of `sim` so it can read the kernel's private fields, the
+//! same pattern as `sim/ckpt.rs`.
+
+use super::{truthy, Control, Ev, Frame, Simulator};
+use crate::events::{MessageSeverity, SimEvent};
+use hdl_ir::fmt_time;
+use hdl_ir::{Edge, EdgeKind, ProcKind, Sens, SigId, Stmt};
+
+/// What to do next, decided by peeking at the top frame without holding
+/// a borrow across `exec_stmt`. The statement is boxed: `Stmt` is
+/// large and this loop's stack slot should stay small.
+enum Act {
+    Exec(Box<Stmt>),
+    ForStep,
+    ForTest,
+    RepeatTest,
+    /// Top frame is a `wait until` check: a wake arrived (an edge —
+    /// a timeout wake pops the frame first, in `wait_timeout`).
+    WaitCheck,
+}
+
+impl Simulator {
+    /// Queue a process to run, at most once: never if it is already queued or
+    /// parked. Without this, several sensitivity signals changing in one delta
+    /// would queue the process several times and re-run its body repeatedly.
+    pub(super) fn activate(&mut self, pid: u32) {
+        if self.in_active[pid as usize] || self.parked[pid as usize] {
+            self.trace(format!(
+                "activate {} skipped (in active={}, parked={})",
+                self.flat.procs[pid as usize].origin,
+                self.in_active[pid as usize],
+                self.parked[pid as usize]
+            ));
+            return;
+        }
+        self.trace(format!("activate {}", self.flat.procs[pid as usize].origin));
+        self.in_active[pid as usize] = true;
+        self.active.push_back(pid);
+    }
+
+    /// A `wait until ... for T` timeout expired. Pop the process's check
+    /// frame and resume it — regardless of the condition (LRM 8.1). If the
+    /// wake token does not match, the process already resumed from an earlier
+    /// identical wait (or finished): ignore the stale event.
+    pub(super) fn wait_timeout(&mut self, pid: u32, gen: u64) {
+        let matches = matches!(
+            self.proc_rt[pid as usize].frames.last(),
+            Some(Frame::WaitUntilCheck { gen: g, .. }) if *g == gen
+        );
+        if !matches {
+            return;
+        }
+        self.trace(format!(
+            "{}: wait until timeout fired",
+            self.flat.procs[pid as usize].origin
+        ));
+        self.proc_rt[pid as usize].frames.pop();
+        self.unpark(pid);
+        self.activate(pid);
+    }
+
+    pub(super) fn run_proc(&mut self, pid: u32) {
+        self.proc_steps = 0; // per-activation budget (see exec_frames)
+        self.fn_calls.set(0); // per-activation function-call budget
+        self.fn_steps.set(0); // per-activation statement budget (see FnRunner::exec)
+        self.last_proc = Some(pid);
+        self.emit(SimEvent::ProcActive {
+            proc: pid,
+            active: true,
+            time_fs: self.time,
+        });
+        self.cur_proc = Some(pid);
+        {
+            let rt = &mut self.proc_rt[pid as usize];
+            if rt.frames.is_empty() {
+                rt.frames
+                    .push(Frame::block(vec![self.flat.procs[pid as usize]
+                        .body
+                        .clone()]));
+            }
+        }
+        // Break/Continue are consumed inside exec_frames; if one ever
+        // escapes (no enclosing loop), treat it as process end. Every
+        // control outcome ends this process's activation, so this is a
+        // plain match, not a retry loop.
+        match self.exec_frames(pid) {
+            Control::Done | Control::Break | Control::Continue => self.end_activation(pid),
+            Control::Suspend(at) => {
+                self.time_events
+                    .entry(at)
+                    .or_default()
+                    .push(Ev::Resume(pid));
+            }
+            Control::Wait => {} // parked (see self.parked) until an edge
+        }
+        self.cur_proc = None;
+        self.emit(SimEvent::ProcActive {
+            proc: pid,
+            active: false,
+            time_fs: self.time,
+        });
+    }
+
+    /// Post-body bookkeeping of a finishing process activation: an `always`
+    /// re-parks on its sensitivity (or re-runs at once when bare).
+    fn end_activation(&mut self, pid: u32) {
+        if self.flat.procs[pid as usize].kind == ProcKind::Always {
+            // `always @(sens) stmt` ≡ `forever begin @(sens); stmt end`:
+            // after the body completes, park until the next event.
+            // A bare `always` (no event list) re-runs immediately.
+            match &self.flat.procs[pid as usize].sens {
+                Sens::List(es) if !es.is_empty() => {
+                    self.park(pid, es.clone());
+                }
+                Sens::All => {
+                    let sigs = std::mem::take(&mut self.proc_all[pid as usize]);
+                    let edges = sigs
+                        .iter()
+                        .map(|s| Edge {
+                            sig: *s as SigId,
+                            kind: EdgeKind::Any,
+                            iff: None,
+                        })
+                        .collect();
+                    self.proc_all[pid as usize] = sigs;
+                    self.park(pid, edges);
+                }
+                _ => self.activate(pid),
+            }
+        }
+    }
+
+    fn exec_frames(&mut self, pid: u32) -> Control {
+        loop {
+            // Per-activation interpreter-step budget: a `loop`/`while` whose
+            // body never waits would otherwise spin inside this loop forever —
+            // no scheduler guard (delta limit, --max-time) can fire because
+            // control never returns to `pump`. Modelsim reports the same
+            // condition as "iteration limit". --max-proc-steps lowers
+            // the budget (tests, CI); read once at construction.
+            self.proc_steps += 1;
+            if self.proc_steps > self.max_proc_steps {
+                self.report_step_limit(pid);
+                return Control::Done;
+            }
+            let n = self.proc_rt[pid as usize].frames.len();
+            if n == 0 {
+                return Control::Done;
+            }
+            let Some(action) = self.next_frame_action(pid, n) else {
+                continue;
+            };
+            match action {
+                Act::Exec(s) => match self.exec_stmt_result(pid, *s) {
+                    Some(c) => return c,
+                    None => continue,
+                },
+                Act::ForStep => self.frame_for_step(pid, n),
+                Act::RepeatTest => self.frame_repeat_test(pid, n),
+                Act::ForTest => self.frame_for_test(pid, n),
+                Act::WaitCheck => {
+                    if let Some(c) = self.wait_check_wake(pid) {
+                        return c;
+                    }
+                    continue;
+                }
+            }
+        }
+    }
+
+    /// Map one executed statement's `Control` onto the frame loop: `None`
+    /// keeps executing frames, `Some(c)` returns `c` to `run_proc`.
+    fn exec_stmt_result(&mut self, pid: u32, s: Stmt) -> Option<Control> {
+        match self.exec_stmt(pid, s) {
+            Control::Done => {
+                // `$finish`/`std.env.finish` stop the process here —
+                // statements after the call in this activation do not
+                // run. Clear the frames so the process does not
+                // resume into the rest of its body.
+                if self.finished || self.stopped {
+                    self.proc_rt[pid as usize].frames.clear();
+                    return Some(Control::Done);
+                }
+                None
+            }
+            Control::Suspend(at) => Some(Control::Suspend(at)),
+            Control::Wait => Some(Control::Wait),
+            Control::Break => {
+                self.pop_to_loop_marker(pid);
+                None
+            }
+            Control::Continue => {
+                self.rewind_to_loop_body(pid);
+                None
+            }
+        }
+    }
+
+    /// Edge wake on the top `wait until` check frame: proceed (`None`) or
+    /// re-park and stay suspended (`Some(Control::Wait)`).
+    fn wait_check_wake(&mut self, pid: u32) -> Option<Control> {
+        // Reached only on an edge wake — a timeout wake pops the
+        // frame before resuming (see `wait_timeout`). LRM 8.1:
+        // re-check the condition; proceed on true/absent, re-park
+        // on false. The original timeout event stays queued and
+        // still fires if the re-park lasts until the deadline.
+        let (proceed, edges) = self.wait_check_state(pid);
+        self.trace(format!(
+            "{}: wake, cond {} -> {}",
+            self.flat.procs[pid as usize].origin,
+            if proceed { "true" } else { "false" },
+            if proceed { "proceed" } else { "re-park" }
+        ));
+        if proceed {
+            self.proc_rt[pid as usize].frames.pop();
+            return None;
+        }
+        let parked = edges.clone();
+        self.park(pid, parked);
+        Some(Control::Wait)
+    }
+
+    /// The runaway-process-step diagnostic: the process loops without
+    /// waiting (e.g. `loop`/`while` with no `wait`).
+    fn report_step_limit(&mut self, pid: u32) {
+        let origin = self.flat.procs[pid as usize].origin.clone();
+        let budget = if self.max_proc_steps % 1_000_000 == 0 {
+            format!("{}M", self.max_proc_steps / 1_000_000)
+        } else {
+            format!("{}", self.max_proc_steps)
+        };
+        self.emit(SimEvent::Message {
+            scope: self.cur_scope(),
+            text: format!(
+                "error: process step limit exceeded ({} interpreter steps in one activation) at t={} — process '{origin}' loops without waiting (e.g. `loop`/`while` with no `wait`); simulation stopped\n",
+                budget,
+                fmt_time(self.time)
+            ),
+            time_fs: self.time,
+            span: self.cur_span,
+            severity: Some(MessageSeverity::Error),
+        });
+        self.stopped = true;
+        self.error_stopped = true;
+    }
+
+    /// Decide the next action from the top frame: take the next statement
+    /// out of a block frame (moved, not cloned — see `Frame`), or resolve a
+    /// loop/wait marker. `None` = the block frame was exhausted and popped;
+    /// the caller continues the loop.
+    fn next_frame_action(&mut self, pid: u32, n: usize) -> Option<Act> {
+        let rt = &mut self.proc_rt[pid as usize];
+        match &mut rt.frames[n - 1] {
+            Frame::Block { block, pc } => {
+                if *pc >= block.len() {
+                    rt.frames.pop();
+                    return None;
+                }
+                let s = std::mem::replace(&mut block[*pc], Stmt::Null);
+                *pc += 1;
+                Some(Act::Exec(Box::new(s)))
+            }
+            Frame::ForIter { after_body, .. } => {
+                if *after_body {
+                    *after_body = false;
+                    Some(Act::ForStep)
+                } else {
+                    Some(Act::ForTest)
+                }
+            }
+            Frame::RepeatIter {
+                remaining,
+                after_body,
+                ..
+            } => {
+                if *after_body {
+                    *remaining -= 1;
+                    *after_body = false;
+                }
+                Some(Act::RepeatTest)
+            }
+            Frame::WaitUntilCheck { .. } => Some(Act::WaitCheck),
+        }
+    }
+
+    /// `break;`: pop frames up to and including the innermost loop marker.
+    fn pop_to_loop_marker(&mut self, pid: u32) {
+        let rt = &mut self.proc_rt[pid as usize];
+        while let Some(f) = rt.frames.last() {
+            let is_loop = matches!(f, Frame::ForIter { .. } | Frame::RepeatIter { .. });
+            rt.frames.pop();
+            if is_loop {
+                break;
+            }
+        }
+    }
+
+    /// `continue;`: pop frames above the innermost loop marker and run its
+    /// step / next iteration.
+    fn rewind_to_loop_body(&mut self, pid: u32) {
+        let rt = &mut self.proc_rt[pid as usize];
+        let mut i = rt.frames.len();
+        while i > 0 {
+            i -= 1;
+            match &mut rt.frames[i] {
+                Frame::ForIter { after_body, .. } | Frame::RepeatIter { after_body, .. } => {
+                    *after_body = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        rt.frames.truncate(i + 1);
+    }
+
+    /// Run the loop step in its own block frame above the marker.
+    fn frame_for_step(&mut self, pid: u32, n: usize) {
+        let step = match &self.proc_rt[pid as usize].frames[n - 1] {
+            Frame::ForIter { step, .. } => (**step).clone(),
+            _ => unreachable!(),
+        };
+        self.proc_rt[pid as usize]
+            .frames
+            .push(Frame::block(vec![step]));
+    }
+
+    fn frame_repeat_test(&mut self, pid: u32, n: usize) {
+        let (remaining, body) = match &self.proc_rt[pid as usize].frames[n - 1] {
+            Frame::RepeatIter {
+                remaining, body, ..
+            } => (*remaining, (**body).clone()),
+            _ => unreachable!(),
+        };
+        let rt = &mut self.proc_rt[pid as usize];
+        if remaining > 0 {
+            if let Frame::RepeatIter { after_body, .. } = &mut rt.frames[n - 1] {
+                *after_body = true;
+            }
+            rt.frames.push(Frame::block(vec![body]));
+        } else {
+            rt.frames.pop();
+        }
+    }
+
+    fn frame_for_test(&mut self, pid: u32, n: usize) {
+        let (cond, body) = match &self.proc_rt[pid as usize].frames[n - 1] {
+            Frame::ForIter { cond, body, .. } => (cond.clone(), (**body).clone()),
+            _ => unreachable!(),
+        };
+        let c = self.eval_expr(&cond, None);
+        let rt = &mut self.proc_rt[pid as usize];
+        if truthy(&c) {
+            if let Frame::ForIter { after_body, .. } = &mut rt.frames[n - 1] {
+                *after_body = true;
+            }
+            rt.frames.push(Frame::block(vec![body]));
+        } else {
+            rt.frames.pop();
+        }
+    }
+
+    /// LRM 8.1 wake state of the top `wait until` check frame: whether the
+    /// (re-evaluated) condition lets the process proceed, and the edges to
+    /// re-park on when it does not.
+    fn wait_check_state(&mut self, pid: u32) -> (bool, Vec<Edge>) {
+        match self.proc_rt[pid as usize].frames.last() {
+            Some(Frame::WaitUntilCheck { cond, edges, .. }) => (
+                match cond {
+                    None => true,
+                    Some(c) => truthy(&self.eval_expr(c, None)),
+                },
+                edges.clone(),
+            ),
+            _ => (true, Vec::new()),
+        }
+    }
+}
