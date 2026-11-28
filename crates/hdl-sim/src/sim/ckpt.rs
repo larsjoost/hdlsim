@@ -10,103 +10,17 @@
 
 use super::{Ev, Frame, ProcRt, Simulator};
 use hdl_ir::elab::Flat;
-use hdl_ir::value::Value;
 use hdl_ir::{Edge, EdgeKind, Expr, ShapeBind, Stmt};
 use hdl_syntax::source::Span;
 
 const MAGIC: &[u8; 8] = b"HDLCKPT1";
 const FORMAT_VERSION: u32 = 6;
 
-// ---- little-endian writer/reader ----------------------------------------------
-
-struct W<'a> {
-    buf: &'a mut Vec<u8>,
-}
-impl<'a> W<'a> {
-    fn u8(&mut self, v: u8) {
-        self.buf.push(v);
-    }
-    fn bool(&mut self, v: bool) {
-        self.u8(v as u8);
-    }
-    fn u32(&mut self, v: u32) {
-        self.buf.extend_from_slice(&v.to_le_bytes());
-    }
-    fn u64(&mut self, v: u64) {
-        self.buf.extend_from_slice(&v.to_le_bytes());
-    }
-    fn i64(&mut self, v: i64) {
-        self.buf.extend_from_slice(&v.to_le_bytes());
-    }
-    fn usize(&mut self, v: usize) {
-        self.u64(v as u64);
-    }
-    fn str(&mut self, s: &str) {
-        self.u32(s.len() as u32);
-        self.buf.extend_from_slice(s.as_bytes());
-    }
-    fn value(&mut self, v: &Value) {
-        self.u32(v.bits.len() as u32);
-        self.buf.extend_from_slice(&v.bits);
-    }
-}
-
-struct R<'a> {
-    buf: &'a [u8],
-    pos: usize,
-}
-impl<'a> R<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
-        let s = self
-            .buf
-            .get(self.pos..self.pos.checked_add(n).ok_or("overflow")?)
-            .ok_or("truncated checkpoint")?;
-        self.pos += n;
-        Ok(s)
-    }
-    fn u8(&mut self) -> Result<u8, String> {
-        Ok(self.take(1)?[0])
-    }
-    fn bool(&mut self) -> Result<bool, String> {
-        Ok(self.u8()? != 0)
-    }
-    fn u32(&mut self) -> Result<u32, String> {
-        Ok(u32::from_le_bytes(
-            self.take(4)?.try_into().map_err(|_| "bad u32")?,
-        ))
-    }
-    fn u64(&mut self) -> Result<u64, String> {
-        Ok(u64::from_le_bytes(
-            self.take(8)?.try_into().map_err(|_| "bad u64")?,
-        ))
-    }
-    fn i64(&mut self) -> Result<i64, String> {
-        Ok(i64::from_le_bytes(
-            self.take(8)?.try_into().map_err(|_| "bad i64")?,
-        ))
-    }
-    fn usize(&mut self) -> Result<usize, String> {
-        Ok(self.u64()? as usize)
-    }
-    fn str(&mut self) -> Result<String, String> {
-        let n = self.u32()? as usize;
-        String::from_utf8(self.take(n)?.to_vec()).map_err(|_| "bad utf8".to_string())
-    }
-    fn value(&mut self) -> Result<Value, String> {
-        let n = self.u32()? as usize;
-        if n > (1 << 24) {
-            return Err("value too large".to_string());
-        }
-        Ok(Value {
-            bits: self.take(n)?.to_vec(),
-            real: false,
-        })
-    }
-}
-
+mod codec;
 mod ir;
 mod op;
 
+use codec::{R, W};
 use ir::{r_expr, r_stmt, w_expr, w_stmt};
 use op::{r_binop, r_unop, w_binop, w_unop};
 
@@ -711,7 +625,7 @@ pub(crate) fn load(flat: Flat, bytes: &[u8]) -> Result<Simulator, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hdl_ir::value::V1;
+    use hdl_ir::value::{Value, V1};
     use hdl_ir::{BinOp, UnOp};
 
     fn roundtrip_expr(e: &Expr) -> Expr {
