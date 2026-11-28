@@ -460,6 +460,45 @@ impl Interp {
     }
 }
 
+/// Scan a `{...}` braced word starting at `b[pos] == b'{'` (balanced braces,
+/// backslash escapes the next char); returns the raw inner text and the
+/// position just past the closing brace.
+fn scan_brace(script: &str, b: &[u8], pos: usize) -> Result<(String, usize), String> {
+    let start = pos + 1;
+    let mut depth = 1;
+    let mut i = start;
+    while i < b.len() && depth > 0 {
+        match b[i] {
+            b'\\' => i += 1,
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    if depth != 0 {
+        return Err("unterminated {brace}".to_string());
+    }
+    Ok((script[start..i - 1].to_string(), i))
+}
+
+/// Scan a `"..."` quoted word starting at `b[pos] == b'"'`; returns the raw
+/// inner text and the position just past the closing quote.
+fn scan_quote(script: &str, b: &[u8], pos: usize) -> Result<(String, usize), String> {
+    let start = pos + 1;
+    let mut i = start;
+    while i < b.len() && b[i] != b'"' {
+        if b[i] == b'\\' {
+            i += 1;
+        }
+        i += 1;
+    }
+    if i >= b.len() {
+        return Err("unterminated \"quote\"".to_string());
+    }
+    Ok((script[start..i].to_string(), i + 1))
+}
+
 /// Tokenize a script into commands of words.
 fn tokenize(script: &str) -> Result<Vec<Vec<Word>>, String> {
     let b = script.as_bytes();
@@ -488,40 +527,16 @@ fn tokenize(script: &str) -> Result<Vec<Vec<Word>>, String> {
         }
         if c == b'{' {
             // Braced word: balanced braces, backslash escapes the next char.
-            let start = pos + 1;
-            let mut depth = 1;
-            let mut i = start;
-            while i < b.len() && depth > 0 {
-                match b[i] {
-                    b'\\' => i += 1,
-                    b'{' => depth += 1,
-                    b'}' => depth -= 1,
-                    _ => {}
-                }
-                i += 1;
-            }
-            if depth != 0 {
-                return Err("unterminated {brace}".to_string());
-            }
-            cur.push(Word::Brace(script[start..i - 1].to_string()));
-            pos = i;
+            let (word, next) = scan_brace(script, b, pos)?;
+            cur.push(Word::Brace(word));
+            pos = next;
             continue;
         }
         if c == b'"' {
             // Quoted word.
-            let start = pos + 1;
-            let mut i = start;
-            while i < b.len() && b[i] != b'"' {
-                if b[i] == b'\\' {
-                    i += 1;
-                }
-                i += 1;
-            }
-            if i >= b.len() {
-                return Err("unterminated \"quote\"".to_string());
-            }
-            cur.push(Word::Plain(script[start..i].to_string()));
-            pos = i + 1;
+            let (word, next) = scan_quote(script, b, pos)?;
+            cur.push(Word::Plain(word));
+            pos = next;
             continue;
         }
         // Plain word: to next whitespace/separator; `[` and `]` are their
