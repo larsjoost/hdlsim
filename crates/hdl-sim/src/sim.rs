@@ -22,6 +22,7 @@ use hdl_ir::{FormalShape, ShapeBind};
 use hdl_syntax::source::Span;
 
 mod assign;
+mod build;
 mod ckpt;
 mod image;
 mod observe;
@@ -117,6 +118,12 @@ enum Control {
     Continue,
 }
 
+/// The simulation kernel state. A flat record of the scheduler, signal
+/// storage, and runtime configuration: most fields are their own
+/// documentation. `Default` gives the empty-design state (every table
+/// empty, counters zero); [`Simulator::new`] (see `sim/build.rs`) layers
+/// the elaborated design and the non-default budgets on top.
+#[derive(Default)]
 pub struct Simulator {
     flat: Flat,
     vals: Vec<Value>,
@@ -335,279 +342,6 @@ pub struct Simulator {
 }
 
 impl Simulator {
-    /// Pre-allocation guard for [`Simulator::new`]: estimate each signal's
-    /// footprint (a `Value` costs ~1 byte per bit; a memory repeats that per
-    /// word) and refuse before touching the allocator when a single signal
-    /// — or the total, when `--max-mem-mb` is set — would exceed its
-    /// cap. The error names the largest allocators so the design can be
-    /// fixed: a width or depth in the GiB range is almost always a generic
-    /// or range that did not elaborate (an unpropagated generic-map actual,
-    /// a null range underflowing), and allocating it would otherwise abort
-    /// or be OOM-killed (exit 137) before any RSS-based guard could run.
-    ///
-    /// Caps: `--max-signal-mb` per signal (default 4096 MiB — far above
-    /// any legitimate unit-test or DUT sim, far below the runaway 2³²-width
-    /// class); `--max-mem-mb` (shared with the peak-RSS guard) for the
-    /// total, only when set.
-    pub fn alloc_report(flat: &Flat) -> Result<(), String> {
-        let per_signal_limit = crate::meminfo::signal_limit_bytes();
-        // Shared with the peak-RSS guard: `--max-mem-mb`, unset or zero
-        // disables the total check.
-        let total_limit = crate::meminfo::mem_limit_kb().map(|kb| kb * 1024);
-        Self::alloc_report_with_caps(flat, per_signal_limit, total_limit)
-    }
-
-    /// `alloc_report` with explicit caps (bytes); the env-reading wrapper
-    /// keeps this testable.
-    fn alloc_report_with_caps(
-        flat: &Flat,
-        per_signal_limit: u64,
-        total_limit: Option<u64>,
-    ) -> Result<(), String> {
-        let mut ests: Vec<(u64, usize)> = flat
-            .signals
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                // A stored word costs its Value header (~24 bytes) plus 1
-                // byte per bit — so even a 1-bit memory at 2³² words is
-                // ~96 GiB of headers alone.
-                let bytes_per_word = 24 + s.width.max(1) as u64;
-                let words = s.mem.unwrap_or(0) as u64 + 1;
-                (bytes_per_word.saturating_mul(words), i)
-            })
-            .collect();
-        let total: u64 = ests.iter().map(|(e, _)| *e).sum();
-        let over_signal = ests.iter().any(|(e, _)| *e > per_signal_limit);
-        let over_total = total_limit.is_some_and(|l| total > l);
-        if !over_signal && !over_total {
-            return Ok(());
-        }
-        ests.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-        let mut report = String::new();
-        if over_signal {
-            report.push_str(&format!(
-                "error: sim-init would allocate more than {} MB for a single signal \
-                 (--max-signal-mb {}); largest allocators:\n",
-                per_signal_limit / 1024 / 1024,
-                per_signal_limit / 1024 / 1024
-            ));
-        } else {
-            report.push_str(&format!(
-                "error: sim-init would allocate ~{} MB (--max-mem-mb {}); \
-                 largest allocators:\n",
-                total / 1024 / 1024,
-                total_limit.expect("over_total implies total_limit is Some") / 1024 / 1024
-            ));
-        }
-        for (e, i) in ests.iter().take(8) {
-            let s = &flat.signals[*i];
-            report.push_str(&format!(
-                "  {} : width {} bits, {} words, ~{} MB\n",
-                s.name,
-                s.width,
-                s.mem.unwrap_or(0),
-                (e / 1024 / 1024).max(1)
-            ));
-        }
-        report.push_str(
-            "a width or depth this large usually means a generic or range that did not \
-             elaborate — check the generic map actuals of the instances above \
-             (`hdlsim debug --dump` shows the elaborated widths); raise \
-             --max-signal-mb / --max-mem-mb only if the design is \
-             genuinely this big\n",
-        );
-        Err(report)
-    }
-
-    pub fn new(flat: Flat) -> Simulator {
-        let n = flat.signals.len();
-        let np = flat.procs.len();
-        let objmem: HashMap<String, FlatSigId> = flat
-            .signals
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.name.starts_with("__objmem_"))
-            .map(|(i, s)| (s.name["__objmem_".len()..].to_string(), i as FlatSigId))
-            .collect();
-        let mut sim = Simulator {
-            vals: flat
-                .signals
-                .iter()
-                .map(|s| s.init.clone().unwrap_or_else(|| Value::x(s.width.max(1))))
-                .collect(),
-            prev: vec![Value::x(1); n],
-            delta_epoch: 0,
-            sig_evt: vec![0; n],
-            mems: flat
-                .signals
-                .iter()
-                .map(|s| match s.mem {
-                    // A memory with an initializer: element 0 is the most
-                    // significant part of the flat init value (aggregates pack
-                    // parts[0] at the top).
-                    Some(depth) => match &s.init {
-                        Some(v) if v.width() >= s.width.max(1) * depth => {
-                            let w = s.width.max(1);
-                            let total = v.width();
-                            (0..depth)
-                                .map(|i| v.slice(total - 1 - i * w, total - (i + 1) * w))
-                                .collect()
-                        }
-                        _ => vec![Value::x(s.width.max(1)); depth],
-                    },
-                    None => Vec::new(),
-                })
-                .collect(),
-            is_mem: flat.signals.iter().map(|s| s.mem.is_some()).collect(),
-            flat,
-            active: VecDeque::new(),
-            nba: Vec::new(),
-            cur_proc: None,
-            cur_span: None,
-            first_failure_span: None,
-            last_driver: vec![None; n],
-            time_events: BTreeMap::new(),
-            time: 0,
-            proc_sens: Vec::new(),
-            proc_all: Vec::new(),
-            proc_rt: Vec::new(),
-            proc_assigns: Vec::new(),
-            funcs: HashMap::new(),
-            observers: Vec::new(),
-            finished: false,
-            stopped: false,
-            started: false,
-            finish_notified: false,
-            finish_status: None,
-            failures: 0,
-            wait_gen: 0,
-            trace_on: false,
-            trace_dispatch: false,
-            trace_picked: false,
-            trace_calls: false,
-            rng: std::cell::Cell::new(0x243F6A8885A308D3),
-            objmem,
-            objs: std::cell::RefCell::new(HashMap::new()),
-            textio_pos: std::cell::RefCell::new(HashMap::new()),
-            open_files: HashMap::new(),
-            cur_obj: std::cell::Cell::new(u64::MAX),
-            cur_fn: std::cell::Cell::new(None),
-            stop_flag: None,
-            interrupt_flag: None,
-            interrupt_rc: 130,
-            wall_budget: None,
-            wall_start: std::cell::Cell::new(None),
-            last_advance: None,
-            last_heartbeat: std::cell::Cell::new(None),
-            progress: progress::SimProgress::Off,
-            interrupt_info: None,
-            last_proc: None,
-            fix_sweep: 0,
-            fix_changed: 0,
-            watch: Vec::new(),
-            watch_x_only: false,
-            watch_snapshots: false,
-            watch_max_lines: 0,
-            watch_lines: 0,
-            when_rules: Vec::new(),
-            examine_rules: Vec::new(),
-            trace_assigns: Vec::new(),
-            delta_no: 0,
-            fn_steps: std::cell::Cell::new(0),
-            expr_flags_memo: std::cell::RefCell::new(HashMap::default()),
-            expr_memo: std::cell::Cell::new(false),
-            monitor: Vec::new(),
-            monitor_last: Vec::new(),
-            delta_guard: 0,
-            proc_steps: 0,
-            max_proc_steps: 100_000_000,
-            max_mem_kb: crate::meminfo::mem_limit_kb(),
-            mem_checks: std::cell::Cell::new(0),
-            fn_depth: std::cell::Cell::new(0),
-            max_func_depth: 200,
-            fn_recursion: std::cell::RefCell::new(None),
-            fn_calls: std::cell::Cell::new(0),
-            max_fn_calls: 100_000_000,
-            fn_runaway: std::cell::RefCell::new(None),
-            fn_runaway_hit: std::cell::Cell::new(false),
-            cur_root_fn: std::cell::Cell::new(None),
-            fn_stack: std::cell::RefCell::new(Vec::new()),
-            fn_chain: std::cell::RefCell::new(Vec::new()),
-            error_stopped: false,
-            nba_exprs: Vec::new(),
-            parked: vec![false; np],
-            sens_index: vec![Vec::new(); n],
-            cur_sens: Vec::new(),
-            in_active: vec![false; np],
-        };
-        sim.prev = sim.vals.clone();
-        for (i, f) in sim.flat.functions.iter().enumerate() {
-            let cands = sim.funcs.entry(f.name.to_ascii_lowercase()).or_default();
-            // Stub shape: an interface-only spec declaration lowered without
-            // a body (`Stmt::Null` or an empty block). Elaboration already
-            // merges a spec stub with its same-signature body; what can
-            // still coexist here are GENUINE overloads sharing a formal
-            // count (`conv_float(integer)` vs `conv_float(unsigned)`), which
-            // width dispatch separates at the call site. A body replaces a
-            // stub of the same formal count; a stub never displaces a body.
-            let is_stub = |j: usize| match &*sim.flat.functions[j].body {
-                Stmt::Null => true,
-                Stmt::Block(ss) => ss.is_empty(),
-                _ => false,
-            };
-            let new_is_stub = is_stub(i);
-            if new_is_stub
-                && cands
-                    .iter()
-                    .any(|&j| sim.flat.functions[j].arity == f.arity && !is_stub(j))
-            {
-                continue;
-            }
-            match cands
-                .iter()
-                .position(|&j| sim.flat.functions[j].arity == f.arity && is_stub(j))
-            {
-                Some(pos) => cands[pos] = i,
-                None => cands.push(i),
-            }
-        }
-        sim.proc_rt = (0..sim.flat.procs.len())
-            .map(|_| ProcRt::default())
-            .collect();
-        for (pid, p) in sim.flat.procs.iter().enumerate() {
-            let list: Vec<Edge> = match &p.sens {
-                Sens::List(es) => {
-                    // Keep `proc_all` index-aligned with `procs`.
-                    sim.proc_all.push(Vec::new());
-                    es.clone()
-                }
-                Sens::All => {
-                    let mut sigs = Vec::new();
-                    p.body.collect_sigs(&mut sigs);
-                    sigs.sort_unstable();
-                    sigs.dedup();
-                    sim.proc_all
-                        .push(sigs.iter().map(|s| *s as FlatSigId).collect());
-                    sigs.iter()
-                        .map(|s| Edge {
-                            sig: *s as SigId,
-                            kind: EdgeKind::Any,
-                            iff: None,
-                        })
-                        .collect()
-                }
-            };
-            // Non-parked processes wake on their declared sensitivity.
-            for e in &list {
-                sim.sens_index[e.sig as usize].push((pid as u32, e.clone()));
-            }
-            sim.cur_sens.push(list.clone());
-            sim.proc_sens.push(list);
-        }
-        sim
-    }
-
     /// Install an external stop flag (e.g. the live wave window's Stop
     /// button): when set, `run` finishes at the next loop iteration.
     pub fn set_stop_flag(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
@@ -4405,8 +4139,11 @@ impl Simulator {
     /// Override the `$random` RNG seed (0 keeps the built-in default), e.g.
     /// from `--seed` for reproducible stimulus. Persisted in checkpoints.
     pub fn set_seed(&self, seed: u64) {
-        self.rng
-            .set(if seed == 0 { 0x243F6A8885A308D3 } else { seed });
+        self.rng.set(if seed == 0 {
+            build::DEFAULT_RNG_SEED
+        } else {
+            seed
+        });
     }
 }
 
@@ -4931,62 +4668,4 @@ fn progress_interval() -> std::time::Duration {
     std::time::Duration::from_millis(
         PROGRESS_INTERVAL_MS.load(std::sync::atomic::Ordering::Relaxed),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use hdl_ir::elab::FlatSig;
-
-    fn flat_with(widths_mems: &[(usize, Option<usize>)]) -> Flat {
-        Flat {
-            signals: widths_mems
-                .iter()
-                .map(|(w, d)| FlatSig {
-                    name: "s".to_string(),
-                    width: *w,
-                    kind: SigKind::Wire,
-                    init: None,
-                    mem: *d,
-                    scope: 0,
-                    signed: false,
-                    real_ranges: Vec::new(),
-                })
-                .collect(),
-            procs: Vec::new(),
-            assigns: Vec::new(),
-            functions: Vec::new(),
-            scopes: Vec::new(),
-            top_scope: 0,
-        }
-    }
-
-    #[test]
-    fn alloc_report_allows_ordinary_signals() {
-        let f = flat_with(&[(32, None), (8, Some(1024))]);
-        assert!(Simulator::alloc_report_with_caps(&f, 4096 << 20, None).is_ok());
-    }
-
-    #[test]
-    fn alloc_report_refuses_runaway_width_and_names_it() {
-        // A 2^32-bit signal — the classic underflowed `0 to N-1` range.
-        let f = flat_with(&[(32, None), (1usize << 32, None)]);
-        let err = Simulator::alloc_report_with_caps(&f, 4096 << 20, None)
-            .expect_err("runaway width must be refused");
-        assert!(err.contains("largest allocators"), "{err}");
-    }
-
-    #[test]
-    fn alloc_report_counts_value_headers_on_narrow_mems() {
-        // 2^32 one-bit words cost ~96 GiB of Value headers alone — the cap
-        // must be on bytes, not word count.
-        let f = flat_with(&[(1, Some((1usize << 32) - 2))]);
-        assert!(Simulator::alloc_report_with_caps(&f, 4096 << 20, None).is_err());
-    }
-
-    #[test]
-    fn alloc_report_honors_total_cap() {
-        let f = flat_with(&[(32, Some(1 << 20))]);
-        assert!(Simulator::alloc_report_with_caps(&f, 4096 << 20, Some(1 << 20)).is_err());
-    }
 }
