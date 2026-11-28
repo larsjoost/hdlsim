@@ -141,12 +141,6 @@ pub fn maybe_file_issue(req: &ReportRequest, original_args: &[String], exit_code
     // The bundle always goes to a gist (linked from the issue body); on
     // dry-run or gist failure it is saved locally instead.
     let gist = gist_or_none(req, &tar, &run);
-    if let Some(url) = &gist {
-        run(format!(
-            "reproducer bundle ({} bytes) uploaded to gist {url}",
-            tar.len()
-        ));
-    }
     let (title, body, bref) = compose_issue(
         &req.message,
         original_args,
@@ -167,28 +161,39 @@ pub fn maybe_file_issue(req: &ReportRequest, original_args: &[String], exit_code
         return;
     }
 
-    if req.dry_run {
-        dry_run_report(
-            &repo,
-            &title,
-            &body_path,
-            &bundle_path,
-            tar.len(),
-            &bref,
-            &run,
-        );
-        return;
-    }
-
-    create_issue(
+    file_or_dry_run(
         &repo,
         &title,
         &body_path,
+        &bundle_path,
+        tar.len(),
         &bref,
         local_bundle.as_deref(),
-        &bundle_path,
+        req.dry_run,
         &run,
     );
+}
+
+/// File the drafted issue, or dry-run it: print what would be filed without
+/// touching `gh`, or hand the staged body to `gh issue create`.
+// Pass-through of the draft fields to the dry-run report / create step.
+#[allow(clippy::too_many_arguments)]
+fn file_or_dry_run(
+    repo: &str,
+    title: &str,
+    body_path: &std::path::Path,
+    bundle_path: &std::path::Path,
+    tar_len: usize,
+    bref: &BundleRef,
+    local_bundle: Option<&std::path::Path>,
+    dry_run: bool,
+    run: &dyn Fn(String),
+) {
+    if dry_run {
+        dry_run_report(repo, title, body_path, bundle_path, tar_len, bref, run);
+        return;
+    }
+    create_issue(repo, title, body_path, bref, local_bundle, bundle_path, run);
 }
 
 /// Build the reproducer tar from the failed command's project view and stage
@@ -249,14 +254,21 @@ fn build_repro_bundle(
     Some((tar, bundle_path))
 }
 
-/// Upload the bundle as a gist unless this is a dry run; on upload failure
-/// report and return `None` (the caller then saves the bundle locally).
+/// Upload the bundle as a gist unless this is a dry run; on success announce
+/// the upload, on failure report and return `None` (the caller then saves the
+/// bundle locally).
 fn gist_or_none(req: &ReportRequest, tar: &[u8], run: &dyn Fn(String)) -> Option<String> {
     if req.dry_run {
         return None;
     }
     match upload_gist(tar, &req.message) {
-        Ok(url) => Some(url),
+        Ok(url) => {
+            run(format!(
+                "reproducer bundle ({} bytes) uploaded to gist {url}",
+                tar.len()
+            ));
+            Some(url)
+        }
         Err(e) => {
             run(format!(
                 "could not upload the reproducer bundle as a gist ({e}); \
