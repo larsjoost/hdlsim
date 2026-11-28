@@ -302,55 +302,72 @@ fn resolve_command(typed: &str) -> anyhow::Result<&'static dyn Command> {
     if let Some(c) = COMMANDS.iter().find(|c| c.name() == typed) {
         return Ok(*c);
     }
+    if let Some(c) = resolve_prefix(typed)? {
+        return Ok(c);
+    }
+    resolve_typo(typed)
+}
+
+/// Resolve a non-exact name by prefix. `Ok(None)` when no command starts
+/// with `typed`; a unique prefix runs after a note, an ambiguous one is an
+/// error listing the candidates.
+fn resolve_prefix(typed: &str) -> anyhow::Result<Option<&'static dyn Command>> {
     let prefixed: Vec<&dyn Command> = COMMANDS
         .iter()
         .copied()
         .filter(|c| c.name().starts_with(typed))
         .collect();
-    if prefixed.len() == 1 {
-        let c = prefixed[0];
-        eprintln!(
-            "note: no command '{typed}' — running '{}' ({})",
-            c.name(),
-            c.about()
-        );
-        return Ok(c);
+    match prefixed.as_slice() {
+        [] => Ok(None),
+        [c] => {
+            eprintln!(
+                "note: no command '{typed}' — running '{}' ({})",
+                c.name(),
+                c.about()
+            );
+            Ok(Some(*c))
+        }
+        many => {
+            let mut names: Vec<&str> = many.iter().map(|c| c.name()).collect();
+            names.sort_unstable();
+            anyhow::bail!(
+                "command '{}' is ambiguous: {}; use more characters or `hdlsim --help`",
+                typed,
+                names.join(", ")
+            )
+        }
     }
-    if prefixed.len() > 1 {
-        let mut names: Vec<&str> = prefixed.iter().map(|c| c.name()).collect();
-        names.sort_unstable();
-        anyhow::bail!(
-            "command '{}' is ambiguous: {}; use more characters or `hdlsim --help`",
-            typed,
-            names.join(", ")
-        );
-    }
-    // No prefix: accept a single close typo as the intended command.
+}
+
+/// No prefix hit: accept a single close typo as the intended command. The
+/// distance budget grows with the typed length (1 under 4 chars, else 2).
+fn resolve_typo(typed: &str) -> anyhow::Result<&'static dyn Command> {
     let max_d = if typed.len() < 4 { 1 } else { 2 };
     let close: Vec<&dyn Command> = COMMANDS
         .iter()
         .copied()
         .filter(|c| edit_distance(c.name(), typed) <= max_d)
         .collect();
-    if close.len() == 1 {
-        let c = close[0];
-        eprintln!(
-            "note: no command '{typed}' — running closest match '{}' ({})",
-            c.name(),
-            c.about()
-        );
-        return Ok(c);
+    match close.as_slice() {
+        [c] => {
+            eprintln!(
+                "note: no command '{typed}' — running closest match '{}' ({})",
+                c.name(),
+                c.about()
+            );
+            Ok(*c)
+        }
+        [] => anyhow::bail!("unknown command '{}'; see `hdlsim --help`", typed),
+        many => {
+            let mut names: Vec<&str> = many.iter().map(|c| c.name()).collect();
+            names.sort_unstable();
+            anyhow::bail!(
+                "no command '{}' — closest matches: {}; see `hdlsim --help`",
+                typed,
+                names.join(", ")
+            )
+        }
     }
-    if close.len() > 1 {
-        let mut names: Vec<&str> = close.iter().map(|c| c.name()).collect();
-        names.sort_unstable();
-        anyhow::bail!(
-            "no command '{}' — closest matches: {}; see `hdlsim --help`",
-            typed,
-            names.join(", ")
-        );
-    }
-    anyhow::bail!("unknown command '{}'; see `hdlsim --help`", typed)
 }
 
 /// Levenshtein distance (insert/delete/substitute), stdlib-only.
