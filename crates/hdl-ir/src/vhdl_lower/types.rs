@@ -76,65 +76,8 @@ impl<'a> Lower<'a> {
         span: Span,
     ) -> (usize, bool, Option<usize>, bool) {
         let name = self.kw(mark);
-        let base = self.types.get(&name).cloned().or_else(|| {
-            // Selected type mark `lib.pkg.type` (e.g. ieee.numeric_std.unsigned):
-            // look the item up in the package, falling back to the bare item
-            // name (builtin/std types like `unsigned` are pre-registered and
-            // thus not re-exported by the package).
-            let parts: Vec<&str> = name.split('.').collect();
-            if parts.len() >= 2 {
-                let last = parts[parts.len() - 1];
-                if let Some(p) = self.pkgs.get(parts[parts.len() - 2]) {
-                    if let Some((_, v)) = p.types.iter().find(|(k, _)| k == last) {
-                        return Some(v.clone());
-                    }
-                }
-                self.types.get(last).cloned()
-            } else {
-                None
-            }
-        });
-        let Some(base) = base else {
-            // `X'subtype` type mark where X is a port/signal (not a type):
-            // adopt the object's width as an anonymous vector.
-            if let Some(id) = self.sig_id(&name) {
-                let w = self.sig_width.get(&id).copied().unwrap_or(1).max(1);
-                return (w, false, None, false);
-            }
-            // Selected type mark `obj.field[.field...]` (`AxiBus.WriteAddress'subtype`,
-            // `LocalWD.Data'subtype`): resolve the base object (signal/port or
-            // record alias) and adopt the field's width. A record-typed field
-            // (e.g. `AxiBus.WriteAddress`) yields the record's total width;
-            // `as_record` on the same dotted name gives the record type for
-            // member selects on the declared object.
-            if let Some((b, rest)) = name.split_once('.') {
-                let path: Vec<&str> = rest.split('.').collect();
-                let tn = self
-                    .sig_id(b)
-                    .and_then(|i| self.sig_rec.get(&i).cloned())
-                    .or_else(|| self.alias_rec.get(b).cloned());
-                if let Some(tn) = tn {
-                    if let Some((_, w)) = self.record_field_offset(&tn, &path) {
-                        return (w.max(1), false, None, false);
-                    }
-                }
-            }
-            if self.suppress_err == 0 {
-                self.diags.push(Diagnostic {
-                    code: "E0401",
-                    severity: Severity::Error,
-                    span: Some(span),
-                    message: format!("unknown type '{}'", name),
-                    help: Some(
-                        "known type marks: bit, boolean, character, integer, natural, positive, \
-                         real, time, string, bit_vector, std_logic, std_ulogic, std_logic_vector, \
-                         std_ulogic_vector, unsigned, signed \
-                         (std.standard / ieee.std_logic_1164 / ieee.numeric_std)"
-                            .to_string(),
-                    ),
-                });
-            }
-            return (1, false, None, false);
+        let Some(base) = self.resolve_type_base(&name) else {
+            return self.resolve_unknown_mark(&name, span);
         };
         match base {
             TypeInfo::Vector { signed } => {
@@ -161,48 +104,7 @@ impl<'a> Lower<'a> {
             }
             TypeInfo::Array {
                 elem, depth, dims, ..
-            } => {
-                // A constrained array type mark (`array (field_id) of
-                // field_t`) covers every element of its own dims: the flat
-                // width is elem × ∏ sizes, not the bare element width —
-                // otherwise objects of the type collapse to one element and
-                // named-choice/OTHERS aggregates cannot re-size them.
-                // Unconstrained marks (empty dims) keep the element width;
-                // the object's own constraint sizes those.
-                let w = if dims.is_empty() {
-                    elem
-                } else {
-                    elem.max(1) * dims.iter().map(|(_, n)| (*n).max(1)).product::<usize>()
-                };
-                // An unconstrained array type mark with an object index
-                // constraint (`arr : rem_n_array_t(0 to 7)` of 1-bit
-                // vectors) sizes the memory depth from that constraint —
-                // the declared depth is the placeholder 1, and leaving it
-                // collapses every element onto row 0 (whole-array assigns
-                // then compare equal every sweep and the object freezes).
-                let depth = if dims.is_empty() {
-                    constraint
-                        .map(|c| {
-                            // Best-effort depth estimate: `resolve_type`
-                            // re-runs in contexts where the constraint's
-                            // bound names are not in scope (protected-body
-                            // shared variables re-resolved outside their
-                            // body context), and the estimate must not
-                            // report spurious E0401s there — unresolvable
-                            // bounds fall back to the declared depth, like
-                            // the width estimator.
-                            self.suppress_err += 1;
-                            let n = self.constraint_width(c);
-                            self.suppress_err -= 1;
-                            n
-                        })
-                        .filter(|n| *n > 1)
-                        .unwrap_or(depth)
-                } else {
-                    depth
-                };
-                (w, false, Some(depth), false)
-            }
+            } => self.resolve_array_mark(elem, depth, &dims, constraint),
             TypeInfo::Record { fields } => (
                 fields.iter().map(|f| f.1).sum::<usize>().max(1),
                 false,
@@ -211,6 +113,120 @@ impl<'a> Lower<'a> {
             ),
             TypeInfo::Handle => (64, false, None, false),
         }
+    }
+
+    /// TypeInfo of a type mark: the registered name, or for a selected mark
+    /// `lib.pkg.type` (e.g. ieee.numeric_std.unsigned) the package item,
+    /// falling back to the bare item name (builtin/std types like `unsigned`
+    /// are pre-registered and thus not re-exported by the package).
+    fn resolve_type_base(&self, name: &str) -> Option<TypeInfo> {
+        self.types.get(name).cloned().or_else(|| {
+            let parts: Vec<&str> = name.split('.').collect();
+            if parts.len() < 2 {
+                return None;
+            }
+            let last = parts[parts.len() - 1];
+            if let Some(p) = self.pkgs.get(parts[parts.len() - 2]) {
+                if let Some((_, v)) = p.types.iter().find(|(k, _)| k == last) {
+                    return Some(v.clone());
+                }
+            }
+            self.types.get(last).cloned()
+        })
+    }
+
+    /// A type mark that names no registered type: a signal/port
+    /// (`X'subtype`) adopts the object's width as an anonymous vector; a
+    /// dotted `obj.field[.field...]` mark (`AxiBus.WriteAddress'subtype`)
+    /// adopts the field's width — a record-typed field yields the record's
+    /// total width, and `as_record` on the same dotted name gives the record
+    /// type for member selects on the declared object; anything else is
+    /// E0401.
+    fn resolve_unknown_mark(
+        &mut self,
+        name: &str,
+        span: Span,
+    ) -> (usize, bool, Option<usize>, bool) {
+        if let Some(id) = self.sig_id(name) {
+            let w = self.sig_width.get(&id).copied().unwrap_or(1).max(1);
+            return (w, false, None, false);
+        }
+        if let Some((b, rest)) = name.split_once('.') {
+            let path: Vec<&str> = rest.split('.').collect();
+            let tn = self
+                .sig_id(b)
+                .and_then(|i| self.sig_rec.get(&i).cloned())
+                .or_else(|| self.alias_rec.get(b).cloned());
+            if let Some(tn) = tn {
+                if let Some((_, w)) = self.record_field_offset(&tn, &path) {
+                    return (w.max(1), false, None, false);
+                }
+            }
+        }
+        if self.suppress_err == 0 {
+            self.diags.push(Diagnostic {
+                code: "E0401",
+                severity: Severity::Error,
+                span: Some(span),
+                message: format!("unknown type '{}'", name),
+                help: Some(
+                    "known type marks: bit, boolean, character, integer, natural, positive, \
+                     real, time, string, bit_vector, std_logic, std_ulogic, std_logic_vector, \
+                     std_ulogic_vector, unsigned, signed \
+                     (std.standard / ieee.std_logic_1164 / ieee.numeric_std)"
+                        .to_string(),
+                ),
+            });
+        }
+        (1, false, None, false)
+    }
+
+    /// Width/depth of an array type mark. A constrained mark (`array
+    /// (field_id) of field_t`) covers every element of its own dims: the
+    /// flat width is elem × ∏ sizes, not the bare element width — otherwise
+    /// objects of the type collapse to one element and named-choice/OTHERS
+    /// aggregates cannot re-size them. Unconstrained marks (empty dims) keep
+    /// the element width; the object's own constraint sizes those.
+    fn resolve_array_mark(
+        &mut self,
+        elem: usize,
+        depth: usize,
+        dims: &[(i64, usize)],
+        constraint: Option<&SyntaxNode>,
+    ) -> (usize, bool, Option<usize>, bool) {
+        let w = if dims.is_empty() {
+            elem
+        } else {
+            elem.max(1) * dims.iter().map(|(_, n)| (*n).max(1)).product::<usize>()
+        };
+        // An unconstrained array type mark with an object index
+        // constraint (`arr : rem_n_array_t(0 to 7)` of 1-bit
+        // vectors) sizes the memory depth from that constraint —
+        // the declared depth is the placeholder 1, and leaving it
+        // collapses every element onto row 0 (whole-array assigns
+        // then compare equal every sweep and the object freezes).
+        let depth = if dims.is_empty() {
+            constraint
+                .map(|c| {
+                    // Best-effort depth estimate: `resolve_type`
+                    // re-runs in contexts where the constraint's
+                    // bound names are not in scope (protected-body
+                    // shared variables re-resolved outside their
+                    // body context), and the estimate must not
+                    // report spurious E0401s there — unresolvable
+                    // bounds fall back to the declared depth, like
+                    // the width estimator.
+                    self.suppress_err += 1;
+                    let n = self.constraint_width(c);
+                    self.suppress_err -= 1;
+                    n
+                })
+                .filter(|n| *n > 1)
+                .unwrap_or(depth)
+        } else {
+            depth
+        };
+        (w, false, Some(depth), false)
     }
 
     pub(super) fn lower_type_decl(&mut self, d: &SyntaxNode) {
