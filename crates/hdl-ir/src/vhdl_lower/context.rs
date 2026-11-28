@@ -201,28 +201,37 @@ pub fn context_unit_libs(db: &SourceDb, root: &SyntaxNode) -> Vec<(String, Optio
             }
             // `package p is new g generic map (...)` depends on `g` and on any
             // package actuals in the map (`generic map (P => work.q)`).
-            SyntaxKind::PackageInst => {
-                let mut stack: Vec<SyntaxNode> = real_children(&child);
-                while let Some(n) = stack.pop() {
-                    if n.kind() == SyntaxKind::Name {
-                        let unit = db
-                            .span_text(n.span())
-                            .trim()
-                            .rsplit('.')
-                            .next()
-                            .unwrap_or("")
-                            .to_ascii_lowercase();
-                        if !unit.is_empty() && !out.iter().any(|(u, _)| *u == unit) {
-                            out.push((unit, None));
-                        }
-                    }
-                    stack.extend(real_children(&n));
-                }
-            }
+            SyntaxKind::PackageInst => push_package_inst_units(db, &child, &mut out),
             _ => {}
         }
     }
     out
+}
+
+/// Append `(unit, None)` for the generic-package target of one
+/// `package p is new g` instantiation node and for any package actuals in
+/// its map (see [`package_inst_target_units`] for the same walk unit-only).
+fn push_package_inst_units(
+    db: &SourceDb,
+    inst: &SyntaxNode,
+    out: &mut Vec<(String, Option<String>)>,
+) {
+    let mut stack: Vec<SyntaxNode> = real_children(inst);
+    while let Some(n) = stack.pop() {
+        if n.kind() == SyntaxKind::Name {
+            let unit = db
+                .span_text(n.span())
+                .trim()
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !unit.is_empty() && !out.iter().any(|(u, _)| *u == unit) {
+                out.push((unit, None));
+            }
+        }
+        stack.extend(real_children(&n));
+    }
 }
 
 /// Unit names referenced by a single `use lib.unit...;` clause node — used to
