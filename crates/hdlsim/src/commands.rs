@@ -22,6 +22,7 @@ mod doc;
 mod doctor;
 mod fmt;
 mod gen;
+mod globals;
 mod help;
 mod init;
 mod ir;
@@ -35,6 +36,14 @@ mod run;
 mod wave;
 
 use self::help::{Help, HelpCmd};
+
+// Re-exported so every existing path (`super::emit_diags` from sibling
+// commands, `crate::commands::run_options`, `hdlsim::commands::apply_global_args`
+// from `main`) keeps resolving after the module split.
+pub use self::globals::{
+    apply_global_args, emit_diags, error_format, run_options, set_error_format, ErrorFormat,
+    RunOptions,
+};
 
 use anyhow::Context as _;
 use hdl_lib::LibraryManager;
@@ -251,93 +260,6 @@ pub fn build_manager(opts: &CommonOpts) -> anyhow::Result<(LibraryManager, Optio
     Ok((mgr, root))
 }
 
-/// Process-global run options for the debugging/limit/cache knobs,
-/// stripped from argv anywhere (before or after the subcommand, like
-/// `--color`) and armed once in `main` before any command runs. Global
-/// because they are read from free functions deep in the kernels (the
-/// const-eval traces, `meminfo`, the compile watchdog) with no state to
-/// thread them through — and because a debugging flag belongs on every
-/// command without each subcommand re-declaring it. They are flags, not
-/// environment variables: environment variables have no spell check, so
-/// a typo'd knob silently did nothing while a typo'd flag is an error.
-#[derive(Default, Clone)]
-pub struct RunOptions {
-    pub trace_scheduler: bool,
-    pub trace_dispatch: bool,
-    pub trace_picked: bool,
-    pub trace_calls: bool,
-    pub trace_ce: bool,
-    pub trace_ce_all: bool,
-    pub trace_overload: bool,
-    pub trace_genrange: bool,
-    pub trace_lower: bool,
-    pub max_mem_mb: Option<u64>,
-    pub max_signal_mb: Option<u64>,
-    pub max_proc_steps: Option<u64>,
-    pub max_func_depth: Option<usize>,
-    pub max_fn_calls: Option<u64>,
-    pub progress_sec: Option<f64>,
-    pub no_cache: bool,
-    pub cache_dir: Option<PathBuf>,
-    /// `--dump-maps`: wrap `hdlsim ir` output with lower-side diagnosis
-    /// maps (per-module signal dims, per-entity signal maps, per-file
-    /// object dims, cache provenance).
-    pub dump_maps: bool,
-    /// `--dump-consts`: print every constant/generic as the lowerer binds
-    /// it (scope, kind, source line, width, fold status, value) — the
-    /// elaboration-time view behind W0401 cascades.
-    pub dump_consts: bool,
-}
-
-static RUN_OPTIONS: std::sync::OnceLock<RunOptions> = std::sync::OnceLock::new();
-
-/// The options armed by [`apply_global_args`] (defaults until then).
-pub fn run_options() -> &'static RunOptions {
-    RUN_OPTIONS.get_or_init(RunOptions::default)
-}
-
-/// Diagnostic output format for the global `--error-format human|json` flag.
-/// `Json` renders one JSON object per diagnostic (JSON Lines) so agents and
-/// scripts can consume stderr without scraping rustc-style text.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ErrorFormat {
-    Human,
-    Json,
-}
-
-static ERROR_FORMAT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// Arm the diagnostic output format (called from [`apply_global_args`]).
-pub fn set_error_format(f: ErrorFormat) {
-    ERROR_FORMAT.store(
-        match f {
-            ErrorFormat::Human => 0,
-            ErrorFormat::Json => 1,
-        },
-        std::sync::atomic::Ordering::Relaxed,
-    );
-}
-
-/// The armed diagnostic output format (`Human` until `--error-format` says
-/// otherwise).
-pub fn error_format() -> ErrorFormat {
-    match ERROR_FORMAT.load(std::sync::atomic::Ordering::Relaxed) {
-        1 => ErrorFormat::Json,
-        _ => ErrorFormat::Human,
-    }
-}
-
-/// Print diagnostics to stderr in the armed [`ErrorFormat`]: rustc-style
-/// human text by default, JSON Lines with `--error-format json`. This is the
-/// single emission point for compile diagnostics in the CLI, so every
-/// command honors the flag.
-pub fn emit_diags(diags: &hdl_syntax::diagnostic::Diagnostics, db: &hdl_syntax::source::SourceDb) {
-    match error_format() {
-        ErrorFormat::Json => eprint!("{}", diags.render_all_json(db)),
-        ErrorFormat::Human => eprint!("{}", diags.render_all(db)),
-    }
-}
-
 /// Render an event span as `file:line` for transcript prefixes and failure
 /// summaries. The line is taken at the span's *end* (last byte): Verilog
 /// statement spans start right after the previous token, so the start can sit
@@ -464,194 +386,6 @@ pub const COMMANDS: &[&dyn Command] = &[
     &doctor::Doctor,
     &completions::Completions,
 ];
-
-/// Dispatch `args` (without the binary name) to a registered command.
-/// Pull the global flags out of `args` and apply them:
-/// - color (`--color <auto|always|never>`, `--color=<...>`, `--no-color`)
-///   to the diagnostic renderer;
-/// - the diagnostic format (`--error-format human|json`) via
-///   [`set_error_format`];
-/// - the run options (`--trace*`, `--max-*`, `--progress-sec`,
-///   `--no-cache`, `--cache-dir`) — armed once, before any command runs
-///   (see [`RunOptions`]).
-///
-/// Returns the remaining args. The default color mode is always-on (NO_COLOR
-/// disables); `NO_COLOR` does not override an explicit `--color always`.
-/// Flags may appear before or after the subcommand and in `--flag value`
-/// or `--flag=value` form; a bad value is an error (exit code 2).
-pub fn apply_global_args(
-    args: &[String],
-) -> (Vec<String>, Option<hdl_syntax::diagnostic::ColorMode>) {
-    let mut ro = RunOptions::default();
-    let mut color = None;
-    let mut rest = Vec::new();
-    let mut i = 0;
-    // Next argv element as a flag value, when it does not look like a flag.
-    let peek_value = |args: &[String], i: usize| -> Option<String> {
-        match args.get(i + 1) {
-            Some(v) if !v.starts_with("--") => Some(v.clone()),
-            _ => None,
-        }
-    };
-    let parse_num = |flag: &str, v: &str| -> u64 {
-        v.parse().unwrap_or_else(|_| {
-            eprintln!("error: invalid value '{v}' for '{flag}'");
-            std::process::exit(2);
-        })
-    };
-    while i < args.len() {
-        let a = &args[i];
-        // (flag, takes value) pairs, plus the color specials below.
-        if a == "--no-color" {
-            color = Some(hdl_syntax::diagnostic::ColorMode::Never);
-            i += 1;
-        } else if let Some(v) = a.strip_prefix("--color=") {
-            color = Some(parse_color_mode(v));
-            i += 1;
-        } else if a == "--color" {
-            let v = peek_value(args, i).unwrap_or_else(|| "auto".to_string());
-            color = Some(parse_color_mode(&v));
-            i += if args.get(i + 1).is_some() && !args[i + 1].starts_with("--") {
-                2
-            } else {
-                1
-            };
-        } else if a == "--error-format" || a.starts_with("--error-format=") {
-            let v = flag_value(args, &mut i, a, "--error-format");
-            set_error_format(match v.as_str() {
-                "human" => ErrorFormat::Human,
-                "json" => ErrorFormat::Json,
-                _ => {
-                    eprintln!(
-                        "error: invalid value '{v}' for '--error-format' (expected human|json)"
-                    );
-                    std::process::exit(2);
-                }
-            });
-        } else if a == "--trace" || a == "--trace=scheduler" {
-            ro.trace_scheduler = true;
-            i += 1;
-        } else if let Some(val) = a.strip_prefix("--trace=") {
-            // --trace=<what>: the scheduler trace is the only one with a
-            // short name today; unknown values error like any typo.
-            eprintln!("error: invalid value '{val}' for '--trace'");
-            std::process::exit(2);
-        } else if a == "--trace-dispatch" {
-            ro.trace_dispatch = true;
-            i += 1;
-        } else if a == "--trace-picked" {
-            ro.trace_picked = true;
-            i += 1;
-        } else if a == "--trace-calls" {
-            ro.trace_calls = true;
-            i += 1;
-        } else if a == "--trace-ce" {
-            ro.trace_ce = true;
-            i += 1;
-        } else if a == "--trace-ce-all" {
-            ro.trace_ce_all = true;
-            i += 1;
-        } else if a == "--trace-overload" {
-            ro.trace_overload = true;
-            i += 1;
-        } else if a == "--trace-lower" {
-            ro.trace_lower = true;
-            i += 1;
-        } else if a == "--trace-genrange" {
-            ro.trace_genrange = true;
-            i += 1;
-        } else if a == "--max-mem-mb" || a.starts_with("--max-mem-mb=") {
-            let v = flag_value(args, &mut i, a, "--max-mem-mb");
-            ro.max_mem_mb = Some(parse_num("--max-mem-mb <MIB>", &v));
-        } else if a == "--max-signal-mb" || a.starts_with("--max-signal-mb=") {
-            let v = flag_value(args, &mut i, a, "--max-signal-mb");
-            ro.max_signal_mb = Some(parse_num("--max-signal-mb <MIB>", &v));
-        } else if a == "--max-proc-steps" || a.starts_with("--max-proc-steps=") {
-            let v = flag_value(args, &mut i, a, "--max-proc-steps");
-            ro.max_proc_steps = Some(parse_num("--max-proc-steps <N>", &v));
-        } else if a == "--max-func-depth" || a.starts_with("--max-func-depth=") {
-            let v = flag_value(args, &mut i, a, "--max-func-depth");
-            ro.max_func_depth = Some(parse_num("--max-func-depth <N>", &v) as usize);
-        } else if a == "--max-fn-calls" || a.starts_with("--max-fn-calls=") {
-            let v = flag_value(args, &mut i, a, "--max-fn-calls");
-            ro.max_fn_calls = Some(parse_num("--max-fn-calls <N>", &v));
-        } else if a == "--progress-sec" || a.starts_with("--progress-sec=") {
-            let v = flag_value(args, &mut i, a, "--progress-sec");
-            let s: f64 = v.parse().unwrap_or_else(|_| {
-                eprintln!("error: invalid value '{v}' for '--progress-sec <S>'");
-                std::process::exit(2);
-            });
-            ro.progress_sec = Some(s);
-        } else if a == "--no-cache" {
-            ro.no_cache = true;
-            i += 1;
-        } else if a == "--cache-dir" || a.starts_with("--cache-dir=") {
-            let v = flag_value(args, &mut i, a, "--cache-dir");
-            ro.cache_dir = Some(PathBuf::from(v));
-        } else if a == "--dump-maps" {
-            ro.dump_maps = true;
-            i += 1;
-        } else if a == "--dump-consts" {
-            ro.dump_consts = true;
-            i += 1;
-        } else {
-            rest.push(a.clone());
-            i += 1;
-        }
-    }
-    arm_run_options(&ro);
-    (rest, color)
-}
-
-/// Extract the value of a value-taking flag in either `--flag value` or
-/// `--flag=value` form, advancing `i` past the consumed tokens.
-fn flag_value(args: &[String], i: &mut usize, a: &str, name: &str) -> String {
-    if let Some(eq) = a.find('=') {
-        *i += 1;
-        a[eq + 1..].to_string()
-    } else {
-        match args.get(*i + 1) {
-            Some(v) => {
-                *i += 2;
-                v.clone()
-            }
-            None => {
-                eprintln!("error: '{name}' requires a value");
-                std::process::exit(2);
-            }
-        }
-    }
-}
-
-/// Arm the process-global knobs from the parsed run options: the lowerer
-/// trace flags (`hdl-ir`), the compile-watchdog and simulation heartbeat
-/// (`--progress-sec`), and the memory guards. The options themselves are
-/// kept in [`RUN_OPTIONS`] for the pieces that are per-instance (the
-/// Simulator's trace fields, the per-manager cache).
-fn arm_run_options(ro: &RunOptions) {
-    hdl_ir::debug::set_traces(
-        ro.trace_ce,
-        ro.trace_ce_all,
-        ro.trace_overload,
-        ro.trace_genrange,
-        ro.trace_lower,
-    );
-    // Both flags are known by now, whichever order they appeared in.
-    hdl_ir::debug::set_dump_consts(ro.dump_consts, error_format() == ErrorFormat::Json);
-    let d = std::time::Duration::from_secs_f64(ro.progress_sec.unwrap_or(0.0).max(0.0));
-    hdl_lib::set_progress_interval(d);
-    hdl_sim::set_progress_interval(d);
-    hdl_sim::meminfo::set_limits(ro.max_mem_mb, ro.max_signal_mb.unwrap_or(4096));
-    let _ = RUN_OPTIONS.set(ro.clone());
-}
-
-fn parse_color_mode(v: &str) -> hdl_syntax::diagnostic::ColorMode {
-    match v {
-        "always" | "yes" | "1" => hdl_syntax::diagnostic::ColorMode::Always,
-        "never" | "no" | "0" => hdl_syntax::diagnostic::ColorMode::Never,
-        _ => hdl_syntax::diagnostic::ColorMode::Auto,
-    }
-}
 
 /// Resolve the command name the user typed to a registered command: exact
 /// match first, then a unique prefix (`syn` → syntax), then a single close
