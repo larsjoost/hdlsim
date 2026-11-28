@@ -1,0 +1,345 @@
+//! Subprogram execution: function bodies in expression position
+//! (`run_func` via `FnRunner`), user procedures in statement position
+//! (`run_procedure` via `ProcRunner`), frame construction (argument
+//! binding, interface defaults, hidden shape slots, dynamic-width
+//! locals), the runaway-call budget, and SV class field access.
+//! Overload resolution lives in `sim/func_match.rs`.
+//!
+//! Child module of `sim` so it can read the kernel's private fields, the
+//! same pattern as `sim/ckpt.rs`.
+
+use hdl_ir::value::{Value, VX};
+use hdl_ir::{Expr, FormalShape, ShapeBind, SigId};
+
+use super::runners::{FnRunner, ProcRunner};
+use super::Simulator;
+
+impl Simulator {
+    /// Execute function `fi` with the given argument expressions; returns
+    /// slot 0 (the function-name slot, i.e. the return value). Shared by
+    /// plain calls and class method calls.
+    /// Dynamic-width locals (`variable s : string(1 to size)`): the
+    /// registered slot width is a fallback because the constraint reads
+    /// formals with no values yet. Re-fold the recorded bit-width
+    /// expression with the actuals bound — the runtime twin of
+    /// `const_eval_func`'s per-call re-fold. Unfoldable (X actual) or
+    /// oversized: keep the fallback, the body folds to X on use.
+    fn fold_dyn_locals(&self, dyn_locals: &[(SigId, Expr)], lvals: &mut Vec<Value>) {
+        for (slot, wexpr) in dyn_locals {
+            let i = *slot as usize;
+            if i >= lvals.len() {
+                continue;
+            }
+            if let Some(w) = self
+                .eval_expr(wexpr, Some(lvals))
+                .to_u64()
+                .filter(|w| *w <= 1 << 24)
+            {
+                lvals[i] = Value::x(w.max(1) as usize);
+            }
+        }
+    }
+
+    /// Fill a callee frame's hidden shape slots from the call's binds. The
+    /// bound lo/asc evaluate in the caller's context; a shape-bound formal
+    /// with no bind (the call site was lowered against an interface-only
+    /// stub) takes the formal's recorded fallback. Hidden slots sit between
+    /// the formals and the locals, so each lands at its own SigId index.
+    fn fill_hidden(
+        hidden: &[FormalShape],
+        shapes: &[ShapeBind],
+        lvals: &mut Vec<Value>,
+        mut eval: impl FnMut(&Expr) -> Value,
+    ) {
+        // Reserve and set one hidden slot, growing the frame with X.
+        fn put(lvals: &mut Vec<Value>, id: usize, v: Value) {
+            while lvals.len() <= id {
+                lvals.push(Value::x(32));
+            }
+            lvals[id] = v.resize(32);
+        }
+        for h in hidden {
+            let (lo, asc) = match shapes.iter().find(|b| b.formal == h.formal) {
+                Some(b) => (eval(&b.lo), eval(&b.asc)),
+                None => (
+                    Value::from_u64(32, h.fb_lo.max(0) as u64),
+                    Value::from_u64(32, h.fb_asc as u64),
+                ),
+            };
+            put(lvals, h.lo as usize, lo);
+            put(lvals, h.asc as usize, asc);
+        }
+    }
+
+    /// Count one runtime subprogram call against the runaway-call budget
+    /// (not const-eval/elaboration, which run with `cur_proc = None`). A
+    /// loop whose body only calls functions never returns to
+    /// `exec_frames`, so the interpreter-step budget there cannot see it —
+    /// see `report_fn_runaway`. Continuous assigns evaluate under the
+    /// fixpoint's `u32::MAX` sentinel; those calls are attributed to the
+    /// fixpoint itself. Shared by `run_func` and `run_procedure`.
+    fn count_runaway_call(&self, fname: &str) {
+        let Some(pid) = self.cur_proc else {
+            return;
+        };
+        let calls = self.fn_calls.get() + 1;
+        self.fn_calls.set(calls);
+        if calls > self.max_fn_calls && self.fn_runaway.borrow().is_none() {
+            let origin = if pid == u32::MAX {
+                "<continuous-assign fixpoint>".to_string()
+            } else {
+                self.flat.procs[pid as usize].origin.clone()
+            };
+            self.fn_runaway
+                .borrow_mut()
+                .get_or_insert((origin, fname.to_string()));
+            self.fn_runaway_hit.set(true);
+            self.capture_fn_chain();
+        }
+    }
+
+    pub(super) fn run_func(
+        &self,
+        fi: usize,
+        args: &[Expr],
+        shapes: &[ShapeBind],
+        locals: Option<&Vec<Value>>,
+    ) -> Value {
+        let f = &self.flat.functions[fi];
+        // Runaway-loop budget: count every call made at runtime (not
+        // const-eval/elaboration, which run with cur_proc = None). A loop
+        // whose body only calls functions never returns to `exec_frames`,
+        // so the interpreter-step budget there cannot see it — see
+        // `report_fn_runaway`. Continuous assigns evaluate under the
+        // fixpoint's u32::MAX sentinel; those calls are attributed to the
+        // fixpoint itself.
+        self.count_runaway_call(&f.name);
+        // Latched: unwind with X so the enclosing evaluation (fixpoint
+        // sweep, process statement) reaches a latch check promptly instead
+        // of grinding through the runaway computation.
+        if self.fn_runaway_hit.get() {
+            return Value::x(f.ret_width.max(1));
+        }
+        // Recursion guard: a self-recursive function (or a cycle of
+        // mutually recursive overloads) would otherwise overflow the
+        // stack. Latch the name and unwind with X; the pump reports the
+        // latch and stops the run.
+        let d = self.fn_depth.get() + 1;
+        if d > self.max_func_depth {
+            self.fn_recursion.borrow_mut().get_or_insert(f.name.clone());
+            self.capture_fn_chain();
+            return Value::x(f.ret_width.max(1));
+        }
+        self.fn_depth.set(d);
+        self.fn_stack.borrow_mut().push(fi);
+        if d == 1 {
+            self.cur_root_fn.set(Some(fi));
+        }
+        self.trace_fn_root(&f.name, d);
+        let mut lvals = self.func_frame(fi, args, shapes, locals);
+        // Functions with delays are not supported — execute recursively.
+        let saved_fn = self.cur_fn.replace(Some(fi));
+        // The body is `flat`-owned (executed by reference): memoizable.
+        let saved_memo = self.expr_memo.replace(true);
+        let mut runner = FnRunner {
+            sim: self,
+            locals: &mut lvals,
+            returned: false,
+        };
+        runner.exec(&f.body);
+        self.expr_memo.set(saved_memo);
+        let r = lvals[0].clone();
+        self.cur_fn.set(saved_fn);
+        self.fn_depth.set(d - 1);
+        self.fn_stack.borrow_mut().pop();
+        r
+    }
+
+    /// Build a callee frame: slot 0 is the return slot, then the bound
+    /// actuals (never truncated below their width), interface defaults for
+    /// omitted trailing formals, hidden shape slots, and the re-folded
+    /// dynamic-width locals.
+    fn func_frame(
+        &self,
+        fi: usize,
+        args: &[Expr],
+        shapes: &[ShapeBind],
+        locals: Option<&Vec<Value>>,
+    ) -> Vec<Value> {
+        let f = &self.flat.functions[fi];
+        let mut lvals: Vec<Value> = Vec::with_capacity(f.slots.len());
+        lvals.push(Value::x(f.ret_width)); // slot 0 = function name (return value)
+        for (i, a) in args.iter().enumerate() {
+            let w = f.slots.get(i + 1).copied().unwrap_or(1);
+            let v = self.eval_expr(a, locals);
+            // Same rule as `run_procedure`: an actual wider than the declared
+            // slot (unconstrained array-of-record formals) keeps its full
+            // width — the slot is a lower bound, never a truncation. A
+            // null-range actual (`""`) keeps its zero width: padding it to
+            // the slot width would report `'length = 1` and defeat
+            // null-range guards (`if number'length = 0`).
+            lvals.push(if v.width() == 0 {
+                v
+            } else {
+                v.resize(w.max(v.width()))
+            });
+        }
+        // Omitted trailing actuals take the formals' recorded interface
+        // defaults (`w : natural := 8`); anything after the formals (locals)
+        // starts X as before.
+        while lvals.len() < (f.arity + 1).min(f.slots.len()) {
+            let j = lvals.len() - 1;
+            let w = f.slots.get(j + 1).copied().unwrap_or(1);
+            let v = match f.defaults.get(j).and_then(|d| d.as_ref()) {
+                Some(d) => d.clone().resize(w),
+                None => Value::x(w),
+            };
+            lvals.push(v);
+        }
+        Self::fill_hidden(&f.hidden, shapes, &mut lvals, |e| self.eval_expr(e, locals));
+        while lvals.len() < f.slots.len() {
+            lvals.push(Value::x(f.slots[lvals.len()]));
+        }
+        self.fold_dyn_locals(&f.dyn_locals, &mut lvals);
+        lvals
+    }
+
+    /// --trace-calls: log the roots of call trees (depth 0→1) —
+    /// identifies which process/assign drives a hot function without
+    /// flooding multi-million-call logs. Capped at 300 lines.
+    fn trace_fn_root(&self, name: &str, d: usize) {
+        if self.trace_calls && d == 1 {
+            thread_local! {
+                static ROOTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+            }
+            let n = ROOTS.with(|c| {
+                let n = c.get() + 1;
+                c.set(n);
+                n
+            });
+            if n <= 300 {
+                let origin = match self.cur_proc {
+                    None => "<none>".to_string(),
+                    Some(u32::MAX) => "<assign-fixpoint>".to_string(),
+                    Some(p) => self.flat.procs[p as usize].origin.clone(),
+                };
+                eprintln!("fnroot #{n} {} proc={origin} t={}fs", name, self.time);
+            }
+        }
+    }
+
+    /// Run a user procedure called in statement position. Unlike `run_func`
+    /// (expression position, pure), the body executes with `&mut self`, so
+    /// syscalls (report/assert/finish/textio) and signal assignment take
+    /// effect instead of being silently dropped.
+    pub(super) fn run_procedure(
+        &mut self,
+        fi: usize,
+        args: &[Expr],
+        shapes: &[ShapeBind],
+        caller: Option<&mut Vec<Value>>,
+    ) {
+        let f = self.flat.functions[fi].clone();
+        // Procedure bodies are per-call clones — their node addresses churn,
+        // so type-flag memoization must stay off here even when a function
+        // body called us (see sim/type_flags.rs).
+        // Same recursion guard as `run_func` (shared `fn_depth`, so function
+        // ↔ procedure call chains count together). Procedure calls from a
+        // process count toward the same runaway-call budget.
+        let d = self.fn_depth.get() + 1;
+        if d > self.max_func_depth {
+            self.fn_recursion.borrow_mut().get_or_insert(f.name.clone());
+            return;
+        }
+        self.count_runaway_call(&f.name);
+        if self.fn_runaway_hit.get() {
+            return; // unwind (see run_func)
+        }
+        self.fn_depth.set(d);
+        self.fn_stack.borrow_mut().push(fi);
+        let mut lvals = self.proc_frame(fi, args, shapes, caller.as_deref());
+        let saved_fn = self.cur_fn.replace(Some(fi));
+        let saved_memo = self.expr_memo.replace(false);
+        let mut runner = ProcRunner {
+            sim: self,
+            locals: &mut lvals,
+            returned: false,
+        };
+        runner.exec(&f.body);
+        self.expr_memo.set(saved_memo);
+        self.cur_fn.set(saved_fn);
+        self.fn_depth.set(d - 1);
+        self.fn_stack.borrow_mut().pop();
+        self.copy_back_formals(&f.modes, args, &lvals, caller); // §4.3 inout/out copy-back
+    }
+
+    /// Build a procedure callee frame: return slot, bound actuals (never
+    /// truncated below their width), hidden shape slots, and re-folded
+    /// dynamic-width locals. No interface defaults — procedures bind every
+    /// formal explicitly.
+    fn proc_frame(
+        &self,
+        fi: usize,
+        args: &[Expr],
+        shapes: &[ShapeBind],
+        caller: Option<&Vec<Value>>,
+    ) -> Vec<Value> {
+        let f = &self.flat.functions[fi];
+        let mut lvals: Vec<Value> = Vec::with_capacity(f.slots.len());
+        lvals.push(Value::x(f.ret_width.max(1))); // slot 0 = return slot (unused)
+        for (i, a) in args.iter().enumerate() {
+            let w = f.slots.get(i + 1).copied().unwrap_or(1);
+            let v = self.eval_expr(a, caller);
+            // An actual wider than the declared slot (unconstrained string
+            // parameters) keeps its full width — the slot is a lower bound,
+            // never a truncation. A null-range actual keeps its zero width
+            // (see run_func: `'length` of the formal must stay 0).
+            lvals.push(if v.width() == 0 {
+                v
+            } else {
+                v.resize(w.max(v.width()))
+            });
+        }
+        while lvals.len() < f.slots.len() {
+            lvals.push(Value::x(f.slots[lvals.len()]));
+        }
+        Self::fill_hidden(&f.hidden, shapes, &mut lvals, |e| self.eval_expr(e, caller));
+        self.fold_dyn_locals(&f.dyn_locals, &mut lvals);
+        lvals
+    }
+
+    /// Read field bits `[lsb..lsb+w)` of the object word for `handle` in
+    /// class `cn` (null handle → all X).
+    pub(super) fn read_field(&self, cn: &str, handle: u64, lsb: usize, w: usize) -> Value {
+        if handle == u64::MAX {
+            return Value::x(w);
+        }
+        let objs = self.objs.borrow();
+        if let Some(word) = objs.get(cn).and_then(|m| m.get(handle as usize)) {
+            let mut bits = vec![VX; w];
+            for (j, b) in bits.iter_mut().enumerate() {
+                if let Some(&v) = word.bits.get(lsb + j) {
+                    *b = v;
+                }
+            }
+            return Value { bits, real: false };
+        }
+        Value::x(w)
+    }
+
+    /// Write field bits `[lsb..lsb+w)` of the object word for `handle`.
+    pub(super) fn write_field(&self, cn: &str, handle: u64, lsb: usize, w: usize, v: &Value) {
+        if handle == u64::MAX {
+            return;
+        }
+        let mut objs = self.objs.borrow_mut();
+        if let Some(word) = objs.get_mut(cn).and_then(|m| m.get_mut(handle as usize)) {
+            while word.bits.len() < lsb + w {
+                word.bits.push(VX);
+            }
+            for j in 0..w {
+                word.bits[lsb + j] = v.bits.get(j).copied().unwrap_or(VX);
+            }
+        }
+    }
+}

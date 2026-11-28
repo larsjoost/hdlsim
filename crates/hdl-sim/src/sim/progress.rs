@@ -16,6 +16,27 @@
 use super::Simulator;
 use hdl_ir::fmt_time;
 
+/// Heartbeat interval (`--progress-sec <s>`), armed via
+/// [`set_progress_interval`]; 0 (the default) disables the pump's
+/// "still running" heartbeat. A free function so the CLI can arm it
+/// before `Simulator::new` (it also drives the compile watchdog).
+static PROGRESS_INTERVAL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Arm the simulation heartbeat: when the pump sees no time advance for
+/// this long it prints a "still running" line with the location.
+pub fn set_progress_interval(d: std::time::Duration) {
+    PROGRESS_INTERVAL_MS.store(
+        u64::try_from(d.as_millis()).unwrap_or(u64::MAX),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+fn progress_interval() -> std::time::Duration {
+    std::time::Duration::from_millis(
+        PROGRESS_INTERVAL_MS.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
 /// Minimum wall-clock spacing between two sim ticks when the run has no
 /// `--max-time` (mirrors the `--max-wall` in-loop check granularity).
 const WALL_TICK_SPACING: std::time::Duration = std::time::Duration::from_millis(500);
@@ -149,7 +170,7 @@ impl Simulator {
     }
 
     pub(super) fn maybe_heartbeat(&self) {
-        let interval = super::progress_interval();
+        let interval = progress_interval();
         if interval.is_zero() {
             return;
         }

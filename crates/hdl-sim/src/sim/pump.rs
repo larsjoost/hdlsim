@@ -1,0 +1,409 @@
+//! The main event loop: `run`/`run_until` drive the pump, which drains the
+//! active queue, applies the NBA region, converges the continuous assigns,
+//! and advances time — bounded by the delta-cycle budget, the interrupt
+//! flags, the wall-clock budget, and the memory guard. Also the location
+//! services (`where_am_i`, `cur_scope`) shared by the interrupt dump and
+//! the progress heartbeat.
+//!
+//! Child module of `sim` so it can read the kernel's private fields, the
+//! same pattern as `sim/ckpt.rs`.
+
+use super::{Ev, Simulator};
+use crate::events::{MessageSeverity, SimEvent};
+use hdl_ir::fmt_time;
+use hdl_ir::{ProcKind, Sens};
+use hdl_syntax::source::Span;
+
+impl Simulator {
+    /// Run until `$finish`, until `max_time_fs`, or until no events remain.
+    pub fn run(&mut self, max_time_fs: u64) {
+        self.ensure_started();
+        self.pump(max_time_fs, false);
+    }
+
+    /// Incremental run: advance until `target_fs`, `$finish`, or no events
+    /// remain — whichever comes first. Safe to call repeatedly (used by
+    /// `hdlsim do` for `run 100ns` steps); reaching the target just pauses,
+    /// it does not stop the simulation.
+    pub fn run_until(&mut self, target_fs: u64) {
+        self.ensure_started();
+        let target = target_fs.max(self.time);
+        self.pump(target, true);
+    }
+
+    fn ensure_started(&mut self) {
+        if self.started {
+            return;
+        }
+        self.started = true;
+        self.emit(SimEvent::TimeAdvance { time_fs: 0 });
+        // Schedule initial processes, plus `always` blocks that wait on no
+        // explicit event list: bare `always` (empty list) and `always @*`
+        // both execute once at t=0 per the LRM.
+        let start_now: Vec<u32> = self
+            .flat
+            .procs
+            .iter()
+            .enumerate()
+            .filter_map(|(pid, p)| {
+                let start = match (&p.kind, &p.sens) {
+                    (ProcKind::Initial, _) => true,
+                    (ProcKind::Always, Sens::All) => true,
+                    (ProcKind::Always, Sens::List(es)) => es.is_empty() || p.initial,
+                };
+                start.then_some(pid as u32)
+            })
+            .collect();
+        for pid in start_now {
+            self.activate(pid);
+        }
+        self.eval_assigns_fixpoint();
+    }
+
+    /// Instance path of the active process's enclosing scope — `None` at
+    /// the top level, under the concurrent-assign sentinel, or between
+    /// events. Matches the signal-name prefix of the same scope.
+    pub(super) fn cur_scope(&self) -> Option<String> {
+        let proc = self
+            .cur_proc
+            .and_then(|p| self.flat.procs.get(p as usize))?;
+        (!proc.scope.is_empty()).then(|| proc.scope.clone())
+    }
+
+    /// Emit a severity-carrying report/assert message, tagged with the
+    /// active process's instance scope (transcript renders `(at path)`).
+    pub(super) fn emit_severity_message(
+        &mut self,
+        text: String,
+        span: Option<Span>,
+        severity: MessageSeverity,
+    ) {
+        self.emit(SimEvent::Message {
+            text,
+            time_fs: self.time,
+            span,
+            severity: Some(severity),
+            scope: self.cur_scope(),
+        });
+    }
+
+    /// Human-readable "where is the simulator right now": current time, the
+    /// active process origin (file:line), and the live function call chain.
+    /// Shared by the interrupt dump and the progress heartbeat.
+    pub(super) fn where_am_i(&self) -> String {
+        let proc_desc = match self.cur_proc {
+            Some(p) if (p as usize) < self.flat.procs.len() => {
+                let proc = &self.flat.procs[p as usize];
+                let scope = if proc.scope.is_empty() {
+                    String::new()
+                } else {
+                    format!("{} ", proc.scope)
+                };
+                format!("in {scope}{}", proc.origin)
+            }
+            // eval_assigns_fixpoint runs assigns under a sentinel proc id.
+            Some(_) if self.fix_sweep > 0 => format!(
+                "in concurrent assign sweep #{}, {} of {} assigns changed in the last pass",
+                self.fix_sweep,
+                self.fix_changed,
+                self.flat.assigns.len()
+            ),
+            Some(_) => "in concurrent assign sweep".to_string(),
+            // Between events: nothing is executing right now — name the most
+            // recently dispatched process instead.
+            None => match self.last_proc {
+                Some(p) if (p as usize) < self.flat.procs.len() => {
+                    format!("after {}", self.flat.procs[p as usize].origin)
+                }
+                _ => "before the first process ran".to_string(),
+            },
+        };
+        let stack = self.fn_stack.borrow();
+        let chain = if stack.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ", in function {}",
+                stack
+                    .iter()
+                    .rev()
+                    .take(8)
+                    .rev()
+                    .map(|i| self.flat.functions[*i].name.clone())
+                    .collect::<Vec<_>>()
+                    .join(" > ")
+            )
+        };
+        format!("t={}, {}{}", fmt_time(self.time), proc_desc, chain)
+    }
+
+    /// End the run from the interrupt flag or the wall budget: emit the
+    /// location dump as a transcript message and record the exit code.
+    fn stop_for_interrupt(&mut self, reason: &str, rc: i32) {
+        self.emit(SimEvent::Message {
+            scope: self.cur_scope(),
+            text: format!(
+                "error: simulation {} at {} — simulation stopped\n",
+                reason,
+                self.where_am_i()
+            ),
+            time_fs: self.time,
+            span: self.cur_span,
+            severity: Some(MessageSeverity::Error),
+        });
+        self.interrupt_info = Some((reason.to_string(), rc));
+        self.stopped = true;
+    }
+
+    fn pump(&mut self, max_time_fs: u64, soft: bool) {
+        // Delta cycles since the last time advance: a design whose processes
+        // or assigns keep re-triggering without time moving would otherwise
+        // loop forever (time-based limits like --max-time cannot see it).
+        let mut delta_count: u64 = 0;
+        self.progress_arm(max_time_fs, soft);
+        loop {
+            if self.pump_latch_gate() {
+                break;
+            }
+            delta_count += 1;
+            self.delta_no = delta_count;
+            // One pump iteration ≈ half a VHDL delta: updates are applied in
+            // this iteration, woken processes run in the next. The epoch
+            // never resets (unlike `delta_count`), so edge currency stamps
+            // stay comparable across time advances.
+            self.delta_epoch += 1;
+            if self.pump_stop_gate(delta_count) {
+                break;
+            }
+            self.maybe_heartbeat();
+            self.progress_wall_tick();
+            self.drain_active();
+            if self.finished || self.stopped {
+                break;
+            }
+            if self.apply_nba_region() {
+                continue;
+            }
+            if self.eval_assigns_fixpoint() {
+                continue; // assigns scheduled processes into active
+            }
+            self.check_monitors();
+            if !self.active.is_empty() {
+                continue;
+            }
+            // The timestamp has settled: drain done, scheduled assigns and
+            // the fixpoint applied, no runnable processes left.
+            self.watch_snapshot();
+            // Advance time to the next event.
+            let next = self.time_events.keys().next().copied();
+            self.examine_settle(next);
+            match next {
+                Some(t) if t <= max_time_fs => match self.advance_time(t, delta_count) {
+                    Some(dc) => delta_count = dc,
+                    None => break,
+                },
+                _ => {
+                    // A recursion-guard latch set while the last processes
+                    // ran must be reported here: the loop-top check would
+                    // never run again once the event queue is empty.
+                    let latched = self.report_fn_recursion() || self.report_fn_runaway();
+                    if !latched {
+                        if soft {
+                            break; // pause at the target; simulation stays resumable
+                        }
+                        self.emit(SimEvent::Stop { time_fs: self.time });
+                        self.stopped = true;
+                    }
+                    break;
+                }
+            }
+        }
+        self.finish_pump();
+    }
+
+    /// Loop-top gate: terminal states and the latches reported with
+    /// `&mut self` available. Returns true when the pump loop must break.
+    fn pump_latch_gate(&mut self) -> bool {
+        if self.finished || self.stopped {
+            return true;
+        }
+        // Function recursion latched while evaluating expressions (the
+        // guard itself only unwinds with X — reporting needs &mut).
+        if self.report_fn_recursion() {
+            return true;
+        }
+        self.report_fn_runaway()
+    }
+
+    /// Post-epoch gate: the delta-cycle budget, the interrupt and wall
+    /// budgets, and the quiet (live-view Stop) flag. Returns true when the
+    /// pump loop must break.
+    fn pump_stop_gate(&mut self, delta_count: u64) -> bool {
+        if delta_count > 10_000 {
+            self.report_delta_limit(delta_count);
+            return true;
+        }
+        if self
+            .interrupt_flag
+            .as_ref()
+            .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            self.stop_for_interrupt("interrupt received", self.interrupt_rc);
+            return true;
+        }
+        if let Some(budget) = self.wall_budget {
+            let start = self.wall_origin();
+            if start.elapsed() >= budget {
+                // 124: the exit code GNU timeout uses when it kills.
+                self.stop_for_interrupt(
+                    &format!("wall-time budget of {}s exceeded", budget.as_secs_f64()),
+                    124,
+                );
+                return true;
+            }
+        }
+        if self
+            .stop_flag
+            .as_ref()
+            .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            self.finished = true;
+            return true;
+        }
+        false
+    }
+
+    /// The delta-cycle limit diagnostic: the design keeps producing
+    /// zero-delay events with no time advancing.
+    fn report_delta_limit(&mut self, delta_count: u64) {
+        self.emit(SimEvent::Message {
+            scope: self.cur_scope(),
+            text: format!(
+                "error: delta-cycle limit exceeded ({} iterations without time advance) at t={} — the design keeps producing zero-delay events (e.g. `wait for 0 ns` in a loop, or processes re-triggering each other with no delay); simulation stopped\n",
+                delta_count, fmt_time(self.time)
+            ),
+            time_fs: self.time,
+            span: self.cur_span,
+            severity: Some(MessageSeverity::Error),
+            });
+        self.stopped = true;
+        self.error_stopped = true;
+    }
+
+    /// Run every queued process once, heartbeating inside large batches and
+    /// stopping on the zero-delay re-activation loop guard.
+    fn drain_active(&mut self) {
+        let mut drain_guard = 0u64;
+        while let Some(pid) = self.active.pop_front() {
+            self.in_active[pid as usize] = false;
+            drain_guard += 1;
+            if drain_guard > 1_000_000 {
+                self.report_zero_delay_loop();
+                break;
+            }
+            // A single pass over a large activation batch can run for
+            // minutes — report progress from inside it too.
+            if drain_guard % 4096 == 0 {
+                self.maybe_heartbeat();
+            }
+            self.run_proc(pid);
+            if self.finished || self.stopped {
+                break;
+            }
+        }
+    }
+
+    /// The zero-delay process-loop diagnostic: the design keeps re-running
+    /// a process with no time passing.
+    fn report_zero_delay_loop(&mut self) {
+        self.emit(SimEvent::Message {
+            scope: self.cur_scope(),
+            text: format!(
+                "error: zero-delay process loop detected at t={} — the design keeps re-running a process with no time passing; rerun with --trace to see the activation cycle; simulation stopped\n",
+                fmt_time(self.time)
+            ),
+            time_fs: self.time,
+            span: self.cur_span,
+            severity: Some(MessageSeverity::Error),
+            });
+        self.stopped = true;
+        self.error_stopped = true;
+    }
+
+    /// Apply the collected NBA writes (whole-signal and part-select/memory),
+    /// keeping the writer's proc id for driver tracing. Returns true when a
+    /// region was applied (the pump restarts its iteration).
+    fn apply_nba_region(&mut self) -> bool {
+        if self.nba.is_empty() && self.nba_exprs.is_empty() {
+            return false;
+        }
+        let nba = std::mem::take(&mut self.nba);
+        for (sig, v, drv) in nba {
+            if self.stop_requested() {
+                break;
+            }
+            self.cur_proc = drv;
+            self.apply_whole_assign(sig, v);
+        }
+        let exprs = std::mem::take(&mut self.nba_exprs);
+        for (n, (lhs, v, drv)) in exprs.into_iter().enumerate() {
+            if self.stop_requested() {
+                break;
+            }
+            self.cur_proc = drv;
+            self.assign_to(&lhs, v, None);
+            // A large scheduled batch can run for minutes; report
+            // progress from inside it (the pump-top checks only run
+            // between batches).
+            if n % 4096 == 4095 {
+                self.maybe_heartbeat();
+            }
+        }
+        self.cur_proc = None;
+        true
+    }
+
+    /// Advance to the settled timestamp `t` and dispatch its events.
+    /// Returns the new delta-cycle budget, or `None` when the memory guard
+    /// stopped the run (the events at `t` stay queued, as before).
+    fn advance_time(&mut self, t: u64, mut delta_count: u64) -> Option<u64> {
+        // Only a real advance resets the delta budget: same-time
+        // event batches (delta cycles, `wait for 0 ns` loops) must
+        // keep counting, or a process that keeps scheduling events
+        // at one timestamp would spin forever.
+        if t > self.time {
+            delta_count = 0;
+            self.last_advance = Some(std::time::Instant::now());
+        }
+        self.time = t;
+        self.emit(SimEvent::TimeAdvance { time_fs: t });
+        self.progress_tick();
+        if !self.check_mem() {
+            return None;
+        }
+        let evs = self.time_events.remove(&t).unwrap_or_default();
+        for ev in evs {
+            match ev {
+                Ev::Resume(pid) => self.activate(pid),
+                Ev::WaitTimeout(pid, gen) => self.wait_timeout(pid, gen),
+                Ev::Nba(sig, v, drv) => self.nba.push((sig, v, drv)),
+                Ev::NbaExpr(lhs, v, drv) => self.nba_exprs.push((lhs, v, drv)),
+            }
+        }
+        Some(delta_count)
+    }
+
+    /// Terminal bookkeeping after the loop: the Finish event and the
+    /// one-shot on_finish notification to observers.
+    fn finish_pump(&mut self) {
+        if self.finished {
+            self.emit(SimEvent::Finish { time_fs: self.time });
+        }
+        if (self.finished || self.stopped) && !self.finish_notified {
+            self.finish_notified = true;
+            for o in &mut self.observers {
+                o.on_finish();
+            }
+        }
+    }
+}

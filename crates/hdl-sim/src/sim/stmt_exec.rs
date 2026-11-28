@@ -1,0 +1,443 @@
+//! The statement interpreter: `exec_stmt` dispatches one statement —
+//! conditionals and loops push frames, waits park or suspend, assignments
+//! evaluate and write (immediately or via the NBA region) — plus the
+//! NBA-target concretization that freezes index/bound expressions at
+//! assignment time.
+//!
+//! Child module of `sim` so it can read the kernel's private fields, the
+//! same pattern as `sim/ckpt.rs`.
+
+use super::{lhs_sig, truthy, Control, Ev, Frame, Simulator};
+use crate::events::{MessageSeverity, SimEvent};
+use hdl_ir::fmt_time;
+use hdl_ir::value::Value;
+use hdl_ir::{Edge, Expr, ShapeBind, Stmt};
+use hdl_syntax::source::Span;
+
+impl Simulator {
+    pub(super) fn exec_stmt(&mut self, pid: u32, stmt: Stmt) -> Control {
+        match stmt {
+            Stmt::Spanned { span, inner } => self.exec_spanned(pid, span, *inner),
+            Stmt::Null => Control::Done,
+            // `return` outside a function body (shouldn't happen) — ignore.
+            Stmt::Return(_) => Control::Done,
+            Stmt::Block(ss) => {
+                self.proc_rt[pid as usize].frames.push(Frame::block(ss));
+                Control::Done
+            }
+            Stmt::If { cond, then, els } => self.stmt_if(pid, cond, then, els),
+            Stmt::Case {
+                expr,
+                items,
+                default,
+                matching,
+            } => self.stmt_case(pid, expr, items, default, matching),
+            Stmt::AssignDelayed { lhs, rhs, delay } => self.stmt_assign_delayed(&lhs, &rhs, &delay),
+            Stmt::Assign { lhs, rhs, nba } => self.stmt_assign(&lhs, &rhs, nba),
+            // Procedural continuous assignment (LRM 9.2.2): one write now,
+            // then keep driving in every fixpoint until a `deassign`.
+            Stmt::ProcContAssign { lhs, rhs } => self.stmt_proc_cont_assign(lhs, rhs),
+            // `deassign` stops the continuous drive; the target keeps the
+            // value it held (LRM 9.2.2).
+            Stmt::Deassign { lhs } => self.stmt_deassign(&lhs),
+            Stmt::Delay { time_fs, stmt } => self.stmt_delay(pid, time_fs, *stmt),
+            Stmt::Wait { sens, body } => self.stmt_wait(pid, sens, *body),
+            Stmt::WaitUntil {
+                cond,
+                sens,
+                timeout,
+            } => self.stmt_wait_until(pid, cond, sens, timeout),
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => self.stmt_for(pid, init, cond, step, body),
+            Stmt::Repeat { count, body } => self.stmt_repeat(pid, count, body),
+            Stmt::Break => Control::Break,
+            Stmt::Continue => Control::Continue,
+            Stmt::ExprStmt(e) => {
+                self.eval_expr(&e, None);
+                Control::Done
+            }
+            Stmt::SysCall { name, args, shapes } => self.stmt_sys_call(name, args, shapes),
+        }
+    }
+
+    /// `deassign` stops the continuous drive; the target keeps the value it
+    /// held (LRM 9.2.2).
+    fn stmt_deassign(&mut self, lhs: &Expr) -> Control {
+        if let Some(sig) = lhs_sig(lhs) {
+            self.proc_assigns.retain(|(s, _, _)| *s != sig);
+        }
+        Control::Done
+    }
+
+    fn stmt_delay(&mut self, pid: u32, time_fs: u64, stmt: Stmt) -> Control {
+        self.proc_rt[pid as usize]
+            .frames
+            .push(Frame::block(vec![stmt]));
+        Control::Suspend(self.time + time_fs)
+    }
+
+    fn stmt_wait(&mut self, pid: u32, sens: Vec<Edge>, body: Stmt) -> Control {
+        self.proc_rt[pid as usize]
+            .frames
+            .push(Frame::block(vec![body]));
+        self.park(pid, sens);
+        Control::Wait
+    }
+
+    /// Process-context system task call: process variables are flat
+    /// signals, no frame slots.
+    fn stmt_sys_call(&mut self, name: String, args: Vec<Expr>, shapes: Vec<ShapeBind>) -> Control {
+        self.sys_call(&name, args, &shapes, None);
+        Control::Done
+    }
+
+    /// Execute the statement under its own source span: emit the statement
+    /// event, latch the span so Message/TestFailed events emitted while it
+    /// executes carry a jump-to location, then recurse into the inner
+    /// statement.
+    fn exec_spanned(&mut self, pid: u32, span: Span, inner: Stmt) -> Control {
+        self.emit(SimEvent::StmtExec {
+            span,
+            time_fs: self.time,
+        });
+        self.cur_span = Some(span);
+        self.exec_stmt(pid, inner)
+    }
+
+    fn stmt_if(
+        &mut self,
+        pid: u32,
+        cond: Expr,
+        then: Box<Stmt>,
+        els: Option<Box<Stmt>>,
+    ) -> Control {
+        let c = self.eval_expr(&cond, None);
+        let branch = if truthy(&c) {
+            then
+        } else {
+            els.unwrap_or_else(|| Box::new(Stmt::Null))
+        };
+        self.proc_rt[pid as usize]
+            .frames
+            .push(Frame::block(vec![*branch]));
+        Control::Done
+    }
+
+    fn stmt_case(
+        &mut self,
+        pid: u32,
+        expr: Expr,
+        items: Vec<(Vec<Expr>, Stmt)>,
+        default: Option<Box<Stmt>>,
+        matching: bool,
+    ) -> Control {
+        let v = self.eval_expr(&expr, None);
+        let mut chosen: Option<Stmt> = None;
+        for (conds, body) in &items {
+            for c in conds {
+                let cv = self.eval_expr(c, None);
+                // Case choices match bit-literally after zero-extending
+                // both sides to the wider width (X in the expression
+                // matches nothing); in a matching case (`case?`) choice
+                // bits of '-' are wildcards.
+                let hit = if matching {
+                    v.matches_case(&cv)
+                } else {
+                    let w = v.width().max(cv.width()).max(1);
+                    v.resize(w).bits == cv.resize(w).bits
+                };
+                if hit {
+                    chosen = Some(body.clone());
+                    break;
+                }
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        if chosen.is_none() {
+            chosen = default.map(|d| *d);
+        }
+        if let Some(b) = chosen {
+            self.proc_rt[pid as usize]
+                .frames
+                .push(Frame::block(vec![b]));
+        }
+        Control::Done
+    }
+
+    fn stmt_assign_delayed(&mut self, lhs: &Expr, rhs: &Expr, delay: &Expr) -> Control {
+        // VHDL `s <= v after t;`: evaluate now, schedule the update at
+        // now + t on the time wheel without suspending the process.
+        let v = self.eval_expr(rhs, None);
+        let t = self.eval_expr(delay, None).to_u64().unwrap_or(0);
+        if t == 0 {
+            // Memory-backed target: keep full width, see Stmt::Assign.
+            if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
+                let w = self.flat.signals[sig as usize].width;
+                let v = self.convert_for_target(lhs, rhs, v, None);
+                self.nba.push((sig, v.resize(w.max(1)), self.cur_proc));
+            } else {
+                let lhs = self.concretize_target(lhs);
+                self.nba_apply_later(lhs, v);
+            }
+        } else if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
+            let w = self.flat.signals[sig as usize].width;
+            let v = self.convert_for_target(lhs, rhs, v, None);
+            self.time_events
+                .entry(self.time + t)
+                .or_default()
+                .push(Ev::Nba(sig, v.resize(w.max(1)), self.cur_proc));
+        } else {
+            let lhs = self.concretize_target(lhs);
+            self.time_events
+                .entry(self.time + t)
+                .or_default()
+                .push(Ev::NbaExpr(lhs, v, self.cur_proc));
+        }
+        Control::Done
+    }
+
+    fn stmt_assign(&mut self, lhs: &Expr, rhs: &Expr, nba: bool) -> Control {
+        let v = self.eval_assign_rhs(lhs, rhs, None);
+        if nba {
+            self.stmt_assign_nba(lhs, rhs, v);
+        } else {
+            let v = self.convert_for_target(lhs, rhs, v, None);
+            self.assign_to(lhs, v, None);
+        }
+        Control::Done
+    }
+
+    /// The NBA arm of [`Self::stmt_assign`]: a memory-backed signal must not
+    /// take the scalar NBA fast path — `vals` holds only the element width,
+    /// so `v.resize(w)` would truncate a whole-array RHS
+    /// (`int_sig <= input & int_sig(0 to …)`) to one bit before
+    /// `mem_distribute` ever sees it. Route it through the expression path,
+    /// which distributes across words.
+    fn stmt_assign_nba(&mut self, lhs: &Expr, rhs: &Expr, v: Value) {
+        if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
+            let cur = self.vals[sig as usize].clone();
+            let w = self.flat.signals[sig as usize].width;
+            let v = self.convert_for_target(lhs, rhs, v, None);
+            self.nba.push((sig, v.resize(w.max(1)), self.cur_proc));
+            let _ = cur;
+        } else {
+            // Memory/part write with NBA: capture the target
+            // address now, apply in the NBA region.
+            let lhs = self.concretize_target(lhs);
+            self.nba_apply_later(lhs, v);
+        }
+    }
+
+    fn stmt_proc_cont_assign(&mut self, lhs: Expr, rhs: Expr) -> Control {
+        let v = self.eval_assign_rhs(&lhs, &rhs, None);
+        let v = self.convert_for_target(&lhs, &rhs, v, None);
+        self.assign_to(&lhs, v.clone(), None);
+        match lhs_sig(&lhs) {
+            Some(sig) => {
+                // A later PCA on the same target replaces the earlier
+                // one (the LRM lvalue is a simple variable).
+                self.proc_assigns.retain(|(s, _, _)| *s != sig);
+                self.proc_assigns.push((sig, lhs, rhs));
+            }
+            None => self.emit(SimEvent::Message {
+                scope: self.cur_scope(),
+                text: format!(
+                    "error: procedural continuous assignment target must be a simple variable at t={}\n",
+                    fmt_time(self.time)
+                ),
+                time_fs: self.time,
+                span: self.cur_span,
+                severity: Some(MessageSeverity::Error),
+            }),
+        }
+        Control::Done
+    }
+
+    fn stmt_wait_until(
+        &mut self,
+        pid: u32,
+        cond: Option<Expr>,
+        sens: Vec<Edge>,
+        timeout: Option<Expr>,
+    ) -> Control {
+        // LRM 8.1: the timeout expression is evaluated once, when the
+        // wait executes. `None` → no timeout (park until an edge).
+        let deadline = match timeout {
+            Some(t) => {
+                let v = self.eval_expr(&t, None);
+                self.time.saturating_add(v.to_u64().unwrap_or(0))
+            }
+            None => u64::MAX,
+        };
+        self.wait_gen += 1;
+        let gen = self.wait_gen;
+        self.proc_rt[pid as usize]
+            .frames
+            .push(Frame::WaitUntilCheck {
+                cond: cond.clone(),
+                edges: sens.clone(),
+                deadline,
+                gen,
+            });
+        let edges = sens.clone();
+        self.trace(format!(
+            "{}: wait until ({} edges, deadline {})",
+            self.flat.procs[pid as usize].origin,
+            edges.len(),
+            if deadline == u64::MAX {
+                "none".to_string()
+            } else {
+                format!("{deadline}")
+            }
+        ));
+        if !edges.is_empty() {
+            self.park(pid, edges);
+        }
+        if deadline != u64::MAX {
+            self.time_events
+                .entry(deadline)
+                .or_default()
+                .push(Ev::WaitTimeout(pid, gen));
+        }
+        Control::Wait
+    }
+
+    fn stmt_for(
+        &mut self,
+        pid: u32,
+        init: Box<Stmt>,
+        cond: Expr,
+        step: Box<Stmt>,
+        body: Box<Stmt>,
+    ) -> Control {
+        // Push the loop marker, then run init above it. The marker
+        // drives step/re-test each time the body frame finishes, so
+        // delays and event waits inside the body suspend correctly.
+        self.proc_rt[pid as usize].frames.push(Frame::ForIter {
+            cond,
+            step,
+            body,
+            after_body: false,
+        });
+        self.exec_stmt(pid, *init)
+    }
+
+    fn stmt_repeat(&mut self, pid: u32, count: Expr, body: Box<Stmt>) -> Control {
+        let v = self.eval_expr(&count, None);
+        let remaining = v.to_u64().map(|u| u as i64).unwrap_or(0);
+        self.proc_rt[pid as usize].frames.push(Frame::RepeatIter {
+            remaining,
+            body,
+            after_body: false,
+        });
+        Control::Done
+    }
+
+    /// Freeze the index/bound expressions of an assignment target to their
+    /// values *now*, so a deferred (NBA-region) write uses the address that was
+    /// current when the assignment executed — not whatever the index signals
+    /// hold by the time the NBA region runs.
+    pub(super) fn concretize_target(&mut self, lhs: &Expr) -> Expr {
+        match lhs {
+            Expr::Lit(v) => Expr::Lit(v.clone()),
+            Expr::Real(x) => Expr::Real(*x),
+            Expr::Sig(s) => Expr::Sig(*s),
+            Expr::SigAttr { sig, attr } => Expr::SigAttr { sig: *sig, attr },
+            Expr::Idx { e, i } => self.concretize_idx(e, i),
+            Expr::Sel { e, msb, lsb } => self.concretize_sel(e, msb, lsb),
+            Expr::Bin { op, l, r } => Expr::Bin {
+                op: *op,
+                l: Box::new(self.concretize_target(l)),
+                r: Box::new(self.concretize_target(r)),
+            },
+            Expr::Un { op, e } => Expr::Un {
+                op: *op,
+                e: Box::new(self.concretize_target(e)),
+            },
+            Expr::Cond { c, t, e } => Expr::Cond {
+                c: Box::new(self.concretize_target(c)),
+                t: Box::new(self.concretize_target(t)),
+                e: Box::new(self.concretize_target(e)),
+            },
+            Expr::Call { name, args, shapes } => self.concretize_call(name, args, shapes),
+            Expr::Concat(es) => {
+                Expr::Concat(es.iter().map(|e| self.concretize_target(e)).collect())
+            }
+            Expr::Stream { e, slice } => Expr::Stream {
+                e: Box::new(self.concretize_target(e)),
+                slice: *slice,
+            },
+            Expr::Replicate { count, e } => Expr::Replicate {
+                count: Box::new(Expr::Lit(self.eval_expr(count, None))),
+                e: Box::new(self.concretize_target(e)),
+            },
+            Expr::Rising(e) => Expr::Rising(Box::new(self.concretize_target(e))),
+            Expr::Prev(e) => Expr::Prev(Box::new(self.concretize_target(e))),
+            Expr::Falling(e) => Expr::Falling(Box::new(self.concretize_target(e))),
+            Expr::ToInt(e) => Expr::ToInt(Box::new(self.concretize_target(e))),
+            Expr::ToString { e, boolean } => Expr::ToString {
+                e: Box::new(self.concretize_target(e)),
+                boolean: *boolean,
+            },
+            Expr::Resize { e, width, signed } => Expr::Resize {
+                e: Box::new(self.concretize_target(e)),
+                width: *width,
+                signed: *signed,
+            },
+            Expr::Signed(e) => Expr::Signed(Box::new(self.concretize_target(e))),
+        }
+    }
+
+    /// Concretize an indexed target: the index evaluates now, the base
+    /// recurses.
+    fn concretize_idx(&mut self, e: &Expr, i: &Expr) -> Expr {
+        let a = self.eval_expr(i, None);
+        Expr::Idx {
+            e: Box::new(self.concretize_target(e)),
+            i: Box::new(Expr::Lit(a)),
+        }
+    }
+
+    /// Concretize a sliced target: both bounds evaluate now, the base
+    /// recurses.
+    fn concretize_sel(&mut self, e: &Expr, msb: &Expr, lsb: &Expr) -> Expr {
+        let m = self.eval_expr(msb, None);
+        let l = self.eval_expr(lsb, None);
+        Expr::Sel {
+            e: Box::new(self.concretize_target(e)),
+            msb: Box::new(Expr::Lit(m)),
+            lsb: Box::new(Expr::Lit(l)),
+        }
+    }
+
+    /// Concretize a call target: the shape binds' lo/asc evaluate now
+    /// (they index the target), the arguments recurse.
+    fn concretize_call(&mut self, name: &str, args: &[Expr], shapes: &[ShapeBind]) -> Expr {
+        Expr::Call {
+            name: name.to_string(),
+            args: args.iter().map(|a| self.concretize_target(a)).collect(),
+            shapes: shapes
+                .iter()
+                .map(|b| ShapeBind {
+                    formal: b.formal,
+                    lo: self.concretize_target(&b.lo),
+                    asc: self.concretize_target(&b.asc),
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn nba_apply_later(&mut self, lhs: Expr, v: Value) {
+        // Part-select/concat/memory NBA: wrap as a synthetic one-shot assign
+        // executed in the NBA region via a synthetic process-less path. Phase 1:
+        // apply immediately if the target is a plain signal; else defer via a
+        // queued closure is not possible — so store as (lhs, v) in a side list.
+        self.nba_exprs.push((lhs, v, self.cur_proc));
+    }
+}
