@@ -59,6 +59,80 @@ impl Default for Server {
     }
 }
 
+/// The `initialize` result: server info plus the advertised capabilities
+/// (full-text sync, hover, definition, completion with `.` trigger).
+fn initialize_result() -> Json {
+    Json::obj(vec![
+        (
+            "serverInfo",
+            Json::obj(vec![
+                ("name", Json::str("hdlsim")),
+                ("version", Json::str(env!("CARGO_PKG_VERSION"))),
+            ]),
+        ),
+        (
+            "capabilities",
+            Json::obj(vec![
+                (
+                    "textDocumentSync",
+                    Json::obj(vec![
+                        ("openClose", Json::Bool(true)),
+                        // 1 = TextDocumentSyncKind.Full
+                        ("change", Json::num(1)),
+                    ]),
+                ),
+                ("hoverProvider", Json::Bool(true)),
+                ("definitionProvider", Json::Bool(true)),
+                (
+                    "completionProvider",
+                    Json::obj(vec![(
+                        "triggerCharacters",
+                        Json::Array(vec![Json::str(".")]),
+                    )]),
+                ),
+            ]),
+        ),
+    ])
+}
+
+/// `params.textDocument.uri` of a document message.
+fn uri_of(msg: &Json) -> Option<&str> {
+    msg.get("params")
+        .and_then(|p| p.get("textDocument"))
+        .and_then(|t| t.get("uri"))
+        .and_then(|u| u.as_str())
+}
+
+/// `params.textDocument.text` of a didOpen message.
+fn text_of(msg: &Json) -> Option<&str> {
+    msg.get("params")
+        .and_then(|p| p.get("textDocument"))
+        .and_then(|t| t.get("text"))
+        .and_then(|t| t.as_str())
+}
+
+/// `params.position` as (line, character); both 0 when absent.
+fn text_position(msg: &Json) -> (u32, u32) {
+    let pos = msg.get("params").and_then(|p| p.get("position"));
+    let line = pos
+        .and_then(|p| p.get("line"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0) as u32;
+    let character = pos
+        .and_then(|p| p.get("character"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0) as u32;
+    (line, character)
+}
+
+/// A request's response envelope, or no message when the request had no id.
+fn respond(id: Option<Json>, result: Json) -> Vec<Json> {
+    match id {
+        Some(id) => vec![response(Some(id), result)],
+        None => vec![],
+    }
+}
+
 impl Server {
     pub fn new() -> Server {
         Server {
@@ -74,197 +148,19 @@ impl Server {
         let method = msg.get("method").and_then(|m| m.as_str());
         let id = msg.get("id").cloned();
         match method {
-            Some("initialize") => vec![response(
-                id,
-                Json::obj(vec![
-                    (
-                        "serverInfo",
-                        Json::obj(vec![
-                            ("name", Json::str("hdlsim")),
-                            ("version", Json::str(env!("CARGO_PKG_VERSION"))),
-                        ]),
-                    ),
-                    (
-                        "capabilities",
-                        Json::obj(vec![
-                            (
-                                "textDocumentSync",
-                                Json::obj(vec![
-                                    ("openClose", Json::Bool(true)),
-                                    // 1 = TextDocumentSyncKind.Full
-                                    ("change", Json::num(1)),
-                                ]),
-                            ),
-                            ("hoverProvider", Json::Bool(true)),
-                            ("definitionProvider", Json::Bool(true)),
-                            (
-                                "completionProvider",
-                                Json::obj(vec![(
-                                    "triggerCharacters",
-                                    Json::Array(vec![Json::str(".")]),
-                                )]),
-                            ),
-                        ]),
-                    ),
-                ]),
-            )],
-            Some("shutdown") => {
-                self.shutdown_seen = true;
-                match id {
-                    Some(id) => vec![response(Some(id), Json::Null)],
-                    None => vec![],
-                }
-            }
+            Some("initialize") => vec![response(id, initialize_result())],
+            Some("shutdown") => self.handle_shutdown(id),
             Some("exit") => {
                 self.exit_requested = true;
                 vec![]
             }
-            Some("textDocument/didOpen") => {
-                let td = msg.get("params").and_then(|p| p.get("textDocument"));
-                let uri = td.and_then(|t| t.get("uri")).and_then(|u| u.as_str());
-                let text = td.and_then(|t| t.get("text")).and_then(|t| t.as_str());
-                match (uri, text) {
-                    (Some(uri), Some(text)) => {
-                        self.docs.insert(uri.to_string(), text.to_string());
-                        vec![self.publish(uri)]
-                    }
-                    _ => vec![],
-                }
-            }
-            Some("textDocument/didChange") => {
-                let uri = msg
-                    .get("params")
-                    .and_then(|p| p.get("textDocument"))
-                    .and_then(|t| t.get("uri"))
-                    .and_then(|u| u.as_str());
-                // Full sync: the last content change carries the whole text.
-                let text = msg
-                    .get("params")
-                    .and_then(|p| p.get("contentChanges"))
-                    .and_then(|c| c.as_array())
-                    .and_then(|a| a.last())
-                    .and_then(|c| c.get("text"))
-                    .and_then(|t| t.as_str());
-                match (uri, text) {
-                    (Some(uri), Some(text)) if self.docs.contains_key(uri) => {
-                        self.docs.insert(uri.to_string(), text.to_string());
-                        vec![self.publish(uri)]
-                    }
-                    _ => vec![],
-                }
-            }
-            Some("textDocument/didClose") => {
-                let uri = msg
-                    .get("params")
-                    .and_then(|p| p.get("textDocument"))
-                    .and_then(|t| t.get("uri"))
-                    .and_then(|u| u.as_str());
-                match uri {
-                    Some(uri) => {
-                        self.docs.remove(uri);
-                        // Clear the squiggles in the editor.
-                        vec![publish_diagnostics(uri, Vec::new())]
-                    }
-                    None => vec![],
-                }
-            }
+            Some("textDocument/didOpen") => self.handle_did_open(msg),
+            Some("textDocument/didChange") => self.handle_did_change(msg),
+            Some("textDocument/didClose") => self.handle_did_close(msg),
             Some("textDocument/hover") | Some("textDocument/definition") => {
-                let is_hover = method == Some("textDocument/hover");
-                let uri = msg
-                    .get("params")
-                    .and_then(|p| p.get("textDocument"))
-                    .and_then(|t| t.get("uri"))
-                    .and_then(|u| u.as_str());
-                let line = msg
-                    .get("params")
-                    .and_then(|p| p.get("position"))
-                    .and_then(|p| p.get("line"))
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0) as u32;
-                let character = msg
-                    .get("params")
-                    .and_then(|p| p.get("position"))
-                    .and_then(|p| p.get("character"))
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0) as u32;
-                let result = match uri.and_then(|u| self.docs.get(u).map(|t| (u, t))) {
-                    Some((uri, text)) => {
-                        let off = position_to_offset(text, line, character)
-                            .unwrap_or(0)
-                            .min(text.len().saturating_sub(1) as u32);
-                        match uri_to_path(uri).and_then(|p| parse_root(&p, text)) {
-                            Some((db, root, _diags)) => {
-                                if is_hover {
-                                    match hover_at(&db, &root, off) {
-                                        Some(v) => Json::obj(vec![(
-                                            "contents",
-                                            Json::obj(vec![
-                                                ("kind", Json::str("markdown")),
-                                                ("value", Json::str(v)),
-                                            ]),
-                                        )]),
-                                        None => Json::Null,
-                                    }
-                                } else {
-                                    match definition_at(&db, &root, off) {
-                                        Some(span) => location_json(uri, text, span),
-                                        None => Json::Null,
-                                    }
-                                }
-                            }
-                            None => Json::Null,
-                        }
-                    }
-                    None => Json::Null,
-                };
-                match id {
-                    Some(id) => vec![response(Some(id), result)],
-                    None => vec![],
-                }
+                self.handle_hover_or_definition(msg, method == Some("textDocument/hover"), id)
             }
-            Some("textDocument/completion") => {
-                let uri = msg
-                    .get("params")
-                    .and_then(|p| p.get("textDocument"))
-                    .and_then(|t| t.get("uri"))
-                    .and_then(|u| u.as_str());
-                let line = msg
-                    .get("params")
-                    .and_then(|p| p.get("position"))
-                    .and_then(|p| p.get("line"))
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0) as u32;
-                let character = msg
-                    .get("params")
-                    .and_then(|p| p.get("position"))
-                    .and_then(|p| p.get("character"))
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0) as u32;
-                let result = match uri.and_then(|u| self.docs.get(u).map(|t| (u, t))) {
-                    Some((uri, text)) => {
-                        let off = position_to_offset(text, line, character)
-                            .unwrap_or(0)
-                            .min(text.len() as u32) as usize;
-                        let prefix = ident_prefix(text, off);
-                        let items = match uri_to_path(uri) {
-                            Some(path) => match Language::from_path(&path) {
-                                Some(lang) => completion_items(lang, &path, text, &prefix),
-                                None => Vec::new(),
-                            },
-                            None => Vec::new(),
-                        };
-                        Json::obj(vec![
-                            ("isIncomplete", Json::Bool(false)),
-                            ("items", Json::Array(items)),
-                        ])
-                    }
-                    None => Json::Null,
-                };
-                match id {
-                    Some(id) => vec![response(Some(id), result)],
-                    None => vec![],
-                }
-            }
+            Some("textDocument/completion") => self.handle_completion(msg, id),
             Some("initialized") | Some("textDocument/didSave") | Some("$/cancelRequest") => vec![],
             Some(other) => match id {
                 Some(id) => vec![error_response(
@@ -276,6 +172,124 @@ impl Server {
             },
             None => vec![], // a response from the client; ignore
         }
+    }
+
+    /// `shutdown`: remember it so the following `exit` exits cleanly.
+    fn handle_shutdown(&mut self, id: Option<Json>) -> Vec<Json> {
+        self.shutdown_seen = true;
+        respond(id, Json::Null)
+    }
+
+    /// `textDocument/didOpen`: remember the full text and publish diagnostics.
+    fn handle_did_open(&mut self, msg: &Json) -> Vec<Json> {
+        match (uri_of(msg), text_of(msg)) {
+            (Some(uri), Some(text)) => {
+                self.docs.insert(uri.to_string(), text.to_string());
+                vec![self.publish(uri)]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// `textDocument/didChange`: full sync — the last content change carries
+    /// the whole text; edits to unknown documents are ignored.
+    fn handle_did_change(&mut self, msg: &Json) -> Vec<Json> {
+        let text = msg
+            .get("params")
+            .and_then(|p| p.get("contentChanges"))
+            .and_then(|c| c.as_array())
+            .and_then(|a| a.last())
+            .and_then(|c| c.get("text"))
+            .and_then(|t| t.as_str());
+        match (uri_of(msg), text) {
+            (Some(uri), Some(text)) if self.docs.contains_key(uri) => {
+                self.docs.insert(uri.to_string(), text.to_string());
+                vec![self.publish(uri)]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// `textDocument/didClose`: drop the document and clear the editor's
+    /// squiggles.
+    fn handle_did_close(&mut self, msg: &Json) -> Vec<Json> {
+        match uri_of(msg) {
+            Some(uri) => {
+                self.docs.remove(uri);
+                // Clear the squiggles in the editor.
+                vec![publish_diagnostics(uri, Vec::new())]
+            }
+            None => vec![],
+        }
+    }
+
+    /// `textDocument/hover` / `textDocument/definition`: resolve the token at
+    /// the cursor in the open document; `Json::Null` when nothing is found.
+    fn handle_hover_or_definition(
+        &self,
+        msg: &Json,
+        is_hover: bool,
+        id: Option<Json>,
+    ) -> Vec<Json> {
+        let result = match uri_of(msg).and_then(|u| self.docs.get(u).map(|t| (u, t))) {
+            Some((uri, text)) => {
+                let (line, character) = text_position(msg);
+                let off = position_to_offset(text, line, character)
+                    .unwrap_or(0)
+                    .min(text.len().saturating_sub(1) as u32);
+                match uri_to_path(uri).and_then(|p| parse_root(&p, text)) {
+                    Some((db, root, _diags)) => {
+                        if is_hover {
+                            match hover_at(&db, &root, off) {
+                                Some(v) => Json::obj(vec![(
+                                    "contents",
+                                    Json::obj(vec![
+                                        ("kind", Json::str("markdown")),
+                                        ("value", Json::str(v)),
+                                    ]),
+                                )]),
+                                None => Json::Null,
+                            }
+                        } else {
+                            match definition_at(&db, &root, off) {
+                                Some(span) => location_json(uri, text, span),
+                                None => Json::Null,
+                            }
+                        }
+                    }
+                    None => Json::Null,
+                }
+            }
+            None => Json::Null,
+        };
+        respond(id, result)
+    }
+
+    /// `textDocument/completion`: language keywords plus every identifier
+    /// already used in the document, filtered by the typed prefix.
+    fn handle_completion(&self, msg: &Json, id: Option<Json>) -> Vec<Json> {
+        let result = match uri_of(msg).and_then(|u| self.docs.get(u).map(|t| (u, t))) {
+            Some((uri, text)) => {
+                let (line, character) = text_position(msg);
+                let off = position_to_offset(text, line, character)
+                    .unwrap_or(0)
+                    .min(text.len() as u32) as usize;
+                let prefix = ident_prefix(text, off);
+                let items = match uri_to_path(uri) {
+                    Some(path) => match Language::from_path(&path) {
+                        Some(lang) => completion_items(lang, &path, text, &prefix),
+                        None => Vec::new(),
+                    },
+                    None => Vec::new(),
+                };
+                Json::obj(vec![
+                    ("isIncomplete", Json::Bool(false)),
+                    ("items", Json::Array(items)),
+                ])
+            }
+            None => Json::Null,
+        };
+        respond(id, result)
     }
 
     fn publish(&self, uri: &str) -> Json {
@@ -335,6 +349,43 @@ mod tests {
         Json::parse(s).unwrap()
     }
 
+    /// The `diagnostics` array of the first returned message.
+    fn diags_of(out: &[Json]) -> &Vec<Json> {
+        out[0]
+            .get("params")
+            .unwrap()
+            .get("diagnostics")
+            .unwrap()
+            .as_array()
+            .unwrap()
+    }
+
+    /// The 0-based start line of a diagnostic.
+    fn start_line(d: &Json) -> i64 {
+        d.get("range")
+            .unwrap()
+            .get("start")
+            .unwrap()
+            .get("line")
+            .unwrap()
+            .as_i64()
+            .unwrap()
+    }
+
+    /// The item labels of a completion response.
+    fn labels_of(out: &[Json]) -> Vec<&str> {
+        out[0]
+            .get("result")
+            .unwrap()
+            .get("items")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i.get("label").unwrap().as_str().unwrap())
+            .collect()
+    }
+
     #[test]
     fn framing_roundtrip() {
         let mut buf = Vec::new();
@@ -381,13 +432,7 @@ mod tests {
             out[0].get("method").and_then(|m| m.as_str()),
             Some("textDocument/publishDiagnostics")
         );
-        let diags = out[0]
-            .get("params")
-            .unwrap()
-            .get("diagnostics")
-            .unwrap()
-            .as_array()
-            .unwrap();
+        let diags = diags_of(&out);
         assert!(!diags.is_empty(), "expected a parse error");
         assert_eq!(diags[0].get("severity"), Some(&Json::num(1)));
         assert_eq!(
@@ -396,16 +441,7 @@ mod tests {
         );
         // The missing `;` after `  wire x` is reported at the next token,
         // `endmodule` on 0-based line 2.
-        let line = diags[0]
-            .get("range")
-            .unwrap()
-            .get("start")
-            .unwrap()
-            .get("line")
-            .unwrap()
-            .as_i64()
-            .unwrap();
-        assert_eq!(line, 2);
+        assert_eq!(start_line(&diags[0]), 2);
 
         // Fix the file: change to valid Verilog -> empty diagnostics.
         let change = format!(
@@ -413,14 +449,7 @@ mod tests {
             uri
         );
         let out = srv.handle(&msg(&change));
-        let diags = out[0]
-            .get("params")
-            .unwrap()
-            .get("diagnostics")
-            .unwrap()
-            .as_array()
-            .unwrap();
-        assert!(diags.is_empty());
+        assert!(diags_of(&out).is_empty());
 
         // Close: diagnostics cleared, doc forgotten.
         let close = format!(
@@ -428,14 +457,7 @@ mod tests {
             uri
         );
         let out = srv.handle(&msg(&close));
-        assert!(out[0]
-            .get("params")
-            .unwrap()
-            .get("diagnostics")
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .is_empty());
+        assert!(diags_of(&out).is_empty());
         assert!(!srv.docs.contains_key(uri));
     }
 
@@ -448,14 +470,7 @@ mod tests {
             uri
         );
         let out = srv.handle(&msg(&open));
-        let diags = out[0]
-            .get("params")
-            .unwrap()
-            .get("diagnostics")
-            .unwrap()
-            .as_array()
-            .unwrap();
-        assert!(!diags.is_empty());
+        assert!(!diags_of(&out).is_empty());
     }
 
     #[test]
@@ -553,18 +568,7 @@ mod tests {
             uri
         );
         let out = srv.handle(&msg(&req));
-        let items = out[0]
-            .get("result")
-            .unwrap()
-            .get("items")
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .clone();
-        let labels: Vec<&str> = items
-            .iter()
-            .map(|i| i.get("label").unwrap().as_str().unwrap())
-            .collect();
+        let labels = labels_of(&out);
         assert!(labels.contains(&"always"), "{:?}", labels);
         assert!(!labels.contains(&"module"), "prefix filter: {:?}", labels);
         // Empty prefix returns everything, keywords + doc idents, deduped.
@@ -573,17 +577,7 @@ mod tests {
             uri
         );
         let out = srv.handle(&msg(&req));
-        let items = out[0]
-            .get("result")
-            .unwrap()
-            .get("items")
-            .unwrap()
-            .as_array()
-            .unwrap();
-        let labels: Vec<&str> = items
-            .iter()
-            .map(|i| i.get("label").unwrap().as_str().unwrap())
-            .collect();
+        let labels = labels_of(&out);
         assert!(labels.contains(&"module"), "{:?}", labels);
         assert!(labels.contains(&"count_sig"), "{:?}", labels);
         assert!(labels.contains(&"tb"), "{:?}", labels);
@@ -609,17 +603,7 @@ mod tests {
             uri
         );
         let out = srv.handle(&msg(&req));
-        let items = out[0]
-            .get("result")
-            .unwrap()
-            .get("items")
-            .unwrap()
-            .as_array()
-            .unwrap();
-        let labels: Vec<&str> = items
-            .iter()
-            .map(|i| i.get("label").unwrap().as_str().unwrap())
-            .collect();
+        let labels = labels_of(&out);
         assert!(
             labels.contains(&"signal"),
             "prefix SIG matches signal: {:?}",
