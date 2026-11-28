@@ -56,89 +56,97 @@ fn collect_group_dirs(root: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// `(group, files)` groups — each group is compiled together as one library.
-/// The OSVVM model tree (`vhdl-osvvm/<repo>/...`) is split per source directory:
-/// each testbench directory is its own `work` library (its `TestCtrl` entity
-/// must not collide with another testbench's), while each repo's `src` trees
-/// are registered under the repo's logical library name.
+/// The OSVVM model tree is handled by [`osvvm_repo_groups`].
 fn corpus_groups() -> Vec<(String, Vec<PathBuf>)> {
     let mut out = Vec::new();
     for sub in ["verilog", "vhdl", "vhdl-vunit", "vhdl-uvvm"] {
         out.push((sub.to_string(), dir_sources(&corpus_dir().join(sub))));
     }
-    // OSVVM model repos are grouped per subproject (`vhdl-osvvm/<repo>/<sub>`
-    // when the repo has subdirs, else `vhdl-osvvm/<repo>`): each subproject's
-    // testbench entity (e.g. one `TestCtrl` per subproject) is then unique
-    // within its group's `work` library. Duplicate-unit files (same unit name
-    // in several testbench variants of a subproject) are excluded from the
-    // corpus — see corpus/README.md.
+    osvvm_repo_groups(&mut out);
+    out
+}
+
+/// OSVVM model repos are grouped per subproject (`vhdl-osvvm/<repo>/<sub>`
+/// when the repo has subdirs, else `vhdl-osvvm/<repo>`): each subproject's
+/// testbench entity (e.g. one `TestCtrl` per subproject) is then unique
+/// within its group's `work` library. Duplicate-unit files (same unit name
+/// in several testbench variants of a subproject) are excluded from the
+/// corpus — see corpus/README.md.
+fn osvvm_repo_groups(out: &mut Vec<(String, Vec<PathBuf>)>) {
     let osvvm_root = corpus_dir().join("vhdl-osvvm");
-    if let Ok(rd) = std::fs::read_dir(&osvvm_root) {
-        let mut repos: Vec<PathBuf> = rd
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.is_dir())
-            .collect();
-        repos.sort();
-        for repo in repos {
-            let has_files = std::fs::read_dir(&repo)
-                .map(|rd| rd.filter_map(|e| e.ok()).any(|e| is_source_file(&e.path())))
-                .unwrap_or(false);
-            let kids: Vec<PathBuf> = std::fs::read_dir(&repo)
-                .map(|rd| {
-                    rd.filter_map(|e| e.ok())
-                        .map(|e| e.path())
-                        .filter(|p| p.is_dir())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let groups = if !kids.is_empty() && !has_files {
-                kids
-            } else {
-                vec![repo.clone()]
-            };
-            // A `testcases` directory belongs to the sibling `testbench`
-            // directory's `work` library: its files are architectures `of
-            // TestCtrl`, and the `TestCtrl` entity lives in the testbench dir.
-            let is_named = |g: &PathBuf, name: &str| {
-                g.file_name()
-                    .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
-            };
-            let has_tb = groups.iter().any(|g| is_named(g, "testbench"));
-            let tc_pos = groups.iter().position(|g| is_named(g, "testcases"));
-            let mut group_roots: Vec<(PathBuf, Vec<PathBuf>)> = groups
-                .iter()
-                .map(|g| (g.clone(), vec![g.clone()]))
-                .collect();
-            if has_tb {
-                if let Some(pos) = tc_pos {
-                    let tc = groups[pos].clone();
-                    let tb_pos = groups
-                        .iter()
-                        .position(|g| is_named(g, "testbench"))
-                        .unwrap();
-                    group_roots[tb_pos].1.push(tc);
-                    group_roots.remove(pos);
-                }
+    let Ok(rd) = std::fs::read_dir(&osvvm_root) else {
+        return;
+    };
+    let mut repos: Vec<PathBuf> = rd
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_dir())
+        .collect();
+    repos.sort();
+    for repo in repos {
+        for (group, roots) in repo_group_roots(&repo) {
+            let mut dirs = Vec::new();
+            for r in &roots {
+                collect_group_dirs(r, &mut dirs);
             }
-            for (g, roots) in group_roots {
-                let mut dirs = Vec::new();
-                for r in &roots {
-                    collect_group_dirs(r, &mut dirs);
-                }
-                let mut files = Vec::new();
-                for d in dirs {
-                    files.extend(dir_sources(&d));
-                }
-                files.sort();
-                let rel = g
-                    .strip_prefix(corpus_dir())
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.push((rel, files));
+            let mut files = Vec::new();
+            for d in dirs {
+                files.extend(dir_sources(&d));
             }
+            files.sort();
+            let rel = group
+                .strip_prefix(corpus_dir())
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, files));
         }
     }
-    out
+}
+
+/// Subproject grouping for one OSVVM repo: its subdirectories become their
+/// own groups unless the repo dir directly holds sources. A `testcases`
+/// directory belongs to the sibling `testbench` directory's `work` library:
+/// its files are architectures `of TestCtrl`, and the `TestCtrl` entity
+/// lives in the testbench dir.
+fn repo_group_roots(repo: &Path) -> Vec<(PathBuf, Vec<PathBuf>)> {
+    let has_files = std::fs::read_dir(repo)
+        .map(|rd| rd.filter_map(|e| e.ok()).any(|e| is_source_file(&e.path())))
+        .unwrap_or(false);
+    let kids: Vec<PathBuf> = std::fs::read_dir(repo)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    let groups = if !kids.is_empty() && !has_files {
+        kids
+    } else {
+        vec![repo.to_path_buf()]
+    };
+    let is_named = |g: &PathBuf, name: &str| {
+        g.file_name()
+            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
+    };
+    let has_tb = groups.iter().any(|g| is_named(g, "testbench"));
+    let tc_pos = groups.iter().position(|g| is_named(g, "testcases"));
+    let mut group_roots: Vec<(PathBuf, Vec<PathBuf>)> = groups
+        .iter()
+        .map(|g| (g.clone(), vec![g.clone()]))
+        .collect();
+    if has_tb {
+        if let Some(pos) = tc_pos {
+            let tc = groups[pos].clone();
+            let tb_pos = groups
+                .iter()
+                .position(|g| is_named(g, "testbench"))
+                .unwrap();
+            group_roots[tb_pos].1.push(tc);
+            group_roots.remove(pos);
+        }
+    }
+    group_roots
 }
 
 fn corpus_sources() -> Vec<PathBuf> {
@@ -239,33 +247,8 @@ fn compile_group(sub: &str, files: &[PathBuf]) -> LibraryManager {
             mgr.add_library_dir("uvvm_vvc_framework", &dir);
             mgr.add_library_dir("work", &dir);
         }
-        // OSVVM model tree: `work` is the group's own directory (per-testbench
-        // `work.TestCtrl` etc. must not collide across testbenches); every
-        // repo's `src` tree is registered under the repo's logical library
-        // name (osvvm_axi4, osvvm_common, ...); the OSVVM core comes from the
-        // `vhdl/` group.
-        _ if sub.starts_with("vhdl-osvvm/") => {
-            mgr.add_library_dir("work", &dir);
-            let mut src_dirs = Vec::new();
-            collect_group_dirs(&corpus_dir().join("vhdl-osvvm"), &mut src_dirs);
-            for sd in &src_dirs {
-                let rel = sd
-                    .strip_prefix(corpus_dir().join("vhdl-osvvm"))
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let mut comps = rel.split('/');
-                let repo = comps.next().unwrap_or("");
-                // Only `src` trees are library code, not testbench dirs.
-                if !rel.split('/').any(|c| c.eq_ignore_ascii_case("src")) {
-                    continue;
-                }
-                if let Some(lib) = osvvm_repo_lib(repo) {
-                    mgr.add_library_dir(lib, sd);
-                }
-            }
-            mgr.add_library_dir("osvvm", &corpus_dir().join("vhdl"));
-        }
+        // OSVVM model tree (see register_osvvm_libraries).
+        _ if sub.starts_with("vhdl-osvvm/") => register_osvvm_libraries(&mut mgr, &dir),
         _ => {
             mgr.add_library_dir("work", &dir);
         }
@@ -273,6 +256,33 @@ fn compile_group(sub: &str, files: &[PathBuf]) -> LibraryManager {
     let mut design = hdl_ir::Design::default();
     mgr.compile_files(&mut design, files);
     mgr
+}
+
+/// OSVVM model tree: `work` is the group's own directory (per-testbench
+/// `work.TestCtrl` etc. must not collide across testbenches); every repo's
+/// `src` tree is registered under the repo's logical library name
+/// (osvvm_axi4, osvvm_common, ...); the OSVVM core comes from the `vhdl/`
+/// group. Only `src` trees are library code, not testbench dirs.
+fn register_osvvm_libraries(mgr: &mut LibraryManager, dir: &Path) {
+    mgr.add_library_dir("work", dir);
+    let mut src_dirs = Vec::new();
+    collect_group_dirs(&corpus_dir().join("vhdl-osvvm"), &mut src_dirs);
+    for sd in &src_dirs {
+        let rel = sd
+            .strip_prefix(corpus_dir().join("vhdl-osvvm"))
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let mut comps = rel.split('/');
+        let repo = comps.next().unwrap_or("");
+        if !rel.split('/').any(|c| c.eq_ignore_ascii_case("src")) {
+            continue;
+        }
+        if let Some(lib) = osvvm_repo_lib(repo) {
+            mgr.add_library_dir(lib, sd);
+        }
+    }
+    mgr.add_library_dir("osvvm", &corpus_dir().join("vhdl"));
 }
 
 /// Per-file status for a group compile: an error diagnostic counts against
@@ -392,68 +402,8 @@ fn corpus_files_lex_and_parse_without_errors() {
 #[ignore = "long: compiles thousands of third-party sources; the release CI corpus job runs it via `cargo test --test corpus -- --ignored`"]
 fn corpus_group_compiles_meet_expected_status_with_rustc_diags() {
     run_with_big_stack(|| {
-        let expected_path = corpus_dir().join("expected.json");
         let groups = corpus_groups();
-        let group_count = groups.len();
-        // Groups are independent libraries in fresh managers, so they compile
-        // concurrently on a worker pool — each compile is single-threaded and
-        // CPU-bound, and the corpus has ~100+ groups. Each worker gets the
-        // big stack the sequential loop needed (parse+lower recursion depth).
-        let workers = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1)
-            .min(group_count.max(1));
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let checked = std::sync::atomic::AtomicUsize::new(0);
-        let with_diags = std::sync::atomic::AtomicUsize::new(0);
-        let actual = std::sync::Mutex::new(HashMap::new());
-        std::thread::scope(|s| {
-            for _ in 0..workers {
-                std::thread::Builder::new()
-                    .stack_size(512 * 1024 * 1024)
-                    .spawn_scoped(s, || {
-                        loop {
-                            let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            if i >= group_count {
-                                break;
-                            }
-                            let (sub, files) = &groups[i];
-                            // One library compile per group, like
-                            // `hdlsim check -L lib=dir dir/*`.
-                            let t0 = std::time::Instant::now();
-                            let mgr = compile_group(sub, files);
-                            eprintln!(
-                                "corpus: group {sub}: {} files in {:.1}s",
-                                files.len(),
-                                t0.elapsed().as_secs_f32()
-                            );
-                            checked.fetch_add(files.len(), std::sync::atomic::Ordering::SeqCst);
-                            // rustc-style: every error line carries a stable
-                            // `error[Exxxx]` code.
-                            let rendered = mgr.diags().render_all(mgr.db());
-                            if !mgr.diags().is_empty() {
-                                with_diags.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                                for line in rendered.lines().filter(|l| l.starts_with("error")) {
-                                    assert!(
-                                        line.starts_with("error[") || line.starts_with("error:"),
-                                        "{}: non-rustc-style line: {}",
-                                        sub,
-                                        line
-                                    );
-                                }
-                            }
-                            let mut map = actual.lock().unwrap();
-                            for (rel, status) in statuses_from(&mgr, files) {
-                                map.insert(rel, status.to_string());
-                            }
-                        }
-                    })
-                    .expect("spawn corpus worker");
-            }
-        });
-        let actual = actual.into_inner().unwrap();
-        let checked = checked.load(std::sync::atomic::Ordering::SeqCst);
-        let with_diags = with_diags.load(std::sync::atomic::Ordering::SeqCst);
+        let (actual, checked, with_diags) = compile_all_groups(&groups);
         // Sanity: the corpus is real code, so at least some files should produce
         // diagnostics for constructs outside the current subset (no panics either way).
         eprintln!(
@@ -461,63 +411,153 @@ fn corpus_group_compiles_meet_expected_status_with_rustc_diags() {
             checked, with_diags
         );
         assert_eq!(checked, corpus_sources().len());
+        let expected_path = corpus_dir().join("expected.json");
         if std::env::var_os("HDLSIM_UPDATE_CORPUS_EXPECTED").is_some() {
-            let mut entries: Vec<(&String, &String)> = actual.iter().collect();
-            entries.sort();
-            let obj: serde_json::Value = serde_json::Value::Object(
-                entries
-                    .into_iter()
-                    .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
-                    .collect(),
-            );
-            std::fs::write(
-                &expected_path,
-                format!("{}\n", serde_json::to_string_pretty(&obj).unwrap()),
-            )
-            .unwrap();
-            eprintln!("corpus: wrote {}", expected_path.display());
+            write_expected_snapshot(&actual, &expected_path);
             return;
         }
-        let text = std::fs::read_to_string(&expected_path).unwrap_or_else(|e| {
-            panic!(
-                "read {}: {} (run with HDLSIM_UPDATE_CORPUS_EXPECTED=1 to create)",
-                expected_path.display(),
-                e
-            )
-        });
-        let expected: HashMap<String, String> = serde_json::from_str(&text)
-            .unwrap_or_else(|e| panic!("parse {}: {}", expected_path.display(), e));
-        for (rel, status) in &expected {
+        compare_with_expected(&actual, &expected_path);
+    });
+}
+
+/// Groups are independent libraries in fresh managers, so they compile
+/// concurrently on a worker pool — each compile is single-threaded and
+/// CPU-bound, and the corpus has ~100+ groups. Each worker gets the
+/// big stack the sequential loop needed (parse+lower recursion depth).
+/// Returns the per-file statuses plus the totals for the sanity notes.
+fn compile_all_groups(
+    groups: &[(String, Vec<PathBuf>)],
+) -> (HashMap<String, String>, usize, usize) {
+    let group_count = groups.len();
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(group_count.max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let checked = std::sync::atomic::AtomicUsize::new(0);
+    let with_diags = std::sync::atomic::AtomicUsize::new(0);
+    let actual = std::sync::Mutex::new(HashMap::new());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            std::thread::Builder::new()
+                .stack_size(512 * 1024 * 1024)
+                .spawn_scoped(s, || loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if i >= group_count {
+                        break;
+                    }
+                    let (sub, files) = &groups[i];
+                    let (n, has_diags) = compile_one_group(sub, files, &actual);
+                    checked.fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+                    if has_diags {
+                        with_diags.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                })
+                .expect("spawn corpus worker");
+        }
+    });
+    let checked = checked.load(std::sync::atomic::Ordering::SeqCst);
+    let with_diags = with_diags.load(std::sync::atomic::Ordering::SeqCst);
+    (actual.into_inner().unwrap(), checked, with_diags)
+}
+
+/// One library compile per group, like `hdlsim check -L lib=dir dir/*`.
+/// rustc-style: every error line carries a stable `error[Exxxx]` code.
+/// Folds the per-file statuses into the shared map; returns the file count
+/// and whether the group produced diagnostics.
+fn compile_one_group(
+    sub: &str,
+    files: &[PathBuf],
+    actual: &std::sync::Mutex<HashMap<String, String>>,
+) -> (usize, bool) {
+    let t0 = std::time::Instant::now();
+    let mgr = compile_group(sub, files);
+    eprintln!(
+        "corpus: group {sub}: {} files in {:.1}s",
+        files.len(),
+        t0.elapsed().as_secs_f32()
+    );
+    let rendered = mgr.diags().render_all(mgr.db());
+    let has_diags = !mgr.diags().is_empty();
+    if has_diags {
+        for line in rendered.lines().filter(|l| l.starts_with("error")) {
             assert!(
-                corpus_dir().join(rel).exists(),
-                "expected.json entry '{}' has no file on disk",
-                rel
-            );
-            let actual_status = actual
-                .get(rel)
-                .unwrap_or_else(|| panic!("corpus file '{}' missing from this run", rel));
-            assert!(
-                rank(actual_status) >= rank(status),
-                "{}: recorded status '{}' but actual '{}' — regression?",
-                rel,
-                status,
-                actual_status
+                line.starts_with("error[") || line.starts_with("error:"),
+                "{}: non-rustc-style line: {}",
+                sub,
+                line
             );
         }
-        for rel in actual.keys() {
-            assert!(
+    }
+    let mut map = actual.lock().unwrap();
+    for (rel, status) in statuses_from(&mgr, files) {
+        map.insert(rel, status.to_string());
+    }
+    (files.len(), has_diags)
+}
+
+/// Snapshot mode (`HDLSIM_UPDATE_CORPUS_EXPECTED=1`): write the observed
+/// statuses instead of comparing.
+fn write_expected_snapshot(actual: &HashMap<String, String>, expected_path: &Path) {
+    let mut entries: Vec<(&String, &String)> = actual.iter().collect();
+    entries.sort();
+    let obj: serde_json::Value = serde_json::Value::Object(
+        entries
+            .into_iter()
+            .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+            .collect(),
+    );
+    std::fs::write(
+        expected_path,
+        format!("{}\n", serde_json::to_string_pretty(&obj).unwrap()),
+    )
+    .unwrap();
+    eprintln!("corpus: wrote {}", expected_path.display());
+}
+
+/// Every file must reach at least its recorded status (fixes only ever move
+/// files up — see `rank`), every actual file must be recorded, and the
+/// snapshot closes with the check-clean count.
+fn compare_with_expected(actual: &HashMap<String, String>, expected_path: &Path) {
+    let text = std::fs::read_to_string(expected_path).unwrap_or_else(|e| {
+        panic!(
+            "read {}: {} (run with HDLSIM_UPDATE_CORPUS_EXPECTED=1 to create)",
+            expected_path.display(),
+            e
+        )
+    });
+    let expected: HashMap<String, String> = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("parse {}: {}", expected_path.display(), e));
+    for (rel, status) in &expected {
+        assert!(
+            corpus_dir().join(rel).exists(),
+            "expected.json entry '{}' has no file on disk",
+            rel
+        );
+        let actual_status = actual
+            .get(rel)
+            .unwrap_or_else(|| panic!("corpus file '{}' missing from this run", rel));
+        assert!(
+            rank(actual_status) >= rank(status),
+            "{}: recorded status '{}' but actual '{}' — regression?",
+            rel,
+            status,
+            actual_status
+        );
+    }
+    for rel in actual.keys() {
+        assert!(
             expected.contains_key(rel),
             "corpus file '{}' not in expected.json — add it (or snapshot with HDLSIM_UPDATE_CORPUS_EXPECTED=1)",
             rel
         );
-        }
-        let clean = actual.values().filter(|s| *s == "clean").count();
-        eprintln!(
-            "corpus: {}/{} files check-clean (expected.json)",
-            clean,
-            actual.len()
-        );
-    });
+    }
+    let clean = actual.values().filter(|s| *s == "clean").count();
+    eprintln!(
+        "corpus: {}/{} files check-clean (expected.json)",
+        clean,
+        actual.len()
+    );
 }
 
 // ---- per-file expected status (corpus/expected.json) ------------------------
