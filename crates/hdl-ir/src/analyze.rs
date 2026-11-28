@@ -216,36 +216,7 @@ fn walk_for(
 fn analyze_module(m: &ModuleIr) -> Vec<Finding> {
     let mut driven: HashSet<SigId> = HashSet::new();
     let mut reads: HashSet<SigId> = HashSet::new();
-    for a in &m.assigns {
-        lhs_roots(&a.lhs, &mut driven);
-        read(&a.rhs, &mut reads);
-    }
-    for p in &m.processes {
-        if let Sens::List(edges) = &p.sens {
-            for e in edges {
-                reads.insert(e.sig);
-            }
-        }
-        walk_stmt(&p.body, &mut driven, &mut reads);
-    }
-    for f in &m.functions {
-        walk_stmt(&f.body, &mut driven, &mut reads);
-    }
-    for inst in &m.instances {
-        for c in &inst.conns {
-            // Shorthand/wildcard conns carry no expression here: they resolve
-            // against the parent scope at elaboration time.
-            let e = match c {
-                Conn::Named(_, e) => e,
-                Conn::Positional(e) => e,
-                Conn::ByName(_) | Conn::Wildcard => continue,
-            };
-            read(e, &mut reads);
-        }
-        for (_, e) in &inst.param_overrides {
-            read(e, &mut reads);
-        }
-    }
+    collect_activity(m, &mut driven, &mut reads);
     // Ports are driven/read from the outside per their direction.
     for p in &m.ports {
         match p.dir {
@@ -257,6 +228,48 @@ fn analyze_module(m: &ModuleIr) -> Vec<Finding> {
             }
         }
     }
+    report_findings(m, &driven, &reads)
+}
+
+/// Everything inside the module that drives or reads signals: continuous
+/// assigns, processes (with their sensitivity lists), functions, and the
+/// expressions of instance connections.
+fn collect_activity(m: &ModuleIr, driven: &mut HashSet<SigId>, reads: &mut HashSet<SigId>) {
+    for a in &m.assigns {
+        lhs_roots(&a.lhs, driven);
+        read(&a.rhs, reads);
+    }
+    for p in &m.processes {
+        if let Sens::List(edges) = &p.sens {
+            for e in edges {
+                reads.insert(e.sig);
+            }
+        }
+        walk_stmt(&p.body, driven, reads);
+    }
+    for f in &m.functions {
+        walk_stmt(&f.body, driven, reads);
+    }
+    for inst in &m.instances {
+        for c in &inst.conns {
+            // Shorthand/wildcard conns carry no expression here: they resolve
+            // against the parent scope at elaboration time.
+            let e = match c {
+                Conn::Named(_, e) => e,
+                Conn::Positional(e) => e,
+                Conn::ByName(_) | Conn::Wildcard => continue,
+            };
+            read(e, reads);
+        }
+        for (_, e) in &inst.param_overrides {
+            read(e, reads);
+        }
+    }
+}
+
+/// One finding per signal the module itself neither drives nor reads
+/// (genvar markers excluded): W0501 never driven, W0502 never read.
+fn report_findings(m: &ModuleIr, driven: &HashSet<SigId>, reads: &HashSet<SigId>) -> Vec<Finding> {
     let mut out = Vec::new();
     for (i, s) in m.signals.iter().enumerate() {
         if s.kind == SigKind::Genvar {
