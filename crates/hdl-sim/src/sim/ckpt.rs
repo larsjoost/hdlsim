@@ -104,28 +104,36 @@ fn w_frame(w: &mut W, f: &Frame) {
             w_stmt(w, body);
             w.bool(*after_body);
         }
-        Frame::WaitUntilCheck {
-            cond,
-            edges,
-            deadline,
-            gen,
-        } => {
-            w.u8(3);
-            match cond {
-                Some(c) => {
-                    w.bool(true);
-                    w_expr(w, c);
-                }
-                None => w.bool(false),
-            }
-            w.u32(edges.len() as u32);
-            for e in edges {
-                w_edge(w, e);
-            }
-            w.u64(*deadline);
-            w.u64(*gen);
-        }
+        Frame::WaitUntilCheck { .. } => w_frame_wait_until_check(w, f),
     }
+}
+
+/// `Frame::WaitUntilCheck` payload: optional condition, the wait's edge
+/// list, the deadline, and the timeout-generation counter.
+fn w_frame_wait_until_check(w: &mut W, f: &Frame) {
+    let Frame::WaitUntilCheck {
+        cond,
+        edges,
+        deadline,
+        gen,
+    } = f
+    else {
+        return;
+    };
+    w.u8(3);
+    match cond {
+        Some(c) => {
+            w.bool(true);
+            w_expr(w, c);
+        }
+        None => w.bool(false),
+    }
+    w.u32(edges.len() as u32);
+    for e in edges {
+        w_edge(w, e);
+    }
+    w.u64(*deadline);
+    w.u64(*gen);
 }
 
 fn r_frame(r: &mut R) -> Result<Frame, String> {
@@ -644,8 +652,18 @@ mod tests {
 
     #[test]
     fn expr_roundtrip_all_variants() {
+        let mut cases = expr_roundtrip_cases_core();
+        cases.extend(expr_roundtrip_cases_ext());
+        for c in cases {
+            let back = roundtrip_expr(&c);
+            assert_eq!(format!("{:?}", back), format!("{:?}", c));
+        }
+    }
+
+    /// First half of the `Expr` variant table for the round-trip test.
+    fn expr_roundtrip_cases_core() -> Vec<Expr> {
         let sig = |i: u32| Expr::Sig(i);
-        let cases = vec![
+        vec![
             Expr::Lit(Value::from_u64(8, 0xA5)),
             sig(3),
             Expr::Bin {
@@ -676,6 +694,13 @@ mod tests {
                 count: Box::new(Expr::Lit(Value::from_u64(32, 4))),
                 e: Box::new(sig(1)),
             },
+        ]
+    }
+
+    /// Second half of the `Expr` variant table for the round-trip test.
+    fn expr_roundtrip_cases_ext() -> Vec<Expr> {
+        let sig = |i: u32| Expr::Sig(i);
+        vec![
             Expr::Sel {
                 e: Box::new(sig(9)),
                 msb: Box::new(Expr::Lit(Value::from_u64(32, 7))),
@@ -698,11 +723,7 @@ mod tests {
                 signed: true,
             },
             Expr::Signed(Box::new(sig(8))),
-        ];
-        for c in cases {
-            let back = roundtrip_expr(&c);
-            assert_eq!(format!("{:?}", back), format!("{:?}", c));
-        }
+        ]
     }
 
     #[test]
@@ -716,7 +737,17 @@ mod tests {
             },
             nba: true,
         };
-        let cases = vec![
+        let mut cases = stmt_roundtrip_cases_core(&a);
+        cases.extend(stmt_roundtrip_cases_ext(&a));
+        for c in cases {
+            let back = roundtrip_stmt(&c);
+            assert_eq!(format!("{:?}", back), format!("{:?}", c));
+        }
+    }
+
+    /// First half of the `Stmt` variant table for the round-trip test.
+    fn stmt_roundtrip_cases_core(a: &Stmt) -> Vec<Stmt> {
+        vec![
             Stmt::Block(vec![a.clone(), Stmt::Break, Stmt::Continue, Stmt::Null]),
             Stmt::If {
                 cond: Expr::Sig(0),
@@ -753,6 +784,12 @@ mod tests {
                 }],
                 body: Box::new(a.clone()),
             },
+        ]
+    }
+
+    /// Second half of the `Stmt` variant table for the round-trip test.
+    fn stmt_roundtrip_cases_ext(a: &Stmt) -> Vec<Stmt> {
+        vec![
             Stmt::SysCall {
                 name: "$display".to_string(),
                 args: vec![Expr::Sig(3)],
@@ -777,11 +814,7 @@ mod tests {
                 span: Span::new(hdl_syntax::source::FileId(2), 10, 20),
                 inner: Box::new(a.clone()),
             },
-        ];
-        for c in cases {
-            let back = roundtrip_stmt(&c);
-            assert_eq!(format!("{:?}", back), format!("{:?}", c));
-        }
+        ]
     }
 
     #[test]
