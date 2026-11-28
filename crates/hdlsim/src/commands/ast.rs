@@ -37,57 +37,60 @@ impl Command for Ast {
         let path = &a.file;
         let text = std::fs::read_to_string(path)
             .map_err(|e| anyhow::anyhow!("cannot read {}: {}", path.display(), e))?;
-        let lang = Language::from_path(path)
-            .ok_or_else(|| format!("unknown file extension: {}", path.display()))
-            .map_err(anyhow::Error::msg)?;
-        match lang {
-            Language::Verilog => {
-                let mut db = SourceDb::new();
-                let raw_id = db
-                    .add_file(path.display().to_string(), text)
-                    .map_err(anyhow::Error::msg)?;
-                let mut macros = HashMap::new();
-                let mut pdiags = Vec::new();
-                let expanded =
-                    preproc::preprocess(raw_id, db.file(raw_id), &[], &mut macros, &mut pdiags);
-                let id = db
-                    .add_file(path.display().to_string(), expanded)
-                    .map_err(anyhow::Error::msg)?;
-                let parsed = parser::parse_file(id, db.file(id));
-                for d in pdiags.iter().chain(parsed.diags.iter()) {
-                    eprint!("{}", d.render(&db));
-                }
-                println!("{}", parsed.root.debug_sexp(&db));
-                if parsed
-                    .diags
-                    .iter()
-                    .any(|d| d.severity == hdl_syntax::diagnostic::Severity::Error)
-                {
-                    Ok(1)
-                } else {
-                    Ok(0)
-                }
-            }
-            Language::Vhdl => {
-                let mut db = SourceDb::new();
-                let id = db
-                    .add_file(path.display().to_string(), text)
-                    .map_err(anyhow::Error::msg)?;
-                let parsed = hdl_syntax::vhdl::parser::parse_file(id, db.file(id));
-                for d in &parsed.diags {
-                    eprint!("{}", d.render(&db));
-                }
-                println!("{}", parsed.root.debug_sexp(&db));
-                if parsed
-                    .diags
-                    .iter()
-                    .any(|d| d.severity == hdl_syntax::diagnostic::Severity::Error)
-                {
-                    Ok(1)
-                } else {
-                    Ok(0)
-                }
-            }
+        match Language::from_path(path) {
+            Some(Language::Verilog) => ast_verilog(path, &text),
+            Some(Language::Vhdl) => ast_vhdl(path, &text),
+            None => Err(anyhow::anyhow!(
+                "unknown file extension: {}",
+                path.display()
+            )),
         }
     }
+}
+
+/// Exit code for a parse dump: 1 when any diagnostic is an error.
+fn parse_exit_code(diags: &[hdl_syntax::diagnostic::Diagnostic]) -> i32 {
+    if diags
+        .iter()
+        .any(|d| d.severity == hdl_syntax::diagnostic::Severity::Error)
+    {
+        1
+    } else {
+        0
+    }
+}
+
+/// Parse a Verilog file: preprocess (macro expansion, whose diagnostics are
+/// printed before the parser's), then print the S-expression tree.
+fn ast_verilog(path: &std::path::Path, text: &str) -> anyhow::Result<i32> {
+    let mut db = SourceDb::new();
+    let raw_id = db
+        .add_file(path.display().to_string(), text)
+        .map_err(anyhow::Error::msg)?;
+    let mut macros = HashMap::new();
+    let mut pdiags = Vec::new();
+    let expanded = preproc::preprocess(raw_id, db.file(raw_id), &[], &mut macros, &mut pdiags);
+    let id = db
+        .add_file(path.display().to_string(), expanded)
+        .map_err(anyhow::Error::msg)?;
+    let parsed = parser::parse_file(id, db.file(id));
+    for d in pdiags.iter().chain(parsed.diags.iter()) {
+        eprint!("{}", d.render(&db));
+    }
+    println!("{}", parsed.root.debug_sexp(&db));
+    Ok(parse_exit_code(&parsed.diags))
+}
+
+/// Parse a VHDL file and print its S-expression tree.
+fn ast_vhdl(path: &std::path::Path, text: &str) -> anyhow::Result<i32> {
+    let mut db = SourceDb::new();
+    let id = db
+        .add_file(path.display().to_string(), text)
+        .map_err(anyhow::Error::msg)?;
+    let parsed = hdl_syntax::vhdl::parser::parse_file(id, db.file(id));
+    for d in &parsed.diags {
+        eprint!("{}", d.render(&db));
+    }
+    println!("{}", parsed.root.debug_sexp(&db));
+    Ok(parse_exit_code(&parsed.diags))
 }

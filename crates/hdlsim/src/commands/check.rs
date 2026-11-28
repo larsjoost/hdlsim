@@ -9,6 +9,7 @@ use anyhow::Context as _;
 use clap::Parser;
 use hdl_ir::elab;
 use hdl_ir::Design;
+use hdl_lib::LibraryManager;
 use hdl_syntax::diagnostic::Severity;
 use hdl_syntax::source::SourceDb;
 use std::collections::HashMap;
@@ -127,47 +128,57 @@ impl Command for Check {
             .map(|f| remap_into_bundle(f, &root))
             .collect();
         let mut design = Design::default();
-        let compile_phase = crate::phase::Phase::start("compile");
-        mgr.compile_files(&mut design, &files);
-        compile_phase.done(format!("{} modules", design.modules.len()));
-        // Resolve every compiled top-level candidate: elaborate each module
-        // that nothing instantiates, so missing dependencies are reported too.
-        let tops: Vec<String> = design.modules.iter().map(|m| m.name.clone()).collect();
-        let elab_phase = crate::phase::Phase::start("elaborate");
-        let mut slowest: Vec<(std::time::Duration, String)> = Vec::new();
-        for t in &tops {
-            // No simulation follows, so package function bodies need not be
-            // copied into each elaboration (O(all bodies) per top otherwise).
-            let t0 = std::time::Instant::now();
-            let _ = elab::elaborate_with_opts(&mut design, t, &mut mgr, false, &[]);
-            slowest.push((t0.elapsed(), t.clone()));
-        }
-        slowest.sort_unstable_by_key(|e| std::cmp::Reverse(e.0));
-        slowest.truncate(5);
-        elab_phase.done(format!(
-            "{} tops; slowest: {}",
-            tops.len(),
-            slowest
-                .iter()
-                .map(|(d, t)| format!("{t} {:.1}s", d.as_secs_f32()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-        let diags = mgr.diags();
-        if !diags.is_empty() {
-            emit_diags(diags, mgr.db());
-        }
-        if diags.has_errors() {
-            println!("hdlsim check: {} error(s)", diags.items.len());
-            Ok(1)
-        } else {
-            println!(
-                "hdlsim check: ok ({} modules, {} diagnostics)",
-                design.modules.len(),
-                diags.items.len()
-            );
-            Ok(0)
-        }
+        compile_and_check(&mut mgr, &mut design, &files)
+    }
+}
+
+/// Compile the files and elaborate every compiled top-level candidate (each
+/// module that nothing instantiates) so missing dependencies are reported
+/// too, then print the summary. The elaborate phase names the five slowest
+/// tops — the first place to look when check feels slow.
+fn compile_and_check(
+    mgr: &mut LibraryManager,
+    design: &mut Design,
+    files: &[PathBuf],
+) -> anyhow::Result<i32> {
+    let compile_phase = crate::phase::Phase::start("compile");
+    mgr.compile_files(design, files);
+    compile_phase.done(format!("{} modules", design.modules.len()));
+    let tops: Vec<String> = design.modules.iter().map(|m| m.name.clone()).collect();
+    let elab_phase = crate::phase::Phase::start("elaborate");
+    let mut slowest: Vec<(std::time::Duration, String)> = Vec::new();
+    for t in &tops {
+        // No simulation follows, so package function bodies need not be
+        // copied into each elaboration (O(all bodies) per top otherwise).
+        let t0 = std::time::Instant::now();
+        let _ = elab::elaborate_with_opts(design, t, mgr, false, &[]);
+        slowest.push((t0.elapsed(), t.clone()));
+    }
+    slowest.sort_unstable_by_key(|e| std::cmp::Reverse(e.0));
+    slowest.truncate(5);
+    elab_phase.done(format!(
+        "{} tops; slowest: {}",
+        tops.len(),
+        slowest
+            .iter()
+            .map(|(d, t)| format!("{t} {:.1}s", d.as_secs_f32()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
+    let diags = mgr.diags();
+    if !diags.is_empty() {
+        emit_diags(diags, mgr.db());
+    }
+    if diags.has_errors() {
+        println!("hdlsim check: {} error(s)", diags.items.len());
+        Ok(1)
+    } else {
+        println!(
+            "hdlsim check: ok ({} modules, {} diagnostics)",
+            design.modules.len(),
+            diags.items.len()
+        );
+        Ok(0)
     }
 }
 

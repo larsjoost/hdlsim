@@ -46,7 +46,12 @@ fn lsp_completion_over_framed_session() {
     let mut out = Vec::new();
     let code = serve(&mut cur, &mut out);
     assert_eq!(code, 0);
-    let msgs = bodies(&out);
+    assert_completion_and_capabilities(&bodies(&out));
+}
+
+/// The completion response must offer process/procedure but not entity
+/// (prefix filter), and the initialize response must advertise completion.
+fn assert_completion_and_capabilities(msgs: &[Json]) {
     let comp = msgs
         .iter()
         .find(|m| m.get("id").and_then(|i| i.as_i64()) == Some(2))
@@ -107,7 +112,17 @@ fn lsp_session_serves_diagnostics_and_exits_zero() {
     assert_eq!(code, 0, "shutdown+exit must exit 0");
 
     let msgs = bodies(&out);
-    // initialize response
+    assert_initialize_server_info(&msgs);
+    // shutdown response
+    assert!(msgs
+        .iter()
+        .any(|m| m.get("id").and_then(|i| i.as_i64()) == Some(2)
+            && m.get("result") == Some(&Json::Null)));
+    assert_diagnostics_flow(&msgs);
+}
+
+/// The initialize response carries a result with `serverInfo.name == "hdlsim"`.
+fn assert_initialize_server_info(msgs: &[Json]) {
     let init = msgs
         .iter()
         .find(|m| m.get("id").and_then(|i| i.as_i64()) == Some(1))
@@ -122,12 +137,11 @@ fn lsp_session_serves_diagnostics_and_exits_zero() {
             .and_then(|n| n.as_str()),
         Some("hdlsim")
     );
-    // shutdown response
-    assert!(msgs
-        .iter()
-        .any(|m| m.get("id").and_then(|i| i.as_i64()) == Some(2)
-            && m.get("result") == Some(&Json::Null)));
-    // two publishDiagnostics notifications: one with an error, one empty
+}
+
+/// Two publishDiagnostics notifications: the broken didOpen reports exactly
+/// one error on line 2, and the fixed didChange clears them.
+fn assert_diagnostics_flow(msgs: &[Json]) {
     let diags: Vec<&Json> = msgs
         .iter()
         .filter(|m| {
@@ -219,7 +233,12 @@ fn lsp_hover_and_definition_session() {
     let mut cur = Cursor::new(input);
     let mut out = Vec::new();
     assert_eq!(serve(&mut cur, &mut out), 0);
-    let msgs = bodies(&out);
+    assert_hover_and_definition(&bodies(&out));
+}
+
+/// Hover over `m` returns a Module hover; definition of `d` points at its
+/// wire declaration (line 1, character 5).
+fn assert_hover_and_definition(msgs: &[Json]) {
     let hov = msgs
         .iter()
         .find(|m| m.get("id").and_then(|i| i.as_i64()) == Some(10))
