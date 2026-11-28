@@ -143,54 +143,70 @@ impl Solver {
         loop {
             match self.propagate() {
                 Some(confl) => {
-                    self.conflicts += 1;
-                    if self.decision_level() == 0 {
-                        self.ok = false;
+                    if !self.conflict(confl) {
                         return None;
-                    }
-                    let (learnt, bt) = self.analyze(confl);
-                    self.backtrack(bt);
-                    if learnt.len() == 1 {
-                        // Root-level unit: record permanently (bt == 0 here).
-                        if !self.add_clause(&learnt) {
-                            self.ok = false;
-                            return None;
-                        }
-                        continue;
-                    }
-                    let ci = self.add_learned(learnt);
-                    self.var_inc *= 1.0 / 0.95;
-                    for i in 0..self.clauses[ci].lits.len() {
-                        let v = var_of(self.clauses[ci].lits[i]);
-                        self.activity[v] += self.var_inc;
-                        if self.in_heap[v] {
-                            self.heap_bump(v);
-                        }
-                    }
-                    if self.var_inc > 1e100 {
-                        for a in self.activity.iter_mut() {
-                            *a *= 1e-100;
-                        }
-                        self.var_inc *= 1e-100;
-                    }
-                    self.enqueue(self.clauses[ci].lits[0], ci as u32);
-                    if self.conflicts >= 100 * luby(2.0, self.luby_i + 1) as u64 {
-                        self.luby_i += 1;
-                        self.backtrack(0);
-                        self.reduce_db();
                     }
                 }
                 None => {
                     if self.trail.len() == self.n_vars {
                         return Some(self.model());
                     }
-                    let l = self.pick_branch();
-                    self.decisions += 1;
-                    self.trail_lim.push(self.trail.len());
-                    self.enqueue(l, NONE);
+                    self.decide();
                 }
             }
         }
+    }
+
+    /// Handle one propagation conflict: analyze, learn, backtrack, bump
+    /// activities, and restart/reduce on the Luby schedule. Returns
+    /// `false` when the instance is UNSAT at level 0.
+    fn conflict(&mut self, confl: usize) -> bool {
+        self.conflicts += 1;
+        if self.decision_level() == 0 {
+            self.ok = false;
+            return false;
+        }
+        let (learnt, bt) = self.analyze(confl);
+        self.backtrack(bt);
+        if learnt.len() == 1 {
+            // Root-level unit: record permanently (bt == 0 here).
+            if !self.add_clause(&learnt) {
+                self.ok = false;
+                return false;
+            }
+            return true;
+        }
+        let ci = self.add_learned(learnt);
+        self.var_inc *= 1.0 / 0.95;
+        for i in 0..self.clauses[ci].lits.len() {
+            let v = var_of(self.clauses[ci].lits[i]);
+            self.activity[v] += self.var_inc;
+            if self.in_heap[v] {
+                self.heap_bump(v);
+            }
+        }
+        if self.var_inc > 1e100 {
+            for a in self.activity.iter_mut() {
+                *a *= 1e-100;
+            }
+            self.var_inc *= 1e-100;
+        }
+        self.enqueue(self.clauses[ci].lits[0], ci as u32);
+        if self.conflicts >= 100 * luby(2.0, self.luby_i + 1) as u64 {
+            self.luby_i += 1;
+            self.backtrack(0);
+            self.reduce_db();
+        }
+        true
+    }
+
+    /// One branching decision, taken when propagation reached a fixpoint
+    /// without a conflict and variables remain unassigned.
+    fn decide(&mut self) {
+        let l = self.pick_branch();
+        self.decisions += 1;
+        self.trail_lim.push(self.trail.len());
+        self.enqueue(l, NONE);
     }
 
     fn model(&self) -> Vec<bool> {
