@@ -367,19 +367,64 @@ impl<'a> Lower<'a> {
         let kids = real_children(s);
         // Instance label: `u :` — an Ident child right before the `:` punct
         // (the parser wraps `label :` into the Inst node).
-        let label = kids
-            .iter()
-            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ":")
-            .and_then(|p| p.checked_sub(1).and_then(|i| kids.get(i)))
-            .filter(|k| k.kind() == SyntaxKind::Ident)
-            .map(|k| self.text(k));
+        let label = self.inst_label(&kids);
         // `label : configuration lib.cfg ...` — the unit is a configuration.
         let is_config = kids
             .iter()
             .any(|k| k.kind() == SyntaxKind::Ident && self.kw(k) == "configuration");
         // `entity lib.unit(arch)` parses as Call(Name "lib.unit", "(", Name
         // "arch", ")"); without an arch it is a plain Name child.
-        let (unit_text, arch) = match kids.iter().find(|k| k.kind() == SyntaxKind::Call) {
+        let (unit_text, arch) = self.inst_target_unit(&kids)?;
+        // `entity work.counter` — drop the library prefix; the unit name is
+        // the last selected component. With `(arch)`, select the `unit/arch`
+        // variant module (see lower_architecture). A `configuration work.cfg`
+        // instantiation resolves through the design-wide configuration map.
+        let unit = unit_text.rsplit('.').next().unwrap_or("").to_string();
+        let (name, config) = self.inst_config_name(&kids, s, &unit, arch, is_config);
+        let mut param_overrides = Vec::new();
+        let mut conns = Vec::new();
+        let mut in_generic = false;
+        for k in &kids {
+            match k.kind() {
+                SyntaxKind::Ident => {
+                    let w = self.kw(k);
+                    if w == "generic" {
+                        in_generic = true;
+                    } else if w == "port" {
+                        in_generic = false;
+                    }
+                }
+                SyntaxKind::PortConn => {
+                    self.inst_conn(k, in_generic, &mut param_overrides, &mut conns)
+                }
+                _ => {}
+            }
+        }
+        Some(InstIr {
+            module: name,
+            name: label.unwrap_or_default(),
+            param_overrides,
+            conns,
+            config,
+        })
+    }
+
+    /// Instance label of an instantiation: `u :` — an Ident child right
+    /// before the `:` punct (the parser wraps `label :` into the Inst node).
+    fn inst_label(&self, kids: &[SyntaxNode]) -> Option<String> {
+        kids.iter()
+            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ":")
+            .and_then(|p| p.checked_sub(1).and_then(|i| kids.get(i)))
+            .filter(|k| k.kind() == SyntaxKind::Ident)
+            .map(|k| self.text(k))
+    }
+
+    /// Instantiated unit and (optional) architecture name.
+    /// `entity lib.unit(arch)` parses as Call(Name "lib.unit", "(", Name
+    /// "arch", ")"); without an arch it is a plain Name child. `None` when
+    /// the node carries neither form.
+    fn inst_target_unit(&self, kids: &[SyntaxNode]) -> Option<(String, Option<String>)> {
+        match kids.iter().find(|k| k.kind() == SyntaxKind::Call) {
             Some(call) => {
                 let ck = real_children(call);
                 let un = ck
@@ -392,20 +437,31 @@ impl<'a> Lower<'a> {
                     .and_then(|p| ck.get(p + 1))
                     .filter(|k| k.kind() == SyntaxKind::Name)
                     .map(|k| self.text(k).to_ascii_lowercase());
-                (un, arch)
+                Some((un, arch))
             }
-            None => (
-                kids.iter()
+            None => {
+                let un = kids
+                    .iter()
                     .find(|k| k.kind() == SyntaxKind::Name)
-                    .map(|k| self.text(k))?,
-                None,
-            ),
-        };
-        // `entity work.counter` — drop the library prefix; the unit name is
-        // the last selected component. With `(arch)`, select the `unit/arch`
-        // variant module (see lower_architecture). A `configuration work.cfg`
-        // instantiation resolves through the design-wide configuration map.
-        let unit = unit_text.rsplit('.').next().unwrap_or("").to_string();
+                    .map(|k| self.text(k))?;
+                Some((un, None))
+            }
+        }
+    }
+
+    /// Resolved module name of the instantiation and its configuration key.
+    /// `entity work.counter` — drop the library prefix; the unit name is
+    /// the last selected component. With `(arch)`, select the `unit/arch`
+    /// variant module (see lower_architecture). A `configuration work.cfg`
+    /// instantiation resolves through the design-wide configuration map.
+    fn inst_config_name(
+        &mut self,
+        kids: &[SyntaxNode],
+        s: &SyntaxNode,
+        unit: &str,
+        arch: Option<String>,
+        is_config: bool,
+    ) -> (String, Option<String>) {
         let mut config = None;
         let name = if is_config {
             let key = unit.to_ascii_lowercase();
@@ -425,73 +481,62 @@ impl<'a> Lower<'a> {
                             .unwrap_or(s.span()),
                         format!("unknown configuration '{unit}'"),
                     );
-                    unit
+                    unit.to_string()
                 }
             }
         } else {
             match arch {
                 Some(a) => format!("{unit}/{a}"),
-                None => unit,
+                None => unit.to_string(),
             }
         };
-        let mut param_overrides = Vec::new();
-        let mut conns = Vec::new();
-        let mut in_generic = false;
-        for k in &kids {
-            match k.kind() {
-                SyntaxKind::Ident => {
-                    let w = self.kw(k);
-                    if w == "generic" {
-                        in_generic = true;
-                    } else if w == "port" {
-                        in_generic = false;
-                    }
-                }
-                SyntaxKind::PortConn => {
-                    let ck = real_children(k);
-                    // A `=>` arrow marks a named association; in a positional
-                    // one the leading Name is the actual itself, not a formal —
-                    // treating it as a formal would drop the connection.
-                    let name_pos = self.assoc_formal(&ck);
-                    // Indexed formal `i_data(0 to 1) => x`: keep the base name.
-                    let assoc_name = name_pos.map(|i| {
-                        let t = self.text(&ck[i]);
-                        let t = t.rsplit('.').next().unwrap_or(t.as_str());
-                        let end = t.find('(').unwrap_or(t.len());
-                        t[..end].to_string()
-                    });
-                    let expr = ck
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(i, c)| Some(*i) != name_pos && is_expr_node(c.kind()))
-                        .map(|(_, c)| c);
-                    let Some(e) = expr else { continue };
-                    let mut ex = self.lower_expr(e, &self.consts.clone());
-                    if in_generic {
-                        ex = self.fold_generic_actual(ex);
-                    }
-                    match (assoc_name, in_generic) {
-                        (Some(n), true) => param_overrides.push((Some(n), ex)),
-                        (Some(n), false) => conns.push(Conn::Named(n, ex)),
-                        // Positional generic actuals bind to the target's
-                        // generics in declaration order; the name is
-                        // resolved at elaboration, where the entity's
-                        // parameter list is visible
-                        // (resolve_positional_params).
-                        (None, true) => param_overrides.push((None, ex)),
-                        (None, false) => conns.push(Conn::Positional(ex)),
-                    }
-                }
-                _ => {}
-            }
+        (name, config)
+    }
+
+    /// One port/generic map association of an instantiation: extract the
+    /// (optional) formal name and the actual expression, fold generic
+    /// actuals, and push onto the instance's connections or parameter
+    /// overrides.
+    fn inst_conn(
+        &mut self,
+        k: &SyntaxNode,
+        in_generic: bool,
+        param_overrides: &mut Vec<(Option<String>, Expr)>,
+        conns: &mut Vec<Conn>,
+    ) {
+        let ck = real_children(k);
+        // A `=>` arrow marks a named association; in a positional
+        // one the leading Name is the actual itself, not a formal —
+        // treating it as a formal would drop the connection.
+        let name_pos = self.assoc_formal(&ck);
+        // Indexed formal `i_data(0 to 1) => x`: keep the base name.
+        let assoc_name = name_pos.map(|i| {
+            let t = self.text(&ck[i]);
+            let t = t.rsplit('.').next().unwrap_or(t.as_str());
+            let end = t.find('(').unwrap_or(t.len());
+            t[..end].to_string()
+        });
+        let expr = ck
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(i, c)| Some(*i) != name_pos && is_expr_node(c.kind()))
+            .map(|(_, c)| c);
+        let Some(e) = expr else { return };
+        let mut ex = self.lower_expr(e, &self.consts.clone());
+        if in_generic {
+            ex = self.fold_generic_actual(ex);
         }
-        Some(InstIr {
-            module: name,
-            name: label.unwrap_or_default(),
-            param_overrides,
-            conns,
-            config,
-        })
+        match (assoc_name, in_generic) {
+            (Some(n), true) => param_overrides.push((Some(n), ex)),
+            (Some(n), false) => conns.push(Conn::Named(n, ex)),
+            // Positional generic actuals bind to the target's
+            // generics in declaration order; the name is
+            // resolved at elaboration, where the entity's
+            // parameter list is visible
+            // (resolve_positional_params).
+            (None, true) => param_overrides.push((None, ex)),
+            (None, false) => conns.push(Conn::Positional(ex)),
+        }
     }
 }
