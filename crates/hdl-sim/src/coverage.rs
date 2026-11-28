@@ -165,10 +165,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn universe_walks_if_case_and_spans() {
-        // if (c) A; else B;  inside a block, plus a case with two items.
-        let body = spanned(
+    /// `if (c) A; else B;` inside a block, plus a case with two items —
+    /// the process body exercised by the universe/collector tests.
+    fn universe_body() -> Stmt {
+        spanned(
             0,
             100,
             Stmt::Block(vec![
@@ -201,8 +201,13 @@ mod tests {
                     },
                 ),
             ]),
-        );
-        let design = Design {
+        )
+    }
+
+    /// One always process running `body`; signal 0 is 1 bit, signal 1 is
+    /// 8 bits (matching the collector assertions below).
+    fn universe_design(body: Stmt) -> Design {
+        Design {
             top: None,
             packages: Default::default(),
             pkg_funcs: Default::default(),
@@ -228,7 +233,12 @@ mod tests {
                 real_ranges: HashMap::new(),
                 sig_dims_debug: None,
             }],
-        };
+        }
+    }
+
+    #[test]
+    fn universe_walks_if_case_and_spans() {
+        let design = universe_design(universe_body());
         let (lines, branches) = coverage_universe(&design);
         assert_eq!(lines.len(), 8, "all spanned stmts: {:?}", lines);
         assert_eq!(
