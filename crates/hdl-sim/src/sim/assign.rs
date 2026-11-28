@@ -154,144 +154,169 @@ impl Simulator {
                 // value across the memory words instead of dropping it.
                 self.apply_whole_assign(sig, v)
             }
-            Expr::Idx { e, i } => {
-                let addr = self.eval_expr(i, locals);
-                let Some(a) = addr.to_u64() else { return false };
-                match &**e {
-                    Expr::Sig(s) if self.is_mem[*s as usize] => {
-                        let sig = *s as usize;
-                        let w = self.flat.signals[sig].width.max(1);
-                        // A word write must report a real change so the
-                        // continuous-assign fixpoint re-sweeps: assigns are
-                        // evaluated in order, and without a reported change a
-                        // whole-memory compare scheduled before this write
-                        // (`arr = (OTHERS => '1')`) would never re-run — the
-                        // fixpoint stops on the first change-free sweep.
-                        let mut changed = false;
-                        if (a as usize) < self.mems[sig].len() {
-                            let old = self.mems[sig][a as usize].clone();
-                            let new = v.resize(w);
-                            changed = old != new;
-                            self.mems[sig][a as usize] = new;
-                            self.wake_mem_watchers(sig, a as usize, old);
-                        } else if self.mem_grow_ok(sig, a as usize) {
-                            let old = Value::x(w);
-                            self.mems[sig].resize(a as usize + 1, Value::x(w));
-                            let new = v.resize(w);
-                            changed = old != new;
-                            self.mems[sig][a as usize] = new;
-                            self.wake_mem_watchers(sig, a as usize, old);
-                        }
-                        changed
-                    }
-                    _ => {
-                        // Bit write.
-                        let sig = match &**e {
-                            Expr::Sig(s) => *s as FlatSigId,
-                            _ => return false,
-                        };
-                        let mut cur = self.vals[sig as usize].clone();
-                        cur.set_bit(a as usize, v.bit(0));
-                        self.set_sig(sig, cur)
-                    }
-                }
-            }
-            Expr::Sel { e, msb, lsb } => {
-                let msb = self.eval_expr(msb, locals).to_u64().unwrap_or(0) as usize;
-                let lsb = self.eval_expr(lsb, locals).to_u64().unwrap_or(0) as usize;
-                // `arr(i).field <= v` — slice write into a memory element.
-                if let Expr::Idx { e: ie, i } = &**e {
-                    if let Expr::Sig(s) = &**ie {
-                        let sig = *s as usize;
-                        if self.is_mem[sig] {
-                            let Some(a) = self.eval_expr(i, locals).to_u64() else {
-                                return false;
-                            };
-                            let w = self.flat.signals[sig].width.max(1);
-                            if (a as usize) >= self.mems[sig].len()
-                                && !self.mem_grow_ok(sig, a as usize)
-                            {
-                                return false;
-                            }
-                            if (a as usize) >= self.mems[sig].len() {
-                                self.mems[sig].resize(a as usize + 1, Value::x(w));
-                            }
-                            let old = self.mems[sig][a as usize].clone();
-                            let mut cur = old.clone();
-                            // A well-formed slice entirely beyond the word's
-                            // width has no storage to write: drop it instead
-                            // of clamping onto the top bit (same rule as the
-                            // signal arm below — two clamped half-writes with
-                            // different sources would fight every fixpoint
-                            // sweep and trip the combinational-loop guard).
-                            if msb >= lsb && lsb >= cur.bits.len() {
-                                return false;
-                            }
-                            // Same clamp as the signal arm: dynamic slice
-                            // bounds must not wrap the bit loop.
-                            let msb = msb.min(cur.bits.len().saturating_sub(1));
-                            let lsb = lsb.min(msb);
-                            let v = v.resize(msb - lsb + 1);
-                            for j in 0..=(msb - lsb) {
-                                cur.set_bit(lsb + j, v.bit(j));
-                            }
-                            // Report the change for the same fixpoint reason
-                            // as the whole-word write above.
-                            let changed = old != cur;
-                            self.mems[sig][a as usize] = cur;
-                            self.wake_mem_watchers(sig, a as usize, old);
-                            return changed;
-                        }
-                    }
-                    return false;
-                }
-                let sig = match &**e {
+            Expr::Idx { e, i } => self.assign_indexed(e, i, v, locals),
+            Expr::Sel { e, msb, lsb } => self.assign_slice(e, msb, lsb, v, locals),
+            Expr::Concat(parts) => self.assign_concat(parts, v, locals),
+            _ => false,
+        }
+    }
+
+    /// `sig(i) <= v`: a memory word write for memories, a bit write
+    /// otherwise.
+    fn assign_indexed(
+        &mut self,
+        e: &Expr,
+        i: &Expr,
+        v: Value,
+        locals: Option<&Vec<Value>>,
+    ) -> bool {
+        let addr = self.eval_expr(i, locals);
+        let Some(a) = addr.to_u64() else { return false };
+        match e {
+            Expr::Sig(s) if self.is_mem[*s as usize] => self.assign_mem_word(*s as usize, a, v),
+            _ => {
+                // Bit write.
+                let sig = match e {
                     Expr::Sig(s) => *s as FlatSigId,
                     _ => return false,
                 };
-                // Mirror the read path (`Value::slice`): clamp a reversed or
-                // oversized dynamic slice instead of letting `msb - lsb`
-                // wrap. A reversed dynamic bound (`sig(0 downto j)` with j>0)
-                // underflowed to usize::MAX here and the bit loop spun
-                // forever inside one call — unreachable by any pump-level
-                // interrupt check.
-                let len = self.vals[sig as usize].bits.len();
-                // A well-formed slice entirely beyond the signal's width has
-                // no storage to change: drop the write instead of clamping
-                // it onto the top bit — two clamped half-writes with
-                // different sources would otherwise fight every fixpoint
-                // sweep and trip the combinational-loop guard on an acyclic
-                // assign graph (a top signal left narrow by an unbound
-                // generic, connected to a default-width child port).
-                if msb >= lsb && lsb >= len {
-                    return false;
-                }
-                let msb = msb.min(len.saturating_sub(1));
-                let lsb = lsb.min(msb);
                 let mut cur = self.vals[sig as usize].clone();
-                let v = v.resize(msb - lsb + 1);
-                for j in 0..=(msb - lsb) {
-                    cur.set_bit(lsb + j, v.bit(j));
-                }
+                cur.set_bit(a as usize, v.bit(0));
                 self.set_sig(sig, cur)
             }
-            Expr::Concat(parts) => {
-                // Split v across parts: parts[0] takes the most-significant
-                // slice, matching Value::concat.
-                let widths: Vec<usize> = parts.iter().map(|p| self.expr_width(p, locals)).collect();
-                let total: usize = widths.iter().sum::<usize>().max(1);
-                let mut changed = false;
-                let mut hi = total; // exclusive upper bound of the remaining slice
-                for (p, w) in parts.iter().zip(widths.iter()) {
-                    let lo = hi.saturating_sub(*w);
-                    let part_val = v.slice((hi - 1).min(total - 1), lo);
-                    changed |= self.assign_to(p, part_val, locals);
-                    hi = lo;
-                }
-                changed
-            }
-            _ => false,
         }
+    }
+
+    /// One memory word write. Must report a real change so the
+    /// continuous-assign fixpoint re-sweeps: assigns are evaluated in
+    /// order, and without a reported change a whole-memory compare
+    /// scheduled before this write (`arr = (OTHERS => '1')`) would never
+    /// re-run — the fixpoint stops on the first change-free sweep.
+    fn assign_mem_word(&mut self, sig: usize, a: u64, v: Value) -> bool {
+        let w = self.flat.signals[sig].width.max(1);
+        let mut changed = false;
+        if (a as usize) < self.mems[sig].len() {
+            let old = self.mems[sig][a as usize].clone();
+            let new = v.resize(w);
+            changed = old != new;
+            self.mems[sig][a as usize] = new;
+            self.wake_mem_watchers(sig, a as usize, old);
+        } else if self.mem_grow_ok(sig, a as usize) {
+            let old = Value::x(w);
+            self.mems[sig].resize(a as usize + 1, Value::x(w));
+            let new = v.resize(w);
+            changed = old != new;
+            self.mems[sig][a as usize] = new;
+            self.wake_mem_watchers(sig, a as usize, old);
+        }
+        changed
+    }
+
+    /// `sig(msb downto lsb) <= v`: a memory word slice (`arr(i).field`)
+    /// or a signal slice.
+    fn assign_slice(
+        &mut self,
+        e: &Expr,
+        msb: &Expr,
+        lsb: &Expr,
+        v: Value,
+        locals: Option<&Vec<Value>>,
+    ) -> bool {
+        let msb = self.eval_expr(msb, locals).to_u64().unwrap_or(0) as usize;
+        let lsb = self.eval_expr(lsb, locals).to_u64().unwrap_or(0) as usize;
+        // `arr(i).field <= v` — slice write into a memory element.
+        if let Expr::Idx { e: ie, i } = e {
+            if let Expr::Sig(s) = &**ie {
+                if self.is_mem[*s as usize] {
+                    let Some(a) = self.eval_expr(i, locals).to_u64() else {
+                        return false;
+                    };
+                    return self.assign_mem_slice(*s as usize, a, msb, lsb, v);
+                }
+            }
+            return false;
+        }
+        let sig = match e {
+            Expr::Sig(s) => *s as FlatSigId,
+            _ => return false,
+        };
+        // Mirror the read path (`Value::slice`): clamp a reversed or
+        // oversized dynamic slice instead of letting `msb - lsb`
+        // wrap. A reversed dynamic bound (`sig(0 downto j)` with j>0)
+        // underflowed to usize::MAX here and the bit loop spun
+        // forever inside one call — unreachable by any pump-level
+        // interrupt check.
+        let len = self.vals[sig as usize].bits.len();
+        // A well-formed slice entirely beyond the signal's width has
+        // no storage to change: drop the write instead of clamping
+        // it onto the top bit — two clamped half-writes with
+        // different sources would otherwise fight every fixpoint
+        // sweep and trip the combinational-loop guard on an acyclic
+        // assign graph (a top signal left narrow by an unbound
+        // generic, connected to a default-width child port).
+        if msb >= lsb && lsb >= len {
+            return false;
+        }
+        let msb = msb.min(len.saturating_sub(1));
+        let lsb = lsb.min(msb);
+        let mut cur = self.vals[sig as usize].clone();
+        let v = v.resize(msb - lsb + 1);
+        for j in 0..=(msb - lsb) {
+            cur.set_bit(lsb + j, v.bit(j));
+        }
+        self.set_sig(sig, cur)
+    }
+
+    /// `arr(i)(msb downto lsb) <= v` — slice write into one memory word.
+    fn assign_mem_slice(&mut self, sig: usize, a: u64, msb: usize, lsb: usize, v: Value) -> bool {
+        let w = self.flat.signals[sig].width.max(1);
+        if (a as usize) >= self.mems[sig].len() && !self.mem_grow_ok(sig, a as usize) {
+            return false;
+        }
+        if (a as usize) >= self.mems[sig].len() {
+            self.mems[sig].resize(a as usize + 1, Value::x(w));
+        }
+        let old = self.mems[sig][a as usize].clone();
+        let mut cur = old.clone();
+        // A well-formed slice entirely beyond the word's
+        // width has no storage to write: drop it instead
+        // of clamping onto the top bit (same rule as the
+        // signal arm below — two clamped half-writes with
+        // different sources would fight every fixpoint
+        // sweep and trip the combinational-loop guard).
+        if msb >= lsb && lsb >= cur.bits.len() {
+            return false;
+        }
+        // Same clamp as the signal arm: dynamic slice
+        // bounds must not wrap the bit loop.
+        let msb = msb.min(cur.bits.len().saturating_sub(1));
+        let lsb = lsb.min(msb);
+        let v = v.resize(msb - lsb + 1);
+        for j in 0..=(msb - lsb) {
+            cur.set_bit(lsb + j, v.bit(j));
+        }
+        // Report the change for the same fixpoint reason
+        // as the whole-word write above.
+        let changed = old != cur;
+        self.mems[sig][a as usize] = cur;
+        self.wake_mem_watchers(sig, a as usize, old);
+        changed
+    }
+
+    /// `{a, b} <= v`: split v across parts; parts[0] takes the
+    /// most-significant slice, matching Value::concat.
+    fn assign_concat(&mut self, parts: &[Expr], v: Value, locals: Option<&Vec<Value>>) -> bool {
+        let widths: Vec<usize> = parts.iter().map(|p| self.expr_width(p, locals)).collect();
+        let total: usize = widths.iter().sum::<usize>().max(1);
+        let mut changed = false;
+        let mut hi = total; // exclusive upper bound of the remaining slice
+        for (p, w) in parts.iter().zip(widths.iter()) {
+            let lo = hi.saturating_sub(*w);
+            let part_val = v.slice((hi - 1).min(total - 1), lo);
+            changed |= self.assign_to(p, part_val, locals);
+            hi = lo;
+        }
+        changed
     }
 
     // ---- assignment-context RHS evaluation ----------------------------------------------
