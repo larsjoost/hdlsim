@@ -16,12 +16,24 @@ impl<'a> Lower<'a> {
         let sel = self.lower_expr(&kids[sel_pos], &self.consts.clone());
         let lhs = self.lower_expr(&kids[target_pos], &self.consts.clone());
         // Walk `value [after t] when (choice | ... | others) [, ...]` pairs.
+        let pairs = self.selected_assign_pairs(&kids[target_pos + 1..]);
+        let rhs = self.selected_chain(&sel, &pairs)?;
+        Some(AssignIr { lhs, rhs })
+    }
+
+    /// The `value when (choice | … | others)` alternatives of a selected
+    /// assignment, in source order: (value, choices, is_others) per
+    /// comma-separated alternative.
+    fn selected_assign_pairs(
+        &mut self,
+        tail: &[SyntaxNode],
+    ) -> Vec<(SyntaxNode, Vec<SyntaxNode>, bool)> {
         let mut pairs: Vec<(SyntaxNode, Vec<SyntaxNode>, bool)> = Vec::new();
         let mut cur_val: Option<SyntaxNode> = None;
         let mut cur_choices: Vec<SyntaxNode> = Vec::new();
         let mut cur_others = false;
         let mut in_choices = false;
-        for k in &kids[target_pos + 1..] {
+        for k in tail {
             match self.kw(k).as_str() {
                 "when" => in_choices = true,
                 "others" => cur_others = true,
@@ -45,9 +57,17 @@ impl<'a> Lower<'a> {
         if let Some(v) = cur_val {
             pairs.push((v, cur_choices, cur_others));
         }
-        if pairs.is_empty() {
-            return None;
-        }
+        pairs
+    }
+
+    /// Fold the alternatives into nested ternaries from the last pair inward
+    /// (first matching choice wins, `others` last). `None` when no
+    /// alternative produces a value.
+    fn selected_chain(
+        &mut self,
+        sel: &Expr,
+        pairs: &[(SyntaxNode, Vec<SyntaxNode>, bool)],
+    ) -> Option<Expr> {
         let mut rhs: Option<Expr> = None;
         for (val, choices, others) in pairs.iter().rev() {
             let v = self.lower_expr(val, &self.consts.clone());
@@ -83,6 +103,6 @@ impl<'a> Lower<'a> {
                 None => else_e,
             });
         }
-        Some(AssignIr { lhs, rhs: rhs? })
+        rhs
     }
 }
