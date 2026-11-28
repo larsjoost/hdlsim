@@ -101,23 +101,7 @@ impl Command for Regress {
             ));
         }
 
-        let mut results = Vec::new();
-        for spec in &tests {
-            println!("hdlsim: running {} ...", spec.name);
-            let r = run_one(&opts, spec, max_time_fs, coverage);
-            println!(
-                "hdlsim: {} {} ({:.3}s){}",
-                spec.name,
-                if r.passed { "PASS" } else { "FAIL" },
-                r.secs,
-                if r.detail.is_empty() {
-                    String::new()
-                } else {
-                    format!(" — {}", r.detail)
-                }
-            );
-            results.push(r);
-        }
+        let results = run_all_tests(&opts, &tests, max_time_fs, coverage);
         let failures = results.iter().filter(|r| !r.passed).count();
         let total_secs: f64 = results.iter().map(|r| r.secs).sum();
         println!(
@@ -135,6 +119,34 @@ impl Command for Regress {
         }
         Ok(if failures > 0 { 1 } else { 0 })
     }
+}
+
+/// Run every test in order, printing the per-test lines; the results feed
+/// the summary line and the JUnit report.
+fn run_all_tests(
+    opts: &CommonOpts,
+    tests: &[TestSpec],
+    max_time_fs: u64,
+    coverage: bool,
+) -> Vec<TestResult> {
+    let mut results = Vec::new();
+    for spec in tests {
+        println!("hdlsim: running {} ...", spec.name);
+        let r = run_one(opts, spec, max_time_fs, coverage);
+        println!(
+            "hdlsim: {} {} ({:.3}s){}",
+            spec.name,
+            if r.passed { "PASS" } else { "FAIL" },
+            r.secs,
+            if r.detail.is_empty() {
+                String::new()
+            } else {
+                format!(" — {}", r.detail)
+            }
+        );
+        results.push(r);
+    }
+    results
 }
 
 /// The test list: entries from `--list FILE` (`name=top` renames the case,
