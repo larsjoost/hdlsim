@@ -37,22 +37,32 @@ fn report_dry_run_prints_issue_without_uploading() {
         .current_dir(&dir)
         .output()
         .expect("runs");
-    // The original failure exit code is preserved.
-    assert_eq!(out.status.code(), Some(1), "{:?}", out.status);
     let all = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    assert_dry_run_output(&out, &all);
+    assert_reproducer_bundle(&all);
+    assert_dry_run_issue_body(&all);
+}
+
+/// The original failure exit code is preserved, the dry-run wording is
+/// printed, and no issue URL is printed (a real upload prints .../issues/123).
+fn assert_dry_run_output(out: &std::process::Output, all: &str) {
+    assert_eq!(out.status.code(), Some(1), "{:?}", out.status);
     assert!(all.contains("dry run"), "{}", all);
     assert!(all.contains("no issue"), "{}", all);
     assert!(all.contains("gist"), "{}", all);
     assert!(all.contains("larsjoost/hdlsim"), "{}", all);
     assert!(all.contains("check fails on unknown signal"), "{}", all);
     assert!(all.contains("gh issue create"), "{}", all);
-    // A real upload would print an issue URL like .../issues/123 — dry-run must not.
     assert!(!all.contains("/issues/1"), "{}", all);
-    // The reproducer bundle was written and contains the failing source.
+}
+
+/// The reproducer bundle was written and contains the failing source (and
+/// not the parse cache).
+fn assert_reproducer_bundle(all: &str) {
     let tar_line = all
         .lines()
         .find(|l| l.contains("reproducer bundle:"))
@@ -75,8 +85,11 @@ fn report_dry_run_prints_issue_without_uploading() {
     let names = String::from_utf8_lossy(&listing.stdout);
     assert!(names.contains("bad.vhd"), "{}", names);
     assert!(!names.contains(".hdlsim-cache"), "{}", names);
-    // The drafted issue body carries the exit code, the explained diagnostic
-    // codes, and the exact reproduce command — everything a fixer needs.
+}
+
+/// The drafted issue body carries the exit code, the explained diagnostic
+/// codes, and the exact reproduce command — everything a fixer needs.
+fn assert_dry_run_issue_body(all: &str) {
     let body_line = all
         .lines()
         .find(|l| l.contains("issue body:"))
@@ -121,6 +134,40 @@ fn report_uploads_bundle_as_gist_and_links_it_in_the_issue() {
     let dir = make_failing_project("gist");
     let log = dir.join("gh.log");
     let body_cap = dir.join("issue-body.md");
+    write_fake_gh(&dir, &log, &body_cap);
+
+    let path = format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = hdlsim()
+        .current_dir(&dir)
+        .env("PATH", &path)
+        .args(["check", "bad.vhd", "--report", "boom: gist upload test"])
+        .output()
+        .expect("runs");
+    assert_eq!(out.status.code(), Some(1), "{:?}", out.status);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("https://gist.github.com/fakeabc123def"),
+        "gist upload must be reported:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("issues/999"),
+        "issue creation must be reported:\n{stderr}"
+    );
+
+    assert_gist_upload_logged(&std::fs::read_to_string(&log).unwrap());
+    assert_issue_body_links_gist(&std::fs::read_to_string(&body_cap).expect("issue body captured"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A fake `gh` on PATH (no network, no real issue) records what hdlsim asks
+/// for: gist create echoes a URL, issue create captures the --body-file and
+/// echoes an issue URL.
+fn write_fake_gh(dir: &std::path::Path, log: &std::path::Path, body_cap: &std::path::Path) {
     let gh = dir.join("gh");
     let log_s = log.display().to_string();
     let body_s = body_cap.display().to_string();
@@ -147,30 +194,12 @@ fn report_uploads_bundle_as_gist_and_links_it_in_the_issue() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+}
 
-    let path = format!(
-        "{}:{}",
-        dir.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let out = hdlsim()
-        .current_dir(&dir)
-        .env("PATH", &path)
-        .args(["check", "bad.vhd", "--report", "boom: gist upload test"])
-        .output()
-        .expect("runs");
-    assert_eq!(out.status.code(), Some(1), "{:?}", out.status);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("https://gist.github.com/fakeabc123def"),
-        "gist upload must be reported:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("issues/999"),
-        "issue creation must be reported:\n{stderr}"
-    );
-
-    let log = std::fs::read_to_string(&log).unwrap();
+/// The gist invocation uses valid gh flags (no `--secret` — gh has no such
+/// flag, that was issue #113) and stages the bundle under the exact name the
+/// issue body links to.
+fn assert_gist_upload_logged(log: &str) {
     let gist_line = log
         .lines()
         .find(|l| l.starts_with("gist create"))
@@ -191,8 +220,11 @@ fn report_uploads_bundle_as_gist_and_links_it_in_the_issue() {
         staged.ends_with("hdlsim-repro.tar.b64"),
         "the staged file basename becomes the gist file name and must match the raw link: {staged}"
     );
+}
 
-    let issue = std::fs::read_to_string(&body_cap).expect("issue body captured");
+/// The issue body links the gist and its raw bundle URL, does not fall back
+/// to manual attachment, and carries the reproduce command.
+fn assert_issue_body_links_gist(issue: &str) {
     assert!(
         issue.contains("https://gist.github.com/fakeabc123def"),
         "issue body must link the gist:\n{issue}"
@@ -209,8 +241,6 @@ fn report_uploads_bundle_as_gist_and_links_it_in_the_issue() {
         issue.contains("hdlsim check bad.vhd --bundle hdlsim-repro.tar"),
         "{issue}"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `--report` (not dry-run) must warn UP FRONT -- before the command runs, and
