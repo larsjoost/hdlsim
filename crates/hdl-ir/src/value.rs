@@ -97,15 +97,61 @@ fn set_nib(words: &mut [u64], i: usize, b: u8) {
     words[i >> 4] = (words[i >> 4] & !(0xF << sh)) | (((b & 0xF) as u64) << sh);
 }
 
-/// The low 16 bits of `x` as nibbles: bit `i` → nibble `i`.
+/// The low 16 bits of `x` as nibbles: bit `i` → nibble `i`. Two byte-table
+/// lookups replace the 16-iteration shift loop — `from_u64` builds every
+/// arithmetic/logic result.
 #[inline]
 fn spread16(x: u64) -> u64 {
-    let mut r = 0;
-    for i in 0..16 {
-        r |= ((x >> i) & 1) << (4 * i);
+    SPREAD[(x & 0xFF) as usize] | SPREAD[((x >> 8) & 0xFF) as usize] << 32
+}
+
+/// Byte `b`'s bits spread to nibbles: bit `j` → nibble `j` (position 4j).
+const fn spread_byte(b: u8) -> u64 {
+    let mut r = 0u64;
+    let mut j = 0;
+    while j < 8 {
+        r |= (((b >> j) & 1) as u64) << (4 * j);
+        j += 1;
     }
     r
 }
+
+/// Nibbles of byte `b` gathered to bits: nibble `j`'s low bit → bit `j`.
+/// Only meaningful for known (0/1) nibbles — `to_u64` gates on `NOT01` first.
+const fn gather_byte(b: u8) -> u8 {
+    let b = b as u32; // nibble shifts reach bit 12 — u8 would overflow
+    let mut r = 0u8;
+    let mut j = 0;
+    while j < 4 {
+        r |= (((b >> (4 * j)) & 1) << j) as u8;
+        j += 1;
+    }
+    r
+}
+
+const fn make_spread() -> [u64; 256] {
+    let mut t = [0u64; 256];
+    let mut b = 0usize;
+    while b < 256 {
+        t[b] = spread_byte(b as u8);
+        b += 1;
+    }
+    t
+}
+
+const fn make_gather() -> [u8; 256] {
+    let mut t = [0u8; 256];
+    let mut b = 0usize;
+    while b < 256 {
+        t[b] = gather_byte(b as u8);
+        b += 1;
+    }
+    t
+}
+
+/// Compile-time byte tables (2 KB total) for nibble spread/gather.
+static SPREAD: [u64; 256] = make_spread();
+static GATHER: [u8; 256] = make_gather();
 
 /// Zero the padding nibbles (positions ≥ `width`) of a packed word slice.
 /// The inline form always carries four words, so widths that end inside a
@@ -290,9 +336,17 @@ impl Value {
                 return None;
             }
         }
+        // Padding nibbles are canonical 0, so gathering whole words — beyond
+        // min(width, 64) bits as well — yields the same zero-extension the
+        // per-nibble fold produced. Each word's 16 nibbles gather to 16
+        // value bits (2 per byte, 8 bytes per word).
         let mut v = 0u64;
-        for i in 0..(self.width as usize).min(64) {
-            v |= ((nib(ws, i) & 1) as u64) << i;
+        for (k, &word) in ws.iter().take(4).enumerate() {
+            let mut g = 0u64;
+            for b in 0..8 {
+                g |= (GATHER[((word >> (8 * b)) & 0xFF) as usize] as u64) << (2 * b);
+            }
+            v |= g << (16 * k);
         }
         Some(v)
     }
