@@ -11,6 +11,10 @@
 
 use std::collections::HashMap;
 
+mod expr;
+
+pub use expr::eval_expr;
+
 #[derive(Clone, Debug, PartialEq)]
 enum Word {
     /// Unquoted or "quoted" word: raw text, `$`/`[`/backslash substitution
@@ -90,124 +94,152 @@ impl Interp {
         let name = self.expand(&words[0])?;
         let rest = &words[1..];
         match name.as_str() {
-            "set" => {
-                let all = self.expand_slice(rest)?;
-                let n = all[0].clone();
-                let v = match all.get(1) {
-                    Some(v) => v.clone(),
-                    None => self
-                        .vars
-                        .get(&n)
-                        .cloned()
-                        .ok_or_else(|| format!("set: no such variable '{}'", n))?,
-                };
-                self.vars.insert(n, v.clone());
-                self.last_result = v;
-                Ok(Flow::Continue)
-            }
-            "unset" => {
-                let all = self.expand_slice(rest)?;
-                let n = all[0].clone();
-                self.vars.remove(&n);
-                Ok(Flow::Continue)
-            }
-            "puts" | "echo" => {
-                let args = self.expand_slice(rest)?;
-                let line = args.join(" ");
-                println!("{}", line);
-                self.log.push(line);
-                self.last_result = String::new();
-                Ok(Flow::Continue)
-            }
-            "expr" => {
-                let raw: Vec<String> = rest
-                    .iter()
-                    .map(|w| match w {
-                        Word::Brace(b) => b.clone(),
-                        Word::Plain(p) => p.clone(),
-                    })
-                    .collect();
-                let text = self.subst(&raw.join(" "))?;
-                let v = eval_expr(&text)?;
-                self.last_result = v.to_string();
-                Ok(Flow::Continue)
-            }
+            "set" => self.cmd_set(rest),
+            "unset" => self.cmd_unset(rest),
+            "puts" | "echo" => self.cmd_puts(rest),
+            "expr" => self.cmd_expr(rest),
             "if" => self.cmd_if(rest, cmd),
-            "while" => {
-                let cond = &rest[0];
-                let body = &rest[1];
-                loop {
-                    if !self.truthy(cond)? {
-                        break;
-                    }
-                    match self.eval_body(body, cmd)? {
-                        Flow::Continue | Flow::LoopContinue => {}
-                        Flow::Break => break,
-                        other => return Ok(other),
-                    }
-                }
-                Ok(Flow::Continue)
-            }
-            "for" => {
-                let init = &rest[0];
-                let cond = &rest[1];
-                let step = &rest[2];
-                let body = &rest[3];
-                self.eval_body(init, cmd)?;
-                loop {
-                    if !self.truthy(cond)? {
-                        break;
-                    }
-                    match self.eval_body(body, cmd)? {
-                        Flow::Continue => {}
-                        Flow::LoopContinue => {}
-                        Flow::Break => break,
-                        other => return Ok(other),
-                    }
-                    self.eval_body(step, cmd)?;
-                }
-                Ok(Flow::Continue)
-            }
-            "incr" => {
-                let all = self.expand_slice(rest)?;
-                let n = all[0].clone();
-                let d: i64 = match all.get(1) {
-                    Some(v) => v.parse().map_err(|_| "incr: bad delta")?,
-                    None => 1,
-                };
-                let cur: i64 = self
-                    .vars
-                    .get(&n)
-                    .and_then(|v| v.parse().ok())
-                    .ok_or_else(|| format!("incr: no such variable '{}'", n))?;
-                let v = cur + d;
-                self.vars.insert(n, v.to_string());
-                self.last_result = v.to_string();
-                Ok(Flow::Continue)
-            }
+            "while" => self.cmd_while(rest, cmd),
+            "for" => self.cmd_for(rest, cmd),
+            "incr" => self.cmd_incr(rest),
             "break" => Ok(Flow::Break),
             "continue" => Ok(Flow::LoopContinue),
-            "source" => {
-                let all = self.expand_slice(rest)?;
-                let path = all[0].clone();
-                let text = std::fs::read_to_string(&path)
-                    .map_err(|e| format!("source: cannot read {}: {}", path, e))?;
-                self.eval(&text, cmd)
-            }
-            "quit" | "exit" => {
-                let all = self.expand_slice(rest)?;
-                let code = match all.first() {
-                    Some(v) => v.parse().map_err(|_| "quit: bad exit code")?,
-                    None => 0,
-                };
-                Ok(Flow::Quit(code))
-            }
+            "source" => self.cmd_source(rest, cmd),
+            "quit" | "exit" => self.cmd_quit(rest),
             _ => {
                 let mut args = vec![name];
                 args.extend(self.expand_slice(rest)?);
                 cmd(self, &args)
             }
         }
+    }
+
+    /// `set var ?value?` — assign, or (without `value`) read the variable and
+    /// return it as the command result, like Tcl.
+    fn cmd_set(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let all = self.expand_slice(rest)?;
+        let n = all[0].clone();
+        let v = match all.get(1) {
+            Some(v) => v.clone(),
+            None => self
+                .vars
+                .get(&n)
+                .cloned()
+                .ok_or_else(|| format!("set: no such variable '{}'", n))?,
+        };
+        self.vars.insert(n, v.clone());
+        self.last_result = v;
+        Ok(Flow::Continue)
+    }
+
+    /// `unset var` — forget a variable.
+    fn cmd_unset(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let all = self.expand_slice(rest)?;
+        let n = all[0].clone();
+        self.vars.remove(&n);
+        Ok(Flow::Continue)
+    }
+
+    /// `puts`/`echo ...` — print the joined arguments and log the line.
+    fn cmd_puts(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let args = self.expand_slice(rest)?;
+        let line = args.join(" ");
+        println!("{}", line);
+        self.log.push(line);
+        self.last_result = String::new();
+        Ok(Flow::Continue)
+    }
+
+    /// `expr ...` — substitute, then evaluate as an integer expression.
+    fn cmd_expr(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let raw: Vec<String> = rest
+            .iter()
+            .map(|w| match w {
+                Word::Brace(b) => b.clone(),
+                Word::Plain(p) => p.clone(),
+            })
+            .collect();
+        let text = self.subst(&raw.join(" "))?;
+        let v = eval_expr(&text)?;
+        self.last_result = v.to_string();
+        Ok(Flow::Continue)
+    }
+
+    /// `while {cond} {body}` — re-evaluate the condition every round.
+    fn cmd_while(&mut self, rest: &[Word], cmd: &mut Cmd) -> Result<Flow, String> {
+        let cond = &rest[0];
+        let body = &rest[1];
+        loop {
+            if !self.truthy(cond)? {
+                break;
+            }
+            match self.eval_body(body, cmd)? {
+                Flow::Continue | Flow::LoopContinue => {}
+                Flow::Break => break,
+                other => return Ok(other),
+            }
+        }
+        Ok(Flow::Continue)
+    }
+
+    /// `for {init} {cond} {step} {body}` — Tcl's C-style loop.
+    fn cmd_for(&mut self, rest: &[Word], cmd: &mut Cmd) -> Result<Flow, String> {
+        let init = &rest[0];
+        let cond = &rest[1];
+        let step = &rest[2];
+        let body = &rest[3];
+        self.eval_body(init, cmd)?;
+        loop {
+            if !self.truthy(cond)? {
+                break;
+            }
+            match self.eval_body(body, cmd)? {
+                Flow::Continue => {}
+                Flow::LoopContinue => {}
+                Flow::Break => break,
+                other => return Ok(other),
+            }
+            self.eval_body(step, cmd)?;
+        }
+        Ok(Flow::Continue)
+    }
+
+    /// `incr var ?delta?` — add `delta` (default 1) to an integer variable.
+    fn cmd_incr(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let all = self.expand_slice(rest)?;
+        let n = all[0].clone();
+        let d: i64 = match all.get(1) {
+            Some(v) => v.parse().map_err(|_| "incr: bad delta")?,
+            None => 1,
+        };
+        let cur: i64 = self
+            .vars
+            .get(&n)
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(|| format!("incr: no such variable '{}'", n))?;
+        let v = cur + d;
+        self.vars.insert(n, v.to_string());
+        self.last_result = v.to_string();
+        Ok(Flow::Continue)
+    }
+
+    /// `source path` — evaluate another script file in this interpreter.
+    fn cmd_source(&mut self, rest: &[Word], cmd: &mut Cmd) -> Result<Flow, String> {
+        let all = self.expand_slice(rest)?;
+        let path = all[0].clone();
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("source: cannot read {}: {}", path, e))?;
+        self.eval(&text, cmd)
+    }
+
+    /// `quit`/`exit ?code?` — stop the script with the given exit code.
+    fn cmd_quit(&mut self, rest: &[Word]) -> Result<Flow, String> {
+        let all = self.expand_slice(rest)?;
+        let code = match all.first() {
+            Some(v) => v.parse().map_err(|_| "quit: bad exit code")?,
+            None => 0,
+        };
+        Ok(Flow::Quit(code))
     }
 
     fn cmd_if(&mut self, rest: &[Word], cmd: &mut Cmd) -> Result<Flow, String> {
@@ -334,64 +366,8 @@ impl Interp {
                     });
                     i += 2;
                 }
-                b'$' => {
-                    let start = i + 1;
-                    let mut end = start;
-                    if end < b.len() && b[end] == b'{' {
-                        end += 1;
-                        while end < b.len() && b[end] != b'}' {
-                            end += 1;
-                        }
-                        if end >= b.len() {
-                            return Err("unterminated ${...}".to_string());
-                        }
-                        let name = &s[start + 1..end];
-                        let v = self
-                            .vars
-                            .get(name)
-                            .cloned()
-                            .ok_or_else(|| format!("no such variable '{}'", name))?;
-                        out.push_str(&v);
-                        i = end + 1;
-                    } else {
-                        while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
-                            end += 1;
-                        }
-                        if end == start {
-                            return Err("bad $ substitution".to_string());
-                        }
-                        let name = &s[start..end];
-                        let v = self
-                            .vars
-                            .get(name)
-                            .cloned()
-                            .ok_or_else(|| format!("no such variable '{}'", name))?;
-                        out.push_str(&v);
-                        i = end;
-                    }
-                }
-                b'[' => {
-                    // Command substitution: find the matching ']'.
-                    let mut depth = 1;
-                    let mut j = i + 1;
-                    while j < b.len() && depth > 0 {
-                        if b[j] == b'[' {
-                            depth += 1;
-                        } else if b[j] == b']' {
-                            depth -= 1;
-                        }
-                        j += 1;
-                    }
-                    if depth != 0 {
-                        return Err("unterminated [command]".to_string());
-                    }
-                    let inner = &s[i + 1..j - 1];
-                    let inner = self.subst(inner)?;
-                    let flow = self.eval(&inner, &mut |_i, _a| Ok(Flow::Continue))?;
-                    let _ = flow;
-                    out.push_str(&self.last_result.clone());
-                    i = j;
-                }
+                b'$' => i = self.subst_var(s, b, i, &mut out)?,
+                b'[' => i = self.subst_command(s, b, i, &mut out)?,
                 _ => {
                     // Copy one UTF-8 char.
                     let ch = s[i..]
@@ -405,6 +381,122 @@ impl Interp {
         }
         Ok(out)
     }
+
+    /// `$var`/`${var}` at `b[i] == b'$'`: append the variable's value and
+    /// return the index just past the reference.
+    fn subst_var(
+        &mut self,
+        s: &str,
+        b: &[u8],
+        i: usize,
+        out: &mut String,
+    ) -> Result<usize, String> {
+        let start = i + 1;
+        let mut end = start;
+        if end < b.len() && b[end] == b'{' {
+            end += 1;
+            while end < b.len() && b[end] != b'}' {
+                end += 1;
+            }
+            if end >= b.len() {
+                return Err("unterminated ${...}".to_string());
+            }
+            let name = &s[start + 1..end];
+            let v = self
+                .vars
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("no such variable '{}'", name))?;
+            out.push_str(&v);
+            Ok(end + 1)
+        } else {
+            while end < b.len() && (b[end].is_ascii_alphanumeric() || b[end] == b'_') {
+                end += 1;
+            }
+            if end == start {
+                return Err("bad $ substitution".to_string());
+            }
+            let name = &s[start..end];
+            let v = self
+                .vars
+                .get(name)
+                .cloned()
+                .ok_or_else(|| format!("no such variable '{}'", name))?;
+            out.push_str(&v);
+            Ok(end)
+        }
+    }
+
+    /// `[command]` at `b[i] == b'['`: find the matching `]`, substitute and
+    /// evaluate the inner script, append its result, and return the index
+    /// just past the closing bracket.
+    fn subst_command(
+        &mut self,
+        s: &str,
+        b: &[u8],
+        i: usize,
+        out: &mut String,
+    ) -> Result<usize, String> {
+        // Command substitution: find the matching ']'.
+        let mut depth = 1;
+        let mut j = i + 1;
+        while j < b.len() && depth > 0 {
+            if b[j] == b'[' {
+                depth += 1;
+            } else if b[j] == b']' {
+                depth -= 1;
+            }
+            j += 1;
+        }
+        if depth != 0 {
+            return Err("unterminated [command]".to_string());
+        }
+        let inner = &s[i + 1..j - 1];
+        let inner = self.subst(inner)?;
+        let flow = self.eval(&inner, &mut |_i, _a| Ok(Flow::Continue))?;
+        let _ = flow;
+        out.push_str(&self.last_result.clone());
+        Ok(j)
+    }
+}
+
+/// Scan a `{...}` braced word starting at `b[pos] == b'{'` (balanced braces,
+/// backslash escapes the next char); returns the raw inner text and the
+/// position just past the closing brace.
+fn scan_brace(script: &str, b: &[u8], pos: usize) -> Result<(String, usize), String> {
+    let start = pos + 1;
+    let mut depth = 1;
+    let mut i = start;
+    while i < b.len() && depth > 0 {
+        match b[i] {
+            b'\\' => i += 1,
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    if depth != 0 {
+        return Err("unterminated {brace}".to_string());
+    }
+    Ok((script[start..i - 1].to_string(), i))
+}
+
+/// Scan a `"..."` quoted word starting at `b[pos] == b'"'`; returns the raw
+/// inner text and the position just past the closing quote.
+fn scan_quote(script: &str, b: &[u8], pos: usize) -> Result<(String, usize), String> {
+    let start = pos + 1;
+    let mut i = start;
+    while i < b.len() && b[i] != b'"' {
+        if b[i] == b'\\' {
+            i += 1;
+        }
+        i += 1;
+    }
+    if i >= b.len() {
+        return Err("unterminated \"quote\"".to_string());
+    }
+    Ok((script[start..i].to_string(), i + 1))
 }
 
 /// Tokenize a script into commands of words.
@@ -435,55 +527,22 @@ fn tokenize(script: &str) -> Result<Vec<Vec<Word>>, String> {
         }
         if c == b'{' {
             // Braced word: balanced braces, backslash escapes the next char.
-            let start = pos + 1;
-            let mut depth = 1;
-            let mut i = start;
-            while i < b.len() && depth > 0 {
-                match b[i] {
-                    b'\\' => i += 1,
-                    b'{' => depth += 1,
-                    b'}' => depth -= 1,
-                    _ => {}
-                }
-                i += 1;
-            }
-            if depth != 0 {
-                return Err("unterminated {brace}".to_string());
-            }
-            cur.push(Word::Brace(script[start..i - 1].to_string()));
-            pos = i;
+            let (word, next) = scan_brace(script, b, pos)?;
+            cur.push(Word::Brace(word));
+            pos = next;
             continue;
         }
         if c == b'"' {
             // Quoted word.
-            let start = pos + 1;
-            let mut i = start;
-            while i < b.len() && b[i] != b'"' {
-                if b[i] == b'\\' {
-                    i += 1;
-                }
-                i += 1;
-            }
-            if i >= b.len() {
-                return Err("unterminated \"quote\"".to_string());
-            }
-            cur.push(Word::Plain(script[start..i].to_string()));
-            pos = i + 1;
+            let (word, next) = scan_quote(script, b, pos)?;
+            cur.push(Word::Plain(word));
+            pos = next;
             continue;
         }
-        // Plain word: to next whitespace/separator; `[` and `]` are their
-        // own words so `[command]` substitution can span words.
-        if c == b'[' || c == b']' {
-            cur.push(Word::Plain(script[pos..pos + 1].to_string()));
-            pos += 1;
-            continue;
-        }
-        let start = pos;
-        while pos < b.len() && !matches!(b[pos], b' ' | b'\t' | b'\r' | b'\n' | b';' | b'[' | b']')
-        {
-            pos += 1;
-        }
-        cur.push(Word::Plain(script[start..pos].to_string()));
+        // Plain word (or a bare `[`/`]`): to the next separator.
+        let (word, next) = scan_plain(script, b, pos);
+        cur.push(Word::Plain(word));
+        pos = next;
     }
     if !cur.is_empty() {
         commands.push(cur);
@@ -491,204 +550,18 @@ fn tokenize(script: &str) -> Result<Vec<Vec<Word>>, String> {
     Ok(commands)
 }
 
-/// Integer expression evaluator (after `$` substitution): precedence
-/// `||` < `&&` < `==`/`!=` < `<`/`<=`/`>`/`>=` < `+`/`-` < `*`/`/`/`%` < unary.
-pub fn eval_expr(text: &str) -> Result<i64, String> {
-    let mut p = ExprParser {
-        b: text.as_bytes(),
-        pos: 0,
-    };
-    let v = p.or()?;
-    p.ws();
-    if p.pos != p.b.len() {
-        return Err(format!("expr: trailing '{}'", &text[p.pos..]));
+/// A plain word: to the next whitespace/separator; `[` and `]` are their own
+/// words so `[command]` substitution can span words.
+fn scan_plain(script: &str, b: &[u8], pos: usize) -> (String, usize) {
+    if b[pos] == b'[' || b[pos] == b']' {
+        return (script[pos..pos + 1].to_string(), pos + 1);
     }
-    Ok(v)
-}
-
-struct ExprParser<'a> {
-    b: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> ExprParser<'a> {
-    fn ws(&mut self) {
-        while self.pos < self.b.len() && matches!(self.b[self.pos], b' ' | b'\t') {
-            self.pos += 1;
-        }
+    let start = pos;
+    let mut pos = pos;
+    while pos < b.len() && !matches!(b[pos], b' ' | b'\t' | b'\r' | b'\n' | b';' | b'[' | b']') {
+        pos += 1;
     }
-    fn peek(&self) -> Option<u8> {
-        self.b.get(self.pos).copied()
-    }
-    fn eat2(&mut self, s: &[u8]) -> bool {
-        if self.b[self.pos..].starts_with(s) {
-            self.pos += s.len();
-            true
-        } else {
-            false
-        }
-    }
-    fn or(&mut self) -> Result<i64, String> {
-        let mut v = self.and()?;
-        loop {
-            self.ws();
-            if self.eat2(b"||") {
-                let r = self.and()?;
-                v = ((v != 0) || (r != 0)) as i64;
-            } else {
-                return Ok(v);
-            }
-        }
-    }
-    fn and(&mut self) -> Result<i64, String> {
-        let mut v = self.eq()?;
-        loop {
-            self.ws();
-            if self.eat2(b"&&") {
-                let r = self.eq()?;
-                v = ((v != 0) && (r != 0)) as i64;
-            } else {
-                return Ok(v);
-            }
-        }
-    }
-    fn eq(&mut self) -> Result<i64, String> {
-        let mut v = self.rel()?;
-        loop {
-            self.ws();
-            if self.eat2(b"==") {
-                let r = self.rel()?;
-                v = (v == r) as i64;
-            } else if self.eat2(b"!=") {
-                let r = self.rel()?;
-                v = (v != r) as i64;
-            } else {
-                return Ok(v);
-            }
-        }
-    }
-    fn rel(&mut self) -> Result<i64, String> {
-        let mut v = self.add()?;
-        loop {
-            self.ws();
-            if self.eat2(b"<=") {
-                let r = self.add()?;
-                v = (v <= r) as i64;
-            } else if self.eat2(b">=") {
-                let r = self.add()?;
-                v = (v >= r) as i64;
-            } else if self.peek() == Some(b'<') {
-                self.pos += 1;
-                let r = self.add()?;
-                v = (v < r) as i64;
-            } else if self.peek() == Some(b'>') {
-                self.pos += 1;
-                let r = self.add()?;
-                v = (v > r) as i64;
-            } else {
-                return Ok(v);
-            }
-        }
-    }
-    fn add(&mut self) -> Result<i64, String> {
-        let mut v = self.mul()?;
-        loop {
-            self.ws();
-            match self.peek() {
-                Some(b'+') => {
-                    self.pos += 1;
-                    v += self.mul()?;
-                }
-                Some(b'-') => {
-                    self.pos += 1;
-                    v -= self.mul()?;
-                }
-                _ => return Ok(v),
-            }
-        }
-    }
-    fn mul(&mut self) -> Result<i64, String> {
-        let mut v = self.unary()?;
-        loop {
-            self.ws();
-            match self.peek() {
-                Some(b'*') => {
-                    self.pos += 1;
-                    v = v.checked_mul(self.unary()?).ok_or("expr: overflow")?;
-                }
-                Some(b'/') => {
-                    self.pos += 1;
-                    let r = self.unary()?;
-                    if r == 0 {
-                        return Err("expr: division by zero".to_string());
-                    }
-                    v = v.checked_div(r).ok_or("expr: overflow")?;
-                }
-                Some(b'%') => {
-                    self.pos += 1;
-                    let r = self.unary()?;
-                    if r == 0 {
-                        return Err("expr: modulo by zero".to_string());
-                    }
-                    v = v.checked_rem(r).ok_or("expr: overflow")?;
-                }
-                _ => return Ok(v),
-            }
-        }
-    }
-    fn unary(&mut self) -> Result<i64, String> {
-        self.ws();
-        match self.peek() {
-            Some(b'!') => {
-                self.pos += 1;
-                Ok((self.unary()? == 0) as i64)
-            }
-            Some(b'-') => {
-                self.pos += 1;
-                Ok(-self.unary()?)
-            }
-            Some(b'+') => {
-                self.pos += 1;
-                self.unary()
-            }
-            _ => self.primary(),
-        }
-    }
-    fn primary(&mut self) -> Result<i64, String> {
-        self.ws();
-        match self.peek() {
-            Some(b'(') => {
-                self.pos += 1;
-                let v = self.or()?;
-                self.ws();
-                if self.peek() == Some(b')') {
-                    self.pos += 1;
-                    Ok(v)
-                } else {
-                    Err("expr: missing )".to_string())
-                }
-            }
-            Some(c) if c.is_ascii_digit() => {
-                let start = self.pos;
-                if self.b[self.pos..].starts_with(b"0x") || self.b[self.pos..].starts_with(b"0X") {
-                    self.pos += 2;
-                    while self.pos < self.b.len() && self.b[self.pos].is_ascii_hexdigit() {
-                        self.pos += 1;
-                    }
-                    i64::from_str_radix(&String::from_utf8_lossy(&self.b[start + 2..self.pos]), 16)
-                        .map_err(|_| "expr: bad hex".to_string())
-                } else {
-                    while self.pos < self.b.len() && self.b[self.pos].is_ascii_digit() {
-                        self.pos += 1;
-                    }
-                    String::from_utf8_lossy(&self.b[start..self.pos])
-                        .parse()
-                        .map_err(|_| "expr: bad number".to_string())
-                }
-            }
-            _ => Err(format!("expr: unexpected '{}'", self.pos)),
-        }
-    }
+    (script[start..pos].to_string(), pos)
 }
 
 #[cfg(test)]
@@ -712,17 +585,6 @@ mod tests {
         let (it, _) = run("set a 5\nset b [expr $a * 2 + 1]\nexpr $b - 1");
         assert_eq!(it.result(), "10");
         assert_eq!(it.get("b"), Some("11"));
-    }
-
-    #[test]
-    fn expr_precedence_and_logic() {
-        assert_eq!(eval_expr("1 + 2 * 3").unwrap(), 7);
-        assert_eq!(eval_expr("(1 + 2) * 3").unwrap(), 9);
-        assert_eq!(eval_expr("1 < 2 && 3 >= 3").unwrap(), 1);
-        assert_eq!(eval_expr("!(1 == 2) || 0").unwrap(), 1);
-        assert_eq!(eval_expr("0x10 + 2").unwrap(), 18);
-        assert_eq!(eval_expr("7 % 3").unwrap(), 1);
-        assert!(eval_expr("1 / 0").is_err());
     }
 
     #[test]

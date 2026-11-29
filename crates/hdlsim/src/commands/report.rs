@@ -11,17 +11,16 @@ use hdl_lib::bundle::{write_tar, BundleEntry};
 use std::path::PathBuf;
 use std::process::Command;
 
+mod gh;
+
+use gh::{upload_gist, which};
+
+mod issue;
+
+use issue::{compose_issue, floor_char_boundary, BundleRef};
+
 /// Default issue repository (override with `HDLSIM_ISSUE_REPO=owner/repo`).
 const DEFAULT_REPO: &str = "larsjoost/hdlsim";
-
-/// `str::floor_char_boundary` without the MSRV jump (stable since 1.91;
-/// the workspace targets 1.85): greatest char boundary ≤ `i`.
-fn floor_char_boundary(s: &str, mut i: usize) -> usize {
-    while i < s.len() && !s.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
 
 pub struct ReportRequest {
     pub message: String,
@@ -70,31 +69,6 @@ pub fn extract_report_args(args: &[String]) -> (Vec<String>, Option<ReportReques
             dry_run,
         });
     (rest, req)
-}
-
-/// Tiny base64 (standard alphabet) encoder — avoids a new dependency.
-fn b64(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 {
-            T[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            T[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    out
 }
 
 /// Collect the positional file arguments and -L/--config/-I flags of the
@@ -150,124 +124,6 @@ fn file_args(args: &[String]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Diagnostic codes (`[E0401]`, `[W0401]`, ...) appearing in the captured
-/// output, in first-seen order, deduplicated.
-fn diagnostic_codes(output: &str) -> Vec<String> {
-    let mut codes: Vec<String> = Vec::new();
-    let b = output.as_bytes();
-    let mut i = 0;
-    while i + 7 <= b.len() {
-        if b[i] == b'['
-            && (b[i + 1] == b'E' || b[i + 1] == b'W')
-            && b[i + 2..i + 6].iter().all(|c| c.is_ascii_digit())
-            && b[i + 6] == b']'
-        {
-            let code = output[i + 1..i + 6].to_string();
-            if !codes.contains(&code) {
-                codes.push(code);
-            }
-            i += 7;
-        } else {
-            i += 1;
-        }
-    }
-    codes
-}
-
-/// Compose the issue title/body. The bundle itself is never embedded in the
-/// body (GitHub rejects bodies over 65536 chars, and base64 inflates the tar);
-/// it is linked from an uploaded gist, or saved locally as a fallback.
-fn compose_issue(
-    message: &str,
-    original_args: &[String],
-    output: &str,
-    exit_code: i32,
-    tar_len: usize,
-    repo: &str,
-    gist: Option<&str>,
-) -> (String, String, BundleRef) {
-    let first = message.lines().next().unwrap_or("").trim();
-    let title = format!(
-        "[hdlsim] {}",
-        if first.len() > 80 {
-            format!("{}\u{2026}", &first[..80])
-        } else if first.is_empty() {
-            "command failed".to_string()
-        } else {
-            first.to_string()
-        }
-    );
-    // Cap the embedded output so a huge log cannot blow up the issue body.
-    const OUTPUT_CAP: usize = 16_000;
-    let mut shown = output.trim_end().to_string();
-    if shown.len() > OUTPUT_CAP {
-        let cut = floor_char_boundary(&shown, OUTPUT_CAP);
-        shown = format!(
-            "{}\n... [truncated {} bytes; full output in the bundle's OUTPUT.txt]",
-            &shown[..cut],
-            output.len() - cut
-        );
-    }
-    let note = match gist {
-        Some(url) => format!(
-            "The reproducer bundle ({tar_len} bytes) was uploaded as a gist: {url}\n\
-             Raw bundle (base64 tar): `{url}/raw/hdlsim-repro.tar.b64` — decode with \
-             `... | base64 -d > repro.tar`, then rerun per REPRO.md inside.\n\
-             (The gist is unlisted but linked from this PUBLIC issue, so treat the bundle as\n\
-             public; if it contains code you cannot share, edit this issue to remove the link.)\n"
-        ),
-        None => format!(
-            "The reproducer bundle ({tar_len} bytes) was saved as `hdlsim-repro.tar` in the \
-             working directory — attach it to this issue.\n"
-        ),
-    };
-    let codes_section = {
-        let codes = diagnostic_codes(output);
-        if codes.is_empty() {
-            String::new()
-        } else {
-            let mut s = String::from(
-                "## Diagnostic codes\n\n\
-                 Scanned from the output above (`hdlsim explain <code>` prints the same text):\n\n",
-            );
-            for c in &codes {
-                match hdl_syntax::diagnostic::explain_code(c) {
-                    Some(ex) => s.push_str(&format!("- `{c}`: {ex}\n")),
-                    None => s.push_str(&format!("- `{c}`\n")),
-                }
-            }
-            s.push('\n');
-            s
-        }
-    };
-    let body = format!(
-        "## Problem\n\n{message}\n\n## Command\n\n```\nhdlsim {}\n```\n\n\
-         ## Output\n\n```\n{shown}\n```\n\n\
-         {codes_section}\
-         ## Environment\n\n- hdlsim {}\n- os: {}/{}\n- repo: {repo}\n- exit code: {exit_code}\n\n\
-         ## Reproducer bundle\n\n{note}\n\
-         ## Reproduce from the bundle\n\n\
-         From the bundle above (gist raw link, or the attached/local `hdlsim-repro.tar`):\n\n\
-         ```\nhdlsim {} --bundle hdlsim-repro.tar\n```\n",
-        original_args.join(" "),
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        original_args.join(" "),
-    );
-    let bref = match gist {
-        Some(url) => BundleRef::Gist(url.to_string()),
-        None => BundleRef::Local,
-    };
-    (title, body, bref)
-}
-
-/// How the reproducer bundle is referenced from the issue.
-enum BundleRef {
-    Gist(String),
-    Local,
-}
-
 /// File the issue (or dry-run it). Called from `main` when a command exited
 /// non-zero and `--report` was given; `exit_code` is the command's exit code.
 /// Never touches any token itself — the `gh` CLI does the authenticated API
@@ -277,13 +133,85 @@ pub fn maybe_file_issue(req: &ReportRequest, original_args: &[String], exit_code
     let run = |msg: String| eprintln!("hdlsim report: {}", msg);
 
     // Build the reproducer bundle from the same project view as the command.
+    let output = hdl_syntax::diagnostic::take_capture();
+    let Some((tar, bundle_path)) = build_repro_bundle(req, original_args, &output, &repo, &run)
+    else {
+        return;
+    };
+    // The bundle always goes to a gist (linked from the issue body); on
+    // dry-run or gist failure it is saved locally instead.
+    let gist = gist_or_none(req, &tar, &run);
+    let (title, body, bref) = compose_issue(
+        &req.message,
+        original_args,
+        &output,
+        exit_code,
+        tar.len(),
+        &repo,
+        gist.as_deref(),
+    );
+    let local_bundle = if gist.is_some() {
+        None
+    } else {
+        save_bundle_locally(&bundle_path, tar.len(), &run)
+    };
+    let body_path = std::env::temp_dir().join(format!("hdlsim-issue-{}.md", std::process::id()));
+    if std::fs::write(&body_path, &body).is_err() {
+        run("could not write the issue body to a temp file".to_string());
+        return;
+    }
+
+    file_or_dry_run(
+        &repo,
+        &title,
+        &body_path,
+        &bundle_path,
+        tar.len(),
+        &bref,
+        local_bundle.as_deref(),
+        req.dry_run,
+        &run,
+    );
+}
+
+/// File the drafted issue, or dry-run it: print what would be filed without
+/// touching `gh`, or hand the staged body to `gh issue create`.
+// Pass-through of the draft fields to the dry-run report / create step.
+#[allow(clippy::too_many_arguments)]
+fn file_or_dry_run(
+    repo: &str,
+    title: &str,
+    body_path: &std::path::Path,
+    bundle_path: &std::path::Path,
+    tar_len: usize,
+    bref: &BundleRef,
+    local_bundle: Option<&std::path::Path>,
+    dry_run: bool,
+    run: &dyn Fn(String),
+) {
+    if dry_run {
+        dry_run_report(repo, title, body_path, bundle_path, tar_len, bref, run);
+        return;
+    }
+    create_issue(repo, title, body_path, bref, local_bundle, bundle_path, run);
+}
+
+/// Build the reproducer tar from the failed command's project view and stage
+/// it as a temp file; returns `(tar bytes, staged bundle path)`, or `None`
+/// after reporting why the bundle could not be produced.
+fn build_repro_bundle(
+    req: &ReportRequest,
+    original_args: &[String],
+    output: &str,
+    repo: &str,
+    run: &dyn Fn(String),
+) -> Option<(Vec<u8>, PathBuf)> {
     let mut opts = common_opts_from_args(original_args);
     if opts.config.is_none() && opts.libs.is_empty() {
         // Mirror the out-of-the-box behavior: index the cwd as `work`.
         opts.libs.push(("work".to_string(), PathBuf::from(".")));
     }
     let files = file_args(original_args);
-    let output = hdl_syntax::diagnostic::take_capture();
     let mut entries = match build_bundle_entries(
         &opts,
         None,
@@ -296,15 +224,15 @@ pub fn maybe_file_issue(req: &ReportRequest, original_args: &[String], exit_code
             run(format!(
                 "could not build the reproducer bundle ({e}); file manually at https://github.com/{repo}/issues/new"
             ));
-            return;
+            return None;
         }
     };
     if !output.is_empty() {
         // Keep the full (untruncated) output inside the bundle.
         let capped = if output.len() > 1_000_000 {
-            output[..floor_char_boundary(&output, 1_000_000)].to_string()
+            output[..floor_char_boundary(output, 1_000_000)].to_string()
         } else {
-            output.clone()
+            output.to_string()
         };
         entries.push(BundleEntry {
             path: "OUTPUT.txt".to_string(),
@@ -315,100 +243,105 @@ pub fn maybe_file_issue(req: &ReportRequest, original_args: &[String], exit_code
         Ok(t) => t,
         Err(e) => {
             run(format!("could not pack the bundle ({e})"));
-            return;
+            return None;
         }
     };
     let bundle_path = std::env::temp_dir().join(format!("hdlsim-repro-{}.tar", std::process::id()));
     if std::fs::write(&bundle_path, &tar).is_err() {
         run("could not write the bundle to a temp file".to_string());
-        return;
+        return None;
     }
-    // The bundle always goes to a gist (linked from the issue body); on
-    // dry-run or gist failure it is saved locally instead.
-    let gist = if req.dry_run {
-        None
-    } else {
-        match upload_gist(&tar, &req.message) {
-            Ok(url) => Some(url),
-            Err(e) => {
-                run(format!(
-                    "could not upload the reproducer bundle as a gist ({e}); \
-                     falling back to a local bundle — attach it to the issue manually"
-                ));
-                None
-            }
-        }
-    };
-    let (title, body, bref, local_bundle) = match gist {
-        Some(url) => {
+    Some((tar, bundle_path))
+}
+
+/// Upload the bundle as a gist unless this is a dry run; on success announce
+/// the upload, on failure report and return `None` (the caller then saves the
+/// bundle locally).
+fn gist_or_none(req: &ReportRequest, tar: &[u8], run: &dyn Fn(String)) -> Option<String> {
+    if req.dry_run {
+        return None;
+    }
+    match upload_gist(tar, &req.message) {
+        Ok(url) => {
             run(format!(
                 "reproducer bundle ({} bytes) uploaded to gist {url}",
                 tar.len()
             ));
-            let (t, b, r) = compose_issue(
-                &req.message,
-                original_args,
-                &output,
-                exit_code,
-                tar.len(),
-                &repo,
-                Some(&url),
-            );
-            (t, b, r, None)
+            Some(url)
         }
-        None => {
-            let (t, b, r) = compose_issue(
-                &req.message,
-                original_args,
-                &output,
-                exit_code,
-                tar.len(),
-                &repo,
-                None,
-            );
-            let local = std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join("hdlsim-repro.tar");
-            let copied = std::fs::copy(&bundle_path, &local)
-                .ok()
-                .map(|_| local.clone());
-            if let Some(l) = &copied {
-                run(format!(
-                    "could not upload a gist \u{2014} bundle ({} bytes) saved to {}",
-                    tar.len(),
-                    l.display()
-                ));
-            }
-            (t, b, r, copied)
+        Err(e) => {
+            run(format!(
+                "could not upload the reproducer bundle as a gist ({e}); \
+                 falling back to a local bundle — attach it to the issue manually"
+            ));
+            None
         }
-    };
-    let body_path = std::env::temp_dir().join(format!("hdlsim-issue-{}.md", std::process::id()));
-    if std::fs::write(&body_path, &body).is_err() {
-        run("could not write the issue body to a temp file".to_string());
-        return;
     }
+}
 
-    if req.dry_run {
+/// Copy the staged bundle to `./hdlsim-repro.tar` as the attachment fallback
+/// and report where it landed; `None` if the copy failed.
+fn save_bundle_locally(
+    bundle_path: &std::path::Path,
+    tar_len: usize,
+    run: &dyn Fn(String),
+) -> Option<PathBuf> {
+    let local = std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join("hdlsim-repro.tar");
+    let copied = std::fs::copy(bundle_path, &local)
+        .ok()
+        .map(|_| local.clone());
+    if let Some(l) = &copied {
         run(format!(
-            "dry run — no issue or gist was created.\n\
-             title: {title}\n\
-             issue body: {}\n\
-             reproducer bundle: {} ({} bytes, {})\n\
-             would run: gh issue create --repo {repo} --title <title> --body-file {}",
-            body_path.display(),
-            bundle_path.display(),
-            tar.len(),
-            match &bref {
-                BundleRef::Gist(_) => "would be uploaded as a gist and linked",
-                BundleRef::Local => {
-                    "would be uploaded as a gist and linked (dry-run does not upload; fallback ./hdlsim-repro.tar)"
-                }
-            },
-            body_path.display(),
+            "could not upload a gist \u{2014} bundle ({} bytes) saved to {}",
+            tar_len,
+            l.display()
         ));
-        return;
     }
+    copied
+}
 
+/// Print what would be filed without touching `gh`.
+fn dry_run_report(
+    repo: &str,
+    title: &str,
+    body_path: &std::path::Path,
+    bundle_path: &std::path::Path,
+    tar_len: usize,
+    bref: &BundleRef,
+    run: &dyn Fn(String),
+) {
+    run(format!(
+        "dry run — no issue or gist was created.\n\
+         title: {title}\n\
+         issue body: {}\n\
+         reproducer bundle: {} ({} bytes, {})\n\
+         would run: gh issue create --repo {repo} --title <title> --body-file {}",
+        body_path.display(),
+        bundle_path.display(),
+        tar_len,
+        match bref {
+            BundleRef::Gist(_) => "would be uploaded as a gist and linked",
+            BundleRef::Local => {
+                "would be uploaded as a gist and linked (dry-run does not upload; fallback ./hdlsim-repro.tar)"
+            }
+        },
+        body_path.display(),
+    ));
+}
+
+/// File the issue via `gh issue create` and report the outcome (created,
+/// gh failure, or gh missing). Never touches any token itself.
+fn create_issue(
+    repo: &str,
+    title: &str,
+    body_path: &std::path::Path,
+    bref: &BundleRef,
+    local_bundle: Option<&std::path::Path>,
+    bundle_path: &std::path::Path,
+    run: &dyn Fn(String),
+) {
     run(format!(
         "filing a PUBLIC issue at github.com/{repo} — the attached bundle contains your source files"
     ));
@@ -420,14 +353,41 @@ pub fn maybe_file_issue(req: &ReportRequest, original_args: &[String], exit_code
         ));
         return;
     };
+    run_gh_issue_create(
+        &gh,
+        repo,
+        title,
+        body_path,
+        bref,
+        local_bundle,
+        bundle_path,
+        run,
+    );
+}
+
+/// Run `gh issue create` with the drafted body and report the outcome:
+/// created (with the URL), gh failure (with the manual-file fallback), or
+/// spawn error.
+// All eight params are used verbatim in the gh invocation / failure hints.
+#[allow(clippy::too_many_arguments)]
+fn run_gh_issue_create(
+    gh: &std::path::Path,
+    repo: &str,
+    title: &str,
+    body_path: &std::path::Path,
+    bref: &BundleRef,
+    local_bundle: Option<&std::path::Path>,
+    bundle_path: &std::path::Path,
+    run: &dyn Fn(String),
+) {
     let out = Command::new(gh)
         .args([
             "issue",
             "create",
             "--repo",
-            &repo,
+            repo,
             "--title",
-            &title,
+            title,
             "--body-file",
             &body_path.to_string_lossy(),
         ])
@@ -442,15 +402,7 @@ pub fn maybe_file_issue(req: &ReportRequest, original_args: &[String], exit_code
         }
         Ok(o) => {
             let err = String::from_utf8_lossy(&o.stderr);
-            let attach = match &bref {
-                BundleRef::Gist(url) => {
-                    format!("the bundle is at {url} (linked in the body draft)")
-                }
-                _ => match &local_bundle {
-                    Some(l) => format!("attach the bundle at {}", l.display()),
-                    None => format!("attach the bundle at {}", bundle_path.display()),
-                },
-            };
+            let attach = attach_hint(bref, local_bundle, bundle_path);
             run(format!(
                 "`gh issue create` failed: {err}\n\
                  file manually: https://github.com/{repo}/issues/new — {attach} \
@@ -469,108 +421,25 @@ pub fn maybe_file_issue(req: &ReportRequest, original_args: &[String], exit_code
     }
 }
 
-/// Where the base64 bundle is staged before `gh gist create`. The file name
-/// matters: `gh gist create <file>` names the gist file after the local
-/// basename, and the issue body links `{gist}/raw/hdlsim-repro.tar.b64`, so
-/// the staged name must be exactly `hdlsim-repro.tar.b64`.
-fn gist_staging_path() -> PathBuf {
-    std::env::temp_dir()
-        .join(format!("hdlsim-gist-{}", std::process::id()))
-        .join("hdlsim-repro.tar.b64")
-}
-
-/// The visibility flag for `gh gist create`: secret gists are the default
-/// and gh has NO `--secret` flag (passing it fails with "unknown flag:
-/// --secret", which used to make every upload fail), so `--public` is only
-/// passed when explicitly requested.
-fn gist_public_arg(public: bool) -> Option<&'static str> {
-    public.then_some("--public")
-}
-
-/// Upload the bundle (base64) as a gist via the `gh` CLI; `Ok(url)` on success,
-/// `Err(reason)` with gh's stderr on failure. Secret (unlisted) by default;
-/// set HDLSIM_REPORT_GIST=public for a public gist. Gist files are
-/// size-limited, so the base64 form is capped at 8 MB.
-fn upload_gist(tar: &[u8], title: &str) -> Result<String, String> {
-    const GIST_B64_CAP: usize = 8 * 1024 * 1024;
-    let gh = which("gh").ok_or_else(|| "the `gh` CLI was not found on PATH".to_string())?;
-    let b64tar = b64(tar);
-    if b64tar.len() > GIST_B64_CAP {
-        return Err(format!(
-            "bundle too large for a gist ({} bytes base64, cap {GIST_B64_CAP})",
-            b64tar.len()
-        ));
+/// Where the bundle lives when `gh issue create` failed: the gist link from
+/// the body draft, or the local/staged bundle path to attach manually.
+fn attach_hint(
+    bref: &BundleRef,
+    local_bundle: Option<&std::path::Path>,
+    bundle_path: &std::path::Path,
+) -> String {
+    match bref {
+        BundleRef::Gist(url) => format!("the bundle is at {url} (linked in the body draft)"),
+        _ => match local_bundle {
+            Some(l) => format!("attach the bundle at {}", l.display()),
+            None => format!("attach the bundle at {}", bundle_path.display()),
+        },
     }
-    let path = gist_staging_path();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
-    }
-    std::fs::write(&path, &b64tar).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    let public = matches!(
-        std::env::var("HDLSIM_REPORT_GIST").as_deref(),
-        Ok("public") | Ok("1")
-    );
-    let mut cmd = Command::new(gh);
-    cmd.arg("gist")
-        .arg("create")
-        .arg("--desc")
-        .arg(format!("hdlsim reproducer bundle — {title}"));
-    if let Some(flag) = gist_public_arg(public) {
-        cmd.arg(flag);
-    }
-    cmd.arg(&path);
-    let out = cmd.output().map_err(|e| format!("cannot run `gh`: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "`gh gist create` failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    // Accept github.com and GitHub Enterprise gist hosts (gist.<host>/...).
-    if url.starts_with("https://gist.") {
-        Ok(url)
-    } else {
-        Err(format!("unexpected `gh gist create` output: {url}"))
-    }
-}
-
-fn which(prog: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|d| d.join(prog))
-            .find(|p| p.is_file())
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn gist_upload_uses_valid_gh_flags_and_staging_name() {
-        // `gh gist create` has no `--secret` flag (secret is the default) —
-        // passing it made every upload fail with "unknown flag: --secret", so
-        // issues were filed with no bundle attached (issue #113).
-        assert_eq!(gist_public_arg(false), None);
-        assert_eq!(gist_public_arg(true), Some("--public"));
-        let p = gist_staging_path();
-        // The gist file takes the local basename; the issue body links
-        // `{gist}/raw/hdlsim-repro.tar.b64`, so the staged name must match.
-        assert_eq!(p.file_name().unwrap(), "hdlsim-repro.tar.b64");
-    }
-
-    #[test]
-    fn b64_matches_rfc4648_vectors() {
-        assert_eq!(b64(b""), "");
-        assert_eq!(b64(b"f"), "Zg==");
-        assert_eq!(b64(b"fo"), "Zm8=");
-        assert_eq!(b64(b"foo"), "Zm9v");
-        assert_eq!(b64(b"foob"), "Zm9vYg==");
-        assert_eq!(b64(b"fooba"), "Zm9vYmE=");
-        assert_eq!(b64(b"foobar"), "Zm9vYmFy");
-    }
 
     #[test]
     fn extract_report_forms() {
@@ -608,77 +477,5 @@ mod tests {
         let req = req.unwrap();
         assert_eq!(req.message, "hdlsim command failed");
         assert!(req.dry_run);
-    }
-
-    #[test]
-    fn diagnostic_codes_scans_and_dedupes() {
-        assert_eq!(diagnostic_codes(""), Vec::<String>::new());
-        let out = "warning[W0401]: a\nerror[E0401]: b\n\u{1b}[1;33mwarning[W0401]:^\u{1b}[0m c\nerror[E0301]: d\nnot a [E12] code\n[x0000]";
-        assert_eq!(diagnostic_codes(out), vec!["W0401", "E0401", "E0301"]);
-    }
-
-    #[test]
-    fn issue_body_contains_message_command_output_and_gist_link() {
-        let (title, body, bref) = compose_issue(
-            "wrong result",
-            &["run".to_string(), "tb.v".to_string()],
-            "error[E0401]: unknown identifier 'x'\nwarning[W0401]: degraded",
-            1,
-            4096,
-            "o/r",
-            Some("https://gist.github.com/abc123"),
-        );
-        assert!(title.contains("wrong result"));
-        assert!(matches!(bref, BundleRef::Gist(ref u) if u == "https://gist.github.com/abc123"));
-        assert!(body.contains("wrong result"));
-        assert!(body.contains("hdlsim run tb.v"));
-        assert!(body.contains("## Output"));
-        assert!(body.contains("unknown identifier 'x'"));
-        assert!(body.contains("https://gist.github.com/abc123/raw/hdlsim-repro.tar.b64"));
-        assert!(body.contains("4096 bytes"));
-        assert!(body.contains("exit code: 1"));
-        assert!(body.contains("## Diagnostic codes"));
-        assert!(body.contains("`E0401`:"));
-        assert!(body.contains("`W0401`:"));
-        assert!(body.contains("## Reproduce from the bundle"));
-        assert!(body.contains("hdlsim run tb.v --bundle hdlsim-repro.tar"));
-    }
-
-    #[test]
-    fn issue_body_without_gist_points_at_local_bundle() {
-        let (title, body, bref) = compose_issue(
-            "big project fails",
-            &["check".to_string(), "a.vhd".to_string()],
-            "error: boom",
-            1,
-            60_000,
-            "o/r",
-            None,
-        );
-        assert!(matches!(bref, BundleRef::Local));
-        assert!(title.contains("big project fails"));
-        assert!(body.contains("hdlsim-repro.tar"));
-        assert!(body.contains("60000 bytes"));
-        assert!(body.contains("hdlsim check a.vhd --bundle hdlsim-repro.tar"));
-        assert!(!body.contains("gist.github.com"));
-        // No [E....]/[W....] code in the output: no Diagnostic codes section.
-        assert!(!body.contains("## Diagnostic codes"));
-    }
-
-    #[test]
-    fn oversized_output_is_truncated_in_body() {
-        let big_out = "x".repeat(100_000);
-        let (_, body, _) = compose_issue(
-            "m",
-            &["check".to_string()],
-            &big_out,
-            2,
-            10,
-            "o/r",
-            Some("https://gist.github.com/z"),
-        );
-        assert!(body.contains("truncated"));
-        assert!(body.contains("exit code: 2"));
-        assert!(body.len() < 30_000);
     }
 }
