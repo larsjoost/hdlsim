@@ -140,7 +140,10 @@ fn assert_ci_gates(root: &Path) {
 /// The ratchet baseline must parse and reference files that exist: a
 /// hand-edit typo (bad JSON, renamed file) would otherwise silently
 /// disable the ratchet for those entries — the check compares against
-/// nothing, and nothing fails.
+/// nothing, and nothing fails. A table may legitimately be empty once
+/// a debt class is fully paid down: the check still fails on any new
+/// offender, so an empty table tightens the ratchet rather than
+/// disabling it.
 #[test]
 fn standards_baseline_is_parseable_and_references_real_files() {
     let root = workspace_root();
@@ -150,7 +153,6 @@ fn standards_baseline_is_parseable_and_references_real_files() {
         let entries = baseline[rule]
             .as_object()
             .unwrap_or_else(|| panic!("baseline rule table {rule} missing"));
-        assert!(!entries.is_empty(), "baseline rule table {rule} is empty");
         for path in entries.keys() {
             assert!(
                 root.join(path).is_file(),
