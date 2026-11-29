@@ -16,7 +16,7 @@
 use super::{truthy, Control, Ev, Frame, Simulator, StmtMeta};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
-use hdl_ir::{Edge, EdgeKind, ProcKind, Sens, SigId, Stmt};
+use hdl_ir::{Edge, ProcKind, Sens, Stmt};
 
 /// What to do next, decided by peeking at the top frame without holding
 /// a borrow across `exec_stmt`.

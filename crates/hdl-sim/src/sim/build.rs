@@ -165,6 +165,7 @@ impl Simulator {
         self.is_mem = self.flat.signals.iter().map(|s| s.mem.is_some()).collect();
         self.last_driver = vec![None; n];
         self.parked = vec![false; np];
+        self.saved_sens = vec![Vec::new(); np];
         self.sens_index = vec![Vec::new(); n];
         self.in_active = vec![false; np];
         self.objmem = build_objmem(&self.flat);
@@ -253,9 +254,11 @@ impl Simulator {
                         .collect()
                 }
             };
-            // Non-parked processes wake on their declared sensitivity.
+            // Non-parked processes wake on their declared sensitivity; the
+            // entry stays armed for the process's whole life (park adds
+            // wait entries without removing these — see `sens.rs`).
             for e in &list {
-                self.sens_index[e.sig as usize].push((pid as u32, e.clone()));
+                self.sens_index[e.sig as usize].push(pid as u32);
             }
             self.cur_sens.push(list.clone());
             self.proc_sens.push(list);

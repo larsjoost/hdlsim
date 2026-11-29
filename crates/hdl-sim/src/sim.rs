@@ -303,16 +303,26 @@ pub struct Simulator {
     /// "Parked at a wait" per process — O(1) park check and wake. The wait's
     /// wake edges live in `sens_index` while parked (see `park`).
     parked: Vec<bool>,
-    /// Inverse of the processes' CURRENT sensitivity: signal → (proc, edge)
-    /// entries woken by a change on it. Non-parked processes contribute their
-    /// declared list; parked ones the edges of the wait they are parked on
-    /// (see `park`). Scheduling a changed signal is O(fanout) instead of
-    /// scanning every process's sensitivity list — the dominant cost on big
-    /// designs.
-    sens_index: Vec<Vec<(u32, Edge)>>,
-    /// Each process's entries currently in `sens_index` — `park` swaps them
-    /// out for the parked wait's edges; wake swaps them back.
+    /// Inverse of the processes' CURRENT sensitivity: signal → parked proc
+    /// ids woken by a change on it. Entries are armed lazily — `park` pushes
+    /// the wait's signals and leaves older entries in place; `schedule_sensitive`
+    /// resolves each candidate against the process's live list (`cur_sens`)
+    /// and compacts stale entries when they dominate. Scheduling a changed
+    /// signal is O(fanout) instead of scanning every process's sensitivity
+    /// list — the dominant cost on big designs.
+    sens_index: Vec<Vec<u32>>,
+    /// Each process's live wake list — the declared sensitivity, or the
+    /// edges of the wait it is parked on (`park` swaps them in, `unpark`
+    /// restores the declared list from `proc_sens`).
     cur_sens: Vec<Vec<Edge>>,
+    /// While parked on a wait: the declared list stashed by `park` and
+    /// restored by `unpark`. Empty whenever the process is not parked on an
+    /// explicit wait (including `park_declared` re-arms, where `cur_sens`
+    /// already holds the declared list).
+    saved_sens: Vec<Vec<Edge>>,
+    /// Reused wake-list scratch for `schedule_sensitive` (taken while in
+    /// use so nested calls from re-entrant scheduling stay correct).
+    wake_scratch: Vec<u32>,
     /// "Already queued in `active`" per process — O(1) activate dedupe.
     in_active: Vec<bool>,
     /// RNG state for $random (Cell so expression evaluation can stay &self).
