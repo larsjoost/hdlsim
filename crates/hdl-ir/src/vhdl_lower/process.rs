@@ -35,22 +35,7 @@ impl<'a> Lower<'a> {
                 | SyntaxKind::AliasDecl
                 | SyntaxKind::AttrDecl => {
                     // Process-local declarations.
-                    match k.kind() {
-                        SyntaxKind::VariableDecl => {
-                            self.lower_process_var(module, k, idx, &mut bound_vars);
-                        }
-                        SyntaxKind::ConstantDecl => {
-                            self.lower_constant_decl(k);
-                            self.materialize_const(module, k);
-                        }
-                        SyntaxKind::TypeDecl => self.lower_type_decl(k),
-                        SyntaxKind::SubtypeDecl => self.lower_subtype_decl(k),
-                        SyntaxKind::AliasDecl => self.lower_alias_decl(k),
-                        SyntaxKind::AttrDecl => {
-                            self.register_attr_decl(k);
-                        }
-                        _ => {}
-                    }
+                    self.lower_process_decl(module, k, idx, &mut bound_vars);
                 }
                 SyntaxKind::UseClause => self.merge_use_clause(k),
                 SyntaxKind::PackageInst => self.register_package_inst(k),
@@ -61,31 +46,14 @@ impl<'a> Lower<'a> {
         }
         // Process-local functions (`function prefix return string is ...`):
         // register them so bare parameterless calls (`prefix & "..."`) resolve.
-        for k in &local_fns {
-            if let Some(fi) = self.lower_function_node(k) {
-                self.register_func(fi);
-            }
-        }
+        self.register_local_fns(&local_fns);
         self.extra_base = module.signals.len();
         self.extra_signals.clear();
-        let body = if stmt_nodes.len() == 1 {
-            self.lower_seq_stmt(&stmt_nodes[0])
-        } else {
-            Stmt::Block(stmt_nodes.iter().map(|k| self.lower_seq_stmt(k)).collect())
-        };
+        let body = self.process_body(&stmt_nodes);
         // Un-bind this process's variables (reverse order undoes shadowing
         // within the process too): later processes and the architecture
         // must resolve those names to their own declarations again.
-        for (n, prev) in bound_vars.iter().rev() {
-            match prev {
-                Some(id) => {
-                    self.names.insert(n.clone(), *id);
-                }
-                None => {
-                    self.names.remove(n);
-                }
-            }
-        }
+        self.restore_bound_vars(&bound_vars);
         for sig in self.extra_signals.drain(..) {
             module.signals.push(sig);
         }
@@ -94,19 +62,7 @@ impl<'a> Lower<'a> {
         // whenever they reach the end, suspending only at wait statements
         // (empty sens list = bare `always`, re-queued immediately).
         let kind = ProcKind::Always;
-        // Name the process by source location in diagnostics — an AI reading
-        // the transcript can jump straight to the source. (The parser drops
-        // `label :` before building the node, so labels don't reach the CST.)
-        let sp = p.span();
-        let origin = {
-            let f = self.db.file(sp.file);
-            format!(
-                "process #{} at {}:{}",
-                idx,
-                f.name(),
-                f.line_col(sp.start).0
-            )
-        };
+        let origin = self.process_origin(p, idx);
         ProcessIr {
             kind,
             sens,
@@ -117,6 +73,82 @@ impl<'a> Lower<'a> {
             // Verilog `always @(...)` which waits for the first event.
             initial: true,
         }
+    }
+
+    /// Process-local functions (`function prefix return string is ...`):
+    /// register them so bare parameterless calls (`prefix & "..."`) resolve.
+    fn register_local_fns(&mut self, local_fns: &[SyntaxNode]) {
+        for k in local_fns {
+            if let Some(fi) = self.lower_function_node(k) {
+                self.register_func(fi);
+            }
+        }
+    }
+
+    /// One process-local declarative item (variable, constant, type,
+    /// subtype, alias, or attribute).
+    fn lower_process_decl(
+        &mut self,
+        module: &mut ModuleIr,
+        k: &SyntaxNode,
+        idx: usize,
+        bound_vars: &mut Vec<(String, Option<SigId>)>,
+    ) {
+        match k.kind() {
+            SyntaxKind::VariableDecl => {
+                self.lower_process_var(module, k, idx, bound_vars);
+            }
+            SyntaxKind::ConstantDecl => {
+                self.lower_constant_decl(k);
+                self.materialize_const(module, k);
+            }
+            SyntaxKind::TypeDecl => self.lower_type_decl(k),
+            SyntaxKind::SubtypeDecl => self.lower_subtype_decl(k),
+            SyntaxKind::AliasDecl => self.lower_alias_decl(k),
+            SyntaxKind::AttrDecl => {
+                self.register_attr_decl(k);
+            }
+            _ => {}
+        }
+    }
+
+    /// The process body: one statement → that statement; several → a block.
+    fn process_body(&mut self, stmt_nodes: &[SyntaxNode]) -> Stmt {
+        if stmt_nodes.len() == 1 {
+            self.lower_seq_stmt(&stmt_nodes[0])
+        } else {
+            Stmt::Block(stmt_nodes.iter().map(|k| self.lower_seq_stmt(k)).collect())
+        }
+    }
+
+    /// Un-bind this process's variables (reverse order undoes shadowing
+    /// within the process too): later processes and the architecture must
+    /// resolve those names to their own declarations again.
+    fn restore_bound_vars(&mut self, bound_vars: &[(String, Option<SigId>)]) {
+        for (n, prev) in bound_vars.iter().rev() {
+            match prev {
+                Some(id) => {
+                    self.names.insert(n.clone(), *id);
+                }
+                None => {
+                    self.names.remove(n);
+                }
+            }
+        }
+    }
+
+    /// Name the process by source location in diagnostics — an AI reading
+    /// the transcript can jump straight to the source. (The parser drops
+    /// `label :` before building the node, so labels don't reach the CST.)
+    fn process_origin(&self, p: &SyntaxNode, idx: usize) -> String {
+        let sp = p.span();
+        let f = self.db.file(sp.file);
+        format!(
+            "process #{} at {}:{}",
+            idx,
+            f.name(),
+            f.line_col(sp.start).0
+        )
     }
 
     pub(super) fn lower_sens_list(&mut self, s: &SyntaxNode) -> Sens {
@@ -239,53 +271,26 @@ impl<'a> Lower<'a> {
             match self.kw(k).as_str() {
                 "after" | "when" => {
                     if let Some(e) = kids.get(i + 1).filter(|e| is_expr_node(e.kind())) {
-                        if let Some(c) = cur.as_mut() {
-                            if self.kw(k) == "after" {
-                                c.delay = Some(e.clone());
-                            } else {
-                                c.cond = Some(e.clone());
-                            }
-                        }
+                        self.attach_after_when(&mut cur, self.kw(k) == "after", e);
                         i += 2;
                     } else {
                         i += 1;
                     }
                 }
                 "else" => {
-                    if let Some(c) = cur.take() {
-                        elems.push(c);
-                    }
-                    if let Some(e) = kids.get(i + 1).filter(|e| is_expr_node(e.kind())) {
-                        cur = Some(WaveElem {
-                            val: e.clone(),
-                            delay: None,
-                            cond: None,
-                        });
-                        i += 2;
-                    } else {
-                        i += 1;
-                    }
+                    cur = self.flush_start_wave(
+                        &mut elems,
+                        cur.take(),
+                        kids.get(i + 1).filter(|e| is_expr_node(e.kind())),
+                    );
+                    i += if cur.is_some() { 2 } else { 1 };
                 }
                 "unaffected" if k.kind() == SyntaxKind::Ident => {
-                    if let Some(c) = cur.take() {
-                        elems.push(c);
-                    }
-                    cur = Some(WaveElem {
-                        val: k.clone(),
-                        delay: None,
-                        cond: None,
-                    });
+                    cur = self.flush_start_wave(&mut elems, cur.take(), Some(k));
                     i += 1;
                 }
                 _ if is_expr_node(k.kind()) => {
-                    if let Some(c) = cur.take() {
-                        elems.push(c);
-                    }
-                    cur = Some(WaveElem {
-                        val: k.clone(),
-                        delay: None,
-                        cond: None,
-                    });
+                    cur = self.flush_start_wave(&mut elems, cur.take(), Some(k));
                     i += 1;
                 }
                 _ => i += 1,
@@ -295,6 +300,36 @@ impl<'a> Lower<'a> {
             elems.push(c);
         }
         elems
+    }
+
+    /// Attach an `after t` (delay) or `when c` (condition) expression to the
+    /// element being built, if any.
+    fn attach_after_when(&self, cur: &mut Option<WaveElem>, after: bool, e: &SyntaxNode) {
+        if let Some(c) = cur.as_mut() {
+            if after {
+                c.delay = Some(e.clone());
+            } else {
+                c.cond = Some(e.clone());
+            }
+        }
+    }
+
+    /// Flush the element being built into `elems`, then start a new one
+    /// valued `val` (`None` = flush only, no new element).
+    fn flush_start_wave(
+        &self,
+        elems: &mut Vec<WaveElem>,
+        cur: Option<WaveElem>,
+        val: Option<&SyntaxNode>,
+    ) -> Option<WaveElem> {
+        if let Some(c) = cur {
+            elems.push(c);
+        }
+        val.map(|v| WaveElem {
+            val: v.clone(),
+            delay: None,
+            cond: None,
+        })
     }
 
     pub(super) fn lower_conc_assign(&mut self, s: &SyntaxNode, idx: usize) -> Option<ConcOut> {
@@ -312,76 +347,96 @@ impl<'a> Lower<'a> {
         let has_cond = elems.iter().any(|e| e.cond.is_some());
         let has_delay = elems.iter().any(|e| e.delay.is_some());
         if has_delay {
-            // VHDL waveform: each element's delay is relative to the time the
-            // statement executes. `v after t` schedules a transaction at
-            // now + t WITHOUT suspending the process (`AssignDelayed`), so the
-            // equivalent process (LRM 11.3)
-            //   `process begin <assigns>; wait on <rhs signals>; end process;`
-            // re-arms on every RHS event — self-oscillators
-            // (`clk <= not clk after 10 ns;`) keep ticking.
-            let mut stmts = Vec::new();
-            let mut rhs_sigs: Vec<SigId> = Vec::new();
-            for e in &elems {
-                // `unaffected` element: schedules no transaction.
-                if self.is_unaffected_val(&e.val) {
-                    continue;
-                }
-                let mut val = self.lower_rhs(&kids[lhs_pos], &e.val, &self.consts.clone());
-                if let Some(c) = &e.cond {
-                    // `v after t when c` — fold the condition into the value.
-                    val = Expr::Cond {
-                        c: Box::new(self.lower_expr(c, &self.consts.clone())),
-                        t: Box::new(val),
-                        e: Box::new(Expr::Lit(Value::x(1))),
-                    };
-                }
-                val.collect_sigs(&mut rhs_sigs);
-                let t_fs = match &e.delay {
-                    Some(d) => {
-                        let dv = self.lower_expr(d, &self.consts.clone());
-                        match self.ce(&dv) {
-                            Some(v) => v.to_u64().unwrap_or(0), // X (unoverridden generic) -> 0
-                            None => {
-                                // Non-constant delay (e.g. `after Baud/2` with Baud a
-                                // signal): not schedulable exactly — apply the
-                                // transaction with no delay instead of dropping the
-                                // whole assignment.
-                                self.warn(d.span(), "non-constant waveform delay; treated as 0");
-                                0
-                            }
+            let (stmts, rhs_sigs) = self.delayed_assign_stmts(&kids[lhs_pos], &lhs, &elems)?;
+            return Some(self.delayed_proc(stmts, &rhs_sigs, idx));
+        }
+        if has_cond {
+            let rhs = self.cond_waveform_rhs(&kids[lhs_pos], &lhs, &elems)?;
+            return Some(ConcOut::Assign(AssignIr { lhs, rhs }));
+        }
+        // Plain waveform: the last element at t=0 wins (`unaffected`
+        // elements add no transaction and are dropped).
+        let elems: Vec<WaveElem> = elems
+            .into_iter()
+            .filter(|e| !self.is_unaffected_val(&e.val))
+            .collect();
+        let rhs = self.lower_rhs(&kids[lhs_pos], &elems.last()?.val, &self.consts.clone());
+        Some(ConcOut::Assign(AssignIr { lhs, rhs }))
+    }
+
+    /// Delayed waveform elements → `AssignDelayed` statements (one per
+    /// non-`unaffected` element) plus the signals the values read. VHDL
+    /// waveform: each element's delay is relative to the time the statement
+    /// executes; `v after t` schedules a transaction at now + t WITHOUT
+    /// suspending the process (LRM 11.3). `None` = every element
+    /// `unaffected`: no assignment.
+    fn delayed_assign_stmts(
+        &mut self,
+        lhs_node: &SyntaxNode,
+        lhs: &Expr,
+        elems: &[WaveElem],
+    ) -> Option<(Vec<Stmt>, Vec<SigId>)> {
+        let mut stmts = Vec::new();
+        let mut rhs_sigs: Vec<SigId> = Vec::new();
+        for e in elems {
+            // `unaffected` element: schedules no transaction.
+            if self.is_unaffected_val(&e.val) {
+                continue;
+            }
+            let mut val = self.lower_rhs(lhs_node, &e.val, &self.consts.clone());
+            if let Some(c) = &e.cond {
+                // `v after t when c` — fold the condition into the value.
+                val = Expr::Cond {
+                    c: Box::new(self.lower_expr(c, &self.consts.clone())),
+                    t: Box::new(val),
+                    e: Box::new(Expr::Lit(Value::x(1))),
+                };
+            }
+            val.collect_sigs(&mut rhs_sigs);
+            let t_fs = match &e.delay {
+                Some(d) => {
+                    let dv = self.lower_expr(d, &self.consts.clone());
+                    match self.ce(&dv) {
+                        Some(v) => v.to_u64().unwrap_or(0), // X (unoverridden generic) -> 0
+                        None => {
+                            // Non-constant delay (e.g. `after Baud/2` with Baud a
+                            // signal): not schedulable exactly — apply the
+                            // transaction with no delay instead of dropping the
+                            // whole assignment.
+                            self.warn(d.span(), "non-constant waveform delay; treated as 0");
+                            0
                         }
                     }
-                    None => 0,
-                };
-                stmts.push(Stmt::AssignDelayed {
-                    lhs: lhs.clone(),
-                    rhs: val,
-                    delay: Expr::Lit(Value::from_u64(64, t_fs)),
-                });
-            }
-            if stmts.is_empty() {
-                return None; // every element `unaffected`: no assignment
-            }
-            let body = if stmts.len() == 1 {
-                stmts.pop().expect("checked stmts.len() == 1")
-            } else {
-                Stmt::Block(stmts)
+                }
+                None => 0,
             };
-            if rhs_sigs.is_empty() {
-                // A waveform reading no signal: schedule once, no wake source.
-                return Some(ConcOut::Proc(ProcessIr {
-                    kind: ProcKind::Initial,
-                    sens: Sens::List(Vec::new()),
-                    body,
-                    origin: format!("concurrent assign #{}", idx),
-                    gen_scope: self.gen_path.join("."),
-                    initial: false,
-                }));
-            }
-            // Loop with a trailing `wait on <rhs signals>` so each RHS event
-            // re-executes the assignment. The explicit Wait parks in
-            // `self.waiting`; no implicit sens re-park (which would miss the
-            // process's own writes).
+            stmts.push(Stmt::AssignDelayed {
+                lhs: lhs.clone(),
+                rhs: val,
+                delay: Expr::Lit(Value::from_u64(64, t_fs)),
+            });
+        }
+        if stmts.is_empty() {
+            return None;
+        }
+        Some((stmts, rhs_sigs))
+    }
+
+    /// Wrap the delayed assignments in a process: a single statement bare,
+    /// else a loop with a trailing `wait on <rhs signals>` so each RHS event
+    /// re-executes the assignment (`clk <= not clk after 10 ns;` keeps
+    /// ticking). The explicit Wait parks in `self.waiting`; no implicit
+    /// sens re-park (which would miss the process's own writes). A waveform
+    /// reading no signal schedules once, with no wake source.
+    fn delayed_proc(&self, stmts: Vec<Stmt>, rhs_sigs: &[SigId], idx: usize) -> ConcOut {
+        let body = if stmts.len() == 1 {
+            stmts.into_iter().next().expect("checked stmts.len() == 1")
+        } else {
+            Stmt::Block(stmts)
+        };
+        let body = if rhs_sigs.is_empty() {
+            body
+        } else {
             let wake = Stmt::Wait {
                 sens: rhs_sigs
                     .iter()
@@ -393,55 +448,52 @@ impl<'a> Lower<'a> {
                     .collect(),
                 body: Box::new(Stmt::Null),
             };
-            let body = Stmt::For {
+            Stmt::For {
                 init: Box::new(Stmt::Null),
                 cond: Expr::Lit(Value::from_u64(1, 1)),
                 step: Box::new(Stmt::Null),
                 body: Box::new(Stmt::Block(vec![body, wake])),
-            };
-            return Some(ConcOut::Proc(ProcessIr {
-                kind: ProcKind::Initial,
-                sens: Sens::List(Vec::new()),
-                body,
-                origin: format!("concurrent assign #{}", idx),
-                gen_scope: self.gen_path.join("."),
-                initial: false,
-            }));
-        }
-        if has_cond {
-            // Conditional waveform → nested ternary, first true condition wins.
-            let mut rhs: Option<Expr> = None;
-            for e in elems.iter().rev() {
-                // A trailing `else unaffected` keeps the current value:
-                // lower it as a self-assignment (no event).
-                let v = if self.is_unaffected_val(&e.val) {
-                    lhs.clone()
-                } else {
-                    self.lower_rhs(&kids[lhs_pos], &e.val, &self.consts.clone())
-                };
-                rhs = Some(match (&e.cond, rhs) {
-                    (Some(c), Some(r)) => Expr::Cond {
-                        c: Box::new(self.lower_expr(c, &self.consts.clone())),
-                        t: Box::new(v),
-                        e: Box::new(r),
-                    },
-                    (Some(c), None) => Expr::Cond {
-                        c: Box::new(self.lower_expr(c, &self.consts.clone())),
-                        t: Box::new(v),
-                        e: Box::new(Expr::Lit(Value::x(1))),
-                    },
-                    (None, r) => r.unwrap_or(v),
-                });
             }
-            return Some(ConcOut::Assign(AssignIr { lhs, rhs: rhs? }));
+        };
+        ConcOut::Proc(ProcessIr {
+            kind: ProcKind::Initial,
+            sens: Sens::List(Vec::new()),
+            body,
+            origin: format!("concurrent assign #{}", idx),
+            gen_scope: self.gen_path.join("."),
+            initial: false,
+        })
+    }
+
+    /// Conditional waveform → nested ternary, first true condition wins;
+    /// a trailing `else unaffected` keeps the current value (self-assign).
+    fn cond_waveform_rhs(
+        &mut self,
+        lhs_node: &SyntaxNode,
+        lhs: &Expr,
+        elems: &[WaveElem],
+    ) -> Option<Expr> {
+        let mut rhs: Option<Expr> = None;
+        for e in elems.iter().rev() {
+            let v = if self.is_unaffected_val(&e.val) {
+                lhs.clone()
+            } else {
+                self.lower_rhs(lhs_node, &e.val, &self.consts.clone())
+            };
+            rhs = Some(match (&e.cond, rhs) {
+                (Some(c), Some(r)) => Expr::Cond {
+                    c: Box::new(self.lower_expr(c, &self.consts.clone())),
+                    t: Box::new(v),
+                    e: Box::new(r),
+                },
+                (Some(c), None) => Expr::Cond {
+                    c: Box::new(self.lower_expr(c, &self.consts.clone())),
+                    t: Box::new(v),
+                    e: Box::new(Expr::Lit(Value::x(1))),
+                },
+                (None, r) => r.unwrap_or(v),
+            });
         }
-        // Plain waveform: the last element at t=0 wins (`unaffected`
-        // elements add no transaction and are dropped).
-        let elems: Vec<WaveElem> = elems
-            .into_iter()
-            .filter(|e| !self.is_unaffected_val(&e.val))
-            .collect();
-        let rhs = self.lower_rhs(&kids[lhs_pos], &elems.last()?.val, &self.consts.clone());
-        Some(ConcOut::Assign(AssignIr { lhs, rhs }))
+        rhs
     }
 }

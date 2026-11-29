@@ -1,6 +1,10 @@
-//! Subprogram lowering: function/procedure declarations and stubs, dynamic-width local machinery (dyn_width_expr/dyn_others_init), and the lower_function_node body lowerer.
+//! Subprogram lowering: function/procedure declarations and stubs, and the
+//! lower_function_node body lowerer. Dynamic-width local machinery lives in
+//! the `dyn_width` child.
 //!
 //! Extracted verbatim from vhdl_lower.rs (pure move, no logic changes).
+
+mod dyn_width;
 
 use super::slots::{FnLocalDecls, FnSpace};
 use super::*;
@@ -79,123 +83,6 @@ impl<'a> Lower<'a> {
             dyn_locals: Vec::new(),
             body: Stmt::Null,
             hidden: Vec::new(),
-        })
-    }
-
-    /// Bit-width expression for a local's formal-dependent index constraint:
-    /// `string(1 to size)` → `size * 8`, `bit_vector(size-1 downto 0)` →
-    /// `size` (element width follows `resolve_type`: `string` packs 8 bits
-    /// per character, other vectors 1). Direction decides which bound is
-    /// high; a null or reversed range still yields the (hi - lo + 1) shape
-    /// the runtime assign would produce.
-    pub(super) fn dyn_width_expr(&mut self, tm: &SyntaxNode, c: &SyntaxNode) -> Expr {
-        let tn = self
-            .kw(tm)
-            .rsplit('.')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        // Element width follows the declared type: `string` packs 8-bit
-        // characters, a declared array's `TypeInfo::Array.elem` carries its
-        // element width (an `integer` array element is 32 bits), unconstrained
-        // vectors are bit arrays.
-        let elem = self.array_elem_width(&tn).unwrap_or(1);
-        // Descend into the nested Range of a parenthesized group; a
-        // multi-dimensional dynamic constraint falls back to X (rare).
-        let subs: Vec<SyntaxNode> = real_children(c)
-            .into_iter()
-            .filter(|k| k.kind() == SyntaxKind::Range)
-            .collect();
-        let r = match subs.len() {
-            1 => &subs[0],
-            0 => c,
-            _ => return Expr::Lit(Value::x(32)),
-        };
-        // `variable x : real_array_t(coefficients'range)`: an attribute
-        // range names no bounds — the local spans the object's own extent.
-        // Its bit width is the actual's bit width (`SigAttr length`): same
-        // element width, so count x elem == the object's bits. A type-mark
-        // range folds statically and never reaches here.
-        let expr_nodes: Vec<SyntaxNode> = real_children(r)
-            .into_iter()
-            .filter(|k| is_expr_node(k.kind()))
-            .collect();
-        if expr_nodes.len() == 1 {
-            let raw = self.text(&expr_nodes[0]);
-            let tl = raw.to_ascii_lowercase();
-            let attr_len = if tl.ends_with("'reverse_range") {
-                "'reverse_range".len()
-            } else if tl.ends_with("'range") {
-                "'range".len()
-            } else {
-                0
-            };
-            if attr_len > 0 {
-                let base = raw[..raw.len() - attr_len].trim();
-                if let Some(id) = self.sig_id(base) {
-                    return Expr::SigAttr {
-                        sig: id,
-                        attr: "length",
-                    };
-                }
-            }
-        }
-        let env = self.consts.clone();
-        let exprs: Vec<Expr> = real_children(r)
-            .into_iter()
-            .filter(|k| is_expr_node(k.kind()))
-            .map(|k| self.lower_expr(&k, &env))
-            .collect();
-        let (hi, lo) = match exprs.len() {
-            2 if self.text(r).to_ascii_lowercase().contains("downto") => {
-                (exprs[0].clone(), exprs[1].clone())
-            }
-            2 => (exprs[1].clone(), exprs[0].clone()),
-            1 => (exprs[0].clone(), Expr::Lit(Value::from_u64(32, 1))),
-            _ => return Expr::Lit(Value::x(32)),
-        };
-        let count = Expr::Bin {
-            op: BinOp::Add,
-            l: Box::new(Expr::Bin {
-                op: BinOp::Sub,
-                l: Box::new(hi),
-                r: Box::new(lo),
-            }),
-            r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
-        };
-        Expr::Bin {
-            op: BinOp::Mul,
-            l: Box::new(count),
-            r: Box::new(Expr::Lit(Value::from_u64(32, elem as u64))),
-        }
-    }
-
-    /// Re-emit an OTHERS aggregate initializer for a dynamic-width local:
-    /// `Replicate { count: width_expr / element_bits, e: value }` — the
-    /// initializer folds to the per-call constraint width instead of the
-    /// registration fallback. `None` keeps the generic lowering (non-OTHERS
-    /// aggregates, already-lowered inits).
-    pub(super) fn dyn_others_init(&mut self, node: &SyntaxNode, wexpr: &Expr) -> Option<Expr> {
-        if node.kind() != SyntaxKind::Aggregate {
-            return None;
-        }
-        let kids = real_children(node);
-        if !kids.iter().any(|k| k.kind() == SyntaxKind::Others) {
-            return None;
-        }
-        let val = kids.iter().rev().find(|k| is_expr_node(k.kind()))?;
-        let inner = self.lower_expr(val, &self.consts.clone());
-        let iw = match &inner {
-            Expr::Lit(v) => v.width().max(1),
-            _ => 1,
-        };
-        Some(Expr::Replicate {
-            count: Box::new(Expr::Bin {
-                op: BinOp::Div,
-                l: Box::new(wexpr.clone()),
-                r: Box::new(Expr::Lit(Value::from_u64(32, iw as u64))),
-            }),
-            e: Box::new(inner),
         })
     }
 
@@ -628,13 +515,7 @@ impl<'a> Lower<'a> {
                 SyntaxKind::TypeDecl => self.lower_type_decl(d),
                 SyntaxKind::SubtypeDecl => self.lower_subtype_decl(d),
                 SyntaxKind::ViewDecl => self.lower_view_decl(d),
-                SyntaxKind::ConstantDecl => self.lower_fn_local_constant(
-                    d,
-                    &mut fd.slots,
-                    &mut fd.locals,
-                    &mut fd.local_types,
-                    &mut fd.pending_const_inits,
-                ),
+                SyntaxKind::ConstantDecl => self.lower_fn_local_constant(d, fd),
                 SyntaxKind::AliasDecl => self.lower_alias_decl(d),
                 SyntaxKind::AttrDecl => {
                     self.register_attr_decl(d);

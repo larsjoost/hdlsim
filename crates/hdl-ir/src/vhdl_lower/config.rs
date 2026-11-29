@@ -102,7 +102,26 @@ impl<'a> Lower<'a> {
             .iter()
             .any(|k| k.kind() == SyntaxKind::Ident && self.kw(k) == "configuration");
         // `name` or `name(arch)` — the latter parses as Call(Name, "(", arch, ")").
-        let (name, arch) = match kids.iter().find(|k| k.kind() == SyntaxKind::Call) {
+        let (name, arch) = self.binding_unit_arch(kids);
+        let unit = name.rsplit('.').next().unwrap_or("").to_string();
+        if is_config {
+            return Binding::Configuration {
+                name: unit.to_ascii_lowercase(),
+            };
+        }
+        let (generic_map, port_map) = self.binding_map_conns(kids);
+        Binding::Entity {
+            name: unit,
+            arch,
+            generic_map,
+            port_map,
+        }
+    }
+
+    /// The bound unit of a binding indication: `name` or `name(arch)` — the
+    /// latter parses as Call(Name, "(", arch, ")").
+    fn binding_unit_arch(&self, kids: &[SyntaxNode]) -> (String, Option<String>) {
+        match kids.iter().find(|k| k.kind() == SyntaxKind::Call) {
             Some(call) => {
                 let ck = real_children(call);
                 let un = ck
@@ -125,13 +144,17 @@ impl<'a> Lower<'a> {
                     .unwrap_or_default(),
                 None,
             ),
-        };
-        let unit = name.rsplit('.').next().unwrap_or("").to_string();
-        if is_config {
-            return Binding::Configuration {
-                name: unit.to_ascii_lowercase(),
-            };
         }
+    }
+
+    /// Generic/port map associations of a binding indication: `generic` /
+    /// `port` keywords switch the association target, and each PortConn is
+    /// a named (`formal => actual`) or positional association. Generic
+    /// actuals are folded to literals (see `fold_generic_actual`).
+    fn binding_map_conns(
+        &mut self,
+        kids: &[SyntaxNode],
+    ) -> (Vec<(Option<String>, Expr)>, Vec<Conn>) {
         let mut generic_map = Vec::new();
         let mut port_map = Vec::new();
         let mut in_generic = false;
@@ -178,12 +201,7 @@ impl<'a> Lower<'a> {
                 }
             }
         }
-        Binding::Entity {
-            name: unit,
-            arch,
-            generic_map,
-            port_map,
-        }
+        (generic_map, port_map)
     }
 
     /// Generic actuals are static expressions (VHDL evaluates them at
