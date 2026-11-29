@@ -96,6 +96,7 @@ impl<'a> Lower<'a> {
                 (w, signed, None, false)
             }
             TypeInfo::Integer { signed } => (32, signed, None, false),
+            TypeInfo::Physical => (64, false, None, false),
             TypeInfo::Real => (64, false, None, true),
             TypeInfo::Scalar => (1, false, None, false),
             TypeInfo::Char => (8, false, None, false),
