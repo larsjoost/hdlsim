@@ -476,16 +476,20 @@ impl<'a> Lower<'a> {
         {
             return false;
         }
+        let has_units = kids
+            .iter()
+            .any(|k| k.kind() == SyntaxKind::Ident && self.kw(k) == "units");
         if matches!(name, "ufixed" | "sfixed" | "float") {
             self.types.insert(name.to_string(), TypeInfo::Real);
+        } else if has_units {
+            // A physical type: same 64-bit base-unit representation as
+            // `time` (see TypeInfo::Physical).
+            self.types.insert(name.to_string(), TypeInfo::Physical);
         } else {
             self.types
                 .insert(name.to_string(), TypeInfo::Integer { signed: false });
         }
-        if kids
-            .iter()
-            .any(|k| k.kind() == SyntaxKind::Ident && self.kw(k) == "units")
-        {
+        if has_units {
             self.lower_phys_units(kids);
         }
         true

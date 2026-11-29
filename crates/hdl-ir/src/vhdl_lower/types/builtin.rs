@@ -164,8 +164,7 @@ impl<'a> Lower<'a> {
     /// VHDL-2019 `*_vector` types; std.textio's `line`/`text` (see
     /// resolve_type for their special sizing) and `time`.
     fn register_builtin_vector_types(&mut self) {
-        self.types
-            .insert("delay_length".into(), TypeInfo::Integer { signed: false });
+        self.types.insert("delay_length".into(), TypeInfo::Physical);
         self.types
             .insert("integer_vector".into(), TypeInfo::Vector { signed: false });
         self.types
@@ -190,7 +189,6 @@ impl<'a> Lower<'a> {
             .insert("line".into(), TypeInfo::Vector { signed: false });
         self.types
             .insert("text".into(), TypeInfo::Vector { signed: false });
-        self.types
-            .insert("time".into(), TypeInfo::Integer { signed: false });
+        self.types.insert("time".into(), TypeInfo::Physical);
     }
 }

@@ -74,6 +74,12 @@ pub enum TypeInfo {
     Vector { signed: bool },
     /// 32-bit integer (natural/positive unsigned).
     Integer { signed: bool },
+    /// Physical type (std.standard `time`/`delay_length` and user
+    /// `range ... units` declarations): 64-bit base-unit value. Physical
+    /// ranges reach ±2^63 base units and sim time is femtoseconds, which
+    /// needs all 64 bits past ~4.3 us (`$now` is already 64-bit) — 32-bit
+    /// storage silently truncated every assigned `now` past that point.
+    Physical,
     /// 64-bit IEEE-754 real.
     Real,
     /// 8-bit char.
