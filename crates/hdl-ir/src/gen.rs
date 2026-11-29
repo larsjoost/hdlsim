@@ -59,6 +59,18 @@ fn verilog_tb(m: &ModuleIr) -> String {
         m.name
     ));
     s.push_str(&format!("module {};\n", tb));
+    s.push_str(&verilog_port_decls(m));
+    s.push('\n');
+    s.push_str(&verilog_dut_instantiation(m));
+    if has_clk(m) {
+        s.push_str("    always #5 clk = ~clk;\n\n");
+    }
+    s.push_str(&verilog_stimulus(m, &tb));
+    s
+}
+
+fn verilog_port_decls(m: &ModuleIr) -> String {
+    let mut s = String::new();
     for p in &m.ports {
         let w = width_of(m, p);
         let range = if w > 1 {
@@ -77,7 +89,11 @@ fn verilog_tb(m: &ModuleIr) -> String {
         };
         s.push_str(&format!("    {} {}{}{};\n", kw, range, p.name, init));
     }
-    s.push('\n');
+    s
+}
+
+fn verilog_dut_instantiation(m: &ModuleIr) -> String {
+    let mut s = String::new();
     if m.params.is_empty() {
         s.push_str(&format!("    {} dut (\n", m.name));
     } else {
@@ -96,9 +112,11 @@ fn verilog_tb(m: &ModuleIr) -> String {
         s.push_str(&format!("        .{}({}){}\n", p.name, p.name, comma));
     }
     s.push_str("    );\n\n");
-    if has_clk(m) {
-        s.push_str("    always #5 clk = ~clk;\n\n");
-    }
+    s
+}
+
+fn verilog_stimulus(m: &ModuleIr, tb: &str) -> String {
+    let mut s = String::new();
     s.push_str("    initial begin\n");
     let resets: Vec<&PortIr> = m
         .ports
@@ -129,6 +147,21 @@ fn vhdl_tb(m: &ModuleIr) -> String {
         m.name
     ));
     s.push_str("library ieee;\nuse ieee.std_logic_1164.all;\n\n");
+    s.push_str(&vhdl_entity(m, &tb));
+    s.push_str(&format!("architecture sim of {} is\n", tb));
+    s.push_str(&vhdl_signal_decls(m, w));
+    s.push_str("begin\n");
+    s.push_str(&vhdl_dut_instantiation(m));
+    if has_clk(m) {
+        s.push_str("    process\n    begin\n        clk <= not clk;\n        wait for 5 ns;\n    end process;\n\n");
+    }
+    s.push_str(&vhdl_stimulus(m, &tb));
+    s.push_str("end architecture;\n");
+    s
+}
+
+fn vhdl_entity(m: &ModuleIr, tb: &str) -> String {
+    let mut s = String::new();
     s.push_str(&format!("entity {} is\n", tb));
     if !m.params.is_empty() {
         s.push_str("    generic (\n");
@@ -142,7 +175,11 @@ fn vhdl_tb(m: &ModuleIr) -> String {
         s.push_str("    );\n");
     }
     s.push_str("end entity;\n\n");
-    s.push_str(&format!("architecture sim of {} is\n", tb));
+    s
+}
+
+fn vhdl_signal_decls(m: &ModuleIr, w: usize) -> String {
+    let mut s = String::new();
     for p in &m.ports {
         let width = width_of(m, p);
         let (ty, init) = if width == 1 {
@@ -163,7 +200,11 @@ fn vhdl_tb(m: &ModuleIr) -> String {
             w = w
         ));
     }
-    s.push_str("begin\n");
+    s
+}
+
+fn vhdl_dut_instantiation(m: &ModuleIr) -> String {
+    let mut s = String::new();
     s.push_str(&format!("    dut : entity work.{}\n", m.name));
     if !m.params.is_empty() {
         s.push_str("        generic map (\n");
@@ -186,9 +227,11 @@ fn vhdl_tb(m: &ModuleIr) -> String {
     } else {
         s.push('\n');
     }
-    if has_clk(m) {
-        s.push_str("    process\n    begin\n        clk <= not clk;\n        wait for 5 ns;\n    end process;\n\n");
-    }
+    s
+}
+
+fn vhdl_stimulus(m: &ModuleIr, tb: &str) -> String {
+    let mut s = String::new();
     s.push_str("    stim : process\n    begin\n");
     let resets: Vec<&PortIr> = m
         .ports
@@ -207,7 +250,6 @@ fn vhdl_tb(m: &ModuleIr) -> String {
     s.push_str("        -- TODO: drive stimulus here\n        wait for 100 ns;\n");
     s.push_str(&format!("        report \"{} done\";\n", tb));
     s.push_str("        std.env.finish;\n        wait;\n    end process;\n");
-    s.push_str("end architecture;\n");
     s
 }
 

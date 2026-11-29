@@ -18,9 +18,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Serialize;
+mod funcs;
 mod generics;
+mod inst;
+mod params;
 mod remap;
 
+use funcs::{dedup_functions, register_pkg_func_bodies};
+use params::{bind_param_variants, resolve_positional_params};
 pub use remap::{remap_expr, remap_stmt};
 
 /// Field-level serializer for `FlatFunc::body` (`Arc<Stmt>`): serde needs the
@@ -260,106 +265,6 @@ fn find_instance_target(modules: &[ModuleIr], name: &str) -> Option<usize> {
         .position(|m| m.name.eq_ignore_ascii_case(name))
 }
 
-fn resolve_positional_params(design: &mut Design) -> Result<(), ElabError> {
-    for mi in 0..design.modules.len() {
-        for ii in 0..design.modules[mi].instances.len() {
-            let has_pos = design.modules[mi].instances[ii]
-                .param_overrides
-                .iter()
-                .any(|(n, _)| n.is_none());
-            if !has_pos {
-                continue;
-            }
-            let unit = design.modules[mi].instances[ii].module.clone();
-            let where_ = design.modules[mi].instances[ii].name.clone();
-            let Some(tid) = find_instance_target(&design.modules, &unit) else {
-                continue;
-            };
-            if !design.modules[tid].is_vhdl {
-                continue; // Verilog `#(…)` overrides are always named
-            }
-            let names: Vec<String> = design.modules[tid]
-                .params
-                .iter()
-                .map(|p| p.name.clone())
-                .collect();
-            let inst = &mut design.modules[mi].instances[ii];
-            let mut k = 0usize;
-            for (n, _) in inst.param_overrides.iter_mut() {
-                if n.is_some() {
-                    continue;
-                }
-                match names.get(k) {
-                    Some(name) => *n = Some(name.clone()),
-                    None => {
-                        return Err(ElabError::Message(format!(
-                            "{}: more positional generic-map actuals than '{}' has generics ({})",
-                            if where_.is_empty() {
-                                design.modules[mi].name.clone()
-                            } else {
-                                format!("{}.{}", design.modules[mi].name, where_)
-                            },
-                            unit,
-                            names.len()
-                        )))
-                    }
-                }
-                k += 1;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn bind_param_variants(design: &mut Design, resolver: &mut dyn UnitResolver) -> Result<(), String> {
-    loop {
-        let mut changed = false;
-        for mi in 0..design.modules.len() {
-            for ii in 0..design.modules[mi].instances.len() {
-                if design.modules[mi].instances[ii].param_overrides.is_empty() {
-                    continue;
-                }
-                let unit = design.modules[mi].instances[ii].module.clone();
-                let Some(tid) = find_instance_target(&design.modules, &unit) else {
-                    continue;
-                };
-                // Only VHDL entities can be re-lowered as generic-map variants.
-                if !design.modules[tid].is_vhdl || design.modules[tid].params.is_empty() {
-                    continue;
-                }
-                let mut params: HashMap<String, Value> = HashMap::new();
-                for (n, e) in &design.modules[mi].instances[ii].param_overrides {
-                    let Some(n) = n else { continue }; // resolved by resolve_positional_params
-                    if let Expr::Lit(v) = e {
-                        // An X-valued actual carries no binding information:
-                        // it is what an initializer fell back to when it
-                        // could not be const-folded. Keying a variant on it
-                        // duplicates the whole entity/architecture lowering
-                        // (and its diagnostics) for a garbage key — skip it
-                        // so the instance shares the base (or a variant
-                        // keyed by the real-valued params only).
-                        if v.is_known() {
-                            params.insert(n.to_ascii_lowercase(), v.clone());
-                        }
-                    }
-                }
-                if params.is_empty() {
-                    continue;
-                }
-                if let Some(v) = resolver.resolve_variant(design, &unit, &params, tid)? {
-                    if v != unit {
-                        design.modules[mi].instances[ii].module = v;
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if !changed {
-            return Ok(());
-        }
-    }
-}
-
 fn try_elaborate(design: &Design, top: &str, register_pkg_funcs: bool) -> Result<Flat, ElabError> {
     // The top may be a configuration declaration: elaborate its bound entity
     // with the configuration's block bindings applied at the top scope.
@@ -392,88 +297,13 @@ fn try_elaborate(design: &Design, top: &str, register_pkg_funcs: bool) -> Result
         &[],
         top_cfg.as_deref(),
     )?;
-    // Package function bodies (visible via `use lib.pkg.all;`) are callable
-    // at runtime too — register them like module functions. Bodies live in
-    // slot space, so they are cloned without remapping. Unbound generic
-    // packages (still carrying generics) are skipped: in VHDL they are only
-    // usable through an instantiation, whose bound copy is registered under
-    // its own name. Sorted order keeps the registration deterministic when
-    // several packages export the same function name.
     if !register_pkg_funcs {
         dedup_functions(&mut f);
         return Ok(f);
     }
-    let mut pkg_names: Vec<&String> = design.packages.keys().collect();
-    pkg_names.sort();
-    for pn in pkg_names {
-        let p = &design.packages[pn];
-        if !p.generics.is_empty() {
-            continue;
-        }
-        for func in &p.functions {
-            let mut slots: Vec<usize> = vec![func.ret_width.max(1)];
-            slots.extend(func.args.iter().map(|(_, w, _)| *w));
-            slots.extend(func.locals.iter().map(|l| l.width));
-            f.functions.push(FlatFunc {
-                name: func.name.clone(),
-                ret_width: func.ret_width,
-                arity: func.args.len(),
-                slots,
-                formal_types: func.args.iter().map(|(_, _, t)| t.clone()).collect(),
-                defaults: func.defaults.clone(),
-                modes: func.modes.clone(),
-                hidden: func.hidden.clone(),
-                dyn_locals: func.dyn_locals.clone(),
-                body: Arc::new(func.body.clone()),
-            });
-        }
-    }
+    register_pkg_func_bodies(design, &mut f);
     dedup_functions(&mut f);
     Ok(f)
-}
-
-/// Package-spec functions and their package-body definitions lower as
-/// separate design units, so the interface-only stub and the real body both
-/// reach this list. The body wins (matching the simulator's overload table,
-/// where a later same-signature registration replaces the earlier one), and
-/// the interface defaults recorded on the spec (`w : natural := 8`) carry
-/// over when the body's interface omits them. A real body replaces an
-/// interface-only stub; two real bodies with the same formal widths are
-/// genuine overloads and coexist (dispatch separates them by actual width
-/// where it can, and the recursion deviation covers the rest).
-fn dedup_functions(f: &mut Flat) {
-    let same_sig = |a: &FlatFunc, b: &FlatFunc| {
-        a.name.eq_ignore_ascii_case(&b.name)
-            && a.arity == b.arity
-            && a.slots[1..=a.arity] == b.slots[1..=b.arity]
-    };
-    let mut merged: Vec<FlatFunc> = Vec::with_capacity(f.functions.len());
-    let has_defaults = |d: &[Option<Value>]| d.iter().any(|d| d.is_some());
-    for func in std::mem::take(&mut f.functions) {
-        match merged.iter().position(|m| same_sig(m, &func)) {
-            Some(i) => {
-                let mut func = func;
-                // Defaults: whichever side recorded them wins.
-                if !has_defaults(&func.defaults) {
-                    func.defaults = merged[i].defaults.clone();
-                }
-                // A real body replaces an interface-only stub; a stub never
-                // displaces a real body. Two REAL bodies with the same
-                // formal widths are genuine overloads the width model
-                // cannot separate (`conj(complex_t)` vs
-                // `conj(complex_float_array)`, both w194) — they must
-                // coexist, or element-wise recursion inside one of them
-                // resolves back to itself and never terminates.
-                if is_bodiless(&merged[i].body) {
-                    merged[i] = func;
-                } else if !is_bodiless(&func.body) {
-                    merged.push(func);
-                }
-            }
-            None => merged.push(func),
-        }
-    }
-    f.functions = merged;
 }
 
 impl Flat {
@@ -519,458 +349,6 @@ impl Flat {
             real_ranges: Vec::new(),
         });
         id
-    }
-
-    /// Instantiate one module. `conns` are the parent's port connections.
-    /// Returns the signal map (module sig id → flat sig id) for this instance.
-    // Elaboration threading: design + parent scope + per-kind connection
-    // lists; a params struct would just relocate the same fields.
-    #[allow(clippy::too_many_arguments)]
-    fn instantiate(
-        &mut self,
-        design: &Design,
-        mod_id: usize,
-        parent_scope: ScopeId,
-        prefix: &str,
-        params: &HashMap<String, Value>,
-        conns: &[Conn],
-        cfg: Option<&str>,
-    ) -> Result<Vec<FlatSigId>, ElabError> {
-        let m = &design.modules[mod_id];
-        // A configuration bound to this instance rewrites the child instance
-        // list (block configurations) before recursion.
-        let child_instances: Vec<InstIr> = match cfg.and_then(|c| design.configurations.get(c)) {
-            Some(c) => apply_config_blocks(c, &m.instances),
-            None => m.instances.clone(),
-        };
-        let where_ = if prefix.is_empty() {
-            m.name.clone()
-        } else {
-            prefix.to_string()
-        };
-
-        // Resolve parameters: defaults overridden by `params`.
-        let mut param_vals: HashMap<String, Value> = HashMap::new();
-        for p in &m.params {
-            let v = params
-                .get(&p.name)
-                .cloned()
-                .unwrap_or_else(|| p.default.clone());
-            param_vals.insert(p.name.clone(), v);
-        }
-
-        let scope = self.new_scope(&m.name, Some(parent_scope));
-
-        // Create flat signals for all non-port module signals. Port signals are
-        // not created here: they are aliased to (or bridged with) the parent's
-        // connection during port connection below.
-        let port_sigs: std::collections::HashSet<usize> =
-            m.ports.iter().map(|p| p.sig as usize).collect();
-        let mut map: Vec<FlatSigId> = Vec::with_capacity(m.signals.len());
-        for (i, s) in m.signals.iter().enumerate() {
-            if port_sigs.contains(&i) {
-                map.push(FlatSigId::MAX); // placeholder, filled by port connection
-                continue;
-            }
-            let name = if prefix.is_empty() {
-                s.name.clone()
-            } else {
-                format!("{}.{}", prefix, s.name)
-            };
-            let id = self.new_sig(name, s.width, s.kind, s.init.clone(), scope, s.signed);
-            self.signals[id as usize].mem = s.mem;
-            // Real-typed record fields decode as IEEE-754 in the simulator.
-            if let Some(r) = m.real_ranges.get(&s.name) {
-                self.signals[id as usize].real_ranges = r.clone();
-            }
-            map.push(id);
-        }
-
-        // Connect ports. `conns` are already remapped to flat (parent) signal
-        // ids by the caller, so they must NOT be remapped through the child map.
-        for (i, port) in m.ports.iter().enumerate() {
-            match conn_for(conns, &m.ports, i) {
-                Some(expr) => {
-                    let expr = expr.clone();
-                    match (&expr, port.dir) {
-                        (Expr::Sig(ps), _) => {
-                            // Alias: the child port *is* the parent signal.
-                            map[port.sig as usize] = *ps;
-                        }
-                        _ => {
-                            let imp_name = format!("{}.{}", where_, port.name);
-                            let imp = self.new_sig(
-                                imp_name,
-                                m.signals[port.sig as usize].width.max(1),
-                                port_dir_kind(port.dir),
-                                None,
-                                scope,
-                                m.signals[port.sig as usize].signed,
-                            );
-                            // Record-typed port bridged by an expression: keep
-                            // the real-field layout for field selects.
-                            if let Some(r) = m.real_ranges.get(&m.signals[port.sig as usize].name) {
-                                self.signals[imp as usize].real_ranges = r.clone();
-                            }
-                            map[port.sig as usize] = imp;
-                            match port.dir {
-                                Dir::In => self.assigns.push(FlatAssign {
-                                    lhs: Expr::Sig(imp),
-                                    rhs: expr,
-                                }),
-                                // A literal actual on an out/inout port (e.g. an
-                                // explicit `open`) is not an lvalue: leave the
-                                // port unconnected instead of assigning to it.
-                                Dir::Out | Dir::Inout => {
-                                    if !matches!(expr, Expr::Lit(_) | Expr::Real(_)) {
-                                        self.assigns.push(FlatAssign {
-                                            lhs: expr,
-                                            rhs: Expr::Sig(imp),
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // Unassociated port (`open`, or omitted from the port map) —
-                // legal VHDL/Verilog. Give the child a private signal,
-                // initialised to the port's declared default when it has one;
-                // out/inout ports simply stay undriven.
-                None => {
-                    let psig = &m.signals[port.sig as usize];
-                    let imp_name = format!("{}.{}", where_, port.name);
-                    let imp = self.new_sig(
-                        imp_name,
-                        psig.width.max(1),
-                        port_dir_kind(port.dir),
-                        psig.init.clone(),
-                        scope,
-                        psig.signed,
-                    );
-                    self.signals[imp as usize].mem = psig.mem;
-                    map[port.sig as usize] = imp;
-                }
-            }
-        }
-
-        // Processes and assigns.
-        for p in &m.processes {
-            let body = remap_stmt(&p.body, &map);
-            let sens = match &p.sens {
-                Sens::List(es) => Sens::List(
-                    es.iter()
-                        .map(|e| Edge {
-                            sig: map[e.sig as usize],
-                            kind: e.kind,
-                            iff: e.iff.as_ref().map(|c| remap_expr(c, &map)),
-                        })
-                        .collect(),
-                ),
-                Sens::All => Sens::All,
-            };
-            self.procs.push(FlatProc {
-                kind: p.kind,
-                sens,
-                body,
-                origin: p.origin.clone(),
-                scope: Self::proc_scope(prefix, &p.gen_scope),
-                initial: p.initial,
-            });
-        }
-        for a in &m.assigns {
-            self.assigns.push(FlatAssign {
-                lhs: remap_expr(&a.lhs, &map),
-                rhs: remap_expr(&a.rhs, &map),
-            });
-        }
-        for f in &m.functions {
-            // Slot 0 is the function name (return value), then args, then locals.
-            let mut slots: Vec<usize> = vec![f.ret_width.max(1)];
-            slots.extend(f.args.iter().map(|(_, w, _)| *w));
-            let arg_ids: Vec<SigId> = (0..f.args.len() as SigId).collect();
-            let local_base = f.args.len() as SigId;
-            for l in &f.locals {
-                slots.push(l.width);
-            }
-            // Function bodies live in slot space (args then locals); the lowerer
-            // already emitted slot ids, so do NOT remap them through the module map.
-            let body = Arc::new(f.body.clone());
-            let _ = (arg_ids, local_base);
-            self.functions.push(FlatFunc {
-                name: f.name.clone(),
-                ret_width: f.ret_width,
-                arity: f.args.len(),
-                slots,
-                formal_types: f.args.iter().map(|(_, _, t)| t.clone()).collect(),
-                defaults: f.defaults.clone(),
-                modes: f.modes.clone(),
-                hidden: f.hidden.clone(),
-                dyn_locals: f.dyn_locals.clone(),
-                body,
-            });
-        }
-
-        // Child instances, recursively.
-        for inst in &child_instances {
-            let child_id =
-                find_instance_target(&design.modules, &inst.module).ok_or_else(|| {
-                    ElabError::UnknownUnit {
-                        name: inst.module.clone(),
-                        where_: where_.clone(),
-                    }
-                })?;
-            let child_prefix = if prefix.is_empty() {
-                inst.name.clone()
-            } else {
-                format!("{}.{}", prefix, inst.name)
-            };
-            // Parameter overrides as values where constant. Positional
-            // actuals (config bindings can inject them after the pre-pass)
-            // bind to the child's parameters in declaration order.
-            let mut child_params = param_vals.clone();
-            let mut pos = 0usize;
-            for (pname, pexpr) in &inst.param_overrides {
-                if pname.is_none() {
-                    pos += 1; // every positional actual consumes a formal slot
-                }
-                let e = remap_expr(pexpr, &map);
-                if let Expr::Lit(v) = e {
-                    match pname {
-                        Some(n) => {
-                            child_params.insert(n.clone(), v);
-                        }
-                        None => {
-                            if let Some(p) = m.params.get(pos - 1) {
-                                child_params.insert(p.name.clone(), v);
-                            }
-                        }
-                    }
-                }
-            }
-            let child_conns: Vec<Conn> = self
-                .resolve_conns(
-                    design,
-                    child_id,
-                    &inst.conns,
-                    &map,
-                    m,
-                    &child_prefix,
-                    &where_,
-                )
-                .map_err(ElabError::Message)?;
-            self.instantiate(
-                design,
-                child_id,
-                scope,
-                &child_prefix,
-                &child_params,
-                &child_conns,
-                inst.config.as_deref(),
-            )?;
-        }
-
-        Ok(map)
-    }
-
-    /// Expand `.name` shorthand and `.*` wildcards in an instance's port
-    /// connections against the parent's visible signals (SV LRM 23.3.2.4):
-    /// explicit connections win, everything else binds to the same-named
-    /// signal — an unmatched port is an error.
-    // One signature listing the expansion inputs; a params struct would just
-    // relocate the same fields (same rationale as `instantiate` above).
-    #[allow(clippy::too_many_arguments)]
-    fn resolve_conns(
-        &mut self,
-        design: &Design,
-        child_id: usize,
-        conns: &[Conn],
-        map: &[FlatSigId],
-        parent: &ModuleIr,
-        child_prefix: &str,
-        where_: &str,
-    ) -> Result<Vec<Conn>, String> {
-        let has = |c: &Conn| matches!(c, Conn::ByName(_) | Conn::Wildcard);
-        if !conns.iter().any(has) {
-            return Ok(conns
-                .iter()
-                .map(|c| match c {
-                    Conn::Named(n, e) => Conn::Named(n.clone(), remap_expr(e, map)),
-                    Conn::Positional(e) => Conn::Positional(remap_expr(e, map)),
-                    // Excluded by the `any` guard above; pass through unchanged.
-                    Conn::ByName(_) | Conn::Wildcard => c.clone(),
-                })
-                .collect());
-        }
-        // Parent in-scope signal names → flat ids (the parent's own ports
-        // alias their incoming nets, so they are in scope too).
-        let by_name: HashMap<&str, FlatSigId> = parent
-            .signals
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.name.as_str(), map[i]))
-            .collect();
-        let child = &design.modules[child_id];
-        let mut out: Vec<Conn> = Vec::new();
-        for c in conns {
-            match c {
-                Conn::ByName(n) => out.push(shorthand_conn(n, &by_name, where_)?),
-                Conn::Wildcard => {
-                    push_wildcard_conns(child, conns, &by_name, child_prefix, where_, &mut out)?
-                }
-                Conn::Named(n, e) => out.push(Conn::Named(n.clone(), remap_expr(e, map))),
-                Conn::Positional(e) => out.push(Conn::Positional(remap_expr(e, map))),
-            }
-        }
-        Ok(out)
-    }
-}
-
-/// `.name` shorthand → a Named conn to the same-named parent signal.
-fn shorthand_conn(
-    n: &str,
-    by_name: &HashMap<&str, FlatSigId>,
-    where_: &str,
-) -> Result<Conn, String> {
-    let id = by_name.get(n).ok_or_else(|| {
-        format!("{where_}: shorthand connection '.{n}' has no signal named '{n}'")
-    })?;
-    Ok(Conn::Named(n.to_string(), Expr::Sig(*id)))
-}
-
-/// `.*` → a Named conn for every port not already connected (explicitly by
-/// name, or positionally); a port with no same-named signal in scope is an
-/// error (SV LRM 23.3.2.4: "it shall be an error" without a matching name).
-fn push_wildcard_conns(
-    child: &ModuleIr,
-    conns: &[Conn],
-    by_name: &HashMap<&str, FlatSigId>,
-    child_prefix: &str,
-    where_: &str,
-    out: &mut Vec<Conn>,
-) -> Result<(), String> {
-    let explicit: std::collections::HashSet<&str> = conns
-        .iter()
-        .filter_map(|c| match c {
-            Conn::Named(n, _) => Some(n.as_str()),
-            _ => None,
-        })
-        .collect();
-    let positional = conns
-        .iter()
-        .filter(|c| matches!(c, Conn::Positional(_)))
-        .count();
-    for (pi, port) in child.ports.iter().enumerate() {
-        if pi < positional || explicit.contains(port.name.as_str()) {
-            continue;
-        }
-        let id = by_name.get(port.name.as_str()).ok_or_else(|| {
-            format!(
-                "{where_}: wildcard connection '.*' on '{child_prefix}': \
-                 port '{}' has no matching signal in scope",
-                port.name
-            )
-        })?;
-        out.push(Conn::Named(port.name.clone(), Expr::Sig(*id)));
-    }
-    Ok(())
-}
-
-/// Apply a configuration's block bindings to an instance list: `for label :
-/// comp use ...`, `for all : comp use ...`, `for others : comp use ...`.
-fn apply_config_blocks(cfg: &crate::vhdl_lower::ConfigIr, instances: &[InstIr]) -> Vec<InstIr> {
-    use crate::vhdl_lower::Binding;
-    let mut out: Vec<InstIr> = instances.to_vec();
-    let mut named_matched: Vec<usize> = Vec::new();
-    let apply = |inst: &mut InstIr, blk: &crate::vhdl_lower::BlockCfg| match &blk.binding {
-        Binding::Entity {
-            name,
-            arch,
-            generic_map,
-            port_map,
-        } => {
-            inst.module = match arch {
-                Some(a) => format!("{name}/{a}"),
-                None => name.clone(),
-            };
-            inst.param_overrides.extend(generic_map.clone());
-            if !port_map.is_empty() {
-                inst.conns = port_map.clone();
-            }
-        }
-        Binding::Configuration { name } => {
-            inst.config = Some(name.clone());
-        }
-    };
-    for blk in &cfg.blocks {
-        if blk.others {
-            continue; // after the named blocks
-        }
-        for (i, inst) in out.iter_mut().enumerate() {
-            // A generate-unrolled instance's name carries its generate path
-            // (`lane_gen(0).u_lane`); a block spec's label matches the full
-            // name or the bare instance label.
-            let bare = inst.name.rsplit('.').next().unwrap_or(&inst.name);
-            let hit = if blk.all {
-                true
-            } else {
-                !blk.path.is_empty()
-                    && (blk.path[0].eq_ignore_ascii_case(&inst.name)
-                        || blk.path[0].eq_ignore_ascii_case(bare))
-                    && (blk.path.len() == 1 || blk.path[1].eq_ignore_ascii_case(&inst.module))
-            };
-            if hit {
-                named_matched.push(i);
-                apply(inst, blk);
-            }
-        }
-    }
-    for blk in &cfg.blocks {
-        if !blk.others {
-            continue;
-        }
-        for (i, inst) in out.iter_mut().enumerate() {
-            if named_matched.contains(&i) {
-                continue;
-            }
-            if blk.path.len() >= 2 && !blk.path[1].eq_ignore_ascii_case(&inst.module) {
-                continue;
-            }
-            apply(inst, blk);
-        }
-    }
-    out
-}
-
-fn conn_for<'a>(conns: &'a [Conn], ports: &[PortIr], i: usize) -> Option<&'a Expr> {
-    // Named connections match by name; positional fill in order.
-    let mut positional = 0;
-    for c in conns {
-        match c {
-            Conn::Named(n, e) => {
-                if ports.get(i).is_some_and(|p| p.name == *n) {
-                    return Some(e);
-                }
-            }
-            Conn::Positional(e) => {
-                if positional == i {
-                    return Some(e);
-                }
-                positional += 1;
-            }
-            // Shorthand/wildcard conns are expanded to Named before the child
-            // is instantiated; treat any leftover as unconnected.
-            Conn::ByName(_) | Conn::Wildcard => {}
-        }
-    }
-    None
-}
-
-fn port_dir_kind(d: Dir) -> SigKind {
-    match d {
-        Dir::In => SigKind::Input,
-        Dir::Out => SigKind::Output,
-        Dir::Inout => SigKind::Inout,
     }
 }
 
@@ -1042,13 +420,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn configuration_as_top_applies_block_bindings() {
-        // top instantiates "child" as u0; `configuration cfg of top` binds
-        // `for u0 : child use entity work.other(rtl);` — elaborating the
-        // configuration as top must instantiate other/rtl under u0.
-        use crate::vhdl_lower::{Binding, BlockCfg, ConfigIr};
-        let mut d = two_module_design();
+    /// The `other/rtl` module the block binding swaps in: one output driven
+    /// by a literal, so the elaborated scope names identify which module won.
+    fn other_rtl_module() -> ModuleIr {
         let mut other = ModuleIr {
             name: "other/rtl".into(),
             params: vec![],
@@ -1071,26 +445,39 @@ mod tests {
             lhs: Expr::Sig(0),
             rhs: Expr::Lit(Value::from_u64(8, 7)),
         });
-        d.modules.push(other);
-        d.configurations.insert(
-            "cfg".into(),
-            std::rc::Rc::new(ConfigIr {
-                name: "cfg".into(),
-                entity: "top".into(),
-                arch: None,
-                blocks: vec![BlockCfg {
-                    path: vec!["u0".into(), "child".into()],
-                    all: false,
-                    others: false,
-                    binding: Binding::Entity {
-                        name: "other".into(),
-                        arch: Some("rtl".into()),
-                        generic_map: vec![],
-                        port_map: vec![],
-                    },
-                }],
-            }),
-        );
+        other
+    }
+
+    /// `configuration cfg of top` binding the `u0 : child` instance to
+    /// `other(rtl)` via a block configuration.
+    fn cfg_of_top() -> std::rc::Rc<crate::vhdl_lower::ConfigIr> {
+        use crate::vhdl_lower::{Binding, BlockCfg, ConfigIr};
+        std::rc::Rc::new(ConfigIr {
+            name: "cfg".into(),
+            entity: "top".into(),
+            arch: None,
+            blocks: vec![BlockCfg {
+                path: vec!["u0".into(), "child".into()],
+                all: false,
+                others: false,
+                binding: Binding::Entity {
+                    name: "other".into(),
+                    arch: Some("rtl".into()),
+                    generic_map: vec![],
+                    port_map: vec![],
+                },
+            }],
+        })
+    }
+
+    #[test]
+    fn configuration_as_top_applies_block_bindings() {
+        // top instantiates "child" as u0; `configuration cfg of top` binds
+        // `for u0 : child use entity work.other(rtl);` — elaborating the
+        // configuration as top must instantiate other/rtl under u0.
+        let mut d = two_module_design();
+        d.modules.push(other_rtl_module());
+        d.configurations.insert("cfg".into(), cfg_of_top());
         let f = elaborate(&d, "cfg").unwrap();
         let scope_names: Vec<&str> = f.scopes.iter().map(|s| s.name.as_str()).collect();
         assert!(
