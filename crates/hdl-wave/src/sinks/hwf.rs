@@ -141,22 +141,8 @@ impl<'a> R<'a> {
     }
 }
 
-/// Read a `.hwf` file back into a minimal `Flat` (signals only) plus the event
-/// stream, ready to replay into any `WaveSink`.
-pub fn read_hwf(bytes: &[u8]) -> Result<(Flat, Vec<SimEvent>), String> {
-    let v1 = bytes.get(..8) == Some(MAGIC_V1);
-    if !v1 && bytes.get(..8) != Some(MAGIC) {
-        return Err("not an hdlsim .hwf file (bad magic)".to_string());
-    }
-    let mut r = R { buf: bytes, pos: 8 };
-    let version = r.u32()?;
-    if version != VERSION && !(v1 && version == 1) {
-        return Err(format!("unsupported .hwf version {}", version));
-    }
-    let n_sig = r.u32()? as usize;
-    if n_sig > (1 << 24) {
-        return Err("too many signals".to_string());
-    }
+/// Read the signal table: name, width, flags and init value per signal.
+fn read_signal_table(r: &mut R, v1: bool, n_sig: usize) -> Result<Vec<FlatSig>, String> {
     let mut signals = Vec::with_capacity(n_sig);
     for _ in 0..n_sig {
         let name = r.str()?;
@@ -178,6 +164,11 @@ pub fn read_hwf(bytes: &[u8]) -> Result<(Flat, Vec<SimEvent>), String> {
             real_ranges: Vec::new(),
         });
     }
+    Ok(signals)
+}
+
+/// Read the event stream up to the tag-0 terminator.
+fn read_events(r: &mut R) -> Result<Vec<SimEvent>, String> {
     let mut events = Vec::new();
     loop {
         match r.u8()? {
@@ -212,6 +203,27 @@ pub fn read_hwf(bytes: &[u8]) -> Result<(Flat, Vec<SimEvent>), String> {
             t => return Err(format!("bad event tag {}", t)),
         }
     }
+    Ok(events)
+}
+
+/// Read a `.hwf` file back into a minimal `Flat` (signals only) plus the event
+/// stream, ready to replay into any `WaveSink`.
+pub fn read_hwf(bytes: &[u8]) -> Result<(Flat, Vec<SimEvent>), String> {
+    let v1 = bytes.get(..8) == Some(MAGIC_V1);
+    if !v1 && bytes.get(..8) != Some(MAGIC) {
+        return Err("not an hdlsim .hwf file (bad magic)".to_string());
+    }
+    let mut r = R { buf: bytes, pos: 8 };
+    let version = r.u32()?;
+    if version != VERSION && !(v1 && version == 1) {
+        return Err(format!("unsupported .hwf version {}", version));
+    }
+    let n_sig = r.u32()? as usize;
+    if n_sig > (1 << 24) {
+        return Err("too many signals".to_string());
+    }
+    let signals = read_signal_table(&mut r, v1, n_sig)?;
+    let events = read_events(&mut r)?;
     if r.pos != bytes.len() {
         return Err("trailing bytes in .hwf".to_string());
     }
@@ -264,41 +276,47 @@ mod tests {
         }
     }
 
-    #[test]
-    fn hwf_roundtrip() {
-        let f = flat();
-        let mut buf: Vec<u8> = Vec::new();
-        let mut sink = HwfSink::new(&mut buf, &f);
-        sink.on_event(&SimEvent::TimeAdvance { time_fs: 0 }, &f);
-        sink.on_event(
-            &SimEvent::SignalChange {
+    /// The roundtrip stimulus: time advance, two signal changes and a message.
+    fn stimulus() -> Vec<SimEvent> {
+        vec![
+            SimEvent::TimeAdvance { time_fs: 0 },
+            SimEvent::SignalChange {
                 sig: 0,
                 old: Value::from_bit(V0),
                 new: Value::from_bit(V1),
                 time_fs: 5,
             },
-            &f,
-        );
-        sink.on_event(
-            &SimEvent::SignalChange {
+            SimEvent::SignalChange {
                 sig: 1,
                 old: Value::x(8),
                 new: Value::from_u64(8, 0xA5),
                 time_fs: 15,
             },
-            &f,
-        );
-        sink.on_event(
-            &SimEvent::Message {
+            SimEvent::Message {
                 text: "hello\n".to_string(),
                 time_fs: 15,
                 span: None,
                 severity: None,
                 scope: None,
             },
-            &f,
-        );
-        sink.finish(&f);
+        ]
+    }
+
+    /// Feed `events` into a fresh [`HwfSink`] over `f` and return the bytes.
+    fn write_hwf(f: &Flat, events: &[SimEvent]) -> Vec<u8> {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut sink = HwfSink::new(&mut buf, f);
+        for ev in events {
+            sink.on_event(ev, f);
+        }
+        sink.finish(f);
+        buf
+    }
+
+    #[test]
+    fn hwf_roundtrip() {
+        let f = flat();
+        let buf = write_hwf(&f, &stimulus());
 
         let (flat2, events) = read_hwf(&buf).unwrap();
         assert_eq!(flat2.signals.len(), 2);
