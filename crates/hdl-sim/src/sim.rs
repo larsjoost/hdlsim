@@ -225,6 +225,9 @@ pub struct Simulator {
     /// `Observer::wants_stmt_exec`); recomputed in `add_observer` and
     /// `false` with no observers, gating the per-statement emit.
     stmt_exec_watchers: bool,
+    /// Whether any observer consumes [`SimEvent::SignalChange`]/`Driver`
+    /// (see `Observer::wants_signal_changes`); gates the per-change emit.
+    signal_change_watchers: bool,
     finished: bool,
     stopped: bool,
     started: bool,
@@ -451,6 +454,7 @@ impl Simulator {
         // `wants_stmt_exec() == false` so the build is skipped entirely.
         self.observers.push(o);
         self.stmt_exec_watchers = self.observers.iter().any(|o| o.wants_stmt_exec());
+        self.signal_change_watchers = self.observers.iter().any(|o| o.wants_signal_changes());
     }
 
     pub fn flat(&self) -> &Flat {
