@@ -11,92 +11,13 @@
 
 use crate::events::{Observer, SimEvent};
 use hdl_ir::value::{V0, V1};
-use hdl_ir::{Design, Stmt};
+use hdl_ir::Design;
 use hdl_syntax::source::{FileId, SourceDb, Span};
 use std::collections::{HashMap, HashSet};
 
-/// Walk the IR: all statement spans (line universe) and all branch-arm spans
-/// (if then/else, case items, case default).
-pub fn coverage_universe(design: &Design) -> (HashSet<Span>, HashSet<Span>) {
-    fn arm_span(s: &Stmt) -> Option<Span> {
-        match s {
-            Stmt::Spanned { span, .. } => Some(*span),
-            _ => None,
-        }
-    }
-    fn walk(s: &Stmt, lines: &mut HashSet<Span>, branches: &mut HashSet<Span>) {
-        match s {
-            Stmt::Spanned { span, inner } => {
-                lines.insert(*span);
-                walk(inner, lines, branches);
-            }
-            Stmt::Return(_) => {}
-            Stmt::Block(ss) => {
-                for s in ss {
-                    walk(s, lines, branches);
-                }
-            }
-            Stmt::If { then, els, .. } => {
-                if let Some(sp) = arm_span(then) {
-                    branches.insert(sp);
-                }
-                if let Some(e) = els {
-                    if let Some(sp) = arm_span(e) {
-                        branches.insert(sp);
-                    }
-                }
-                walk(then, lines, branches);
-                if let Some(e) = els {
-                    walk(e, lines, branches);
-                }
-            }
-            Stmt::Case { items, default, .. } => {
-                for (_, item) in items {
-                    if let Some(sp) = arm_span(item) {
-                        branches.insert(sp);
-                    }
-                    walk(item, lines, branches);
-                }
-                if let Some(d) = default {
-                    if let Some(sp) = arm_span(d) {
-                        branches.insert(sp);
-                    }
-                    walk(d, lines, branches);
-                }
-            }
-            Stmt::Delay { stmt, .. } | Stmt::Wait { body: stmt, .. } => walk(stmt, lines, branches),
-            // `wait until` has no nested statement to cover.
-            Stmt::WaitUntil { .. } => {}
-            Stmt::For {
-                init, step, body, ..
-            } => {
-                walk(init, lines, branches);
-                walk(step, lines, branches);
-                walk(body, lines, branches);
-            }
-            Stmt::Repeat { body, .. } => walk(body, lines, branches),
-            Stmt::Break | Stmt::Continue => {}
-            Stmt::Assign { .. }
-            | Stmt::ProcContAssign { .. }
-            | Stmt::Deassign { .. }
-            | Stmt::AssignDelayed { .. }
-            | Stmt::ExprStmt(_)
-            | Stmt::Null
-            | Stmt::SysCall { .. } => {}
-        }
-    }
-    let mut lines = HashSet::new();
-    let mut branches = HashSet::new();
-    for m in &design.modules {
-        for p in &m.processes {
-            walk(&p.body, &mut lines, &mut branches);
-        }
-        for f in &m.functions {
-            walk(&f.body, &mut lines, &mut branches);
-        }
-    }
-    (lines, branches)
-}
+mod universe;
+
+pub use universe::coverage_universe;
 
 /// Collects coverage during a run; call [`CoverageCollector::report`] after
 /// `Simulator::run` returns.
@@ -234,6 +155,7 @@ impl Observer for CoverageCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hdl_ir::Stmt;
     use hdl_ir::{ModuleIr, ProcKind, ProcessIr, Sens};
 
     fn spanned(start: u32, end: u32, inner: Stmt) -> Stmt {
@@ -243,10 +165,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn universe_walks_if_case_and_spans() {
-        // if (c) A; else B;  inside a block, plus a case with two items.
-        let body = spanned(
+    /// `if (c) A; else B;` inside a block, plus a case with two items —
+    /// the process body exercised by the universe/collector tests.
+    fn universe_body() -> Stmt {
+        spanned(
             0,
             100,
             Stmt::Block(vec![
@@ -279,8 +201,13 @@ mod tests {
                     },
                 ),
             ]),
-        );
-        let design = Design {
+        )
+    }
+
+    /// One always process running `body`; signal 0 is 1 bit, signal 1 is
+    /// 8 bits (matching the collector assertions below).
+    fn universe_design(body: Stmt) -> Design {
+        Design {
             top: None,
             packages: Default::default(),
             pkg_funcs: Default::default(),
@@ -306,7 +233,12 @@ mod tests {
                 real_ranges: HashMap::new(),
                 sig_dims_debug: None,
             }],
-        };
+        }
+    }
+
+    #[test]
+    fn universe_walks_if_case_and_spans() {
+        let design = universe_design(universe_body());
         let (lines, branches) = coverage_universe(&design);
         assert_eq!(lines.len(), 8, "all spanned stmts: {:?}", lines);
         assert_eq!(

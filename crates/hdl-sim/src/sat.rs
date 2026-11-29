@@ -47,13 +47,12 @@ fn lit_val(assigns: &[i8], l: Lit) -> i8 {
     }
 }
 
-#[derive(Clone, Debug)]
-struct Clause {
-    lits: Vec<Lit>,
-    learned: bool,
-}
-
 const NONE: u32 = u32::MAX;
+
+mod clause;
+mod heap;
+
+use clause::Clause;
 
 /// CDCL solver over a CNF built with [`Solver::add_clause`].
 pub struct Solver {
@@ -136,53 +135,6 @@ impl Solver {
         self.trail_lim.len() as u32
     }
 
-    /// Add a clause at level 0. Returns `false` if the CNF became UNSAT.
-    pub fn add_clause(&mut self, lits: &[Lit]) -> bool {
-        if !self.ok {
-            return false;
-        }
-        let mut ls: Vec<Lit> = lits.to_vec();
-        ls.sort_unstable();
-        ls.dedup();
-        // Tautology (contains l and ¬l) is always satisfied: drop it.
-        let mut taut = false;
-        for i in 0..ls.len().saturating_sub(1) {
-            if ls[i] == neg(ls[i + 1]) {
-                taut = true;
-                break;
-            }
-        }
-        if taut {
-            return true;
-        }
-        // Drop literals already false at level 0; a true one satisfies the clause.
-        let mut kept: Vec<Lit> = Vec::with_capacity(ls.len());
-        for &l in &ls {
-            match lit_val(&self.assigns, l) {
-                1 => return true,
-                -1 => {}
-                _ => kept.push(l),
-            }
-        }
-        match kept.len() {
-            0 => {
-                self.ok = false;
-                false
-            }
-            1 => self.enqueue(kept[0], NONE),
-            _ => {
-                let ci = self.clauses.len();
-                self.clauses.push(Clause {
-                    lits: kept.clone(),
-                    learned: false,
-                });
-                self.watches[kept[0] as usize].push(ci);
-                self.watches[kept[1] as usize].push(ci);
-                true
-            }
-        }
-    }
-
     /// Solve. `None` = UNSAT, `Some(model)` = SAT (model[v] = value of var v).
     pub fn solve(&mut self) -> Option<Vec<bool>> {
         if !self.ok {
@@ -191,54 +143,70 @@ impl Solver {
         loop {
             match self.propagate() {
                 Some(confl) => {
-                    self.conflicts += 1;
-                    if self.decision_level() == 0 {
-                        self.ok = false;
+                    if !self.conflict(confl) {
                         return None;
-                    }
-                    let (learnt, bt) = self.analyze(confl);
-                    self.backtrack(bt);
-                    if learnt.len() == 1 {
-                        // Root-level unit: record permanently (bt == 0 here).
-                        if !self.add_clause(&learnt) {
-                            self.ok = false;
-                            return None;
-                        }
-                        continue;
-                    }
-                    let ci = self.add_learned(learnt);
-                    self.var_inc *= 1.0 / 0.95;
-                    for i in 0..self.clauses[ci].lits.len() {
-                        let v = var_of(self.clauses[ci].lits[i]);
-                        self.activity[v] += self.var_inc;
-                        if self.in_heap[v] {
-                            self.heap_bump(v);
-                        }
-                    }
-                    if self.var_inc > 1e100 {
-                        for a in self.activity.iter_mut() {
-                            *a *= 1e-100;
-                        }
-                        self.var_inc *= 1e-100;
-                    }
-                    self.enqueue(self.clauses[ci].lits[0], ci as u32);
-                    if self.conflicts >= 100 * luby(2.0, self.luby_i + 1) as u64 {
-                        self.luby_i += 1;
-                        self.backtrack(0);
-                        self.reduce_db();
                     }
                 }
                 None => {
                     if self.trail.len() == self.n_vars {
                         return Some(self.model());
                     }
-                    let l = self.pick_branch();
-                    self.decisions += 1;
-                    self.trail_lim.push(self.trail.len());
-                    self.enqueue(l, NONE);
+                    self.decide();
                 }
             }
         }
+    }
+
+    /// Handle one propagation conflict: analyze, learn, backtrack, bump
+    /// activities, and restart/reduce on the Luby schedule. Returns
+    /// `false` when the instance is UNSAT at level 0.
+    fn conflict(&mut self, confl: usize) -> bool {
+        self.conflicts += 1;
+        if self.decision_level() == 0 {
+            self.ok = false;
+            return false;
+        }
+        let (learnt, bt) = self.analyze(confl);
+        self.backtrack(bt);
+        if learnt.len() == 1 {
+            // Root-level unit: record permanently (bt == 0 here).
+            if !self.add_clause(&learnt) {
+                self.ok = false;
+                return false;
+            }
+            return true;
+        }
+        let ci = self.add_learned(learnt);
+        self.var_inc *= 1.0 / 0.95;
+        for i in 0..self.clauses[ci].lits.len() {
+            let v = var_of(self.clauses[ci].lits[i]);
+            self.activity[v] += self.var_inc;
+            if self.in_heap[v] {
+                self.heap_bump(v);
+            }
+        }
+        if self.var_inc > 1e100 {
+            for a in self.activity.iter_mut() {
+                *a *= 1e-100;
+            }
+            self.var_inc *= 1e-100;
+        }
+        self.enqueue(self.clauses[ci].lits[0], ci as u32);
+        if self.conflicts >= 100 * luby(2.0, self.luby_i + 1) as u64 {
+            self.luby_i += 1;
+            self.backtrack(0);
+            self.reduce_db();
+        }
+        true
+    }
+
+    /// One branching decision, taken when propagation reached a fixpoint
+    /// without a conflict and variables remain unassigned.
+    fn decide(&mut self) {
+        let l = self.pick_branch();
+        self.decisions += 1;
+        self.trail_lim.push(self.trail.len());
+        self.enqueue(l, NONE);
     }
 
     fn model(&self) -> Vec<bool> {
@@ -378,147 +346,6 @@ impl Solver {
         self.trail.truncate(lim);
         self.trail_lim.truncate(lvl as usize);
         self.qhead = self.trail.len();
-    }
-
-    fn add_learned(&mut self, lits: Vec<Lit>) -> usize {
-        let ci = self.clauses.len();
-        self.clauses.push(Clause {
-            lits,
-            learned: true,
-        });
-        self.watches[self.clauses[ci].lits[0] as usize].push(ci);
-        self.watches[self.clauses[ci].lits[1] as usize].push(ci);
-        ci
-    }
-
-    fn pick_branch(&mut self) -> Lit {
-        while let Some(&v) = self.heap.last() {
-            if self.assigns[v] != 0 {
-                self.heap.pop();
-                self.in_heap[v] = false;
-                continue;
-            }
-            self.heap.pop();
-            self.in_heap[v] = false;
-            return lit_of(v, !self.phase[v]);
-        }
-        // Heap exhausted (should not happen when trail < n_vars): fall back.
-        for v in 0..self.n_vars {
-            if self.assigns[v] == 0 {
-                return lit_of(v, !self.phase[v]);
-            }
-        }
-        lit_of(0, false)
-    }
-
-    /// Drop the oldest half of non-locked learned clauses once there are many.
-    fn reduce_db(&mut self) {
-        let learned: Vec<usize> = (0..self.clauses.len())
-            .filter(|&i| self.clauses[i].learned)
-            .collect();
-        if learned.len() < 20_000 {
-            return;
-        }
-        let cut = learned.len() / 2;
-        let mut drop: Vec<bool> = vec![false; self.clauses.len()];
-        for &ci in &learned[..cut] {
-            let locked = self.reason.contains(&(ci as u32));
-            if !locked {
-                drop[ci] = true;
-            }
-        }
-        let mut remap = vec![usize::MAX; self.clauses.len()];
-        let mut kept: Vec<Clause> = Vec::new();
-        for (ci, c) in self.clauses.iter().enumerate() {
-            if drop[ci] {
-                continue;
-            }
-            remap[ci] = kept.len();
-            kept.push(c.clone());
-        }
-        // Fix reason pointers of assigned variables.
-        for r in self.reason.iter_mut() {
-            if *r != NONE {
-                *r = remap[*r as usize] as u32;
-            }
-        }
-        self.clauses = kept;
-        self.watches = vec![Vec::new(); 2 * self.n_vars];
-        for (ci, c) in self.clauses.iter().enumerate() {
-            self.watches[c.lits[0] as usize].push(ci);
-            if c.lits.len() > 1 {
-                self.watches[c.lits[1] as usize].push(ci);
-            }
-        }
-    }
-
-    // --- binary heap over variables, max activity at the top ---
-
-    fn heap_less(&self, a: usize, b: usize) -> bool {
-        self.activity[a] < self.activity[b]
-    }
-
-    fn heap_sift_up(&mut self, mut i: usize) {
-        while i > 0 {
-            let parent = (i - 1) / 2;
-            if self.heap_less(self.heap[parent], self.heap[i]) {
-                self.heap.swap(parent, i);
-                i = parent;
-            } else {
-                break;
-            }
-        }
-    }
-
-    fn heap_sift_down(&mut self, mut i: usize) {
-        loop {
-            let l = 2 * i + 1;
-            let r = l + 1;
-            let mut best = i;
-            if l < self.heap.len() && self.heap_less(self.heap[best], self.heap[l]) {
-                best = l;
-            }
-            if r < self.heap.len() && self.heap_less(self.heap[best], self.heap[r]) {
-                best = r;
-            }
-            if best == i {
-                break;
-            }
-            self.heap.swap(i, best);
-            i = best;
-        }
-    }
-
-    fn heap_insert(&mut self, v: usize) {
-        if self.in_heap[v] {
-            return;
-        }
-        self.in_heap[v] = true;
-        self.heap.push(v);
-        self.heap_sift_up(self.heap.len() - 1);
-    }
-
-    fn heap_remove(&mut self, v: usize) {
-        if !self.in_heap[v] {
-            return;
-        }
-        let pos = self
-            .heap
-            .iter()
-            .position(|&x| x == v)
-            .expect("in_heap invariant: v is in the heap");
-        self.heap.swap_remove(pos);
-        self.in_heap[v] = false;
-        if pos < self.heap.len() {
-            self.heap_sift_up(pos);
-            self.heap_sift_down(pos);
-        }
-    }
-
-    fn heap_bump(&mut self, v: usize) {
-        if let Some(pos) = self.heap.iter().position(|&x| x == v) {
-            self.heap_sift_up(pos);
-        }
     }
 }
 
