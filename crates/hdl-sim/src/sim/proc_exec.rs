@@ -167,7 +167,7 @@ impl Simulator {
                     if !matches!(&cached, Some((id, _)) if *id == list) {
                         cached = Some((list, self.stmt_lists[list as usize].clone()));
                     }
-                    let (_, sl) = cached.as_ref().unwrap();
+                    let (_, sl) = cached.as_ref().expect("list handle set above");
                     let s = &sl.stmts[pc as usize];
                     let m = &sl.meta[pc as usize];
                     if let Some(c) = self.exec_stmt_result(pid, s, m) {
