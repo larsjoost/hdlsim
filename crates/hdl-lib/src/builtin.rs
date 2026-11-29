@@ -7,110 +7,11 @@
 //! The providers are appended *last* in the library search path, so a user
 //! mapping like `-L ieee=./my_ieee` wins over the built-ins.
 
-use crate::providers::{DirProvider, EmbeddedProvider, UnitProvider};
+use crate::providers::{DirProvider, UnitProvider};
 use std::path::PathBuf;
 
-/// The embedded stdlib: `(unit name, source)` per library.
-fn embedded_stdlib() -> Vec<EmbeddedProvider> {
-    vec![
-        EmbeddedProvider::new(
-            "std",
-            &[
-                ("standard", include_str!("../stdlib/std/standard.vhd")),
-                ("env", include_str!("../stdlib/std/env.vhd")),
-                ("textio", include_str!("../stdlib/std/textio.vhd")),
-            ],
-        ),
-        EmbeddedProvider::new(
-            "ieee",
-            &[
-                (
-                    "std_logic_1164",
-                    include_str!("../stdlib/ieee/std_logic_1164.vhd"),
-                ),
-                (
-                    "numeric_std",
-                    include_str!("../stdlib/ieee/numeric_std.vhd"),
-                ),
-                (
-                    "std_logic_arith",
-                    include_str!("../stdlib/ieee/std_logic_arith.vhd"),
-                ),
-                (
-                    "std_logic_signed",
-                    include_str!("../stdlib/ieee/std_logic_signed.vhd"),
-                ),
-                (
-                    "std_logic_unsigned",
-                    include_str!("../stdlib/ieee/std_logic_unsigned.vhd"),
-                ),
-                (
-                    "std_logic_textio",
-                    include_str!("../stdlib/ieee/std_logic_textio.vhd"),
-                ),
-                ("fixed_pkg", include_str!("../stdlib/ieee/fixed_pkg.vhd")),
-                ("float_pkg", include_str!("../stdlib/ieee/float_pkg.vhd")),
-                (
-                    "fixed_float_types",
-                    include_str!("../stdlib/ieee/fixed_float_types.vhd"),
-                ),
-                (
-                    "fixed_generic_pkg",
-                    include_str!("../stdlib/ieee/fixed_generic_pkg.vhd"),
-                ),
-                (
-                    "float_generic_pkg",
-                    include_str!("../stdlib/ieee/float_generic_pkg.vhd"),
-                ),
-                ("math_real", include_str!("../stdlib/ieee/math_real.vhd")),
-                (
-                    "math_complex",
-                    include_str!("../stdlib/ieee/math_complex.vhd"),
-                ),
-                (
-                    "numeric_bit",
-                    include_str!("../stdlib/ieee/numeric_bit.vhd"),
-                ),
-                (
-                    "numeric_bit_unsigned",
-                    include_str!("../stdlib/ieee/numeric_bit_unsigned.vhd"),
-                ),
-                (
-                    "numeric_std_unsigned",
-                    include_str!("../stdlib/ieee/numeric_std_unsigned.vhd"),
-                ),
-                (
-                    "ieee_std_context",
-                    include_str!("../stdlib/ieee/std_context.vhd"),
-                ),
-            ],
-        ),
-        // Pre-2008 name of the same packages (`library ieee_proposed`).
-        EmbeddedProvider::new(
-            "ieee_proposed",
-            &[
-                ("fixed_pkg", include_str!("../stdlib/ieee/fixed_pkg.vhd")),
-                ("float_pkg", include_str!("../stdlib/ieee/float_pkg.vhd")),
-                (
-                    "fixed_float_types",
-                    include_str!("../stdlib/ieee/fixed_float_types.vhd"),
-                ),
-                (
-                    "fixed_generic_pkg",
-                    include_str!("../stdlib/ieee/fixed_generic_pkg.vhd"),
-                ),
-                (
-                    "float_generic_pkg",
-                    include_str!("../stdlib/ieee/float_generic_pkg.vhd"),
-                ),
-                (
-                    "standard_additions",
-                    include_str!("../stdlib/ieee_proposed/standard_additions.vhd"),
-                ),
-            ],
-        ),
-    ]
-}
+mod embedded;
+use embedded::embedded_stdlib;
 
 /// The built-in library providers (`std`, then `ieee`): the custom
 /// `$HDLSIM_STDLIB` tree if set and valid, otherwise the embedded stdlib.

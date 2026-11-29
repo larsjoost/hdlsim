@@ -69,37 +69,49 @@ pub fn checks(
     cache: CacheSetting,
 ) -> Vec<Check> {
     let mut out = Vec::new();
+    check_stdlib(&mut out);
+    check_stdlib_units(&mut out);
+    check_config(&mut out, config);
+    check_libraries(&mut out, libs);
+    check_incdirs(&mut out, incdirs);
+    check_cache(&mut out, cache);
+    out
+}
 
-    {
-        let custom = std::env::var("HDLSIM_STDLIB").ok().map(PathBuf::from);
-        let providers = builtin::stdlib_providers();
-        let scanned: Vec<String> = providers
-            .iter()
-            .flat_map(|p| p.scan().into_iter().map(|(u, _)| u))
-            .collect();
-        let mut missing: Vec<&str> = Vec::new();
-        for unit in ["standard", "std_logic_1164", "numeric_std"] {
-            if !scanned.iter().any(|u| u == unit) {
-                missing.push(unit);
-            }
-        }
-        if missing.is_empty() {
-            let where_ = match &custom {
-                Some(d) if d.is_dir() => format!("{} (custom $HDLSIM_STDLIB)", d.display()),
-                _ => "embedded in the binary".to_string(),
-            };
-            out.push(Check::ok(
-                "stdlib",
-                format!("{} (std, ieee present)", where_),
-            ));
-        } else {
-            out.push(Check::fail(
-                "stdlib",
-                format!("missing units: {}", missing.join(", ")),
-            ));
+/// stdlib presence: the custom `$HDLSIM_STDLIB` tree if set, else the
+/// sources embedded in the binary.
+fn check_stdlib(out: &mut Vec<Check>) {
+    let custom = std::env::var("HDLSIM_STDLIB").ok().map(PathBuf::from);
+    let providers = builtin::stdlib_providers();
+    let scanned: Vec<String> = providers
+        .iter()
+        .flat_map(|p| p.scan().into_iter().map(|(u, _)| u))
+        .collect();
+    let mut missing: Vec<&str> = Vec::new();
+    for unit in ["standard", "std_logic_1164", "numeric_std"] {
+        if !scanned.iter().any(|u| u == unit) {
+            missing.push(unit);
         }
     }
+    if missing.is_empty() {
+        let where_ = match &custom {
+            Some(d) if d.is_dir() => format!("{} (custom $HDLSIM_STDLIB)", d.display()),
+            _ => "embedded in the binary".to_string(),
+        };
+        out.push(Check::ok(
+            "stdlib",
+            format!("{} (std, ieee present)", where_),
+        ));
+    } else {
+        out.push(Check::fail(
+            "stdlib",
+            format!("missing units: {}", missing.join(", ")),
+        ));
+    }
+}
 
+/// The stdlib units resolve through the real library pipeline.
+fn check_stdlib_units(out: &mut Vec<Check>) {
     let mut mgr = LibraryManager::new();
     mgr.ensure_index();
     let mut unresolved: Vec<&str> = Vec::new();
@@ -119,7 +131,10 @@ pub fn checks(
             format!("unresolved: {}", unresolved.join(", ")),
         ));
     }
+}
 
+/// Project config file (`hdlsim.ini`): every mapped directory must exist.
+fn check_config(out: &mut Vec<Check>, config: Option<&Path>) {
     match config {
         Some(c) => match std::fs::read_to_string(c) {
             Ok(text) => {
@@ -152,7 +167,10 @@ pub fn checks(
             "no hdlsim.ini in the working directory (built-in std/ieee only)".to_string(),
         )),
     }
+}
 
+/// `-L name=dir` library mappings must exist.
+fn check_libraries(out: &mut Vec<Check>, libs: &[(String, PathBuf)]) {
     for (name, path) in libs {
         if path.is_dir() {
             out.push(Check::ok(
@@ -166,7 +184,10 @@ pub fn checks(
             ));
         }
     }
+}
 
+/// `-I` include directories must exist.
+fn check_incdirs(out: &mut Vec<Check>, incdirs: &[PathBuf]) {
     for d in incdirs {
         if d.is_dir() {
             out.push(Check::ok("incdir", d.display().to_string()));
@@ -177,7 +198,10 @@ pub fn checks(
             ));
         }
     }
+}
 
+/// Parse-cache directory must be writable (probed with a scratch file).
+fn check_cache(out: &mut Vec<Check>, cache: CacheSetting) {
     match cache {
         CacheSetting::Disabled => {
             out.push(Check::ok("cache", "disabled via --no-cache".to_string()))
@@ -196,8 +220,6 @@ pub fn checks(
             }
         }
     }
-
-    out
 }
 
 #[cfg(test)]

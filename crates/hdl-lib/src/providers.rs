@@ -390,8 +390,18 @@ pub(crate) fn vhdl_units_in_file(path: &Path, text: &str) -> Vec<(String, bool)>
         .collect();
     // Architectures: `ARCHITECTURE rtl OF ent IS` — index under `ent`, tagged
     // body-only so the entity's declaration file sorts first.
-    for a in parsed
-        .root
+    out.extend(arch_entity_names(&parsed.root, &db));
+    out
+}
+
+/// The entities that the file's architectures bind to, in file order, each
+/// tagged body-only (`ARCHITECTURE rtl OF ent IS` → `ent`): indexing the
+/// architecture under its entity makes on-demand resolution compile the
+/// entity's declaration file together with the architecture (the common
+/// vendor file layout).
+fn arch_entity_names(root: &hdl_syntax::cst::SyntaxNode, db: &SourceDb) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for a in root
         .children()
         .filter(|c| c.kind() == SyntaxKind::Architecture)
     {
