@@ -32,12 +32,14 @@ fn run(args: &[&str]) -> (String, String) {
 }
 
 /// Tracing a chain shows every evaluation with its read set: `y` reads `a`,
-/// first settles out of X, and the re-evaluations at t=10ns (a changed, the
-/// `or x"2"` result did not) print as evaluated-but-unchanged.
+/// first settles out of X, and the re-evaluation at t=10ns (a changed, the
+/// `or x"2"` result did not) prints as evaluated-but-unchanged. The worklist
+/// fixpoint re-evaluates an assign only when a signal it reads changes —
+/// exactly the evaluations a sensitivity bug would silence.
 #[test]
 fn trace_assign_logs_every_evaluation_with_reads() {
     let (_, err) = run(&["--trace-assign", "y"]);
-    assert_eq!(err.matches("->y ").count(), 5, "{err}");
+    assert_eq!(err.matches("->y ").count(), 2, "{err}");
     // First evaluation settles out of the initial metavalue...
     assert!(
         err.contains("->y = 0b0011 (was \"xxxx\") reads{a=0b0001}"),
@@ -56,7 +58,7 @@ fn trace_assign_logs_every_evaluation_with_reads() {
 #[test]
 fn trace_assign_shows_downstream_reads() {
     let (_, err) = run(&["--trace-assign", "w"]);
-    assert_eq!(err.matches("->w ").count(), 5, "{err}");
+    assert_eq!(err.matches("->w ").count(), 2, "{err}");
     assert!(err.contains("reads{y=0b0011}"), "{err}");
     // Only the named link is traced.
     assert!(!err.contains("->y "), "{err}");

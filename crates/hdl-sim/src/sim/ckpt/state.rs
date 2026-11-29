@@ -208,6 +208,10 @@ pub(crate) fn load(flat: Flat, bytes: &[u8]) -> Result<Simulator, String> {
     // aborting inside the first big `vec![…]`.
     Simulator::alloc_report(&flat)?;
     let mut sim = Simulator::new(flat);
+    // Restored values bypass `set_sig`, so the first fixpoint after a
+    // restore must evaluate every assign (the worklist index rebuilds
+    // lazily — it is derived from `flat`, never checkpointed).
+    sim.assigns_ever_settled = false;
     sim.time = r.u64()?;
     load_signal_state(&mut r, &mut sim)?;
     load_proc_assigns(&mut r, &mut sim)?;

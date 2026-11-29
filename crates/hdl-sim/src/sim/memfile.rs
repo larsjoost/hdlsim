@@ -90,6 +90,9 @@ impl Simulator {
             }
             addr += 1;
         }
+        // Word writes bypass `set_sig` — one dirty mark for the whole load
+        // so assigns reading the memory re-evaluate (see sim/depend.rs).
+        self.dirty_sigs.push(sig as SigId);
     }
 
     /// $writememh/$writememb (LRM 21.4): write the memory words to a file —
