@@ -106,10 +106,12 @@ impl Simulator {
     /// executes carry a jump-to location, then recurse into the inner
     /// statement (which shares the slot's meta — `Spanned` flattens).
     fn exec_spanned(&mut self, pid: u32, span: Span, inner: &Stmt, meta: &StmtMeta) -> Control {
-        self.emit(SimEvent::StmtExec {
-            span,
-            time_fs: self.time,
-        });
+        if self.stmt_exec_watchers {
+            self.emit(SimEvent::StmtExec {
+                span,
+                time_fs: self.time,
+            });
+        }
         self.cur_span = Some(span);
         self.exec_stmt(pid, inner, meta)
     }

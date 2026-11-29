@@ -220,6 +220,10 @@ pub struct Simulator {
     /// resolve by formal count (`func_match`).
     funcs: HashMap<String, Vec<usize>>,
     observers: Vec<Box<dyn Observer>>,
+    /// Whether any observer consumes [`SimEvent::StmtExec`] (see
+    /// `Observer::wants_stmt_exec`); recomputed in `add_observer` and
+    /// `false` with no observers, gating the per-statement emit.
+    stmt_exec_watchers: bool,
     finished: bool,
     stopped: bool,
     started: bool,
@@ -511,7 +515,12 @@ impl Simulator {
     }
 
     pub fn add_observer(&mut self, o: Box<dyn Observer>) {
+        // Per-statement events are only built when some observer consumes
+        // them: they are ~one per executed statement, and observers that
+        // ignore them (transcript, watchers, capture) declare that with
+        // `wants_stmt_exec() == false` so the build is skipped entirely.
         self.observers.push(o);
+        self.stmt_exec_watchers = self.observers.iter().any(|o| o.wants_stmt_exec());
     }
 
     pub fn flat(&self) -> &Flat {

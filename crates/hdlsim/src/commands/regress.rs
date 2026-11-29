@@ -25,6 +25,9 @@ struct Capture {
 }
 
 impl Observer for Capture {
+    fn wants_stmt_exec(&self) -> bool {
+        false
+    }
     fn on_event(&mut self, ev: &SimEvent) {
         if let SimEvent::TestFailed { text, .. } = ev {
             self.failures.push(text.clone());
@@ -267,6 +270,9 @@ fn run_one(opts: &CommonOpts, spec: &TestSpec, max_time_fs: u64, coverage: bool)
 
 struct CapForward(Rc<RefCell<Capture>>);
 impl Observer for CapForward {
+    fn wants_stmt_exec(&self) -> bool {
+        false
+    }
     fn on_event(&mut self, ev: &SimEvent) {
         self.0.borrow_mut().on_event(ev);
     }

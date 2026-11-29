@@ -63,14 +63,7 @@ pub enum SimEvent {
     /// The driver of `sig` changed (a different process, or a process vs. a
     /// continuous assign, wrote it last) — wave-viewer driver tracing.
     /// `proc == u32::MAX` means a continuous `assign`.
-    Driver { sig: u32, proc: u32, time_fs: u64 },
-    /// A process started (`true`) / finished (`false`) executing.
-    ProcActive {
-        proc: u32,
-        active: bool,
-        time_fs: u64,
-    },
-    /// A `$display`/`$write`/`report` line of text. `span` is the source
+    Driver { sig: u32, proc: u32, time_fs: u64 },/// A `$display`/`$write`/`report` line of text. `span` is the source
     /// statement that produced it when known, so a transcript reader (human
     /// or agent) can jump straight to the source line. `severity` is the
     /// VHDL severity level for report/assert output (`None` for plain
@@ -105,12 +98,23 @@ pub trait Observer {
     fn on_event(&mut self, ev: &SimEvent);
     /// Called once after `Simulator::run` returns — sinks flush output here.
     fn on_finish(&mut self) {}
+    /// Whether this observer consumes [`SimEvent::StmtExec`] (the
+    /// `--coverage` collector). Per-statement events are the highest-volume
+    /// event in the stream (~one per executed statement), so observers that
+    /// ignore them should opt out with `false` — the kernel then skips
+    /// building them entirely.
+    fn wants_stmt_exec(&self) -> bool {
+        true
+    }
 }
 
 /// A no-op observer, useful as a base and in tests.
 pub struct NullObserver;
 impl Observer for NullObserver {
     fn on_event(&mut self, _ev: &SimEvent) {}
+    fn wants_stmt_exec(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

@@ -66,6 +66,9 @@ impl Transcript {
 }
 
 impl Observer for Transcript {
+    fn wants_stmt_exec(&self) -> bool {
+        false
+    }
     fn on_event(&mut self, ev: &SimEvent) {
         let color = hdl_syntax::diagnostic::color_enabled();
         if let SimEvent::Message {

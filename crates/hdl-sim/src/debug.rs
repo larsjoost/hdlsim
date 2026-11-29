@@ -134,6 +134,9 @@ impl Watcher {
 }
 
 impl Observer for Watcher {
+    fn wants_stmt_exec(&self) -> bool {
+        false
+    }
     fn on_event(&mut self, ev: &SimEvent) {
         match ev {
             SimEvent::SignalChange {

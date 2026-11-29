@@ -86,11 +86,6 @@ impl Simulator {
         self.fn_calls.set(0); // per-activation function-call budget
         self.fn_steps.set(0); // per-activation statement budget (see FnRunner::exec)
         self.last_proc = Some(pid);
-        self.emit(SimEvent::ProcActive {
-            proc: pid,
-            active: true,
-            time_fs: self.time,
-        });
         self.cur_proc = Some(pid);
         {
             // An activation starting with empty frames re-enters the
@@ -117,11 +112,6 @@ impl Simulator {
             Control::Wait => {} // parked (see self.parked) until an edge
         }
         self.cur_proc = None;
-        self.emit(SimEvent::ProcActive {
-            proc: pid,
-            active: false,
-            time_fs: self.time,
-        });
     }
 
     /// Post-body bookkeeping of a finishing process activation: an `always`
