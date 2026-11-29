@@ -107,6 +107,14 @@ pub trait Observer {
     fn wants_stmt_exec(&self) -> bool {
         true
     }
+    /// Whether this observer consumes [`SimEvent::SignalChange`] /
+    /// [`SimEvent::Driver`] (wave sinks, `--watch`, toggle coverage). One
+    /// event per signal change; observers that ignore them opt out with
+    /// `false` and the kernel skips building them (and the value clone the
+    /// event would need).
+    fn wants_signal_changes(&self) -> bool {
+        true
+    }
 }
 
 /// A no-op observer, useful as a base and in tests.
@@ -114,6 +122,9 @@ pub struct NullObserver;
 impl Observer for NullObserver {
     fn on_event(&mut self, _ev: &SimEvent) {}
     fn wants_stmt_exec(&self) -> bool {
+        false
+    }
+    fn wants_signal_changes(&self) -> bool {
         false
     }
 }

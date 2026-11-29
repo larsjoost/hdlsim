@@ -35,7 +35,9 @@ impl Simulator {
         if self.vals[sig as usize] == v {
             return false;
         }
-        // One clone each for `vals`/`prev`; the owned pair moves into the event.
+        // One clone each for `vals`/`prev`; the owned pair moves into the
+        // change event when one is built (gated below — inline Values clone
+        // as plain bytes, the saved work is the event build + dispatch).
         let old = std::mem::replace(&mut self.vals[sig as usize], v.clone());
         self.prev[sig as usize] = old.clone();
         // Worklist seed: the assign fixpoint re-evaluates exactly the
@@ -51,20 +53,27 @@ impl Simulator {
         }
         // Scheduling only enqueues (the pump runs processes): no emitted line changes.
         self.schedule_sensitive(sig, &old, &v);
-        self.emit(SimEvent::SignalChange {
-            sig,
-            old,
-            new: v,
-            time_fs: self.time,
-        });
-        if let Some(p) = self.cur_proc {
-            if self.last_driver[sig as usize].map(|(q, _)| q) != Some(p) {
-                self.emit(SimEvent::Driver {
-                    sig,
-                    proc: p,
-                    time_fs: self.time,
-                });
+        // The change events serve wave/debug/coverage consumers (see
+        // `Observer::wants_signal_changes`); a plain run's transcript opts
+        // out, so the events are not built at all.
+        if self.signal_change_watchers {
+            self.emit(SimEvent::SignalChange {
+                sig,
+                old,
+                new: v,
+                time_fs: self.time,
+            });
+            if let Some(p) = self.cur_proc {
+                if self.last_driver[sig as usize].map(|(q, _)| q) != Some(p) {
+                    self.emit(SimEvent::Driver {
+                        sig,
+                        proc: p,
+                        time_fs: self.time,
+                    });
+                }
             }
+        }
+        if let Some(p) = self.cur_proc {
             self.last_driver[sig as usize] = Some((p, self.time));
         }
         true
