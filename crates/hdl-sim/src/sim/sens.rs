@@ -11,8 +11,17 @@ use hdl_ir::value::{V0, V1};
 
 impl Simulator {
     /// Park a process on an event list, at most once per process. The
-    /// process's `sens_index` entries swap from its declared sensitivity to
-    /// the wait's edges — while parked, only those can wake it.
+    /// process's live wake list (`cur_sens`) swaps from its declared
+    /// sensitivity to the wait's edges — while parked, only those can wake
+    /// it.
+    ///
+    /// The index update is lazy: the wait's signals get a pid pushed, and
+    /// the process's other (declared) entries stay armed. Stale entries
+    /// cannot wake anything — the wake test resolves the process's live
+    /// list first — and `schedule_sensitive` compacts them when they
+    /// dominate a signal's list. This keeps park O(own edges) instead of
+    /// scanning (and reallocating) the shared per-signal lists, which on
+    /// clocked designs hold every parked process.
     pub(super) fn park(&mut self, pid: u32, edges: Vec<Edge>) {
         let i = pid as usize;
         if self.parked[i] {
@@ -30,32 +39,41 @@ impl Simulator {
                 self.flat.procs[pid as usize].origin, edges
             ));
         }
-        let old = std::mem::replace(&mut self.cur_sens[i], edges.clone());
-        for e in &old {
-            self.sens_index[e.sig as usize].retain(|(q, _)| *q != pid);
-        }
-        for e in &edges {
-            self.sens_index[e.sig as usize].push((pid, e.clone()));
+        self.saved_sens[i] = std::mem::take(&mut self.cur_sens[i]);
+        self.cur_sens[i] = edges;
+        for e in &self.cur_sens[i] {
+            self.sens_index[e.sig as usize].push(pid);
         }
         self.parked[i] = true;
     }
 
-    /// Release a process from its wait, swapping its `sens_index` entries back
-    /// to the declared sensitivity. Called before re-activation.
+    /// Re-park an `always` process on its declared sensitivity after its
+    /// body ran. `cur_sens` already holds that list and its index entries
+    /// stayed armed while the body ran (lazy removal), so parking is just
+    /// the flag — no clone, no index churn per activation.
+    pub(super) fn park_declared(&mut self, pid: u32) {
+        let i = pid as usize;
+        if self.parked[i] {
+            return;
+        }
+        self.parked[i] = true;
+    }
+
+    /// Release a process from its wait, restoring its declared sensitivity.
+    /// Called before re-activation.
     pub(super) fn unpark(&mut self, pid: u32) {
         let i = pid as usize;
         if !self.parked[i] {
             return;
         }
         self.parked[i] = false;
-        let old = std::mem::take(&mut self.cur_sens[i]);
-        for e in &old {
-            self.sens_index[e.sig as usize].retain(|(q, _)| *q != pid);
+        // Swap the declared list back out of the stash. An empty stash
+        // means the process parked on its declared list (`park_declared`)
+        // — `cur_sens` already holds it.
+        let declared = std::mem::take(&mut self.saved_sens[i]);
+        if !declared.is_empty() {
+            self.cur_sens[i] = declared;
         }
-        for e in &self.proc_sens[i] {
-            self.sens_index[e.sig as usize].push((pid, e.clone()));
-        }
-        self.cur_sens[i] = self.proc_sens[i].clone();
     }
 
     /// A signal changed: wake the processes in its fanout whose edge kind
@@ -87,16 +105,28 @@ impl Simulator {
         // list, or the wait they are parked on) includes `sig` are considered —
         // O(fanout) instead of scanning every process per write. Both passes
         // below only read `self` (the edge test uses old/new, the `iff` gate
-        // evaluates through `&self`), so the fanout list is iterated in place —
-        // cloning it per signal change showed up in profiles (a Vec of
-        // (proc, edge) pairs allocated and copied on every change).
-        let mut to_wake: Vec<u32> = Vec::new();
-        for (pid, e) in &self.sens_index[sig as usize] {
+        // evaluates through `&self`), so the fanout list is iterated in place.
+        //
+        // Each candidate's edge comes from its live list, not the index: the
+        // index may hold stale duplicates from earlier parks (lazy removal —
+        // see `park`), which are skipped here and compacted when they dominate.
+        let mut to_wake = std::mem::take(&mut self.wake_scratch);
+        to_wake.clear();
+        let mut stale = 0usize;
+        for &pid in &self.sens_index[sig as usize] {
+            let Some(e) = self.cur_sens[pid as usize].iter().find(|e| e.sig == sig) else {
+                stale += 1;
+                continue;
+            };
             if edge_of(&e.kind) && self.edge_iff_true(&e.iff) {
-                to_wake.push(*pid);
+                to_wake.push(pid);
             }
         }
-        for pid in to_wake {
+        let fanout = self.sens_index[sig as usize].len();
+        if stale >= 8 && stale * 2 >= fanout {
+            self.compact_sens_index(sig);
+        }
+        for pid in to_wake.drain(..) {
             if self.parked[pid as usize] && self.trace_on {
                 self.trace(format!(
                     "{}: woken by edge on signal {sig} ({})",
@@ -106,6 +136,15 @@ impl Simulator {
             self.unpark(pid);
             self.activate(pid);
         }
+        self.wake_scratch = to_wake;
+    }
+
+    /// Drop a signal's stale index entries (processes that no longer list
+    /// the signal in their live wake list). Piggybacks on the wake scan,
+    /// which already classified every entry.
+    fn compact_sens_index(&mut self, sig: FlatSigId) {
+        let idx = &mut self.sens_index[sig as usize];
+        idx.retain(|&pid| self.cur_sens[pid as usize].iter().any(|e| e.sig == sig));
     }
 
     /// The `iff` gate of a wake edge (SV LRM 9.4.2.3): the edge fires only

@@ -122,9 +122,15 @@ impl Observer for SharedCollector {
     fn on_event(&mut self, ev: &SimEvent) {
         self.0.borrow_mut().on_event(ev);
     }
+    fn wants_stmt_exec(&self) -> bool {
+        true
+    }
 }
 
 impl Observer for CoverageCollector {
+    fn wants_stmt_exec(&self) -> bool {
+        true
+    }
     fn on_event(&mut self, ev: &SimEvent) {
         match ev {
             SimEvent::StmtExec { span, .. } => {

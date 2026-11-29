@@ -11,8 +11,13 @@
 //! while evaluating trees owned by `flat` (continuous-assign expressions in
 //! the fixpoint, function bodies in `run_func`) — those live for the
 //! `Simulator`'s lifetime, so their node addresses are stable. Everything
-//! else (process bodies are consumed statement-by-statement, procedure
-//! bodies clone per call) churns addresses, so it walks uncached.
+//! else churns addresses (procedure bodies clone per call, assign widening
+//! allocates per evaluation, park/unpark clone Edge trees), so it walks
+//! uncached. Process trees are arena-stable, but a 2026-11 experiment
+//! arming the memo for them measured 6.84 → 8.3 s (four hash probes per
+//! `Bin` node cost more than walking the small subtrees) and one run of
+//! the umbrella self-checking testbench finished early — stale entries
+//! from an untracked clone path. Keep process evaluation uncached.
 
 use super::Simulator;
 use hdl_ir::value::Value;

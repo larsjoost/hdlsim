@@ -24,6 +24,7 @@ use hdl_syntax::source::Span;
 mod assign;
 mod build;
 mod ckpt;
+mod control;
 mod depend;
 mod eval;
 mod eval_call;
@@ -220,6 +221,10 @@ pub struct Simulator {
     /// resolve by formal count (`func_match`).
     funcs: HashMap<String, Vec<usize>>,
     observers: Vec<Box<dyn Observer>>,
+    /// Whether any observer consumes [`SimEvent::StmtExec`] (see
+    /// `Observer::wants_stmt_exec`); recomputed in `add_observer` and
+    /// `false` with no observers, gating the per-statement emit.
+    stmt_exec_watchers: bool,
     finished: bool,
     stopped: bool,
     started: bool,
@@ -299,16 +304,26 @@ pub struct Simulator {
     /// "Parked at a wait" per process — O(1) park check and wake. The wait's
     /// wake edges live in `sens_index` while parked (see `park`).
     parked: Vec<bool>,
-    /// Inverse of the processes' CURRENT sensitivity: signal → (proc, edge)
-    /// entries woken by a change on it. Non-parked processes contribute their
-    /// declared list; parked ones the edges of the wait they are parked on
-    /// (see `park`). Scheduling a changed signal is O(fanout) instead of
-    /// scanning every process's sensitivity list — the dominant cost on big
-    /// designs.
-    sens_index: Vec<Vec<(u32, Edge)>>,
-    /// Each process's entries currently in `sens_index` — `park` swaps them
-    /// out for the parked wait's edges; wake swaps them back.
+    /// Inverse of the processes' CURRENT sensitivity: signal → parked proc
+    /// ids woken by a change on it. Entries are armed lazily — `park` pushes
+    /// the wait's signals and leaves older entries in place; `schedule_sensitive`
+    /// resolves each candidate against the process's live list (`cur_sens`)
+    /// and compacts stale entries when they dominate. Scheduling a changed
+    /// signal is O(fanout) instead of scanning every process's sensitivity
+    /// list — the dominant cost on big designs.
+    sens_index: Vec<Vec<u32>>,
+    /// Each process's live wake list — the declared sensitivity, or the
+    /// edges of the wait it is parked on (`park` swaps them in, `unpark`
+    /// restores the declared list from `proc_sens`).
     cur_sens: Vec<Vec<Edge>>,
+    /// While parked on a wait: the declared list stashed by `park` and
+    /// restored by `unpark`. Empty whenever the process is not parked on an
+    /// explicit wait (including `park_declared` re-arms, where `cur_sens`
+    /// already holds the declared list).
+    saved_sens: Vec<Vec<Edge>>,
+    /// Reused wake-list scratch for `schedule_sensitive` (taken while in
+    /// use so nested calls from re-entrant scheduling stay correct).
+    wake_scratch: Vec<u32>,
     /// "Already queued in `active`" per process — O(1) activate dedupe.
     in_active: Vec<bool>,
     /// RNG state for $random (Cell so expression evaluation can stay &self).
@@ -429,89 +444,13 @@ pub struct Simulator {
 }
 
 impl Simulator {
-    /// Install an external stop flag (e.g. the live wave window's Stop
-    /// button): when set, `run` finishes at the next loop iteration.
-    pub fn set_stop_flag(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
-        self.stop_flag = Some(flag);
-    }
-
-    /// Install an external interrupt flag (SIGINT/SIGTERM): when set, the run
-    /// stops with a location dump (see [`Self::where_am_i`]) and exits with
-    /// `rc` — an agent (or human) staring at a hung run gets file:line of
-    /// the active process and the function chain instead of a bare kill.
-    pub fn set_interrupt_flag(
-        &mut self,
-        flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        rc: i32,
-    ) {
-        self.interrupt_flag = Some(flag);
-        self.interrupt_rc = rc;
-    }
-
-    /// Wall-clock budget for the whole run (`--max-wall`): on expiry the run
-    /// stops like an interrupt, with exit code 124 (timeout convention).
-    pub fn set_wall_budget(&mut self, budget: std::time::Duration) {
-        self.wall_budget = Some(budget);
-    }
-
-    /// Arm the execution traces (`--trace`, `--trace-dispatch`,
-    /// `--trace-picked`, `--trace-calls`): scheduler wait/wake lines on
-    /// stderr, overloaded-procedure dispatch picks, picked overload body
-    /// dumps, and call-tree roots. Armed before the run; environment
-    /// variables have no spell check, so these are explicit options.
-    pub fn set_trace(&mut self, scheduler: bool, dispatch: bool, picked: bool, calls: bool) {
-        self.trace_on = scheduler;
-        self.trace_dispatch = dispatch;
-        self.trace_picked = picked;
-        self.trace_calls = calls;
-    }
-
-    /// Interpreter steps per process activation (`--max-proc-steps`,
-    /// default 100M): the runaway-loop budget.
-    pub fn set_max_proc_steps(&mut self, n: u64) {
-        self.max_proc_steps = n;
-    }
-
-    /// User function/procedure nesting depth (`--max-func-depth`,
-    /// default 200): the runaway-recursion guard.
-    pub fn set_max_func_depth(&mut self, n: usize) {
-        self.max_func_depth = n;
-    }
-
-    /// Function calls per process activation (`--max-fn-calls`,
-    /// default 100M): catches loops whose body only calls functions.
-    pub fn set_max_fn_calls(&mut self, n: u64) {
-        self.max_fn_calls = n;
-    }
-
-    /// (reason, exit code) when the run ended via signal or wall budget.
-    pub fn interrupt_info(&self) -> Option<(String, i32)> {
-        self.interrupt_info.clone()
-    }
-
-    /// Cheap gate for hot loops (process bodies, fixpoint sweeps, event
-    /// batches): break and let the pump report the location.
-    pub fn stop_requested(&self) -> bool {
-        if let Some(f) = &self.interrupt_flag {
-            if f.load(std::sync::atomic::Ordering::Relaxed) {
-                return true;
-            }
-        }
-        if let Some(f) = &self.stop_flag {
-            if f.load(std::sync::atomic::Ordering::Relaxed) {
-                return true;
-            }
-        }
-        if let Some(budget) = self.wall_budget {
-            if self.wall_start.get().is_some_and(|s| s.elapsed() >= budget) {
-                return true;
-            }
-        }
-        false
-    }
-
     pub fn add_observer(&mut self, o: Box<dyn Observer>) {
+        // Per-statement events are only built when some observer consumes
+        // them: they are ~one per executed statement, and observers that
+        // ignore them (transcript, watchers, capture) declare that with
+        // `wants_stmt_exec() == false` so the build is skipped entirely.
         self.observers.push(o);
+        self.stmt_exec_watchers = self.observers.iter().any(|o| o.wants_stmt_exec());
     }
 
     pub fn flat(&self) -> &Flat {
