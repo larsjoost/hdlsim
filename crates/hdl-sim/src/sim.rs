@@ -198,6 +198,10 @@ pub struct Simulator {
     /// mid-phase, one cycle before the handshake it guards.
     delta_epoch: u64,
     sig_evt: Vec<u64>,
+    /// Per-signal precomputed "name's last segment starts with `__`" flag —
+    /// lowering-internal mirrors never wake processes (see
+    /// `schedule_sensitive`); the check runs on every signal change.
+    sig_internal: Vec<bool>,
     mems: Vec<Vec<Value>>, // per memory signal: mems[sig] if is_mem
     is_mem: Vec<bool>,
     active: VecDeque<u32>,
