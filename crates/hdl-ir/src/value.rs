@@ -4,9 +4,10 @@
 //! subset (`0`, `1`, `X`, `Z`). Bits are stored LSB-first: `bit(0)` is bit 0.
 //!
 //! Representation: states are nibble-packed (4 bits each, 16 per u64 word),
-//! so widths up to 32 live inline in two words and never touch the heap —
-//! the scalar/bus/integer widths that dominate expression evaluation. Wider
-//! values spill to one boxed word slice. This replaced a `Vec<u8>` per bit:
+//! so widths up to 64 live inline in four words and never touch the heap —
+//! the scalar/bus/integer widths that dominate expression evaluation (the
+//! umbrella design's median signal width is 52). Wider values spill to one
+//! boxed word slice. This replaced a `Vec<u8>` per bit:
 //! clones, binop results, and resizes of inline values are plain copies, and
 //! known-ness / equality are word tests.
 //!
@@ -52,12 +53,12 @@ const SET: u64 = 0x1111_1111_1111_1111;
 /// (anything but 0/1) — the word-level known-ness test.
 const NOT01: u64 = !SET;
 
-/// Widths at or below this live in two inline words (16 nibbles each).
-const INLINE_BITS: usize = 32;
+/// Widths at or below this live in four inline words (16 nibbles each).
+const INLINE_BITS: usize = 64;
 
 #[derive(Clone, Debug)]
 enum Packed {
-    Inline([u64; 2]),
+    Inline([u64; 4]),
     Heap(Box<[u64]>),
 }
 
@@ -107,8 +108,8 @@ fn spread16(x: u64) -> u64 {
 }
 
 /// Zero the padding nibbles (positions ≥ `width`) of a packed word slice.
-/// The inline form always carries two words, so for widths ≤ 16 the second
-/// word is padding in full.
+/// The inline form always carries four words, so widths that end inside a
+/// word leave its high nibbles as padding.
 #[inline]
 fn mask_padding(words: &mut [u64], width: usize) {
     for (j, word) in words.iter_mut().enumerate() {
@@ -143,7 +144,7 @@ impl Value {
     /// Fresh packed storage: `width` zeroed nibbles, inline when possible.
     fn storage(width: usize) -> Packed {
         if width <= INLINE_BITS {
-            Packed::Inline([0; 2])
+            Packed::Inline([0; 4])
         } else {
             Packed::Heap(vec![0u64; width.div_ceil(16)].into_boxed_slice())
         }
