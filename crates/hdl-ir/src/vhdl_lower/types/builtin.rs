@@ -18,20 +18,8 @@ impl<'a> Lower<'a> {
     /// values), std.textio justification literals, the file_open_kind /
     /// file_open_status / direction literals, and their type marks.
     fn register_builtin_consts(&mut self) {
-        Rc::make_mut(&mut self.consts).insert(
-            "true".into(),
-            Value {
-                bits: vec![V1],
-                real: false,
-            },
-        );
-        Rc::make_mut(&mut self.consts).insert(
-            "false".into(),
-            Value {
-                bits: vec![V0],
-                real: false,
-            },
-        );
+        Rc::make_mut(&mut self.consts).insert("true".into(), Value::from_bits(vec![V1]));
+        Rc::make_mut(&mut self.consts).insert("false".into(), Value::from_bits(vec![V0]));
         // severity_level literals (std.standard) — passed to vital_*/assert
         // helper procedures as plain values, e.g. `MsgSeverity => ERROR`.
         Rc::make_mut(&mut self.consts).insert("note".into(), Value::from_u64(32, 0));
@@ -132,7 +120,7 @@ impl<'a> Lower<'a> {
                     bits.push(if b >> i & 1 == 1 { V1 } else { V0 });
                 }
             }
-            Rc::make_mut(&mut self.consts).insert(n.to_string(), Value { bits, real: false });
+            Rc::make_mut(&mut self.consts).insert(n.to_string(), Value::from_bits(bits));
         }
         for (n, ret) in [
             ("to_string", 32usize),

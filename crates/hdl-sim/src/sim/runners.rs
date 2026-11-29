@@ -500,7 +500,7 @@ fn slot_splice(locals: &mut [Value], s: usize, off: usize, w: usize, v: &Value) 
     if locals[s].bits().len() < off + w {
         let mut bits = locals[s].bits().to_vec();
         bits.resize(off + w, VX);
-        locals[s] = Value { bits, real: false };
+        locals[s] = Value::from_bits(bits);
     }
     for b in 0..w {
         locals[s].set_bit(off + b, v.bit(b));

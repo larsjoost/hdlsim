@@ -16,7 +16,7 @@ pub(super) fn pack_str_value(s: &str) -> Value {
             bits[(n - 1 - bi) * 8 + j] = if (b >> j) & 1 == 1 { V1 } else { V0 };
         }
     }
-    Value { bits, real: false }
+    Value::from_bits(bits)
 }
 
 /// Inverse of [`pack_str_value`]: bytes of a packed string Value → String.
@@ -86,14 +86,14 @@ pub(super) fn vhdl_radix_string(v: &Value, radix: u32) -> String {
 pub(super) fn sign_extend(v: &Value, width: usize) -> Value {
     let w = width.max(v.width()).max(1);
     let mut bits = vec![V0; w];
-    bits[..v.width()].copy_from_slice(v.bits());
+    bits[..v.width()].copy_from_slice(&v.bits());
     let sign = v.bit(v.width().saturating_sub(1));
     if sign != V0 && sign != V1 {
         bits[v.width()..w].fill(sign); // X/Z sign-extends as X/Z
     } else if sign == V1 {
         bits[v.width()..w].fill(V1);
     }
-    Value { bits, real: false }
+    Value::from_bits(bits)
 }
 
 pub(super) fn truthy(v: &Value) -> bool {

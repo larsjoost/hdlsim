@@ -1,16 +1,29 @@
 //! Multi-state logic values — the shared data model of the simulator.
 //!
 //! Each bit is one of the nine VHDL `std_logic` states; Verilog uses the 4-state
-//! subset (`0`, `1`, `X`, `Z`). Bits are stored LSB-first: `bits[0]` is bit 0.
+//! subset (`0`, `1`, `X`, `Z`). Bits are stored LSB-first: `bit(0)` is bit 0.
+//!
+//! Representation: states are nibble-packed (4 bits each, 16 per u64 word),
+//! so widths up to 32 live inline in two words and never touch the heap —
+//! the scalar/bus/integer widths that dominate expression evaluation. Wider
+//! values spill to one boxed word slice. This replaced a `Vec<u8>` per bit:
+//! clones, binop results, and resizes of inline values are plain copies, and
+//! known-ness / equality are word tests.
 //!
 //! Invariants:
-//! - `bits[i]` is always one of the `V*` constants below.
-//! - Arithmetic/bitwise results propagate X/Z: if any operand bit is not 0/1,
+//! - every stored nibble is one of the `V*` constants below;
+//! - nibbles at positions ≥ `width` are always `V0` (padding), so word
+//!   equality is value equality and out-of-range reads can still report `X`
+//!   through [`Value::bit`] like a bit-select would;
+//! - arithmetic/bitwise results propagate X/Z: if any operand bit is not 0/1,
 //!   the corresponding result bit is X (except `===`/`!==`, which compare X/Z).
 
 use serde::Serialize;
 mod fmt;
 mod ops;
+
+#[cfg(test)]
+mod tests;
 
 /// Bit state constants (matching VHDL std_logic ordering where applicable).
 pub const V0: u8 = 0;
@@ -32,56 +45,175 @@ pub fn is_xz(b: u8) -> bool {
     matches!(b, VX | VZ | VW | VU)
 }
 
+/// `1` in every nibble — the additive unit for fill words and the mask of
+/// the 0/1 sub-state each nibble carries.
+const SET: u64 = 0x1111_1111_1111_1111;
+/// Bits 1–3 of every nibble: nonzero iff any nibble holds a state above 1
+/// (anything but 0/1) — the word-level known-ness test.
+const NOT01: u64 = !SET;
+
+/// Widths at or below this live in two inline words (16 nibbles each).
+const INLINE_BITS: usize = 32;
+
+#[derive(Clone, Debug)]
+enum Packed {
+    Inline([u64; 2]),
+    Heap(Box<[u64]>),
+}
+
 #[derive(Clone, Debug)]
 pub struct Value {
-    pub bits: Vec<u8>,
+    /// HDL bit count. Constructors clamp 0 → 1; [`Value::from_bits`] keeps
+    /// the given length (an empty state vector stays empty, as the old
+    /// public field allowed).
+    width: u32,
     /// Real-typed marker: the bits are an IEEE-754 f64 (VHDL `real`).
     /// Widths alone cannot tell a 64-bit vector from a real; function
     /// frames hold real formals/locals that only this marker identifies.
     /// Equality ignores it (same bits compare equal).
     pub real: bool,
+    packed: Packed,
 }
 
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
-        self.bits == other.bits
+        self.width == other.width && self.words() == other.words()
     }
 }
 
 impl Eq for Value {}
 
+/// State of bit `i` in a packed word slice.
+#[inline]
+fn nib(words: &[u64], i: usize) -> u8 {
+    (words[i >> 4] >> ((i & 15) << 2)) as u8 & 0xF
+}
+
+/// Write state `b` to bit `i` of a packed word slice.
+#[inline]
+fn set_nib(words: &mut [u64], i: usize, b: u8) {
+    let sh = (i & 15) << 2;
+    words[i >> 4] = (words[i >> 4] & !(0xF << sh)) | (((b & 0xF) as u64) << sh);
+}
+
+/// The low 16 bits of `x` as nibbles: bit `i` → nibble `i`.
+#[inline]
+fn spread16(x: u64) -> u64 {
+    let mut r = 0;
+    for i in 0..16 {
+        r |= ((x >> i) & 1) << (4 * i);
+    }
+    r
+}
+
+/// Zero the padding nibbles (positions ≥ `width`) of a packed word slice.
+/// The inline form always carries two words, so for widths ≤ 16 the second
+/// word is padding in full.
+#[inline]
+fn mask_padding(words: &mut [u64], width: usize) {
+    for (j, word) in words.iter_mut().enumerate() {
+        let base = j * 16;
+        if width <= base {
+            *word = 0;
+        } else if width - base < 16 {
+            *word &= (1u64 << (4 * (width - base))) - 1;
+        }
+    }
+}
+
+impl Packed {
+    #[inline]
+    fn words(&self) -> &[u64] {
+        match self {
+            Packed::Inline(w) => w,
+            Packed::Heap(h) => h,
+        }
+    }
+
+    #[inline]
+    fn words_mut(&mut self) -> &mut [u64] {
+        match self {
+            Packed::Inline(w) => w,
+            Packed::Heap(h) => h,
+        }
+    }
+}
+
 impl Value {
-    /// The per-bit states, LSB-first (`bits()[0]` is bit 0). Read-only view
-    /// of the internal storage; point writes go through [`Value::set_bit`].
-    pub fn bits(&self) -> &[u8] {
-        &self.bits
+    /// Fresh packed storage: `width` zeroed nibbles, inline when possible.
+    fn storage(width: usize) -> Packed {
+        if width <= INLINE_BITS {
+            Packed::Inline([0; 2])
+        } else {
+            Packed::Heap(vec![0u64; width.div_ceil(16)].into_boxed_slice())
+        }
     }
 
-    /// A value from per-bit states (LSB-first), not real-typed. The states
-    /// must be the `V*` constants — the same invariant the old public field
-    /// had (rendering indexes the state table with them).
-    pub fn from_bits(bits: Vec<u8>) -> Value {
-        Value { bits, real: false }
+    #[inline]
+    fn words(&self) -> &[u64] {
+        self.packed.words()
     }
 
-    /// [`Value::from_bits`] plus the real-typed marker (IEEE-754 payload).
-    pub fn from_bits_real(bits: Vec<u8>, real: bool) -> Value {
-        Value { bits, real }
+    #[inline]
+    fn words_mut(&mut self) -> &mut [u64] {
+        self.packed.words_mut()
+    }
+
+    /// Build a `width`-bit value with bit `i` holding `bit(i) & 0xF`.
+    fn pack(width: usize, mut bit: impl FnMut(usize) -> u8) -> Value {
+        let mut packed = Value::storage(width);
+        let ws = packed.words_mut();
+        for (j, word) in ws.iter_mut().enumerate() {
+            let mut acc = 0u64;
+            for k in 0..16 {
+                let i = j * 16 + k;
+                if i >= width {
+                    break;
+                }
+                acc |= ((bit(i) & 0xF) as u64) << (4 * k);
+            }
+            *word = acc;
+        }
+        Value {
+            width: width as u32,
+            real: false,
+            packed,
+        }
     }
 
     pub fn new(width: usize, fill: u8) -> Value {
+        let w = width.max(1);
+        let fw = (fill as u64 & 0xF).wrapping_mul(SET);
+        let mut packed = Value::storage(w);
+        let ws = packed.words_mut();
+        for word in ws.iter_mut() {
+            *word = fw;
+        }
+        mask_padding(ws, w);
         Value {
-            bits: vec![fill; width.max(1)],
+            width: w as u32,
             real: false,
+            packed,
         }
     }
 
     pub fn from_u64(width: usize, v: u64) -> Value {
-        let mut bits = vec![V0; width.max(1)];
-        for (i, b) in bits.iter_mut().enumerate().take(width.min(64)) {
-            *b = if (v >> i) & 1 == 1 { V1 } else { V0 };
+        let w = width.max(1);
+        let mut packed = Value::storage(w);
+        let ws = packed.words_mut();
+        for (j, word) in ws.iter_mut().enumerate() {
+            *word = if j * 16 < 64 {
+                spread16(v >> (16 * j))
+            } else {
+                0
+            };
         }
-        Value { bits, real: false }
+        mask_padding(ws, w);
+        Value {
+            width: w as u32,
+            real: false,
+            packed,
+        }
     }
 
     /// All-X value of the given width.
@@ -91,56 +223,75 @@ impl Value {
 
     /// Single-bit value from a bit state constant (`V0`, `V1`, `VX`, …).
     pub fn from_bit(b: u8) -> Value {
-        Value {
-            bits: vec![b],
-            real: false,
-        }
+        Value::from_bits(vec![b])
+    }
+
+    /// A value from per-bit states (LSB-first), not real-typed. The states
+    /// must be the `V*` constants — rendering indexes the state table with
+    /// them (the same invariant the old public field had).
+    pub fn from_bits(bits: Vec<u8>) -> Value {
+        Value::pack(bits.len(), |i| bits[i])
+    }
+
+    /// [`Value::from_bits`] plus the real-typed marker (IEEE-754 payload).
+    pub fn from_bits_real(bits: Vec<u8>, real: bool) -> Value {
+        let mut v = Value::from_bits(bits);
+        v.real = real;
+        v
     }
 
     /// 64-bit value holding the IEEE-754 bit pattern of `x` (a `real` signal).
     pub fn from_f64(x: f64) -> Value {
-        Value {
-            bits: Value::from_u64(64, x.to_bits()).bits,
-            real: true,
-        }
+        let mut v = Value::from_u64(64, x.to_bits());
+        v.real = true;
+        v
     }
 
     /// Interpret a 64-bit value as f64 (real signals). None if not 64 known bits.
     pub fn to_f64(&self) -> Option<f64> {
-        if self.bits.len() != 64 || !self.is_known() {
+        if self.width() != 64 || !self.is_known() {
             return None;
         }
         Some(f64::from_bits(self.to_u64()?))
     }
 
+    /// The per-bit states, LSB-first. This materializes one byte per bit
+    /// from the packed form — hot paths read states through [`Value::bit`]
+    /// or the packed words instead.
+    pub fn bits(&self) -> Vec<u8> {
+        let ws = self.words();
+        (0..self.width as usize).map(|i| nib(ws, i)).collect()
+    }
+
     pub fn width(&self) -> usize {
-        self.bits.len()
+        self.width as usize
     }
 
     pub fn bit(&self, i: usize) -> u8 {
-        if i < self.bits.len() {
-            self.bits[i]
+        if i < self.width as usize {
+            nib(self.words(), i)
         } else {
             VX // out-of-range read is X in Verilog
         }
     }
 
     pub fn set_bit(&mut self, i: usize, b: u8) {
-        if i < self.bits.len() {
-            self.bits[i] = b;
+        if i < self.width as usize {
+            set_nib(self.words_mut(), i, b);
         }
     }
 
     /// Numeric value if all bits are 0/1, else None.
     pub fn to_u64(&self) -> Option<u64> {
-        let mut v = 0u64;
-        for (i, &b) in self.bits.iter().enumerate() {
-            if !is_known(b) {
+        let ws = self.words();
+        for &word in ws {
+            if word & NOT01 != 0 {
                 return None;
             }
-            if i < 64 && b == V1 {
-                v |= 1 << i;
-            }
+        }
+        let mut v = 0u64;
+        for i in 0..(self.width as usize).min(64) {
+            v |= ((nib(ws, i) & 1) as u64) << i;
         }
         Some(v)
     }
@@ -160,30 +311,60 @@ impl Value {
         }
     }
 
+    /// Signed i128 reading with the sign bit at `w-1` (w ≤ 128): the signed
+    /// comparison path in the kernel sign-extends both operands to the
+    /// comparison width before ordering them. None unless every bit is 0/1.
+    /// Bits beyond the value's own width read as 0 (zero-extended).
+    pub fn to_i128_signed(&self, w: usize) -> Option<i128> {
+        if !self.is_known() || w == 0 {
+            return None;
+        }
+        let mut x: i128 = 0;
+        for i in 0..w.min(128) {
+            if self.bit(i) == V1 {
+                x |= 1i128 << i;
+            }
+        }
+        if w < 128 && self.bit(w - 1) == V1 {
+            x |= -1i128 << w; // sign bit
+        }
+        Some(x)
+    }
+
     pub fn is_known(&self) -> bool {
-        self.bits.iter().all(|&b| is_known(b))
+        self.words().iter().all(|&w| w & NOT01 == 0)
     }
 
     /// Whether any bit is a metavalue (x/z/w/…). X-only debug filters use
     /// this to catch transitions into unknown states.
     pub fn has_meta(&self) -> bool {
-        self.bits.iter().any(|&b| !is_known(b))
+        !self.is_known()
     }
+
+    /// Whether any bit holds state `s` (`VDASH` checks in matching compares).
+    pub(super) fn has_state(&self, s: u8) -> bool {
+        let ws = self.words();
+        (0..self.width as usize).any(|i| nib(ws, i) == s)
+    }
+
     /// Resize to `width` bits (zero-extend; Verilog unsigned default).
     pub fn resize(&self, width: usize) -> Value {
-        let mut bits = vec![V0; width.max(1)];
-        let n = width.min(self.bits.len());
-        bits[..n].copy_from_slice(&self.bits[..n]);
-        // Extension bits of an X/Z value stay X.
-        if self.bits.iter().any(|&b| !is_known(b)) && width > self.bits.len() {
-            for i in self.bits.len()..width {
-                bits[i] = VX;
+        let w = width.max(1);
+        let src_w = self.width as usize;
+        let ws = self.words();
+        let meta = self.has_meta();
+        let real = self.real;
+        let mut v = Value::pack(w, |i| {
+            if i < src_w {
+                nib(ws, i)
+            } else if meta {
+                VX // extension bits of an X/Z value stay X
+            } else {
+                V0
             }
-        }
-        Value {
-            bits,
-            real: self.real,
-        }
+        });
+        v.real = real;
+        v
     }
 
     /// VHDL-2008 matching equality (`?=` / `case?`): choice bits of `VDASH`
@@ -193,34 +374,42 @@ impl Value {
         let w = self.width().max(choice.width()).max(1);
         let a = self.resize(w);
         let b = choice.resize(w);
-        a.bits
-            .iter()
-            .zip(b.bits.iter())
-            .all(|(x, c)| *c == VDASH || x == c)
+        let (aw, bw) = (a.words(), b.words());
+        (0..w).all(|i| {
+            let c = nib(bw, i);
+            c == VDASH || nib(aw, i) == c
+        })
     }
 
     /// Concatenate: `parts[0]` is the most significant part (Verilog `{a, b}`).
     pub fn concat(parts: &[Value]) -> Value {
         let total: usize = parts.iter().map(|p| p.width()).sum();
-        let mut bits = vec![VX; total.max(1)];
-        let mut shift = 0;
-        for p in parts.iter().rev() {
-            for (i, &b) in p.bits.iter().enumerate() {
-                bits[shift + i] = b;
-            }
-            shift += p.width();
+        if total == 0 {
+            return Value::x(1);
         }
-        Value { bits, real: false }
+        let mut packed = Value::storage(total);
+        let ws = packed.words_mut();
+        let mut off = 0;
+        for p in parts.iter().rev() {
+            let pws = p.words();
+            for k in 0..p.width() {
+                set_nib(ws, off + k, nib(pws, k));
+            }
+            off += p.width();
+        }
+        Value {
+            width: total as u32,
+            real: false,
+            packed,
+        }
     }
 
     /// Slice `bits[lsb..=msb]` (inclusive, Verilog `[msb:lsb]`).
     pub fn slice(&self, msb: usize, lsb: usize) -> Value {
-        let msb = msb.min(self.bits.len().saturating_sub(1));
+        let msb = msb.min(self.width().saturating_sub(1));
         let lsb = lsb.min(msb);
-        Value {
-            bits: self.bits[lsb..=msb].to_vec(),
-            real: false,
-        }
+        let ws = self.words();
+        Value::pack(msb - lsb + 1, |i| nib(ws, lsb + i))
     }
 }
 
@@ -284,234 +473,4 @@ pub enum UnOp {
     RedXnor,
     /// VHDL `abs x` — absolute value (two's complement).
     Abs,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn json_hex_for_clean_values_msb_first() {
-        assert_eq!(
-            serde_json::to_string(&Value::from_u64(8, 0xA5)).unwrap(),
-            r#"{"w":8,"hex":"a5"}"#
-        );
-        assert_eq!(
-            serde_json::to_string(&Value::from_u64(12, 0xABC)).unwrap(),
-            r#"{"w":12,"hex":"abc"}"#
-        );
-        // Width not a multiple of 4: the top digit holds the leftover bits.
-        assert_eq!(
-            serde_json::to_string(&Value::from_u64(6, 0b11_1111)).unwrap(),
-            r#"{"w":6,"hex":"f3"}"#
-        );
-        assert_eq!(
-            serde_json::to_string(&Value {
-                bits: vec![V1],
-                real: false,
-            })
-            .unwrap(),
-            r#"{"w":1,"hex":"1"}"#
-        );
-    }
-
-    #[test]
-    fn json_bits_string_for_x_z_and_metavalues() {
-        // LSB-first [1,0,x,z] reads MSB-first as "zx01".
-        let v = Value {
-            bits: vec![V1, V0, VX, VZ],
-            real: false,
-        };
-        assert_eq!(
-            serde_json::to_string(&v).unwrap(),
-            r#"{"w":4,"bits":"zx01"}"#
-        );
-        // Weak and metavalue states keep their own letters — no aliasing to
-        // strong 0/1 (W must not look low, U must not look like a zero init).
-        let v = Value {
-            bits: vec![VW, VL, VH, VDASH, VU, V0, V1, VZ],
-            real: false,
-        };
-        assert_eq!(
-            serde_json::to_string(&v).unwrap(),
-            r#"{"w":8,"bits":"z10u-hlw"}"#
-        );
-        assert_eq!(
-            serde_json::to_string(&Value {
-                bits: vec![VZ],
-                real: false,
-            })
-            .unwrap(),
-            r#"{"w":1,"bits":"z"}"#
-        );
-    }
-
-    #[test]
-    fn fmt_value_binary_hex_real_and_meta() {
-        // Narrow clean values read as binary (bit positions visible).
-        assert_eq!(Value::from_u64(4, 0b0001).fmt_value(), "0b0001");
-        assert_eq!(Value::from_u64(8, 0).fmt_value(), "0b00000000");
-        // Wider clean values read as hex; leading zero nibbles collapse.
-        assert_eq!(Value::from_u64(16, 0x00ff).fmt_value(), "0xff");
-        assert_eq!(Value::from_u64(16, 0x1000).fmt_value(), "0x1000");
-        assert_eq!(Value::from_u64(12, 0xf).fmt_value(), "0xf");
-        assert_eq!(Value::from_u64(10, 0b11_1111).fmt_value(), "0xf3");
-        assert_eq!(Value::from_u64(12, 0).fmt_value(), "0x0");
-        // Real-typed values decode the f64.
-        let mut r = Value::from_u64(64, 0);
-        r.real = true;
-        assert_eq!(r.fmt_value(), "r=0");
-        let mut one = Value::from_u64(64, 1.5f64.to_bits());
-        one.real = true;
-        assert_eq!(one.fmt_value(), "r=1.5");
-        // Metavalues print one state letter per bit, MSB first, quoted.
-        let m = Value {
-            bits: vec![V1, V0, VX, VZ],
-            real: false,
-        };
-        assert_eq!(m.fmt_value(), r#""zx01""#);
-    }
-
-    #[test]
-    fn has_meta_distinguishes_clean_from_unknown() {
-        assert!(!Value::from_u64(4, 0b1010).has_meta());
-        assert!(Value {
-            bits: vec![V0, VW, V1],
-            real: false,
-        }
-        .has_meta());
-        assert!(!Value::from_u64(1, 0).has_meta());
-    }
-
-    #[test]
-    fn from_u64_roundtrip() {
-        let v = Value::from_u64(8, 0xA5);
-        assert_eq!(v.to_u64(), Some(0xA5));
-        assert_eq!(v.bit(0), V1);
-        assert_eq!(v.bit(1), V0);
-        assert_eq!(v.bit(7), V1);
-    }
-
-    #[test]
-    fn to_i64_sign_extends_from_width() {
-        // A width-32 integer holding -1 must read as -1, not 4294967295:
-        // range-bound arithmetic (`0 to N-1` with N=0) depends on it.
-        assert_eq!(Value::from_u64(32, u32::MAX as u64).to_i64(), Some(-1));
-        assert_eq!(Value::from_u64(32, 5).to_i64(), Some(5));
-        assert_eq!(Value::from_u64(8, 0xFF).to_i64(), Some(-1));
-        assert_eq!(Value::from_u64(64, u64::MAX).to_i64(), Some(-1));
-        assert_eq!(Value::x(4).to_i64(), None);
-    }
-
-    #[test]
-    fn x_propagates_through_and() {
-        let a = Value::from_u64(4, 0b1100);
-        let b = Value::x(4);
-        let r = a.binop(BinOp::BAnd, &b);
-        assert_eq!(r.bit(0), V0); // 0 & x = 0
-        assert_eq!(r.bit(2), VX); // 1 & x = x
-    }
-
-    #[test]
-    fn strict_eq_compares_x() {
-        let a = Value::x(4);
-        let b = Value::x(4);
-        assert_eq!(a.binop(BinOp::EqStrict, &b).to_u64(), Some(1));
-        let c = Value::from_u64(4, 0);
-        assert_eq!(a.binop(BinOp::EqStrict, &c).to_u64(), Some(0));
-    }
-
-    #[test]
-    fn nonstrict_eq_with_x_is_x() {
-        let a = Value::x(4);
-        let c = Value::from_u64(4, 0);
-        let r = a.binop(BinOp::Eq, &c);
-        assert_eq!(r.to_u64(), None); // X result
-    }
-
-    #[test]
-    fn arithmetic_and_resize() {
-        let a = Value::from_u64(8, 200);
-        let b = Value::from_u64(8, 100);
-        assert_eq!(a.binop(BinOp::Add, &b).to_u64(), Some(44)); // wraps at 8 bits
-        let w = a.resize(16);
-        assert_eq!(w.to_u64(), Some(200));
-        assert_eq!(w.width(), 16);
-    }
-
-    #[test]
-    fn concat_and_slice() {
-        let a = Value::from_u64(4, 0xA);
-        let b = Value::from_u64(4, 0x5);
-        let c = Value::concat(&[a, b]); // a is MSB
-        assert_eq!(c.to_u64(), Some(0xA5));
-        let s = c.slice(3, 0);
-        assert_eq!(s.to_u64(), Some(0x5));
-    }
-
-    #[test]
-    fn f64_roundtrip() {
-        for f in [0.0, 1.5, -2.25, 7.5, 1e300, 1e-300, std::f64::consts::PI] {
-            let v = Value::from_f64(f);
-            assert_eq!(v.width(), 64);
-            assert_eq!(v.to_f64(), Some(f));
-        }
-        assert_eq!(Value::x(64).to_f64(), None);
-        assert_eq!(Value::from_u64(32, 5).to_f64(), None);
-    }
-
-    #[test]
-    fn pow() {
-        let two = Value::from_u64(32, 2);
-        let three = Value::from_u64(32, 3);
-        assert_eq!(two.binop(BinOp::Pow, &three).to_u64(), Some(8));
-        assert_eq!(three.binop(BinOp::Pow, &two).to_u64(), Some(9));
-        assert_eq!(
-            Value::from_u64(32, 5)
-                .binop(BinOp::Pow, &Value::from_u64(32, 0))
-                .to_u64(),
-            Some(1)
-        );
-        // Overflow saturates (then truncates to the 32-bit operand width).
-        assert_eq!(
-            two.binop(BinOp::Pow, &Value::from_u64(32, 100)).to_u64(),
-            Some(u32::MAX as u64)
-        );
-        // Unknown exponent → X.
-        assert_eq!(two.binop(BinOp::Pow, &Value::x(32)).to_u64(), None);
-    }
-
-    #[test]
-    fn display_hex_and_bin() {
-        let v = Value::from_u64(8, 0xA5);
-        assert_eq!(v.display("h"), "a5");
-        assert_eq!(v.display("b"), "10100101");
-        let x = Value::x(4);
-        assert_eq!(x.display("h"), "x");
-    }
-
-    #[test]
-    fn shifts() {
-        let a = Value::from_u64(8, 1);
-        let b = Value::from_u64(8, 3);
-        assert_eq!(a.binop(BinOp::Shl, &b).to_u64(), Some(8));
-        let c = Value::from_u64(8, 8);
-        assert_eq!(c.binop(BinOp::Shr, &b).to_u64(), Some(1));
-    }
-
-    #[test]
-    fn rotates_stay_within_operand_width() {
-        let v = Value::from_u64(8, 0x0F);
-        let n = Value::from_u64(32, 4); // wide amount must not widen the result
-        let rol = v.binop(BinOp::Rol, &n);
-        let ror = v.binop(BinOp::Ror, &n);
-        assert_eq!(rol.width(), 8);
-        assert_eq!(rol.to_u64(), Some(0xF0));
-        assert_eq!(ror.to_u64(), Some(0xF0));
-        let one = Value::from_u64(32, 1);
-        assert_eq!(v.binop(BinOp::Ror, &one).to_u64(), Some(0x87));
-        // Arithmetic shift right sign-extends within the width.
-        let s = Value::from_u64(8, 0xF0);
-        assert_eq!(s.binop(BinOp::Sar, &one).to_u64(), Some(0xF8));
-    }
 }

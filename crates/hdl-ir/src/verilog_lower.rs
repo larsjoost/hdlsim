@@ -629,7 +629,7 @@ fn pack_str(s: &str) -> Value {
             bits[(n - 1 - bi) * 8 + j] = if (b >> j) & 1 == 1 { V1 } else { V0 };
         }
     }
-    Value { bits, real: false }
+    Value::from_bits(bits)
 }
 
 fn type_kw_width(t: &str) -> Option<usize> {

@@ -430,8 +430,8 @@ fn ce_resize(
     let v = ce_impl(e, env, funcs, extras, slots)?;
     if signed && v.width() < width {
         let mut bits = vec![if v.bit(v.width() - 1) == V1 { V1 } else { V0 }; width];
-        bits[..v.width()].copy_from_slice(v.bits());
-        Some(Value { bits, real: false })
+        bits[..v.width()].copy_from_slice(&v.bits());
+        Some(Value::from_bits(bits))
     } else {
         Some(v.resize(width))
     }

@@ -322,7 +322,7 @@ impl Simulator {
                     *b = v;
                 }
             }
-            return Value { bits, real: false };
+            return Value::from_bits(bits);
         }
         Value::x(w)
     }

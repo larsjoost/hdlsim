@@ -219,21 +219,7 @@ impl Simulator {
         // Comparisons must be signed; arithmetic is two's
         // complement so the unsigned binop is exact for it.
         if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
-            let to_i = |v: &Value| -> Option<i128> {
-                if !v.is_known() {
-                    return None;
-                }
-                let mut x: i128 = 0;
-                for (i, &b) in v.bits().iter().enumerate() {
-                    if b == V1 {
-                        x |= 1 << i;
-                    }
-                }
-                if w < 128 && v.bit(w - 1) == V1 {
-                    x |= -1i128 << w; // sign bit
-                }
-                Some(x)
-            };
+            let to_i = |v: &Value| v.to_i128_signed(w);
             return match (to_i(&l2), to_i(&r2)) {
                 (Some(a), Some(b)) => Value::from_u64(
                     1,

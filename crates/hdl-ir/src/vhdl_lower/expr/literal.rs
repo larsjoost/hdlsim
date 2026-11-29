@@ -135,7 +135,7 @@ impl<'a> Lower<'a> {
                 }
             }
         }
-        Some(self.lit_vec_mark(Value { bits, real: false }))
+        Some(self.lit_vec_mark(Value::from_bits(bits)))
     }
 
     /// Character literal: the std_logic alphabet keeps its 1-bit value
@@ -153,18 +153,14 @@ impl<'a> Lower<'a> {
             b'u' => VU,
             b'-' | b'l' | b'h' | b'w' | b'x' => VX,
             _ => {
-                return Some(Expr::Lit(Value {
-                    bits: (0..8)
+                return Some(Expr::Lit(Value::from_bits(
+                    (0..8)
                         .map(|j| if (c >> j) & 1 == 1 { V1 } else { V0 })
                         .collect(),
-                    real: false,
-                }));
+                )));
             }
         };
-        Some(Expr::Lit(Value {
-            bits: vec![b],
-            real: false,
-        }))
+        Some(Expr::Lit(Value::from_bits(vec![b])))
     }
 
     /// String literal: a string of bit characters is a std_logic_vector
@@ -198,7 +194,7 @@ impl<'a> Lower<'a> {
                 _ => VX,
             };
         }
-        self.lit_vec_mark(Value { bits, real: false })
+        self.lit_vec_mark(Value::from_bits(bits))
     }
 
     /// ASCII text value: first char in the high byte (MSB-first), so
@@ -215,7 +211,7 @@ impl<'a> Lower<'a> {
                 bits[(n - 1 - bi) * 8 + j] = if (b >> j) & 1 == 1 { V1 } else { V0 };
             }
         }
-        self.lit_vec_mark(Value { bits, real: false })
+        self.lit_vec_mark(Value::from_bits(bits))
     }
 
     /// Numeric literal: universal integer, or a real (`2.71828_...`,

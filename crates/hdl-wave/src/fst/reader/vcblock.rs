@@ -27,10 +27,7 @@ fn char_to_bit(c: u8) -> u8 {
 
 /// MSB-first FST value string (one char per bit) back to a `Value` (LSB-first bits).
 fn value_from_chars(chars: &[u8]) -> Value {
-    Value {
-        bits: chars.iter().rev().map(|&c| char_to_bit(c)).collect(),
-        real: false,
-    }
+    Value::from_bits(chars.iter().rev().map(|&c| char_to_bit(c)).collect())
 }
 
 /// The leading part of one VC block: times/memory bookkeeping (ignored) and

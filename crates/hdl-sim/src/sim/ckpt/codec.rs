@@ -33,7 +33,7 @@ impl<'a> W<'a> {
     }
     pub(super) fn value(&mut self, v: &Value) {
         self.u32(v.bits().len() as u32);
-        self.buf.extend_from_slice(v.bits());
+        self.buf.extend_from_slice(&v.bits());
     }
 }
 
@@ -83,9 +83,6 @@ impl<'a> R<'a> {
         if n > (1 << 24) {
             return Err("value too large".to_string());
         }
-        Ok(Value {
-            bits: self.take(n)?.to_vec(),
-            real: false,
-        })
+        Ok(Value::from_bits(self.take(n)?.to_vec()))
     }
 }

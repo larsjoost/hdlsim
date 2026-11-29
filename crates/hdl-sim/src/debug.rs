@@ -20,10 +20,7 @@ pub fn fmt_value(v: &Value) -> String {
     if v.bits().iter().all(|b| *b == 0 || *b == 1) {
         if v.bits().len() > 64 {
             // Wide clean value (e.g. a memory init): show the low 64 bits.
-            let low = Value {
-                bits: v.bits()[..64].to_vec(),
-                real: false,
-            };
+            let low = Value::from_bits(v.bits()[..64].to_vec());
             return format!("{}…({} bits)", fmt_value(&low), v.bits().len());
         }
         let mut hex = String::with_capacity(v.bits().len() / 4 + 3);

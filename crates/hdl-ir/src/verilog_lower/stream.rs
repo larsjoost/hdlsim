@@ -28,10 +28,7 @@ pub fn stream_reverse(v: &Value, slice: u32) -> Value {
             }
         })
         .collect();
-    Value {
-        bits: out,
-        real: false,
-    }
+    Value::from_bits(out)
 }
 
 #[cfg(test)]
@@ -40,10 +37,7 @@ mod tests {
     use crate::value::{V0, V1};
 
     fn vbits(bits: &[u8]) -> Value {
-        Value {
-            bits: bits.to_vec(),
-            real: false,
-        }
+        Value::from_bits(bits.to_vec())
     }
 
     #[test]

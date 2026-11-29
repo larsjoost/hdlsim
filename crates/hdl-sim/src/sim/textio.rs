@@ -61,14 +61,7 @@ impl Simulator {
                     nb[(add - 1 - bi) * 8 + j] = if (b >> j) & 1 == 1 { V1 } else { V0 };
                 }
             }
-            self.store_value(
-                target,
-                Value {
-                    bits: nb,
-                    real: false,
-                },
-                locals.as_deref_mut(),
-            );
+            self.store_value(target, Value::from_bits(nb), locals.as_deref_mut());
         }
     }
 
@@ -101,14 +94,7 @@ impl Simulator {
         // next `write(l, …)` appends to the printed content and a
         // `l.all /= to_string(x)` guard sees the whole history.
         if let Some(e) = args.get(1) {
-            self.store_value(
-                e,
-                Value {
-                    bits: Vec::new(),
-                    real: false,
-                },
-                locals.as_deref_mut(),
-            );
+            self.store_value(e, Value::from_bits(Vec::new()), locals.as_deref_mut());
         }
     }
 
@@ -251,14 +237,7 @@ impl Simulator {
     /// (null access). Subsequent writes append from scratch.
     pub(super) fn textio_deallocate(&mut self, args: &[Expr], locals: &mut Locals<'_>) {
         if let Some(target) = args.first() {
-            self.store_value(
-                target,
-                Value {
-                    bits: Vec::new(),
-                    real: false,
-                },
-                locals.as_deref_mut(),
-            );
+            self.store_value(target, Value::from_bits(Vec::new()), locals.as_deref_mut());
         }
     }
 

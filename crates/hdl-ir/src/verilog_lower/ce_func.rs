@@ -218,7 +218,7 @@ fn ce_splice_idx(
         if slots[s].bits().len() < i + w {
             let mut bits = slots[s].bits().to_vec();
             bits.resize(i + w, VX);
-            slots[s] = Value { bits, real: false };
+            slots[s] = Value::from_bits(bits);
         }
         for b in 0..w {
             slots[s].set_bit(i + b, v.bit(b));
@@ -259,7 +259,7 @@ fn ce_splice_sel(
         if slots[s].bits().len() < lsb + off + w {
             let mut bits = slots[s].bits().to_vec();
             bits.resize(lsb + off + w, VX);
-            slots[s] = Value { bits, real: false };
+            slots[s] = Value::from_bits(bits);
         }
         for b in 0..w {
             slots[s].set_bit(lsb + off + b, v.bit(b));

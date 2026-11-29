@@ -36,7 +36,7 @@ fn w_str(w: &mut impl Write, s: &str) {
 }
 fn w_value(w: &mut impl Write, v: &Value) {
     w_u32(w, v.bits().len() as u32);
-    let _ = w.write_all(v.bits());
+    let _ = w.write_all(&v.bits());
 }
 
 /// Streaming `.hwf` writer. The header (signal table + initial values) is
@@ -134,10 +134,7 @@ impl<'a> R<'a> {
         if n > (1 << 24) {
             return Err("value too large".to_string());
         }
-        Ok(Value {
-            bits: self.take(n)?.to_vec(),
-            real: false,
-        })
+        Ok(Value::from_bits(self.take(n)?.to_vec()))
     }
 }
 
