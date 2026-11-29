@@ -153,7 +153,7 @@ fn fst_roundtrip_events() {
     assert_eq!(new.bit(0), V1);
     let (sig, new, t) = change(changes[1]);
     assert_eq!((sig, t), (1, 15));
-    assert_eq!(new.bits, Value::from_u64(8, 0xA5).bits);
+    assert_eq!(new.bits(), Value::from_u64(8, 0xA5).bits());
     let (sig, new, t) = change(changes[2]);
     assert_eq!((sig, t), (2, 15));
     assert_eq!(new.bit(0), V0);

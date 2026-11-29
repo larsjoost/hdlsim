@@ -251,7 +251,7 @@ impl Simulator {
         // underflowed to usize::MAX here and the bit loop spun
         // forever inside one call — unreachable by any pump-level
         // interrupt check.
-        let len = self.vals[sig as usize].bits.len();
+        let len = self.vals[sig as usize].width();
         // A well-formed slice entirely beyond the signal's width has
         // no storage to change: drop the write instead of clamping
         // it onto the top bit — two clamped half-writes with
@@ -289,12 +289,12 @@ impl Simulator {
         // signal arm below — two clamped half-writes with
         // different sources would fight every fixpoint
         // sweep and trip the combinational-loop guard).
-        if msb >= lsb && lsb >= cur.bits.len() {
+        if msb >= lsb && lsb >= cur.width() {
             return false;
         }
         // Same clamp as the signal arm: dynamic slice
         // bounds must not wrap the bit loop.
-        let msb = msb.min(cur.bits.len().saturating_sub(1));
+        let msb = msb.min(cur.width().saturating_sub(1));
         let lsb = lsb.min(msb);
         let v = v.resize(msb - lsb + 1);
         for j in 0..=(msb - lsb) {

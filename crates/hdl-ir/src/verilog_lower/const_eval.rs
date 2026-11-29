@@ -112,7 +112,7 @@ fn ce_to_i(v: &Value, w: usize) -> Option<i128> {
         return None;
     }
     let mut x: i128 = 0;
-    for (i, &b) in v.bits.iter().enumerate() {
+    for (i, &b) in v.bits().iter().enumerate() {
         if b == V1 {
             x |= 1 << i;
         }
@@ -430,8 +430,8 @@ fn ce_resize(
     let v = ce_impl(e, env, funcs, extras, slots)?;
     if signed && v.width() < width {
         let mut bits = vec![if v.bit(v.width() - 1) == V1 { V1 } else { V0 }; width];
-        bits[..v.width()].copy_from_slice(&v.bits);
-        Some(Value { bits, real: false })
+        bits[..v.width()].copy_from_slice(&v.bits());
+        Some(Value::from_bits(bits))
     } else {
         Some(v.resize(width))
     }

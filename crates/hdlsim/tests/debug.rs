@@ -36,7 +36,7 @@ fn fmt_value_hex_and_bits() {
     assert_eq!(fmt_value(&Value::from_u64(8, 0xab)), "0xAB");
     assert_eq!(fmt_value(&Value::from_u64(1, 1)), "0x1");
     let mut v = Value::from_u64(4, 0b1010);
-    v.bits[2] = hdl_ir::value::VX;
+    v.set_bit(2, hdl_ir::value::VX);
     assert_eq!(fmt_value(&v), "1x10"); // bits[0] is LSB, printed rightmost
                                        // Wide clean values are truncated to the low 64 bits.
     let wide = Value::from_u64(128, 0xFFFF);

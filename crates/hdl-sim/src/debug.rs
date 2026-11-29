@@ -17,23 +17,20 @@ const BIT_CHARS: [char; 9] = ['0', '1', 'x', 'z', 'w', 'L', 'H', '-', 'U'];
 /// Format a value like a wave viewer: `0xAB` when every bit is 0/1, otherwise a
 /// per-bit string (`bits[0]` = LSB printed rightmost), e.g. `"10x1"`.
 pub fn fmt_value(v: &Value) -> String {
-    if v.bits.iter().all(|b| *b == 0 || *b == 1) {
-        if v.bits.len() > 64 {
+    if v.bits().iter().all(|b| *b == 0 || *b == 1) {
+        if v.bits().len() > 64 {
             // Wide clean value (e.g. a memory init): show the low 64 bits.
-            let low = Value {
-                bits: v.bits[..64].to_vec(),
-                real: false,
-            };
-            return format!("{}…({} bits)", fmt_value(&low), v.bits.len());
+            let low = Value::from_bits(v.bits()[..64].to_vec());
+            return format!("{}…({} bits)", fmt_value(&low), v.bits().len());
         }
-        let mut hex = String::with_capacity(v.bits.len() / 4 + 3);
+        let mut hex = String::with_capacity(v.bits().len() / 4 + 3);
         hex.push_str("0x");
-        let nibbles = v.bits.len().div_ceil(4);
+        let nibbles = v.bits().len().div_ceil(4);
         for n in (0..nibbles).rev() {
             let mut val = 0u8;
             for k in 0..4 {
                 let i = n * 4 + k;
-                if i < v.bits.len() && v.bits[i] == 1 {
+                if i < v.bits().len() && v.bits()[i] == 1 {
                     val |= 1 << k;
                 }
             }
@@ -45,8 +42,8 @@ pub fn fmt_value(v: &Value) -> String {
         }
         hex
     } else {
-        let mut s = String::with_capacity(v.bits.len());
-        for b in v.bits.iter().rev() {
+        let mut s = String::with_capacity(v.bits().len());
+        for b in v.bits().iter().rev() {
             s.push(BIT_CHARS[(*b as usize).min(8)]);
         }
         s

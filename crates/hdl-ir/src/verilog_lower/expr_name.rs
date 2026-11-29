@@ -153,7 +153,7 @@ impl<'a> Lower<'a> {
                     bits[(n - 1 - bi) * 8 + j] = if (b >> j) & 1 == 1 { V1 } else { V0 };
                 }
             }
-            return Expr::Lit(Value { bits, real: false });
+            return Expr::Lit(Value::from_bits(bits));
         }
         if let Some(fs) = time_literal_fs(&t) {
             return self.lower_time_literal(fs);

@@ -54,7 +54,7 @@ fn known_bits(digits: &str, base: u32, width: usize) -> Option<Value> {
     for (i, b) in bits.iter_mut().enumerate().take(width.min(128)) {
         *b = if (v >> i) & 1 == 1 { V1 } else { V0 };
     }
-    Some(Value { bits, real: false })
+    Some(Value::from_bits(bits))
 }
 
 /// Digits containing `x`/`z`/`?`: each digit expands to its `digit_bits`
@@ -91,7 +91,7 @@ fn xz_bits(digits: &str, base: u32, width: usize) -> Value {
             }
         }
     }
-    Value { bits, real: false }
+    Value::from_bits(bits)
 }
 
 /// Parse a Verilog real literal (`1.5`, `1e-3`, digit separators allowed).

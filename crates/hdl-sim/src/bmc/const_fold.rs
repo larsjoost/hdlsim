@@ -28,7 +28,7 @@ impl<'e, 'a> Exec<'e, 'a> {
     fn const_val(&self, e: &Expr) -> Option<CVal> {
         match e {
             Expr::Lit(v) => Some(CVal {
-                bits: v.bits.iter().map(|&b| b == V1).collect(),
+                bits: v.bits().iter().map(|&b| b == V1).collect(),
                 signed: false,
             }),
             Expr::Sig(s) => self.const_sig_val(s),

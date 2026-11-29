@@ -179,7 +179,7 @@ fn fmt_value(v: &Value, id: &str, is_real: bool) -> String {
         format!("{}{}\n", c, id)
     } else {
         let s: String = v
-            .bits
+            .bits()
             .iter()
             .rev()
             .map(|&b| match b {

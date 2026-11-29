@@ -156,7 +156,7 @@ impl Simulator {
                     v.matches_case(&cv)
                 } else {
                     let w = v.width().max(cv.width()).max(1);
-                    v.resize(w).bits == cv.resize(w).bits
+                    v.resize(w) == cv.resize(w)
                 };
                 if hit {
                     chosen = Some(lists[k]);

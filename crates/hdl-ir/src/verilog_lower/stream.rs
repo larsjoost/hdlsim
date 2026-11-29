@@ -28,10 +28,7 @@ pub fn stream_reverse(v: &Value, slice: u32) -> Value {
             }
         })
         .collect();
-    Value {
-        bits: out,
-        real: false,
-    }
+    Value::from_bits(out)
 }
 
 #[cfg(test)]
@@ -40,10 +37,7 @@ mod tests {
     use crate::value::{V0, V1};
 
     fn vbits(bits: &[u8]) -> Value {
-        Value {
-            bits: bits.to_vec(),
-            real: false,
-        }
+        Value::from_bits(bits.to_vec())
     }
 
     #[test]
@@ -73,6 +67,6 @@ mod tests {
     fn identity_when_slice_covers_width() {
         let x = vbits(&[V1, V0, V1, V0]);
         let r = stream_reverse(&x, 4);
-        assert_eq!(r.bits, x.bits);
+        assert_eq!(r.bits(), x.bits());
     }
 }

@@ -318,11 +318,11 @@ impl Simulator {
         if let Some(word) = objs.get(cn).and_then(|m| m.get(handle as usize)) {
             let mut bits = vec![VX; w];
             for (j, b) in bits.iter_mut().enumerate() {
-                if let Some(&v) = word.bits.get(lsb + j) {
+                if let Some(&v) = word.bits().get(lsb + j) {
                     *b = v;
                 }
             }
-            return Value { bits, real: false };
+            return Value::from_bits(bits);
         }
         Value::x(w)
     }
@@ -334,12 +334,14 @@ impl Simulator {
         }
         let mut objs = self.objs.borrow_mut();
         if let Some(word) = objs.get_mut(cn).and_then(|m| m.get_mut(handle as usize)) {
-            while word.bits.len() < lsb + w {
-                word.bits.push(VX);
+            let mut bits = word.bits().to_vec();
+            while bits.len() < lsb + w {
+                bits.push(VX);
             }
             for j in 0..w {
-                word.bits[lsb + j] = v.bits.get(j).copied().unwrap_or(VX);
+                bits[lsb + j] = v.bits().get(j).copied().unwrap_or(VX);
             }
+            *word = Value::from_bits(bits);
         }
     }
 }

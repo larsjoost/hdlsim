@@ -75,10 +75,10 @@ impl Simulator {
         } else {
             v.width().max(1)
         };
-        if frame[s].bits.len() < l + w {
-            let mut bits = frame[s].bits.clone();
+        if frame[s].bits().len() < l + w {
+            let mut bits = frame[s].bits().to_vec();
             bits.resize(l + w, VX);
-            frame[s] = Value { bits, real: false };
+            frame[s] = Value::from_bits(bits);
         }
         for b in 0..w {
             frame[s].set_bit(l + b, v.bit(b));

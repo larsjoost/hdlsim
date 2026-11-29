@@ -137,7 +137,7 @@ fn fmt_const_value(v: &Value) -> String {
         return v.fmt_value();
     }
     if !v.is_known() {
-        let unknown = v.bits.iter().filter(|b| !is_known(**b)).count();
+        let unknown = v.bits().iter().filter(|b| !is_known(**b)).count();
         return format!("x{unknown}/{} bits", v.width());
     }
     let hex = v.fmt_value();
@@ -153,7 +153,7 @@ fn fmt_const_value(v: &Value) -> String {
 /// string: byte-sized, all bytes printable, MSB-first like string literals
 /// (`"Idle"` prints as ascii="Idle"). `None` otherwise.
 fn ascii_of(v: &Value) -> Option<String> {
-    let bits = &v.bits;
+    let bits = &v.bits();
     if v.real || bits.is_empty() || bits.len() % 8 != 0 || !v.is_known() {
         return None;
     }

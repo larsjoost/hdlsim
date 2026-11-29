@@ -1,16 +1,18 @@
 //! `Value` rendering: `$display`-style formatting, compact log/watch
 //! rendering, and the JSON serialization shared with the VCD sink. Split out
-//! of `value.rs` to keep it at its standards baseline; the `Value` API is
-//! unchanged.
+//! of `value.rs` to keep it at its standards baseline.
+//!
+//! Rendering reads states through `bit()` — one nibble extraction per bit,
+//! MSB-first loops. Cold path (display/wave sinks); no materialization.
 
-use serde::{Serialize, Serializer};
+use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 use super::{is_known, Value, V0, V1, VZ};
 
 impl Value {
     /// Compact single-token rendering for logs and watch lines. Real-typed
     /// values decode the f64; all-0/1 values print as `0b…` (≤8 bits) or
-    /// `0x…`; anything with metavarues prints one state letter per bit,
+    /// `0x…`; anything with metavaluew prints one state letter per bit,
     /// MSB first (same alphabet as the JSON serialization, quoted so a
     /// leading `-` or letter cannot be read as a number).
     pub fn fmt_value(&self) -> String {
@@ -20,20 +22,20 @@ impl Value {
             }
         }
         if !self.has_meta() {
-            let w = self.bits.len();
+            let w = self.width();
             if w <= 8 {
                 let mut s = String::with_capacity(2 + w);
                 s.push_str("0b");
-                for &b in self.bits.iter().rev() {
-                    s.push(if b == V1 { '1' } else { '0' });
+                for i in (0..w).rev() {
+                    s.push(if self.bit(i) == V1 { '1' } else { '0' });
                 }
                 return s;
             }
             let mut hex = String::with_capacity(2 + w.div_ceil(4));
             hex.push_str("0x");
             let (mut nib, mut n, mut used) = (0u8, 0u32, 0usize);
-            for &b in self.bits.iter().rev() {
-                nib = (nib << 1) | u8::from(b == V1);
+            for i in (0..w).rev() {
+                nib = (nib << 1) | u8::from(self.bit(i) == V1);
                 n += 1;
                 used += 1;
                 if n == 4 || used == w {
@@ -47,10 +49,11 @@ impl Value {
             return hex;
         }
         const L: &[u8; 9] = b"01xzwlh-u";
-        let mut s = String::with_capacity(1 + self.bits.len());
+        let w = self.width();
+        let mut s = String::with_capacity(1 + w);
         s.push('"');
-        for &b in self.bits.iter().rev() {
-            s.push(L[b as usize] as char);
+        for i in (0..w).rev() {
+            s.push(L[self.bit(i) as usize] as char);
         }
         s.push('"');
         s
@@ -61,11 +64,9 @@ impl Value {
     pub fn display(&self, fmt: &str) -> String {
         match fmt {
             "h" | "x" => self.grouped_digits(4, 16),
-            "b" => self
-                .bits
-                .iter()
+            "b" => (0..self.width())
                 .rev()
-                .map(|&b| match b {
+                .map(|i| match self.bit(i) {
                     V1 => '1',
                     V0 => '0',
                     VZ => 'z',
@@ -74,7 +75,7 @@ impl Value {
                 .collect(),
             "d" => match self.to_u64() {
                 Some(v) => v.to_string(),
-                None => "x".repeat(self.bits.len().div_ceil(4)),
+                None => "x".repeat(self.width().div_ceil(4)),
             },
             "o" => self.grouped_digits(3, 8),
             "c" => match self.to_u64() {
@@ -89,7 +90,7 @@ impl Value {
     /// one digit in `base`, or `x` when any bit in the group is unknown.
     fn grouped_digits(&self, bits_per_group: usize, base: u32) -> String {
         let mut s = String::new();
-        let groups = self.bits.len().div_ceil(bits_per_group);
+        let groups = self.width().div_ceil(bits_per_group);
         for g in (0..groups).rev() {
             let mut v = 0u8;
             let mut unknown = false;
@@ -119,16 +120,16 @@ impl Value {
 /// dump; per-bit JSON number arrays would be ~8× larger.
 impl Serialize for Value {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
         const D: &[u8; 16] = b"0123456789abcdef";
         const L: &[u8; 9] = b"01xzwlh-u";
+        let w = self.width();
         let mut st = s.serialize_struct("Value", 2)?;
-        st.serialize_field("w", &self.bits.len())?;
-        if self.bits.iter().all(|&b| b == V0 || b == V1) {
-            let mut hex = String::with_capacity(self.bits.len().div_ceil(4));
+        st.serialize_field("w", &w)?;
+        if !self.has_meta() {
+            let mut hex = String::with_capacity(w.div_ceil(4));
             let (mut nib, mut n) = (0u8, 0u32);
-            for &b in self.bits.iter().rev() {
-                nib = (nib << 1) | u8::from(b == V1);
+            for i in (0..w).rev() {
+                nib = (nib << 1) | u8::from(self.bit(i) == V1);
                 n += 1;
                 if n == 4 {
                     hex.push(D[nib as usize] as char);
@@ -140,11 +141,9 @@ impl Serialize for Value {
             }
             st.serialize_field("hex", &hex)?;
         } else {
-            let bits: String = self
-                .bits
-                .iter()
+            let bits: String = (0..w)
                 .rev()
-                .map(|&b| L[b as usize] as char)
+                .map(|i| L[self.bit(i) as usize] as char)
                 .collect();
             st.serialize_field("bits", &bits)?;
         }

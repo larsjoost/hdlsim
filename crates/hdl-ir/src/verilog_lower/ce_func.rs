@@ -215,10 +215,10 @@ fn ce_splice_idx(
         if i + w > (1 << 24) {
             return None::<()>;
         }
-        if slots[s].bits.len() < i + w {
-            let mut bits = slots[s].bits.clone();
+        if slots[s].bits().len() < i + w {
+            let mut bits = slots[s].bits().to_vec();
             bits.resize(i + w, VX);
-            slots[s] = Value { bits, real: false };
+            slots[s] = Value::from_bits(bits);
         }
         for b in 0..w {
             slots[s].set_bit(i + b, v.bit(b));
@@ -256,10 +256,10 @@ fn ce_splice_sel(
         if w > (1 << 24) || lsb + off > (1 << 24) {
             return None::<()>;
         }
-        if slots[s].bits.len() < lsb + off + w {
-            let mut bits = slots[s].bits.clone();
+        if slots[s].bits().len() < lsb + off + w {
+            let mut bits = slots[s].bits().to_vec();
             bits.resize(lsb + off + w, VX);
-            slots[s] = Value { bits, real: false };
+            slots[s] = Value::from_bits(bits);
         }
         for b in 0..w {
             slots[s].set_bit(lsb + off + b, v.bit(b));
@@ -460,7 +460,7 @@ fn ce_severity(
     args.get(i)
         .and_then(|a| ce_impl(a, env, funcs, extras, Some(&mut *slots)))
         .map(|v| {
-            v.bits
+            v.bits()
                 .chunks(8)
                 .rev()
                 .filter_map(|c| {

@@ -45,7 +45,7 @@ use hdl_ir::value::{Value, V0, V1, VZ};
 
 /// Bits as an MSB-first string of 0/1/x/z for display/JSON.
 pub(crate) fn bits_msb(v: &Value) -> String {
-    v.bits
+    v.bits()
         .iter()
         .rev()
         .map(|&b| match b {

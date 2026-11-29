@@ -1,9 +1,15 @@
 //! `Value` binary and unary operators — `binop`, `arith`, `unop` with their
 //! per-op-family helpers, and the per-bit 4-state logic tables they fold
-//! through. Split out of `value.rs` to keep it at its standards baseline; the
-//! `Value` API is unchanged.
+//! through. Split out of `value.rs` to keep it at its standards baseline.
+//!
+//! Bitwise ops on known equal-width operands run as raw word operations (a
+//! nibble holding 0/1 *is* the bit, so AND/OR/XOR on packed words are the
+//! per-bit tables); everything else folds nibble-wise through the tables
+//! below. Arithmetic reads both operands as u64 and repacks — no allocation
+//! for inline-width results.
 
-use super::{is_known, BinOp, UnOp, Value, V0, V1, VDASH, VX};
+use super::{is_known, BinOp, UnOp, Value, SET, V0, V1, VDASH, VX};
+use super::{nib, set_nib};
 
 /// String-shape reconciliation between a narrow bit-packed value and a wide
 /// byte-packed char string (chars MSB-first, first char in the high byte —
@@ -25,8 +31,10 @@ fn eq_string_loose(a: &Value, b: &Value) -> bool {
     if nb == 0 || ww == 0 || ww % 8 != 0 || !wide.is_known() || !narrow.is_known() {
         return false;
     }
-    let byte = |v: &Value, bi: usize| -> u8 {
-        v.bits[bi * 8..bi * 8 + 8]
+    let wide_bits = wide.bits();
+    let narrow_bits = narrow.bits();
+    let byte = |bits: &[u8], bi: usize| -> u8 {
+        bits[bi * 8..bi * 8 + 8]
             .iter()
             .enumerate()
             .fold(0u8, |acc, (j, &x)| acc | (((x == V1) as u8) << j))
@@ -39,8 +47,8 @@ fn eq_string_loose(a: &Value, b: &Value) -> bool {
     if nb % 8 == 0 {
         let nch = nb / 8;
         if nbytes > nch
-            && (nch..nbytes).all(|bi| byte(wide, bi) == 0)
-            && (0..nch).all(|bi| byte(wide, bi) == byte(narrow, bi))
+            && (nch..nbytes).all(|bi| byte(&wide_bits, bi) == 0)
+            && (0..nch).all(|bi| byte(&wide_bits, bi) == byte(&narrow_bits, bi))
         {
             return true;
         }
@@ -48,7 +56,7 @@ fn eq_string_loose(a: &Value, b: &Value) -> bool {
     // Char-per-bit spelling of a bit vector.
     if ww == nb * 8 {
         return (0..nb).all(|i| {
-            byte(wide, nbytes - nb + i) == if narrow.bits[i] == V1 { b'1' } else { b'0' }
+            byte(&wide_bits, nbytes - nb + i) == if narrow_bits[i] == V1 { b'1' } else { b'0' }
         });
     }
     false
@@ -62,9 +70,9 @@ impl Value {
         // Shift/rotate results have the left operand's width — the shift
         // amount must not widen the result.
         let w = if matches!(op, Shl | Shr | Sar | Rol | Ror) {
-            self.bits.len().max(1)
+            self.width().max(1)
         } else {
-            self.bits.len().max(rhs.bits.len()).max(1)
+            self.width().max(rhs.width()).max(1)
         };
         match op {
             Eq | Ne | EqStrict | NeStrict => self.compare_eq(op, rhs),
@@ -73,20 +81,51 @@ impl Value {
             NeM => Value::from_u64(1, !self.matches_case(rhs) as u64),
             LtM | LeM | GtM | GeM => self.compare_ord_m(op, rhs),
             LogAnd | LogOr => self.logical(op, rhs),
-            _ => {
-                let mut bits = vec![VX; w];
-                for (i, b) in bits.iter_mut().enumerate() {
-                    *b = bit_op(op, self.bit(i), rhs.bit(i));
-                }
-                // Arithmetic needs full-width evaluation, not per-bit.
-                match op {
-                    Add | Sub | Mul | Div | Mod | Pow | Shl | Shr | Sar | Rol | Ror => {
-                        return self.arith(op, rhs, w);
-                    }
-                    _ => {}
-                }
-                Value { bits, real: false }
+            Add | Sub | Mul | Div | Mod | Pow | Shl | Shr | Sar | Rol | Ror => {
+                // Full-width arithmetic on the u64 readings — the per-bit
+                // table result would be discarded wholesale.
+                self.arith(op, rhs, w)
             }
+            BAnd | BOr | BXor | BXnor | BNand | BNor => self.bitwise(op, rhs, w),
+        }
+    }
+
+    /// Bitwise logic: raw word ops when both operands are known and equally
+    /// wide (a 0/1 nibble is the bit itself), otherwise the per-bit tables —
+    /// which also supply the X extension for missing bits of a narrower
+    /// operand (`bit(i)` reads out-of-range as X).
+    fn bitwise(&self, op: BinOp, rhs: &Value, w: usize) -> Value {
+        use BinOp::*;
+        if self.width() == rhs.width() && self.is_known() && rhs.is_known() {
+            let (a, b) = (self.words(), rhs.words());
+            let mut packed = Value::storage(w);
+            let ws = packed.words_mut();
+            for (j, word) in ws.iter_mut().enumerate() {
+                let (av, bv) = (a[j], b[j]);
+                *word = match op {
+                    BAnd => av & bv,
+                    BOr => av | bv,
+                    BXor => av ^ bv,
+                    BXnor => !(av ^ bv) & SET,
+                    BNand => !(av & bv) & SET,
+                    _ => !(av | bv) & SET,
+                };
+            }
+            return Value {
+                width: w as u32,
+                real: false,
+                packed,
+            };
+        }
+        let mut packed = Value::storage(w);
+        let ws = packed.words_mut();
+        for i in 0..w {
+            set_nib(ws, i, bit_op(op, self.bit(i), rhs.bit(i)));
+        }
+        Value {
+            width: w as u32,
+            real: false,
+            packed,
         }
     }
 
@@ -95,32 +134,40 @@ impl Value {
     fn compare_eq(&self, op: BinOp, rhs: &Value) -> Value {
         use BinOp::*;
         let strict = matches!(op, EqStrict | NeStrict);
-        let w = self.bits.len().max(rhs.bits.len());
+        if self.width() == rhs.width() {
+            // Word equality decides the comparison; metavalues only matter
+            // for the loose form (strict compares them literally, and equal
+            // words are equal X's).
+            let eq = self.words() == rhs.words() || eq_string_loose(self, rhs);
+            if strict || (self.is_known() && rhs.is_known()) {
+                let r = match op {
+                    Eq | EqStrict => eq,
+                    _ => !eq,
+                };
+                return Value::from_u64(1, r as u64);
+            }
+            return Value::x(1); // loose with metavalues: X regardless
+        }
+        let w = self.width().max(rhs.width());
+        let (sw, rw) = (self.words(), rhs.words());
         let mut all_eq = true;
-        let mut any_unknown = false;
         // Operands are zero-extended to the wider width (unsigned
         // semantics: reg/wire/integer are all unsigned here).
         for i in 0..w {
-            let a = if i < self.bits.len() {
-                self.bits[i]
-            } else {
-                V0
-            };
-            let b = if i < rhs.bits.len() { rhs.bits[i] } else { V0 };
+            let a = if i < self.width() { nib(sw, i) } else { V0 };
+            let b = if i < rhs.width() { nib(rw, i) } else { V0 };
             if strict {
                 if a != b {
                     all_eq = false;
                 }
             } else {
                 if !is_known(a) || !is_known(b) {
-                    any_unknown = true;
-                } else if a != b {
+                    return Value::x(1);
+                }
+                if a != b {
                     all_eq = false;
                 }
             }
-        }
-        if !strict && any_unknown {
-            return Value::x(1);
         }
         // eq_string_loose reconciles the bit-packed-literal vs
         // byte-packed-string shapes; it gates neither variant.
@@ -153,7 +200,7 @@ impl Value {
     /// conservatively X when either side has a don't-care bit.
     fn compare_ord_m(&self, op: BinOp, rhs: &Value) -> Value {
         use BinOp::*;
-        if self.bits.contains(&VDASH) || rhs.bits.contains(&VDASH) {
+        if self.has_state(VDASH) || rhs.has_state(VDASH) {
             return Value::x(1);
         }
         let (a, b) = (self.to_u64(), rhs.to_u64());
@@ -173,7 +220,7 @@ impl Value {
     fn logical(&self, op: BinOp, rhs: &Value) -> Value {
         use BinOp::*;
         let truth = |v: &Value| -> u8 {
-            if v.bits.iter().any(|&b| !is_known(b)) {
+            if v.has_meta() {
                 VX
             } else if v.to_u64() == Some(0) {
                 V0
@@ -225,11 +272,17 @@ impl Value {
                 }
             }
             BNot => {
-                let mut bits = vec![VX; self.bits.len().max(1)];
-                for (j, b) in bits.iter_mut().enumerate() {
-                    *b = bnot1(self.bit(j));
+                let w = self.width().max(1);
+                let mut packed = Value::storage(w);
+                let ws = packed.words_mut();
+                for i in 0..w {
+                    set_nib(ws, i, bnot1(self.bit(i)));
                 }
-                Value { bits, real: false }
+                Value {
+                    width: w as u32,
+                    real: false,
+                    packed,
+                }
             }
             RedAnd | RedNand | RedOr | RedNor | RedXor | RedXnor => reduce(op, self),
             Neg | Pos => self.neg_pos(op),
@@ -242,11 +295,11 @@ impl Value {
     fn neg_pos(&self, op: UnOp) -> Value {
         if op == UnOp::Neg && self.is_known() {
             if let Some(v) = self.to_u64() {
-                return Value::from_u64(self.bits.len(), v.wrapping_neg());
+                return Value::from_u64(self.width(), v.wrapping_neg());
             }
         }
         if !self.is_known() {
-            return Value::x(self.bits.len());
+            return Value::x(self.width());
         }
         self.clone()
     }
@@ -255,9 +308,9 @@ impl Value {
     /// widen to i64 before negating; X when the operand is unknown.
     fn abs(&self) -> Value {
         if !self.is_known() {
-            return Value::x(self.bits.len());
+            return Value::x(self.width());
         }
-        let w = self.bits.len();
+        let w = self.width();
         let n = self.to_u64().unwrap_or(0);
         let x = if w < 64 && (n >> (w - 1)) & 1 == 1 {
             (n | (u64::MAX << w)) as i64
@@ -345,9 +398,12 @@ fn arith_sar(a: u64, b: u64, w: usize) -> u64 {
 /// Reductions produce 1 bit; fold with the operator's identity (AND/XNOR
 /// seed 1, OR/XOR seed 0), then invert for the negated forms.
 fn reduce(op: UnOp, v: &Value) -> Value {
+    let w = v.width();
+    let ws = v.words();
+    let bit = |i: usize| nib(ws, i);
     match op {
         UnOp::RedAnd | UnOp::RedNand => {
-            let acc = v.bits.iter().copied().fold(V1, and1);
+            let acc = (0..w).fold(V1, |acc, i| and1(acc, bit(i)));
             Value::from_bit(if matches!(op, UnOp::RedNand) {
                 bnot1(acc)
             } else {
@@ -355,7 +411,7 @@ fn reduce(op: UnOp, v: &Value) -> Value {
             })
         }
         UnOp::RedOr | UnOp::RedNor => {
-            let acc = v.bits.iter().copied().fold(V0, or1);
+            let acc = (0..w).fold(V0, |acc, i| or1(acc, bit(i)));
             Value::from_bit(if matches!(op, UnOp::RedNor) {
                 bnot1(acc)
             } else {
@@ -363,7 +419,7 @@ fn reduce(op: UnOp, v: &Value) -> Value {
             })
         }
         _ => {
-            let acc = v.bits.iter().copied().fold(V0, xor1);
+            let acc = (0..w).fold(V0, |acc, i| xor1(acc, bit(i)));
             Value::from_bit(if matches!(op, UnOp::RedXnor) {
                 bnot1(acc)
             } else {
@@ -375,7 +431,7 @@ fn reduce(op: UnOp, v: &Value) -> Value {
 
 // ---- per-bit 4-state logic tables (0/1/X/Z propagate as X) -------------------
 
-fn lift2(f: impl Fn(bool, bool) -> bool, a: u8, b: u8) -> u8 {
+pub(super) fn lift2(f: impl Fn(bool, bool) -> bool, a: u8, b: u8) -> u8 {
     if is_known(a) && is_known(b) {
         if f(a == V1, b == V1) {
             V1
@@ -387,7 +443,7 @@ fn lift2(f: impl Fn(bool, bool) -> bool, a: u8, b: u8) -> u8 {
     }
 }
 
-fn and1(a: u8, b: u8) -> u8 {
+pub(super) fn and1(a: u8, b: u8) -> u8 {
     if a == V0 || b == V0 {
         V0
     } else {
@@ -395,7 +451,7 @@ fn and1(a: u8, b: u8) -> u8 {
     }
 }
 
-fn or1(a: u8, b: u8) -> u8 {
+pub(super) fn or1(a: u8, b: u8) -> u8 {
     if a == V1 || b == V1 {
         V1
     } else {
@@ -403,23 +459,23 @@ fn or1(a: u8, b: u8) -> u8 {
     }
 }
 
-fn xor1(a: u8, b: u8) -> u8 {
+pub(super) fn xor1(a: u8, b: u8) -> u8 {
     lift2(|x, y| x ^ y, a, b)
 }
 
-fn xnor1(a: u8, b: u8) -> u8 {
+pub(super) fn xnor1(a: u8, b: u8) -> u8 {
     lift2(|x, y| !(x ^ y), a, b)
 }
 
-fn nand1(a: u8, b: u8) -> u8 {
+pub(super) fn nand1(a: u8, b: u8) -> u8 {
     bnot1(and1(a, b))
 }
 
-fn nor1(a: u8, b: u8) -> u8 {
+pub(super) fn nor1(a: u8, b: u8) -> u8 {
     bnot1(or1(a, b))
 }
 
-fn bnot1(a: u8) -> u8 {
+pub(super) fn bnot1(a: u8) -> u8 {
     if is_known(a) {
         if a == V1 {
             V0

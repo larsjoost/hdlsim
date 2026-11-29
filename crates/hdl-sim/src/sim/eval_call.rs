@@ -170,7 +170,7 @@ impl Simulator {
                         None => "x".to_string(),
                     }
                 } else if v.width() == 1 {
-                    match v.bits[0] {
+                    match v.bits()[0] {
                         V0 => "0".to_string(),
                         V1 => "1".to_string(),
                         VZ => "Z".to_string(),
@@ -178,7 +178,7 @@ impl Simulator {
                         _ => "X".to_string(),
                     }
                 } else {
-                    v.bits
+                    v.bits()
                         .iter()
                         .map(|&b| match b {
                             V0 => '0',

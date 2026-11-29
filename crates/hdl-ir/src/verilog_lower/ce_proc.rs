@@ -283,10 +283,10 @@ fn splice_at(slots: &mut Vec<Value>, s: usize, off: usize, v: &Value) -> bool {
     while slots.len() <= s {
         slots.push(Value::x(32));
     }
-    if slots[s].bits.len() < off + w {
-        let mut bits = slots[s].bits.clone();
+    if slots[s].bits().len() < off + w {
+        let mut bits = slots[s].bits().to_vec();
         bits.resize(off + w, VX);
-        slots[s] = Value { bits, real: false };
+        slots[s] = Value::from_bits(bits);
     }
     for b in 0..w {
         slots[s].set_bit(off + b, v.bit(b));

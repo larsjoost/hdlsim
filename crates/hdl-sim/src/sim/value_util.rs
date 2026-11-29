@@ -16,17 +16,17 @@ pub(super) fn pack_str_value(s: &str) -> Value {
             bits[(n - 1 - bi) * 8 + j] = if (b >> j) & 1 == 1 { V1 } else { V0 };
         }
     }
-    Value { bits, real: false }
+    Value::from_bits(bits)
 }
 
 /// Inverse of [`pack_str_value`]: bytes of a packed string Value → String.
 pub(super) fn unpack_str_value(v: &Value) -> String {
-    let n = v.bits.len() / 8;
+    let n = v.bits().len() / 8;
     let mut s = String::new();
     for bi in 0..n {
         let mut b = 0u8;
         for j in 0..8 {
-            if v.bits.get((n - 1 - bi) * 8 + j) == Some(&V1) {
+            if v.bits().get((n - 1 - bi) * 8 + j) == Some(&V1) {
                 b |= 1 << j;
             }
         }
@@ -42,7 +42,7 @@ pub(super) fn vhdl_radix_string(v: &Value, radix: u32) -> String {
         8 => 3,
         _ => 1,
     };
-    let w = v.bits.len();
+    let w = v.bits().len();
     let pad = (bits_per - (w % bits_per)) % bits_per;
     let mut out = String::new();
     let mut i = w + pad;
@@ -52,7 +52,7 @@ pub(super) fn vhdl_radix_string(v: &Value, radix: u32) -> String {
         let mut known = true;
         for j in 0..bits_per {
             let idx = i + j;
-            let b = if idx < w { v.bits[idx] } else { V0 };
+            let b = if idx < w { v.bits()[idx] } else { V0 };
             if b == V1 {
                 digit |= 1 << j;
             } else if b != V0 {
@@ -86,14 +86,14 @@ pub(super) fn vhdl_radix_string(v: &Value, radix: u32) -> String {
 pub(super) fn sign_extend(v: &Value, width: usize) -> Value {
     let w = width.max(v.width()).max(1);
     let mut bits = vec![V0; w];
-    bits[..v.width()].copy_from_slice(&v.bits);
+    bits[..v.width()].copy_from_slice(&v.bits());
     let sign = v.bit(v.width().saturating_sub(1));
     if sign != V0 && sign != V1 {
         bits[v.width()..w].fill(sign); // X/Z sign-extends as X/Z
     } else if sign == V1 {
         bits[v.width()..w].fill(V1);
     }
-    Value { bits, real: false }
+    Value::from_bits(bits)
 }
 
 pub(super) fn truthy(v: &Value) -> bool {
@@ -115,7 +115,7 @@ pub(super) fn string_of(v: &Value) -> String {
     // Interpret value bits as bytes, MSB chunk first (first char = high byte,
     // matching how string literals are packed and Value::concat orders parts).
     let mut bytes = Vec::new();
-    for chunk in v.bits.chunks(8).rev() {
+    for chunk in v.bits().chunks(8).rev() {
         let mut byte = 0u8;
         for (j, &b) in chunk.iter().enumerate() {
             if b == V1 {

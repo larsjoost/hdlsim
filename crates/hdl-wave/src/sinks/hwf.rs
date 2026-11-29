@@ -35,8 +35,8 @@ fn w_str(w: &mut impl Write, s: &str) {
     let _ = w.write_all(s.as_bytes());
 }
 fn w_value(w: &mut impl Write, v: &Value) {
-    w_u32(w, v.bits.len() as u32);
-    let _ = w.write_all(&v.bits);
+    w_u32(w, v.bits().len() as u32);
+    let _ = w.write_all(&v.bits());
 }
 
 /// Streaming `.hwf` writer. The header (signal table + initial values) is
@@ -134,10 +134,7 @@ impl<'a> R<'a> {
         if n > (1 << 24) {
             return Err("value too large".to_string());
         }
-        Ok(Value {
-            bits: self.take(n)?.to_vec(),
-            real: false,
-        })
+        Ok(Value::from_bits(self.take(n)?.to_vec()))
     }
 }
 
@@ -177,7 +174,7 @@ fn read_events(r: &mut R) -> Result<Vec<SimEvent>, String> {
                 let t = r.u64()?;
                 let sig = r.u32()?;
                 let new = r.value()?;
-                let old = Value::x(new.bits.len());
+                let old = Value::x(new.bits().len());
                 events.push(SimEvent::SignalChange {
                     sig,
                     old,
@@ -337,7 +334,7 @@ mod tests {
         match &events[2] {
             SimEvent::SignalChange { sig, new, .. } => {
                 assert_eq!(*sig, 1);
-                assert_eq!(new.bits, Value::from_u64(8, 0xA5).bits);
+                assert_eq!(new.bits(), Value::from_u64(8, 0xA5).bits());
             }
             e => panic!("{:?}", e),
         }

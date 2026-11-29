@@ -134,7 +134,7 @@ impl Observer for CoverageCollector {
                 }
             }
             SimEvent::SignalChange { sig, old, new, .. } => {
-                let w = old.bits.len().max(new.bits.len());
+                let w = old.bits().len().max(new.bits().len());
                 for b in 0..w {
                     let e = self.toggle.entry((*sig, b)).or_insert((false, false));
                     for v in [old.bit(b), new.bit(b)] {

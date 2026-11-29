@@ -309,5 +309,5 @@ pub(super) fn value_from_u128(width: usize, v: u128) -> Value {
     for (i, b) in bits.iter_mut().enumerate().take(width.min(128)) {
         *b = if (v >> i) & 1 == 1 { V1 } else { V0 };
     }
-    Value { bits, real: false }
+    Value::from_bits(bits)
 }
