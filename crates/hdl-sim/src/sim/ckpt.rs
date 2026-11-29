@@ -10,23 +10,19 @@
 
 use super::{Ev, Frame, ProcRt, Simulator};
 use hdl_ir::elab::Flat;
-use hdl_ir::{Edge, EdgeKind, Expr, ShapeBind, Stmt};
-use hdl_syntax::source::Span;
+use hdl_ir::{Edge, EdgeKind, Expr, ShapeBind};
 
 const MAGIC: &[u8; 8] = b"HDLCKPT1";
-const FORMAT_VERSION: u32 = 6;
+const FORMAT_VERSION: u32 = 7;
 
 mod codec;
 mod ir;
 mod op;
 mod state;
-mod stmt;
 
 use codec::{R, W};
 use ir::{r_expr, w_expr};
 use op::{r_binop, r_unop, w_binop, w_unop};
-use stmt::{r_stmt, w_stmt};
-
 pub(crate) use state::{load, save};
 
 // ---- enum tag maps (closed enums; the compiler checks exhaustiveness) ----------
@@ -62,30 +58,14 @@ fn r_edge(r: &mut R) -> Result<Edge, String> {
     Ok(Edge { sig, kind, iff })
 }
 
-fn w_span(w: &mut W, s: &Span) {
-    w.u32(s.file.0);
-    w.u32(s.start);
-    w.u32(s.end);
-}
-fn r_span(r: &mut R) -> Result<Span, String> {
-    Ok(Span::new(
-        hdl_syntax::source::FileId(r.u32()?),
-        r.u32()?,
-        r.u32()?,
-    ))
-}
-
 // ---- Expr / Stmt / Frame --------------------------------------------------------
 
 fn w_frame(w: &mut W, f: &Frame) {
     match f {
-        Frame::Block { block, pc } => {
+        Frame::Block { list, pc } => {
             w.u8(0);
-            w.u32(block.len() as u32);
-            for s in block {
-                w_stmt(w, s);
-            }
-            w.usize(*pc);
+            w.u32(*list);
+            w.u32(*pc);
         }
         Frame::ForIter {
             cond,
@@ -95,8 +75,8 @@ fn w_frame(w: &mut W, f: &Frame) {
         } => {
             w.u8(1);
             w_expr(w, cond);
-            w_stmt(w, step);
-            w_stmt(w, body);
+            w.u32(*step);
+            w.u32(*body);
             w.bool(*after_body);
         }
         Frame::RepeatIter {
@@ -106,7 +86,7 @@ fn w_frame(w: &mut W, f: &Frame) {
         } => {
             w.u8(2);
             w.i64(*remaining);
-            w_stmt(w, body);
+            w.u32(*body);
             w.bool(*after_body);
         }
         Frame::WaitUntilCheck { .. } => w_frame_wait_until_check(w, f),
@@ -141,31 +121,29 @@ fn w_frame_wait_until_check(w: &mut W, f: &Frame) {
     w.u64(*gen);
 }
 
-fn r_frame(r: &mut R) -> Result<Frame, String> {
-    Ok(match r.u8()? {
-        0 => {
-            let n = r.u32()? as usize;
-            if n > (1 << 20) {
-                return Err("too many frame stmts".to_string());
-            }
-            let mut block = Vec::with_capacity(n);
-            for _ in 0..n {
-                block.push(r_stmt(r)?);
-            }
-            Frame::Block {
-                block,
-                pc: r.usize()?,
-            }
+fn r_frame(r: &mut R, max_list: u32) -> Result<Frame, String> {
+    // Frame list ids index the statement arena, rebuilt identically from
+    // `flat`; reject ids outside it instead of indexing blind.
+    let check = |id: u32| -> Result<u32, String> {
+        if id >= max_list {
+            return Err("frame references unknown statement list".to_string());
         }
+        Ok(id)
+    };
+    Ok(match r.u8()? {
+        0 => Frame::Block {
+            list: check(r.u32()?)?,
+            pc: r.u32()?,
+        },
         1 => Frame::ForIter {
             cond: r_expr(r)?,
-            step: Box::new(r_stmt(r)?),
-            body: Box::new(r_stmt(r)?),
+            step: check(r.u32()?)?,
+            body: check(r.u32()?)?,
             after_body: r.bool()?,
         },
         2 => Frame::RepeatIter {
             remaining: r.i64()?,
-            body: Box::new(r_stmt(r)?),
+            body: check(r.u32()?)?,
             after_body: r.bool()?,
         },
         3 => {
@@ -275,7 +253,7 @@ fn fingerprint(flat: &Flat) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hdl_ir::value::{Value, V1};
+    use hdl_ir::value::Value;
     use hdl_ir::{BinOp, UnOp};
 
     fn roundtrip_expr(e: &Expr) -> Expr {
@@ -283,13 +261,6 @@ mod tests {
         w_expr(&mut W { buf: &mut buf }, e);
         let mut r = R { buf: &buf, pos: 0 };
         r_expr(&mut r).unwrap()
-    }
-
-    fn roundtrip_stmt(s: &Stmt) -> Stmt {
-        let mut buf = Vec::new();
-        w_stmt(&mut W { buf: &mut buf }, s);
-        let mut r = R { buf: &buf, pos: 0 };
-        r_stmt(&mut r).unwrap()
     }
 
     #[test]
@@ -369,117 +340,18 @@ mod tests {
     }
 
     #[test]
-    fn stmt_roundtrip_all_variants() {
-        let a = Stmt::Assign {
-            lhs: Expr::Sig(1),
-            rhs: Expr::Bin {
-                op: BinOp::Add,
-                l: Box::new(Expr::Sig(1)),
-                r: Box::new(Expr::Lit(Value::from_u64(8, 1))),
-            },
-            nba: true,
-        };
-        let mut cases = stmt_roundtrip_cases_core(&a);
-        cases.extend(stmt_roundtrip_cases_ext(&a));
-        for c in cases {
-            let back = roundtrip_stmt(&c);
-            assert_eq!(format!("{:?}", back), format!("{:?}", c));
-        }
-    }
-
-    /// First half of the `Stmt` variant table for the round-trip test.
-    fn stmt_roundtrip_cases_core(a: &Stmt) -> Vec<Stmt> {
-        vec![
-            Stmt::Block(vec![a.clone(), Stmt::Break, Stmt::Continue, Stmt::Null]),
-            Stmt::If {
-                cond: Expr::Sig(0),
-                then: Box::new(a.clone()),
-                els: Some(Box::new(Stmt::Null)),
-            },
-            Stmt::Case {
-                expr: Expr::Sig(2),
-                items: vec![(
-                    vec![Expr::Lit(Value {
-                        bits: vec![V1],
-                        real: false,
-                    })],
-                    a.clone(),
-                )],
-                default: Some(Box::new(Stmt::Null)),
-                matching: false,
-            },
-            a.clone(),
-            Stmt::AssignDelayed {
-                lhs: Expr::Sig(1),
-                rhs: Expr::Sig(2),
-                delay: Expr::Lit(Value::from_u64(64, 5000)),
-            },
-            Stmt::Delay {
-                time_fs: 1000,
-                stmt: Box::new(a.clone()),
-            },
-            Stmt::Wait {
-                sens: vec![Edge {
-                    sig: 0,
-                    kind: EdgeKind::Pos,
-                    iff: None,
-                }],
-                body: Box::new(a.clone()),
-            },
-        ]
-    }
-
-    /// Second half of the `Stmt` variant table for the round-trip test.
-    fn stmt_roundtrip_cases_ext(a: &Stmt) -> Vec<Stmt> {
-        vec![
-            Stmt::SysCall {
-                name: "$display".to_string(),
-                args: vec![Expr::Sig(3)],
-                shapes: vec![ShapeBind {
-                    formal: 0,
-                    lo: Expr::Lit(Value::from_u64(32, 1)),
-                    asc: Expr::Lit(Value::from_u64(32, 0)),
-                }],
-            },
-            Stmt::For {
-                init: Box::new(a.clone()),
-                cond: Expr::Sig(0),
-                step: Box::new(a.clone()),
-                body: Box::new(a.clone()),
-            },
-            Stmt::Repeat {
-                count: Expr::Lit(Value::from_u64(32, 3)),
-                body: Box::new(a.clone()),
-            },
-            Stmt::ExprStmt(Expr::Sig(7)),
-            Stmt::Spanned {
-                span: Span::new(hdl_syntax::source::FileId(2), 10, 20),
-                inner: Box::new(a.clone()),
-            },
-        ]
-    }
-
-    #[test]
     fn frame_roundtrip() {
-        let body = Stmt::Assign {
-            lhs: Expr::Sig(1),
-            rhs: Expr::Lit(Value::from_u64(8, 1)),
-            nba: false,
-        };
         let frames = vec![
-            Frame::Block {
-                block: vec![body.clone()],
-                pc: 1,
-            },
+            Frame::Block { list: 3, pc: 1 },
             Frame::ForIter {
                 cond: Expr::Sig(0),
-                step: Box::new(body.clone()),
-                body: Box::new(body.clone()),
+                step: 1,
+                body: 2,
                 after_body: true,
             },
             Frame::RepeatIter {
                 remaining: 5,
-                body: Box::new(body.clone()),
+                body: 4,
                 after_body: false,
             },
         ];
@@ -492,9 +364,30 @@ mod tests {
         }
         let mut r = R { buf: &buf, pos: 0 };
         for f in &frames {
-            let back = r_frame(&mut r).unwrap();
+            let back = r_frame(&mut r, 10).unwrap();
             assert_eq!(format!("{:?}", back), format!("{:?}", f));
         }
+    }
+
+    /// A frame list id outside the rebuilt arena is rejected, not indexed.
+    #[test]
+    fn frame_rejects_unknown_list_id() {
+        let encode = || {
+            let mut buf = Vec::new();
+            let mut w = W { buf: &mut buf };
+            w_frame(&mut w, &Frame::Block { list: 7, pc: 0 });
+            buf
+        };
+        let mut r = R {
+            buf: &encode(),
+            pos: 0,
+        };
+        assert!(r_frame(&mut r, 4).is_err());
+        let mut r = R {
+            buf: &encode(),
+            pos: 0,
+        };
+        assert!(r_frame(&mut r, 8).is_ok());
     }
 
     fn empty_flat() -> Flat {

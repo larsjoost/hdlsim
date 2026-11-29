@@ -3,19 +3,30 @@
 //! `break`/`continue` reshape. Statements themselves are interpreted by
 //! `sim/stmt_exec.rs`; this module owns the activation and resume flow.
 //!
+//! Frames reference the statement arena (`sim/stmt_arena.rs`) by list id +
+//! program counter and own no statement trees — entering a block, branch,
+//! or loop iteration is an integer push. (The machine used to deep-clone
+//! statement bodies — whole loop bodies per iteration, process bodies per
+//! re-activation — which profiling showed as roughly half of all wall time
+//! spent in malloc/free/drop.)
+//!
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
-use super::{truthy, Control, Ev, Frame, Simulator};
+use super::{truthy, Control, Ev, Frame, Simulator, StmtMeta};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
 use hdl_ir::{Edge, EdgeKind, ProcKind, Sens, SigId, Stmt};
 
 /// What to do next, decided by peeking at the top frame without holding
-/// a borrow across `exec_stmt`. The statement is boxed: `Stmt` is
-/// large and this loop's stack slot should stay small.
+/// a borrow across `exec_stmt`.
 enum Act {
-    Exec(Box<Stmt>),
+    /// Run the statement at an arena position — the top block frame's
+    /// list id with its program counter (already advanced).
+    Exec {
+        list: u32,
+        pc: u32,
+    },
     ForStep,
     ForTest,
     RepeatTest,
@@ -30,15 +41,19 @@ impl Simulator {
     /// would queue the process several times and re-run its body repeatedly.
     pub(super) fn activate(&mut self, pid: u32) {
         if self.in_active[pid as usize] || self.parked[pid as usize] {
-            self.trace(format!(
-                "activate {} skipped (in active={}, parked={})",
-                self.flat.procs[pid as usize].origin,
-                self.in_active[pid as usize],
-                self.parked[pid as usize]
-            ));
+            if self.trace_on {
+                self.trace(format!(
+                    "activate {} skipped (in active={}, parked={})",
+                    self.flat.procs[pid as usize].origin,
+                    self.in_active[pid as usize],
+                    self.parked[pid as usize]
+                ));
+            }
             return;
         }
-        self.trace(format!("activate {}", self.flat.procs[pid as usize].origin));
+        if self.trace_on {
+            self.trace(format!("activate {}", self.flat.procs[pid as usize].origin));
+        }
         self.in_active[pid as usize] = true;
         self.active.push_back(pid);
     }
@@ -55,10 +70,12 @@ impl Simulator {
         if !matches {
             return;
         }
-        self.trace(format!(
-            "{}: wait until timeout fired",
-            self.flat.procs[pid as usize].origin
-        ));
+        if self.trace_on {
+            self.trace(format!(
+                "{}: wait until timeout fired",
+                self.flat.procs[pid as usize].origin
+            ));
+        }
         self.proc_rt[pid as usize].frames.pop();
         self.unpark(pid);
         self.activate(pid);
@@ -76,12 +93,13 @@ impl Simulator {
         });
         self.cur_proc = Some(pid);
         {
+            // An activation starting with empty frames re-enters the
+            // process body at its root — an id push, not a body clone
+            // (every `always` re-run lands here).
+            let root = self.proc_roots[pid as usize];
             let rt = &mut self.proc_rt[pid as usize];
             if rt.frames.is_empty() {
-                rt.frames
-                    .push(Frame::block(vec![self.flat.procs[pid as usize]
-                        .body
-                        .clone()]));
+                rt.frames.push(Frame::block(root));
             }
         }
         // Break/Continue are consumed inside exec_frames; if one ever
@@ -156,18 +174,24 @@ impl Simulator {
                 continue;
             };
             match action {
-                Act::Exec(s) => match self.exec_stmt_result(pid, *s) {
-                    Some(c) => return c,
-                    None => continue,
-                },
+                Act::Exec { list, pc } => {
+                    // Detach the arena list (an `Rc` bump) so the statement
+                    // and its meta borrow nothing across `exec_stmt`'s
+                    // `&mut self` calls. No allocation, no statement clone.
+                    let sl = self.stmt_lists[list as usize].clone();
+                    if let Some(c) =
+                        self.exec_stmt_result(pid, &sl.stmts[pc as usize], &sl.meta[pc as usize])
+                    {
+                        return c;
+                    }
+                }
                 Act::ForStep => self.frame_for_step(pid, n),
-                Act::RepeatTest => self.frame_repeat_test(pid, n),
                 Act::ForTest => self.frame_for_test(pid, n),
+                Act::RepeatTest => self.frame_repeat_test(pid, n),
                 Act::WaitCheck => {
                     if let Some(c) = self.wait_check_wake(pid) {
                         return c;
                     }
-                    continue;
                 }
             }
         }
@@ -175,8 +199,8 @@ impl Simulator {
 
     /// Map one executed statement's `Control` onto the frame loop: `None`
     /// keeps executing frames, `Some(c)` returns `c` to `run_proc`.
-    fn exec_stmt_result(&mut self, pid: u32, s: Stmt) -> Option<Control> {
-        match self.exec_stmt(pid, s) {
+    fn exec_stmt_result(&mut self, pid: u32, s: &Stmt, m: &StmtMeta) -> Option<Control> {
+        match self.exec_stmt(pid, s, m) {
             Control::Done => {
                 // `$finish`/`std.env.finish` stop the process here —
                 // statements after the call in this activation do not
@@ -210,12 +234,14 @@ impl Simulator {
         // on false. The original timeout event stays queued and
         // still fires if the re-park lasts until the deadline.
         let (proceed, edges) = self.wait_check_state(pid);
-        self.trace(format!(
-            "{}: wake, cond {} -> {}",
-            self.flat.procs[pid as usize].origin,
-            if proceed { "true" } else { "false" },
-            if proceed { "proceed" } else { "re-park" }
-        ));
+        if self.trace_on {
+            self.trace(format!(
+                "{}: wake, cond {} -> {}",
+                self.flat.procs[pid as usize].origin,
+                if proceed { "true" } else { "false" },
+                if proceed { "proceed" } else { "re-park" }
+            ));
+        }
         if proceed {
             self.proc_rt[pid as usize].frames.pop();
             return None;
@@ -249,21 +275,25 @@ impl Simulator {
         self.error_stopped = true;
     }
 
-    /// Decide the next action from the top frame: take the next statement
-    /// out of a block frame (moved, not cloned — see `Frame`), or resolve a
-    /// loop/wait marker. `None` = the block frame was exhausted and popped;
-    /// the caller continues the loop.
+    /// Decide the next action from the top frame: advance a block frame's
+    /// program counter (statements are read from the arena, never moved —
+    /// a frame's list is immutable and re-readable), or resolve a loop/wait
+    /// marker. `None` = the block frame was exhausted and popped; the
+    /// caller continues the loop.
     fn next_frame_action(&mut self, pid: u32, n: usize) -> Option<Act> {
         let rt = &mut self.proc_rt[pid as usize];
         match &mut rt.frames[n - 1] {
-            Frame::Block { block, pc } => {
-                if *pc >= block.len() {
+            Frame::Block { list, pc } => {
+                if (*pc as usize) >= self.stmt_lists[*list as usize].stmts.len() {
                     rt.frames.pop();
                     return None;
                 }
-                let s = std::mem::replace(&mut block[*pc], Stmt::Null);
+                let act = Act::Exec {
+                    list: *list,
+                    pc: *pc,
+                };
                 *pc += 1;
-                Some(Act::Exec(Box::new(s)))
+                Some(act)
             }
             Frame::ForIter { after_body, .. } => {
                 if *after_body {
@@ -318,30 +348,29 @@ impl Simulator {
         rt.frames.truncate(i + 1);
     }
 
-    /// Run the loop step in its own block frame above the marker.
+    /// Run the loop step in its own block frame above the marker: the step
+    /// statement's arena list, pushed as an id — no clone per iteration.
     fn frame_for_step(&mut self, pid: u32, n: usize) {
         let step = match &self.proc_rt[pid as usize].frames[n - 1] {
-            Frame::ForIter { step, .. } => (**step).clone(),
-            _ => unreachable!(),
+            Frame::ForIter { step, .. } => *step,
+            _ => unreachable!("dispatch reads the top frame it came from"),
         };
-        self.proc_rt[pid as usize]
-            .frames
-            .push(Frame::block(vec![step]));
+        self.proc_rt[pid as usize].frames.push(Frame::block(step));
     }
 
     fn frame_repeat_test(&mut self, pid: u32, n: usize) {
         let (remaining, body) = match &self.proc_rt[pid as usize].frames[n - 1] {
             Frame::RepeatIter {
                 remaining, body, ..
-            } => (*remaining, (**body).clone()),
-            _ => unreachable!(),
+            } => (*remaining, *body),
+            _ => unreachable!("dispatch reads the top frame it came from"),
         };
         let rt = &mut self.proc_rt[pid as usize];
         if remaining > 0 {
             if let Frame::RepeatIter { after_body, .. } = &mut rt.frames[n - 1] {
                 *after_body = true;
             }
-            rt.frames.push(Frame::block(vec![body]));
+            rt.frames.push(Frame::block(body));
         } else {
             rt.frames.pop();
         }
@@ -349,8 +378,8 @@ impl Simulator {
 
     fn frame_for_test(&mut self, pid: u32, n: usize) {
         let (cond, body) = match &self.proc_rt[pid as usize].frames[n - 1] {
-            Frame::ForIter { cond, body, .. } => (cond.clone(), (**body).clone()),
-            _ => unreachable!(),
+            Frame::ForIter { cond, body, .. } => (cond.clone(), *body),
+            _ => unreachable!("dispatch reads the top frame it came from"),
         };
         let c = self.eval_expr(&cond, None);
         let rt = &mut self.proc_rt[pid as usize];
@@ -358,7 +387,7 @@ impl Simulator {
             if let Frame::ForIter { after_body, .. } = &mut rt.frames[n - 1] {
                 *after_body = true;
             }
-            rt.frames.push(Frame::block(vec![body]));
+            rt.frames.push(Frame::block(body));
         } else {
             rt.frames.pop();
         }

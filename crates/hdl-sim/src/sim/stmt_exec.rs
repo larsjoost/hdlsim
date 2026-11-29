@@ -1,13 +1,19 @@
-//! The statement interpreter: `exec_stmt` dispatches one statement —
-//! conditionals and loops push frames, waits park or suspend, assignments
-//! evaluate and write (immediately or via the NBA region) — plus the
-//! NBA-target concretization that freezes index/bound expressions at
-//! assignment time.
+//! The statement interpreter: `exec_stmt` dispatches one borrowed arena
+//! statement — conditionals and loops push frames, waits park or suspend,
+//! assignments evaluate and write (immediately or via the NBA region) —
+//! plus the NBA-target concretization that freezes index/bound expressions
+//! at assignment time.
+//!
+//! Statements arrive as references into the statement arena
+//! (`sim/stmt_arena.rs`); `meta` carries the arena ids of the statement's
+//! child lists, so frame pushes are id pushes and nothing is cloned on the
+//! execution path. (When statements were executed by value, branch and
+//! loop bodies were deep-cloned per execution/iteration.)
 //!
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
-use super::{lhs_sig, truthy, Control, Ev, Frame, Simulator};
+use super::{lhs_sig, truthy, Control, Ev, Frame, Simulator, StmtMeta};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
 use hdl_ir::value::Value;
@@ -15,49 +21,47 @@ use hdl_ir::{Edge, Expr, ShapeBind, Stmt};
 use hdl_syntax::source::Span;
 
 impl Simulator {
-    pub(super) fn exec_stmt(&mut self, pid: u32, stmt: Stmt) -> Control {
+    pub(super) fn exec_stmt(&mut self, pid: u32, stmt: &Stmt, meta: &StmtMeta) -> Control {
         match stmt {
-            Stmt::Spanned { span, inner } => self.exec_spanned(pid, span, *inner),
+            Stmt::Spanned { span, inner } => self.exec_spanned(pid, *span, inner, meta),
             Stmt::Null => Control::Done,
             // `return` outside a function body (shouldn't happen) — ignore.
             Stmt::Return(_) => Control::Done,
-            Stmt::Block(ss) => {
-                self.proc_rt[pid as usize].frames.push(Frame::block(ss));
+            Stmt::Block(_) => {
+                let StmtMeta::Block { list } = meta else {
+                    unreachable!("arena meta is built in lockstep with its statement");
+                };
+                self.proc_rt[pid as usize].frames.push(Frame::block(*list));
                 Control::Done
             }
-            Stmt::If { cond, then, els } => self.stmt_if(pid, cond, then, els),
+            Stmt::If { cond, .. } => self.stmt_if(pid, cond, meta),
             Stmt::Case {
                 expr,
                 items,
-                default,
                 matching,
-            } => self.stmt_case(pid, expr, items, default, matching),
-            Stmt::AssignDelayed { lhs, rhs, delay } => self.stmt_assign_delayed(&lhs, &rhs, &delay),
-            Stmt::Assign { lhs, rhs, nba } => self.stmt_assign(&lhs, &rhs, nba),
+                ..
+            } => self.stmt_case(pid, expr, items, *matching, meta),
+            Stmt::AssignDelayed { lhs, rhs, delay } => self.stmt_assign_delayed(lhs, rhs, delay),
+            Stmt::Assign { lhs, rhs, nba } => self.stmt_assign(lhs, rhs, *nba),
             // Procedural continuous assignment (LRM 9.2.2): one write now,
             // then keep driving in every fixpoint until a `deassign`.
             Stmt::ProcContAssign { lhs, rhs } => self.stmt_proc_cont_assign(lhs, rhs),
             // `deassign` stops the continuous drive; the target keeps the
             // value it held (LRM 9.2.2).
-            Stmt::Deassign { lhs } => self.stmt_deassign(&lhs),
-            Stmt::Delay { time_fs, stmt } => self.stmt_delay(pid, time_fs, *stmt),
-            Stmt::Wait { sens, body } => self.stmt_wait(pid, sens, *body),
+            Stmt::Deassign { lhs } => self.stmt_deassign(lhs),
+            Stmt::Delay { time_fs, .. } => self.stmt_delay(pid, *time_fs, meta),
+            Stmt::Wait { sens, .. } => self.stmt_wait(pid, sens, meta),
             Stmt::WaitUntil {
                 cond,
                 sens,
                 timeout,
             } => self.stmt_wait_until(pid, cond, sens, timeout),
-            Stmt::For {
-                init,
-                cond,
-                step,
-                body,
-            } => self.stmt_for(pid, init, cond, step, body),
-            Stmt::Repeat { count, body } => self.stmt_repeat(pid, count, body),
+            Stmt::For { cond, .. } => self.stmt_for(pid, cond, meta),
+            Stmt::Repeat { count, .. } => self.stmt_repeat(pid, count, meta),
             Stmt::Break => Control::Break,
             Stmt::Continue => Control::Continue,
             Stmt::ExprStmt(e) => {
-                self.eval_expr(&e, None);
+                self.eval_expr(e, None);
                 Control::Done
             }
             Stmt::SysCall { name, args, shapes } => self.stmt_sys_call(name, args, shapes),
@@ -73,71 +77,75 @@ impl Simulator {
         Control::Done
     }
 
-    fn stmt_delay(&mut self, pid: u32, time_fs: u64, stmt: Stmt) -> Control {
-        self.proc_rt[pid as usize]
-            .frames
-            .push(Frame::block(vec![stmt]));
+    fn stmt_delay(&mut self, pid: u32, time_fs: u64, meta: &StmtMeta) -> Control {
+        let StmtMeta::Delay { body } = meta else {
+            unreachable!("arena meta is built in lockstep with its statement");
+        };
+        self.proc_rt[pid as usize].frames.push(Frame::block(*body));
         Control::Suspend(self.time + time_fs)
     }
 
-    fn stmt_wait(&mut self, pid: u32, sens: Vec<Edge>, body: Stmt) -> Control {
-        self.proc_rt[pid as usize]
-            .frames
-            .push(Frame::block(vec![body]));
-        self.park(pid, sens);
+    fn stmt_wait(&mut self, pid: u32, sens: &[Edge], meta: &StmtMeta) -> Control {
+        let StmtMeta::Wait { body } = meta else {
+            unreachable!("arena meta is built in lockstep with its statement");
+        };
+        self.proc_rt[pid as usize].frames.push(Frame::block(*body));
+        self.park(pid, sens.to_vec());
         Control::Wait
     }
 
     /// Process-context system task call: process variables are flat
     /// signals, no frame slots.
-    fn stmt_sys_call(&mut self, name: String, args: Vec<Expr>, shapes: Vec<ShapeBind>) -> Control {
-        self.sys_call(&name, args, &shapes, None);
+    fn stmt_sys_call(&mut self, name: &str, args: &[Expr], shapes: &[ShapeBind]) -> Control {
+        self.sys_call(name, args, shapes, None);
         Control::Done
     }
 
     /// Execute the statement under its own source span: emit the statement
     /// event, latch the span so Message/TestFailed events emitted while it
     /// executes carry a jump-to location, then recurse into the inner
-    /// statement.
-    fn exec_spanned(&mut self, pid: u32, span: Span, inner: Stmt) -> Control {
+    /// statement (which shares the slot's meta — `Spanned` flattens).
+    fn exec_spanned(&mut self, pid: u32, span: Span, inner: &Stmt, meta: &StmtMeta) -> Control {
         self.emit(SimEvent::StmtExec {
             span,
             time_fs: self.time,
         });
         self.cur_span = Some(span);
-        self.exec_stmt(pid, inner)
+        self.exec_stmt(pid, inner, meta)
     }
 
-    fn stmt_if(
-        &mut self,
-        pid: u32,
-        cond: Expr,
-        then: Box<Stmt>,
-        els: Option<Box<Stmt>>,
-    ) -> Control {
-        let c = self.eval_expr(&cond, None);
-        let branch = if truthy(&c) {
-            then
-        } else {
-            els.unwrap_or_else(|| Box::new(Stmt::Null))
+    fn stmt_if(&mut self, pid: u32, cond: &Expr, meta: &StmtMeta) -> Control {
+        let c = self.eval_expr(cond, None);
+        let StmtMeta::If { then, els } = meta else {
+            unreachable!("arena meta is built in lockstep with its statement");
         };
-        self.proc_rt[pid as usize]
-            .frames
-            .push(Frame::block(vec![*branch]));
+        // No else branch: no frame (the old path pushed a no-op `Null`
+        // frame; skipping it is observably identical).
+        let branch = if truthy(&c) { Some(*then) } else { *els };
+        if let Some(list) = branch {
+            self.proc_rt[pid as usize].frames.push(Frame::block(list));
+        }
         Control::Done
     }
 
     fn stmt_case(
         &mut self,
         pid: u32,
-        expr: Expr,
-        items: Vec<(Vec<Expr>, Stmt)>,
-        default: Option<Box<Stmt>>,
+        expr: &Expr,
+        items: &[(Vec<Expr>, Stmt)],
         matching: bool,
+        meta: &StmtMeta,
     ) -> Control {
-        let v = self.eval_expr(&expr, None);
-        let mut chosen: Option<Stmt> = None;
-        for (conds, body) in &items {
+        let v = self.eval_expr(expr, None);
+        let StmtMeta::Case {
+            items: lists,
+            default,
+        } = meta
+        else {
+            unreachable!("arena meta is built in lockstep with its statement");
+        };
+        let mut chosen: Option<u32> = None;
+        for (k, (conds, _body)) in items.iter().enumerate() {
             for c in conds {
                 let cv = self.eval_expr(c, None);
                 // Case choices match bit-literally after zero-extending
@@ -151,7 +159,7 @@ impl Simulator {
                     v.resize(w).bits == cv.resize(w).bits
                 };
                 if hit {
-                    chosen = Some(body.clone());
+                    chosen = Some(lists[k]);
                     break;
                 }
             }
@@ -159,13 +167,9 @@ impl Simulator {
                 break;
             }
         }
-        if chosen.is_none() {
-            chosen = default.map(|d| *d);
-        }
-        if let Some(b) = chosen {
-            self.proc_rt[pid as usize]
-                .frames
-                .push(Frame::block(vec![b]));
+        let chosen = chosen.or(*default);
+        if let Some(list) = chosen {
+            self.proc_rt[pid as usize].frames.push(Frame::block(list));
         }
         Control::Done
     }
@@ -234,16 +238,17 @@ impl Simulator {
         }
     }
 
-    fn stmt_proc_cont_assign(&mut self, lhs: Expr, rhs: Expr) -> Control {
-        let v = self.eval_assign_rhs(&lhs, &rhs, None);
-        let v = self.convert_for_target(&lhs, &rhs, v, None);
-        self.assign_to(&lhs, v.clone(), None);
-        match lhs_sig(&lhs) {
+    fn stmt_proc_cont_assign(&mut self, lhs: &Expr, rhs: &Expr) -> Control {
+        let v = self.eval_assign_rhs(lhs, rhs, None);
+        let v = self.convert_for_target(lhs, rhs, v, None);
+        self.assign_to(lhs, v.clone(), None);
+        match lhs_sig(lhs) {
             Some(sig) => {
                 // A later PCA on the same target replaces the earlier
-                // one (the LRM lvalue is a simple variable).
+                // one (the LRM lvalue is a simple variable). The drive
+                // list owns its copies — registration clones once here.
                 self.proc_assigns.retain(|(s, _, _)| *s != sig);
-                self.proc_assigns.push((sig, lhs, rhs));
+                self.proc_assigns.push((sig, lhs.clone(), rhs.clone()));
             }
             None => self.emit(SimEvent::Message {
                 scope: self.cur_scope(),
@@ -262,15 +267,15 @@ impl Simulator {
     fn stmt_wait_until(
         &mut self,
         pid: u32,
-        cond: Option<Expr>,
-        sens: Vec<Edge>,
-        timeout: Option<Expr>,
+        cond: &Option<Expr>,
+        sens: &[Edge],
+        timeout: &Option<Expr>,
     ) -> Control {
         // LRM 8.1: the timeout expression is evaluated once, when the
         // wait executes. `None` → no timeout (park until an edge).
         let deadline = match timeout {
             Some(t) => {
-                let v = self.eval_expr(&t, None);
+                let v = self.eval_expr(t, None);
                 self.time.saturating_add(v.to_u64().unwrap_or(0))
             }
             None => u64::MAX,
@@ -281,21 +286,23 @@ impl Simulator {
             .frames
             .push(Frame::WaitUntilCheck {
                 cond: cond.clone(),
-                edges: sens.clone(),
+                edges: sens.to_vec(),
                 deadline,
                 gen,
             });
-        let edges = sens.clone();
-        self.trace(format!(
-            "{}: wait until ({} edges, deadline {})",
-            self.flat.procs[pid as usize].origin,
-            edges.len(),
-            if deadline == u64::MAX {
-                "none".to_string()
-            } else {
-                format!("{deadline}")
-            }
-        ));
+        let edges = sens.to_vec();
+        if self.trace_on {
+            self.trace(format!(
+                "{}: wait until ({} edges, deadline {})",
+                self.flat.procs[pid as usize].origin,
+                edges.len(),
+                if deadline == u64::MAX {
+                    "none".to_string()
+                } else {
+                    format!("{deadline}")
+                }
+            ));
+        }
         if !edges.is_empty() {
             self.park(pid, edges);
         }
@@ -308,32 +315,36 @@ impl Simulator {
         Control::Wait
     }
 
-    fn stmt_for(
-        &mut self,
-        pid: u32,
-        init: Box<Stmt>,
-        cond: Expr,
-        step: Box<Stmt>,
-        body: Box<Stmt>,
-    ) -> Control {
+    fn stmt_for(&mut self, pid: u32, cond: &Expr, meta: &StmtMeta) -> Control {
+        let StmtMeta::For { init, step, body } = meta else {
+            unreachable!("arena meta is built in lockstep with its statement");
+        };
         // Push the loop marker, then run init above it. The marker
         // drives step/re-test each time the body frame finishes, so
         // delays and event waits inside the body suspend correctly.
+        // The condition clones once per loop entry (it is re-evaluated
+        // from the frame each iteration); step/body are arena ids.
         self.proc_rt[pid as usize].frames.push(Frame::ForIter {
-            cond,
-            step,
-            body,
+            cond: cond.clone(),
+            step: *step,
+            body: *body,
             after_body: false,
         });
-        self.exec_stmt(pid, *init)
+        // Run init directly (a 1-element arena list), as the old path
+        // recursively executed the init statement.
+        let sl = self.stmt_lists[*init as usize].clone();
+        self.exec_stmt(pid, &sl.stmts[0], &sl.meta[0])
     }
 
-    fn stmt_repeat(&mut self, pid: u32, count: Expr, body: Box<Stmt>) -> Control {
-        let v = self.eval_expr(&count, None);
+    fn stmt_repeat(&mut self, pid: u32, count: &Expr, meta: &StmtMeta) -> Control {
+        let v = self.eval_expr(count, None);
         let remaining = v.to_u64().map(|u| u as i64).unwrap_or(0);
+        let StmtMeta::Repeat { body } = meta else {
+            unreachable!("arena meta is built in lockstep with its statement");
+        };
         self.proc_rt[pid as usize].frames.push(Frame::RepeatIter {
             remaining,
-            body,
+            body: *body,
             after_body: false,
         });
         Control::Done

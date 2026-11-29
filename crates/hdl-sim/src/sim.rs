@@ -17,6 +17,8 @@
 use crate::events::{Observer, SimEvent};
 use hdl_ir::elab::{Flat, FlatSigId};
 
+use std::rc::Rc;
+
 use hdl_syntax::source::Span;
 
 mod assign;
@@ -45,6 +47,7 @@ mod rng;
 mod runners;
 mod sens;
 mod signal;
+mod stmt_arena;
 mod stmt_exec;
 mod systask;
 mod textio;
@@ -73,28 +76,67 @@ enum Ev {
     NbaExpr(Expr, Value, Option<u32>),
 }
 
-/// One frame of a running process's explicit continuation stack.
-/// Statements are *moved out* of block frames when executed (`mem::replace`
-/// with `Null`), so the steady-state loop does not clone statement bodies.
+/// One interned statement list of the statement arena (`sim/stmt_arena.rs`):
+/// the statements plus, per statement, the arena ids of its child lists
+/// (branch bodies, loop parts). Built once from `flat`; immutable after, so
+/// frames can hold `Rc` handles and execute statements by reference.
+#[derive(Clone, Debug)]
+pub(super) struct StmtList {
+    stmts: Rc<[Stmt]>,
+    meta: Rc<[StmtMeta]>,
+}
+
+/// Per-statement child-list ids for one arena slot (see [`StmtList`]).
+/// `Spanned` wrappers are flattened: the inner statement shares the slot,
+/// so its meta is the inner statement's.
+#[derive(Clone, Debug)]
+pub(super) enum StmtMeta {
+    /// Childless statement (assignments, syscalls, `wait until`, control).
+    None,
+    /// `Block` — its statement list.
+    Block { list: u32 },
+    /// `If` — taken/else branch bodies, each interned as a 1-element list
+    /// (preserving the `Spanned` wrapper the executor emits events from).
+    If { then: u32, els: Option<u32> },
+    /// `Case` — one list per alternative body, plus the default.
+    Case {
+        items: Vec<u32>,
+        default: Option<u32>,
+    },
+    /// `For` — init / step / body lists.
+    For { init: u32, step: u32, body: u32 },
+    /// `Repeat` — body list.
+    Repeat { body: u32 },
+    /// `Delay` — the statement to run after the delay.
+    Delay { body: u32 },
+    /// `Wait` — the statement to run after the wake.
+    Wait { body: u32 },
+}
+
+/// One frame of a running process's explicit continuation stack: a
+/// statement-arena list id + program counter, or a loop/wait marker.
+/// Frames own no statement trees — entering a block, branch, or loop
+/// iteration is an integer push (the arena owns the statements; see
+/// `sim/stmt_arena.rs`).
 #[derive(Clone, Debug)]
 enum Frame {
     /// A statement list + program counter.
-    Block { block: Vec<Stmt>, pc: usize },
+    Block { list: u32, pc: u32 },
     /// For-loop marker, sitting *below* the body/step block frames. When the
     /// frame above it finishes, the kernel runs `step` and re-tests `cond`.
     /// `after_body` distinguishes "body just finished, run step" from
     /// "step just finished, re-test cond".
     ForIter {
         cond: Expr,
-        step: Box<Stmt>,
-        body: Box<Stmt>,
+        step: u32,
+        body: u32,
         after_body: bool,
     },
     /// Repeat-loop marker (`repeat (n) body`): `remaining` is the count
     /// evaluated once at loop entry. Same protocol as `ForIter`.
     RepeatIter {
         remaining: i64,
-        body: Box<Stmt>,
+        body: u32,
         after_body: bool,
     },
     /// `wait until` check, on top of the frames while the process is parked.
@@ -112,8 +154,8 @@ enum Frame {
 }
 
 impl Frame {
-    fn block(block: Vec<Stmt>) -> Frame {
-        Frame::Block { block, pc: 0 }
+    fn block(list: u32) -> Frame {
+        Frame::Block { list, pc: 0 }
     }
 }
 
@@ -332,6 +374,15 @@ pub struct Simulator {
     /// assign, because initial/restored values bypass `set_sig` and are
     /// invisible to the dirty set.
     assigns_ever_settled: bool,
+    /// Statement arena (`sim/stmt_arena.rs`): interned statement lists,
+    /// built once from `flat` at construction. Frames reference lists by
+    /// id; ids are deterministic (flat order, pre-order), so checkpoint
+    /// frames' ids round-trip through the rebuild.
+    stmt_lists: Vec<StmtList>,
+    /// Root list id per process (index = pid): the process body interned
+    /// as a 1-element list, pushed when an activation starts with empty
+    /// frames.
+    proc_roots: Vec<u32>,
     /// Watched signals (`--watch`): (sig id, display name), resolved when
     /// `set_watch` arms it. Empty by default — the check in `set_sig` is
     /// one branch when nothing is watched.

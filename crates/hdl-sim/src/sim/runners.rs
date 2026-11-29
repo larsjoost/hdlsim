@@ -201,7 +201,7 @@ impl<'a> ProcRunner<'a> {
             }
             Stmt::SysCall { name, args, shapes } => {
                 self.sim
-                    .sys_call(name, args.clone(), shapes, Some(&mut *self.locals));
+                    .sys_call(name, args, shapes, Some(&mut *self.locals));
                 Control::Done
             }
             Stmt::Break => Control::Break,

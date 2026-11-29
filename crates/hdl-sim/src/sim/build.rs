@@ -138,6 +138,7 @@ impl Simulator {
         sim.prev = sim.vals.clone();
         sim.init_func_registry();
         sim.init_proc_sensitivity();
+        sim.build_stmt_arena();
         sim
     }
 
