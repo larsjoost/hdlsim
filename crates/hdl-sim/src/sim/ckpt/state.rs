@@ -364,7 +364,7 @@ fn load_proc_state(r: &mut R, sim: &mut Simulator) -> Result<(), String> {
         }
         let mut frames = Vec::with_capacity(m);
         for _ in 0..m {
-            frames.push(r_frame(r)?);
+            frames.push(r_frame(r, sim.stmt_lists.len() as u32)?);
         }
         sim.proc_rt.push(ProcRt { frames });
     }

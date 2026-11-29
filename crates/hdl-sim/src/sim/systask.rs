@@ -23,72 +23,72 @@ impl Simulator {
     pub(super) fn sys_call(
         &mut self,
         name: &str,
-        args: Vec<Expr>,
+        args: &[Expr],
         shapes: &[ShapeBind],
         mut locals: Option<&mut Vec<Value>>,
     ) {
         match name {
             // `arr = new[n]` — resize a dynamic array / queue.
-            "$array_new" => self.systask_array_new(&args, locals.as_deref()),
+            "$array_new" => self.systask_array_new(args, locals.as_deref()),
             // Array method statement: `q.push_back(x)` — lowered to
             // `$array_push_back` with the array as args[0].
             m if m.starts_with("$array_") && m != "$array_new" => {
-                self.systask_array_method(m, &args, locals.as_deref());
+                self.systask_array_method(m, args, locals.as_deref());
             }
             // SV class constructor: `c = new C(args)` — push an object word,
             // store its handle in `c`, run `C::new` if defined.
-            m if m.starts_with("$new::") => self.systask_new_object(m, &args),
+            m if m.starts_with("$new::") => self.systask_new_object(m, args),
             // Void method call as a statement: `c.do(args);`
             m if m.starts_with("$callmethod::") => {
-                self.systask_call_method(m, &args, locals.as_deref());
+                self.systask_call_method(m, args, locals.as_deref());
             }
-            "display" | "write" => self.systask_display_write(name, &args, locals.as_deref()),
-            "monitor" => self.systask_monitor(&args, locals.as_deref()),
-            "assert" => self.systask_assert(&args, locals.as_deref()),
-            "report" => self.systask_report(&args, locals.as_deref()),
-            "sva_assert" => self.systask_sva_assert(&args, locals.as_deref()),
-            "error" | "fatal" => self.systask_error_fatal(name, &args, locals.as_deref()),
-            "warning" | "info" => self.systask_warning_info(name, &args, locals.as_deref()),
+            "display" | "write" => self.systask_display_write(name, args, locals.as_deref()),
+            "monitor" => self.systask_monitor(args, locals.as_deref()),
+            "assert" => self.systask_assert(args, locals.as_deref()),
+            "report" => self.systask_report(args, locals.as_deref()),
+            "sva_assert" => self.systask_sva_assert(args, locals.as_deref()),
+            "error" | "fatal" => self.systask_error_fatal(name, args, locals.as_deref()),
+            "warning" | "info" => self.systask_warning_info(name, args, locals.as_deref()),
             "finish" => self.finished = true,
-            "$env_finish" => self.systask_env_finish(&args, locals.as_deref()),
+            "$env_finish" => self.systask_env_finish(args, locals.as_deref()),
             "stop" => self.stopped = true,
-            "readmemh" | "readmemb" => self.systask_readmem(name, &args, locals.as_deref()),
-            "writememh" | "writememb" => self.systask_writemem(name, &args, locals.as_deref()),
-            "rand_solve" => self.systask_rand_solve(&args, locals.as_deref()),
+            "readmemh" | "readmemb" => self.systask_readmem(name, args, locals.as_deref()),
+            "writememh" | "writememb" => self.systask_writemem(name, args, locals.as_deref()),
+            "rand_solve" => self.systask_rand_solve(args, locals.as_deref()),
             // std.textio: `write(l, v)` appends the formatted value to the
             // line buffer (right-aligned: first char in the highest used
             // byte). The buffer may be a subprogram frame slot (a
             // procedure-local `variable l : line`) — those grow to fit,
             // matching VHDL's unconstrained line/string semantics.
-            "$textio_write" => self.textio_write(&args, &mut locals),
+            "$textio_write" => self.textio_write(args, &mut locals),
 
             // `writeline(f, l)` — print the line (stdout) or append to the file.
-            "$textio_writeline" => self.textio_writeline(&args, &mut locals),
+            "$textio_writeline" => self.textio_writeline(args, &mut locals),
 
             // `file_open([status,] f, path, mode)` — bind the path to the
             // file's marker (path-less declarations lower to a unique
             // `$file:…` constant) or to a literal-path declaration's path.
             // `write_mode` (file_open_kind 1) truncates, matching VHDL open
             // semantics; read/append keep existing content.
-            "$textio_file_open" => self.textio_file_open(&args, &mut locals),
+            "$textio_file_open" => self.textio_file_open(args, &mut locals),
 
             // `file_close(f)` — drop the binding; writes are flushed per
             // writeline, so there is no buffered handle to close.
-            "$textio_file_close" => self.textio_file_close(&args, &mut locals),
+            "$textio_file_close" => self.textio_file_close(args, &mut locals),
 
             // `readline(f, l)` — read the next line of the file into `l`.
-            "$textio_readline" => self.textio_readline(&args, &mut locals),
+            "$textio_readline" => self.textio_readline(args, &mut locals),
 
             // `read(l, v)` — parse the first whitespace-delimited token of the
             // line into `v` (decimal integer, or string for wide targets).
             // Both targets may be subprogram frame slots.
-            "$textio_read" => self.textio_read(&args, &mut locals),
+            "$textio_read" => self.textio_read(args, &mut locals),
 
             // `deallocate(l)` — TEXTIO line: set the accessed buffer empty
             // (null access). Subsequent writes append from scratch.
-            "deallocate" => self.textio_deallocate(&args, &mut locals),
+            "deallocate" => self.textio_deallocate(args, &mut locals),
 
-            _ => self.systask_user_procedure(name, &args, shapes, locals),
+            _ => self.systask_user_procedure(name, args, shapes, locals),
         }
     }
 

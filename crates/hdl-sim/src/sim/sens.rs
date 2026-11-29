@@ -16,16 +16,20 @@ impl Simulator {
     pub(super) fn park(&mut self, pid: u32, edges: Vec<Edge>) {
         let i = pid as usize;
         if self.parked[i] {
-            self.trace(format!(
-                "{}: park SKIPPED, already parked",
-                self.flat.procs[pid as usize].origin
-            ));
+            if self.trace_on {
+                self.trace(format!(
+                    "{}: park SKIPPED, already parked",
+                    self.flat.procs[pid as usize].origin
+                ));
+            }
             return;
         }
-        self.trace(format!(
-            "{}: park on {:?}",
-            self.flat.procs[pid as usize].origin, edges
-        ));
+        if self.trace_on {
+            self.trace(format!(
+                "{}: park on {:?}",
+                self.flat.procs[pid as usize].origin, edges
+            ));
+        }
         let old = std::mem::replace(&mut self.cur_sens[i], edges.clone());
         for e in &old {
             self.sens_index[e.sig as usize].retain(|(q, _)| *q != pid);
@@ -100,7 +104,7 @@ impl Simulator {
             }
         }
         for pid in to_wake {
-            if self.parked[pid as usize] {
+            if self.parked[pid as usize] && self.trace_on {
                 self.trace(format!(
                     "{}: woken by edge on signal {sig} ({})",
                     self.flat.procs[pid as usize].origin, self.flat.signals[sig as usize].name
