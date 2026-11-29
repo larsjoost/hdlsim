@@ -63,7 +63,8 @@ pub enum SimEvent {
     /// The driver of `sig` changed (a different process, or a process vs. a
     /// continuous assign, wrote it last) — wave-viewer driver tracing.
     /// `proc == u32::MAX` means a continuous `assign`.
-    Driver { sig: u32, proc: u32, time_fs: u64 },/// A `$display`/`$write`/`report` line of text. `span` is the source
+    Driver { sig: u32, proc: u32, time_fs: u64 },
+    /// A `$display`/`$write`/`report` line of text. `span` is the source
     /// statement that produced it when known, so a transcript reader (human
     /// or agent) can jump straight to the source line. `severity` is the
     /// VHDL severity level for report/assert output (`None` for plain
