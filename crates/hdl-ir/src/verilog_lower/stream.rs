@@ -73,6 +73,6 @@ mod tests {
     fn identity_when_slice_covers_width() {
         let x = vbits(&[V1, V0, V1, V0]);
         let r = stream_reverse(&x, 4);
-        assert_eq!(r.bits, x.bits);
+        assert_eq!(r.bits(), x.bits());
     }
 }

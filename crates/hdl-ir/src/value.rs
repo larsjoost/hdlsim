@@ -49,7 +49,26 @@ impl PartialEq for Value {
 }
 
 impl Eq for Value {}
+
 impl Value {
+    /// The per-bit states, LSB-first (`bits()[0]` is bit 0). Read-only view
+    /// of the internal storage; point writes go through [`Value::set_bit`].
+    pub fn bits(&self) -> &[u8] {
+        &self.bits
+    }
+
+    /// A value from per-bit states (LSB-first), not real-typed. The states
+    /// must be the `V*` constants — the same invariant the old public field
+    /// had (rendering indexes the state table with them).
+    pub fn from_bits(bits: Vec<u8>) -> Value {
+        Value { bits, real: false }
+    }
+
+    /// [`Value::from_bits`] plus the real-typed marker (IEEE-754 payload).
+    pub fn from_bits_real(bits: Vec<u8>, real: bool) -> Value {
+        Value { bits, real }
+    }
+
     pub fn new(width: usize, fill: u8) -> Value {
         Value {
             bits: vec![fill; width.max(1)],

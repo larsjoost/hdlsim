@@ -41,7 +41,8 @@ impl Simulator {
                 return;
             }
             let shift = add * 8;
-            let old = self.eval_expr(target, locals.as_deref()).bits;
+            let old_v = self.eval_expr(target, locals.as_deref());
+            let old = old_v.bits();
             // Freshly declared lines hold X bits — treat those as
             // empty so the appended text is not prefixed with X bytes.
             let buf_w = if is_slot {
@@ -290,7 +291,7 @@ impl Simulator {
         let w = v.width();
         if w > 0 && w % 8 == 0 && w <= 8 * 1024 {
             let bytes: Vec<u8> = v
-                .bits
+                .bits()
                 .chunks(8)
                 .rev()
                 .map(|c| {

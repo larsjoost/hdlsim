@@ -78,7 +78,7 @@ fn changes(
             sig, new, time_fs, ..
         } = ev
         {
-            v.push((name_of(flat, *sig), *time_fs, new.bits.clone()));
+            v.push((name_of(flat, *sig), *time_fs, new.bits().to_vec()));
         }
     }
     v.sort();

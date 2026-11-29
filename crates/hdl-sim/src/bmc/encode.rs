@@ -109,7 +109,7 @@ impl<'a> Encoder<'a> {
                 continue; // initial blocks override declaration init
             }
             if let Some(v) = &self.flat.signals[*s as usize].init {
-                for (i, &bit) in v.bits.iter().enumerate() {
+                for (i, &bit) in v.bits().iter().enumerate() {
                     if i < self.width(*s) {
                         let l = self.b.const_lit(bit == V1);
                         let eq = self.b.eq_lit(self.lits[0][*s as usize][i], l);

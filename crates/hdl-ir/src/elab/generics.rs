@@ -57,7 +57,7 @@ fn parse_top_generics(
                 "unknown generic '{name}' for top '{top}' (declared: {declared})"
             )));
         };
-        let width = p.default.bits.len().max(1);
+        let width = p.default.bits().len().max(1);
         let v = parse_generic_value(raw, width, name)?;
         params.insert(p.name.to_ascii_lowercase(), v);
     }

@@ -75,8 +75,8 @@ impl Simulator {
         } else {
             v.width().max(1)
         };
-        if frame[s].bits.len() < l + w {
-            let mut bits = frame[s].bits.clone();
+        if frame[s].bits().len() < l + w {
+            let mut bits = frame[s].bits().to_vec();
             bits.resize(l + w, VX);
             frame[s] = Value { bits, real: false };
         }

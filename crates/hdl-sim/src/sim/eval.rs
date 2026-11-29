@@ -224,7 +224,7 @@ impl Simulator {
                     return None;
                 }
                 let mut x: i128 = 0;
-                for (i, &b) in v.bits.iter().enumerate() {
+                for (i, &b) in v.bits().iter().enumerate() {
                     if b == V1 {
                         x |= 1 << i;
                     }

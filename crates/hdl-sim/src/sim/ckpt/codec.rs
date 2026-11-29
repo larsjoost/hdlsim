@@ -32,8 +32,8 @@ impl<'a> W<'a> {
         self.buf.extend_from_slice(s.as_bytes());
     }
     pub(super) fn value(&mut self, v: &Value) {
-        self.u32(v.bits.len() as u32);
-        self.buf.extend_from_slice(&v.bits);
+        self.u32(v.bits().len() as u32);
+        self.buf.extend_from_slice(v.bits());
     }
 }
 

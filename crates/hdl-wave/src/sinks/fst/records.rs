@@ -31,7 +31,7 @@ fn bit_char(b: u8) -> u8 {
 fn fst_chars(v: &Value, w: usize) -> Vec<u8> {
     (0..w)
         .rev()
-        .map(|i| bit_char(v.bits.get(i).copied().unwrap_or(VX)))
+        .map(|i| bit_char(v.bits().get(i).copied().unwrap_or(VX)))
         .collect()
 }
 

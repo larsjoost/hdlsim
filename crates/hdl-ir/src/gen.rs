@@ -30,11 +30,11 @@ fn width_of(m: &ModuleIr, p: &PortIr) -> usize {
 
 /// Decimal value of a constant, if every bit is known and it fits in u64.
 fn value_u64(v: &Value) -> Option<u64> {
-    if v.bits.len() > 64 || v.bits.iter().any(|b| is_xz(*b) || *b > 1) {
+    if v.bits().len() > 64 || v.bits().iter().any(|b| is_xz(*b) || *b > 1) {
         return None;
     }
     Some(
-        v.bits
+        v.bits()
             .iter()
             .enumerate()
             .fold(0u64, |acc, (i, b)| acc | ((*b as u64) << i)),

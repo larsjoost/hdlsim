@@ -61,7 +61,7 @@ impl<'e, 'a> Exec<'e, 'a> {
     fn eval_lit(&self, v: &Value) -> Result<Val, String> {
         Ok(Val {
             bits: v
-                .bits
+                .bits()
                 .iter()
                 .map(|&b| self.enc.b.const_lit(b == V1))
                 .collect(),
