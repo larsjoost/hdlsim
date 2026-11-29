@@ -74,16 +74,8 @@ impl Simulator {
         // its variables — so an unfiltered wake lets a process wake on its
         // own loop/variable writes: an infinite zero-delay loop (observed
         // as a (ALL) tb stimulus process re-running on every `__for_i`
-        // iteration write). Flat names are instance-qualified
-        // (`inst.__p0_var_x`), so test the last path segment. VHDL
-        // identifiers cannot begin with `__`, so the prefix is
-        // unambiguous.
-        if self.flat.signals[sig as usize]
-            .name
-            .rsplit('.')
-            .next()
-            .is_some_and(|n| n.starts_with("__"))
-        {
+        // iteration write). Precomputed at build (see `sig_internal`).
+        if self.sig_internal[sig as usize] {
             return;
         }
         let edge_of = |ek: &EdgeKind| match ek {
@@ -93,12 +85,13 @@ impl Simulator {
         };
         // Fanout-driven wake: only processes whose CURRENT sensitivity (declared
         // list, or the wait they are parked on) includes `sig` are considered —
-        // O(fanout) instead of scanning every process per write. Clone the
-        // (small) fanout list so the `iff` gate can evaluate through &self,
-        // then wake.
-        let cands = self.sens_index[sig as usize].clone();
+        // O(fanout) instead of scanning every process per write. Both passes
+        // below only read `self` (the edge test uses old/new, the `iff` gate
+        // evaluates through `&self`), so the fanout list is iterated in place —
+        // cloning it per signal change showed up in profiles (a Vec of
+        // (proc, edge) pairs allocated and copied on every change).
         let mut to_wake: Vec<u32> = Vec::new();
-        for (pid, e) in &cands {
+        for (pid, e) in &self.sens_index[sig as usize] {
             if edge_of(&e.kind) && self.edge_iff_true(&e.iff) {
                 to_wake.push(*pid);
             }

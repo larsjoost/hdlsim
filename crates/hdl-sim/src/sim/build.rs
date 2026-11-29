@@ -150,6 +150,17 @@ impl Simulator {
         let np = self.flat.procs.len();
         self.vals = init_vals(&self.flat);
         self.sig_evt = vec![0; n];
+        self.sig_internal = self
+            .flat
+            .signals
+            .iter()
+            .map(|s| {
+                s.name
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|n| n.starts_with("__"))
+            })
+            .collect();
         self.mems = init_mems(&self.flat);
         self.is_mem = self.flat.signals.iter().map(|s| s.mem.is_some()).collect();
         self.last_driver = vec![None; n];
