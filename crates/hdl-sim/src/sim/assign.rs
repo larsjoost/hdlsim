@@ -8,7 +8,7 @@
 use super::Simulator;
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::elab::FlatSigId;
-use hdl_ir::{BinOp, Expr, UnOp, Value};
+use hdl_ir::{BinOp, Expr, SigId, UnOp, Value};
 
 /// Which operands of a binary op are context-determined (re-extended to the
 /// assignment context width) vs self-determined (LRM 11.6, Table 11-21):
@@ -200,6 +200,10 @@ impl Simulator {
             let new = v.resize(w);
             changed = old != new;
             self.mems[sig][a as usize] = new;
+            // Word writes bypass `set_sig` (the flat mirror is stale until a
+            // whole-array write): mark the memory dirty so assigns reading
+            // elements re-evaluate (see sim/depend.rs).
+            self.dirty_sigs.push(sig as SigId);
             self.wake_mem_watchers(sig, a as usize, old);
         } else if self.mem_grow_ok(sig, a as usize) {
             let old = Value::x(w);
@@ -207,6 +211,7 @@ impl Simulator {
             let new = v.resize(w);
             changed = old != new;
             self.mems[sig][a as usize] = new;
+            self.dirty_sigs.push(sig as SigId);
             self.wake_mem_watchers(sig, a as usize, old);
         }
         changed
@@ -299,6 +304,9 @@ impl Simulator {
         // as the whole-word write above.
         let changed = old != cur;
         self.mems[sig][a as usize] = cur;
+        // Word writes bypass `set_sig` — mark the memory dirty for the
+        // assign worklist (see sim/depend.rs).
+        self.dirty_sigs.push(sig as SigId);
         self.wake_mem_watchers(sig, a as usize, old);
         changed
     }

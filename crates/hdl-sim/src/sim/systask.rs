@@ -13,7 +13,7 @@ use crate::events::{MessageSeverity, SimEvent};
 use crate::rand;
 use hdl_ir::elab::FlatSigId;
 use hdl_ir::value::Value;
-use hdl_ir::{Expr, ShapeBind};
+use hdl_ir::{Expr, ShapeBind, SigId};
 
 impl Simulator {
     /// Dispatch a system call (builtin task/procedure or user subprogram).
@@ -100,6 +100,9 @@ impl Simulator {
             if self.mem_grow_ok(sig as usize, n.saturating_sub(1)) {
                 self.mems[sig as usize].resize(n, Value::x(w.max(1)));
                 self.vals[sig as usize] = Value::from_u64(32, n as u64);
+                // Direct write bypassing set_sig — mark the worklist dirty
+                // so assigns reading the queue/length re-evaluate.
+                self.dirty_sigs.push(sig);
             }
         }
     }
@@ -135,6 +138,9 @@ impl Simulator {
                 }
                 let n = self.mems[sig as usize].len();
                 self.vals[sig as usize] = Value::from_u64(32, n as u64);
+                // Direct write bypassing set_sig — mark the worklist dirty
+                // so assigns reading the queue/length re-evaluate.
+                self.dirty_sigs.push(sig);
             }
         }
     }
@@ -156,6 +162,8 @@ impl Simulator {
             let sig = *sig as FlatSigId;
             let sw = self.flat.signals[sig as usize].width.max(1);
             self.vals[sig as usize] = Value::from_u64(64, handle).resize(sw);
+            // Direct write bypassing set_sig — mark the worklist dirty.
+            self.dirty_sigs.push(sig);
         }
         let fname = format!("{}::new", cn);
         if let Some(fi) = self.func_match(&fname, args.get(1..).unwrap_or(&[]), None) {
@@ -487,6 +495,9 @@ impl Simulator {
         }
         if let Some(sig) = self.flat.signals.get(i) {
             self.vals[i] = v.resize(sig.width.max(1));
+            // Direct signal write bypassing set_sig (textio/read targets) —
+            // mark the worklist dirty so assigns reading it re-evaluate.
+            self.dirty_sigs.push(i as SigId);
         }
     }
 

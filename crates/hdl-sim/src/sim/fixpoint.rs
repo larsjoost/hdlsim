@@ -1,6 +1,6 @@
-//! The continuous-assign fixpoint: sweep all continuous assigns (and the
-//! procedural continuous assignments) until they settle, with the
-//! runaway/interrupt checks that keep a non-converging design from
+//! The continuous-assign fixpoint: wavefront re-evaluation of exactly the
+//! assigns whose inputs changed (worklist index in `sim/depend.rs`), with
+//! the runaway/interrupt checks that keep a non-converging design from
 //! grinding. This is the only place that owns the `expr_memo` arming
 //! contract for assign trees — see the notes inline and
 //! `sim/type_flags.rs`.
@@ -21,8 +21,12 @@ enum FixStop {
 }
 
 impl Simulator {
-    /// Evaluate all continuous assigns until stable. Returns true if any signal
-    /// changed (which may have scheduled processes).
+    /// Evaluate the continuous assigns until stable, worklist-style: each
+    /// wavefront re-evaluates exactly the assigns reading a signal that
+    /// changed in the previous wavefront (plus eager assigns, plus
+    /// everything on the first settle), instead of sweeping every assign
+    /// until a full change-free pass. Returns true if any signal changed
+    /// (which may have scheduled processes).
     pub(super) fn eval_assigns_fixpoint(&mut self) -> bool {
         let mut any = false;
         self.cur_proc = Some(u32::MAX);
@@ -31,48 +35,47 @@ impl Simulator {
         self.cur_span = None;
         self.fn_calls.set(0); // per-fixpoint call budget (see run_func)
                               // Assign expressions are `flat`-owned — evaluated by reference on
-                              // every sweep, so their type flags memoize across delta cycles.
+                              // every wavefront, so their type flags memoize across delta cycles.
         let saved_memo = self.expr_memo.replace(true);
+        self.ensure_assign_index();
+        // Wavefront 0: assigns reading anything written since the last
+        // settle; the first settle after construction or checkpoint restore
+        // evaluates everything (initial values bypass `set_sig`).
+        let dirty = std::mem::take(&mut self.dirty_sigs);
+        // False only until the first settle (and after a checkpoint
+        // restore): that fixpoint evaluates every assign.
+        let all = !std::mem::replace(&mut self.assigns_ever_settled, true);
+        let mut wave = self.wavefront_after(&dirty, all);
+        let mut evals = 0u64;
         for sweep in 0..10_000 {
             self.delta_guard += 1;
             self.fix_sweep = sweep as u64 + 1;
             self.maybe_heartbeat();
             let mut changed = false;
             let mut n_changed = 0u64;
-            let n_assigns = self.flat.assigns.len();
-            for ai in 0..n_assigns {
-                if self.fix_eval_assign(ai, &mut n_changed) {
-                    changed = true;
+            match self.eval_wave(&wave, &mut evals, &mut changed, &mut n_changed) {
+                // Runaway: clear the sentinel proc so the report is
+                // not attributed to the wavefront.
+                Some(FixStop::Runaway) => {
+                    self.cur_proc = None;
+                    self.expr_memo.set(saved_memo);
+                    return any;
                 }
-                // A non-converging fixpoint whose assigns call heavy
-                // functions would grind through all 10_000 sweeps before
-                // the pump can report the latched runaway-call budget —
-                // surface it mid-sweep (a check per assign is cheap).
-                if ai % 64 == 0 {
-                    match self.fix_sweep_guard(n_changed) {
-                        // Runaway: clear the sentinel proc so the report is
-                        // not attributed to the sweep.
-                        Some(FixStop::Runaway) => {
-                            self.cur_proc = None;
-                            self.expr_memo.set(saved_memo);
-                            return any;
-                        }
-                        // Same for an external interrupt: report it at the pump
-                        // level (with the location) instead of grinding on. Keep
-                        // the sentinel cur_proc so the dump names the sweep.
-                        Some(FixStop::Interrupt) => {
-                            self.expr_memo.set(saved_memo);
-                            return any;
-                        }
-                        None => self.maybe_heartbeat(),
-                    }
+                // Same for an external interrupt: report it at the pump
+                // level (with the location) instead of grinding on. Keep
+                // the sentinel cur_proc so the dump names the wavefront.
+                Some(FixStop::Interrupt) => {
+                    self.expr_memo.set(saved_memo);
+                    return any;
                 }
+                None => {}
             }
             // Procedural continuous assignments drive in the same fixpoint as
             // continuous assigns (their RHS may read either kind of source).
             // Their trees are runtime-registered clones — removed by
             // `deassign`, re-cloned on re-`assign` — not flat-stable, so
-            // they walk uncached (see sim/type_flags.rs).
+            // they walk uncached (see sim/type_flags.rs), and they
+            // re-evaluate in every wavefront as they did in every sweep.
             let pca_memo = self.expr_memo.replace(false);
             if self.eval_proc_assigns(&mut n_changed) {
                 changed = true;
@@ -85,10 +88,42 @@ impl Simulator {
                 self.expr_memo.set(saved_memo);
                 return any;
             }
+            let dirty = std::mem::take(&mut self.dirty_sigs);
+            wave = self.wavefront_after(&dirty, false);
         }
         self.expr_memo.set(saved_memo);
         self.fail_comb_loop();
         any
+    }
+
+    /// One wavefront of the fixpoint: evaluate its assigns in order, with
+    /// the runaway/interrupt guard every 64 evaluations. Returns the stop
+    /// reason when a guard fired (the caller unwinds and reports); changed
+    /// writes accumulate into `n_changed` / `changed`.
+    fn eval_wave(
+        &mut self,
+        wave: &[usize],
+        evals: &mut u64,
+        changed: &mut bool,
+        n_changed: &mut u64,
+    ) -> Option<FixStop> {
+        for &ai in wave {
+            if self.fix_eval_assign(ai, n_changed) {
+                *changed = true;
+            }
+            *evals += 1;
+            // A non-converging fixpoint whose assigns call heavy functions
+            // would grind through all 10_000 wavefronts before the pump can
+            // report the latched runaway-call budget — surface it mid-wave
+            // (a check per 64 evals is cheap).
+            if *evals % 64 == 0 {
+                match self.fix_sweep_guard(*n_changed) {
+                    Some(stop) => return Some(stop),
+                    None => self.maybe_heartbeat(),
+                }
+            }
+        }
+        None
     }
 
     /// Evaluate one continuous assign and write its target. Returns true
