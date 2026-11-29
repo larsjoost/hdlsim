@@ -109,60 +109,68 @@ fn structural_lints(lang: Language, db: &SourceDb, id: crate::source::FileId) ->
         Language::Vhdl => crate::vhdl::parser::parse_file(id, file).root,
     };
     match lang {
-        Language::Verilog => {
-            let mut out = Vec::new();
-            for node in root.descendants() {
-                match node.kind() {
-                    SyntaxKind::Case | SyntaxKind::GenCase => {
-                        let has_default = node
-                            .children()
-                            .filter(|c| c.kind() == SyntaxKind::CaseItem)
-                            .any(|item| item.text(db).trim_start().starts_with("default"));
-                        if !has_default {
+        Language::Verilog => verilog_lints(db, &root),
+        Language::Vhdl => vhdl_lints(&root),
+    }
+}
+
+/// Verilog CST checks: `case` without a `default` arm (W0101) and a blocking
+/// `=` assignment inside an edge-triggered `always` (W0102).
+fn verilog_lints(db: &SourceDb, root: &crate::cst::SyntaxNode) -> Vec<Lint> {
+    let mut out = Vec::new();
+    for node in root.descendants() {
+        match node.kind() {
+            SyntaxKind::Case | SyntaxKind::GenCase => {
+                let has_default = node
+                    .children()
+                    .filter(|c| c.kind() == SyntaxKind::CaseItem)
+                    .any(|item| item.text(db).trim_start().starts_with("default"));
+                if !has_default {
+                    out.push(Lint::new(
+                        "W0101",
+                        Severity::Warning,
+                        node.span(),
+                        "case without default arm",
+                    ));
+                }
+            }
+            SyntaxKind::Always => {
+                let text = node.text(db);
+                if text.contains("posedge") || text.contains("negedge") {
+                    for st in node.descendants() {
+                        if st.kind() != SyntaxKind::StmtAssign {
+                            continue;
+                        }
+                        if let Some(span) = blocking_assign_span(&st, db) {
                             out.push(Lint::new(
-                                "W0101",
+                                "W0102",
                                 Severity::Warning,
-                                node.span(),
-                                "case without default arm",
+                                span,
+                                "blocking '=' in edge-triggered always; use '<='",
                             ));
                         }
                     }
-                    SyntaxKind::Always => {
-                        let text = node.text(db);
-                        if text.contains("posedge") || text.contains("negedge") {
-                            for st in node.descendants() {
-                                if st.kind() != SyntaxKind::StmtAssign {
-                                    continue;
-                                }
-                                if let Some(span) = blocking_assign_span(&st, db) {
-                                    out.push(Lint::new(
-                                        "W0102",
-                                        Severity::Warning,
-                                        span,
-                                        "blocking '=' in edge-triggered always; use '<='",
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
                 }
             }
-            out
+            _ => {}
         }
-        Language::Vhdl => root
-            .descendants()
-            .filter(|n| n.kind() == SyntaxKind::NullStmt)
-            .map(|n| {
-                Lint::new(
-                    "W0201",
-                    Severity::Note,
-                    n.span(),
-                    "null statement does nothing",
-                )
-            })
-            .collect(),
     }
+    out
+}
+
+/// VHDL CST checks: `null;` statements (W0201).
+fn vhdl_lints(root: &crate::cst::SyntaxNode) -> Vec<Lint> {
+    root.descendants()
+        .filter(|n| n.kind() == SyntaxKind::NullStmt)
+        .map(|n| {
+            Lint::new(
+                "W0201",
+                Severity::Note,
+                n.span(),
+                "null statement does nothing",
+            )
+        })
+        .collect()
 }
 
 /// If `stmt` (a `StmtAssign`) uses a blocking `=`, return its span.
