@@ -299,18 +299,14 @@ impl<'a> ProcRunner<'a> {
         } else if let Some(sig) = lhs_sig(lhs) {
             let w = self.sim.flat.signals[sig as usize].width;
             let v = self.sim.convert_for_target(lhs, rhs, v, Some(self.locals));
-            self.sim
-                .time_events
-                .entry(self.sim.time + t)
-                .or_default()
-                .push(Ev::Nba(sig, fit_width(v, w), self.sim.cur_proc));
+            self.sim.push_time_event(
+                self.sim.time + t,
+                Ev::Nba(sig, fit_width(v, w), self.sim.cur_proc),
+            );
         } else {
             let lhs = self.sim.concretize_target(lhs);
             self.sim
-                .time_events
-                .entry(self.sim.time + t)
-                .or_default()
-                .push(Ev::NbaExpr(lhs, v, self.sim.cur_proc));
+                .push_time_event(self.sim.time + t, Ev::NbaExpr(lhs, v, self.sim.cur_proc));
         }
         Control::Done
     }

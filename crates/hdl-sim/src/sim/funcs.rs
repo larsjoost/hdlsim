@@ -260,6 +260,7 @@ impl Simulator {
         let mut lvals = self.proc_frame(fi, args, shapes, caller.as_deref());
         let saved_fn = self.cur_fn.replace(Some(fi));
         let saved_memo = self.expr_memo.replace(false);
+        let saved_stable = self.stable_trees.replace(false);
         let mut runner = ProcRunner {
             sim: self,
             locals: &mut lvals,
@@ -267,6 +268,7 @@ impl Simulator {
         };
         runner.exec(&f.body);
         self.expr_memo.set(saved_memo);
+        self.stable_trees.set(saved_stable);
         self.cur_fn.set(saved_fn);
         self.fn_depth.set(d - 1);
         self.fn_stack.borrow_mut().pop();

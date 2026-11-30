@@ -22,6 +22,7 @@ use std::rc::Rc;
 use hdl_syntax::source::Span;
 
 mod assign;
+mod bytecode;
 mod build;
 mod ckpt;
 mod control;
@@ -208,6 +209,14 @@ pub struct Simulator {
     active: VecDeque<u32>,
     nba: Vec<(FlatSigId, Value, Option<u32>)>,
     time_events: BTreeMap<u64, Vec<Ev>>,
+    /// Recycled per-timestamp event lists: `advance_time` returns the
+    /// consumed Vec here and `push_time_event` reuses it, so a clocked run
+    /// does not malloc/free one small Vec per timestamp (measured ~13% of a
+    /// 5M-cycle counter run in malloc/free alone).
+    ev_pool: Vec<Vec<Ev>>,
+    /// Reused wavefront buffer for the assign fixpoint (same idea: one
+    /// small Vec per sweep would otherwise be allocated per delta).
+    wave_scratch: Vec<usize>,
     time: u64,
     proc_sens: Vec<Vec<Edge>>,
     proc_all: Vec<Vec<FlatSigId>>,
@@ -453,6 +462,18 @@ pub struct Simulator {
     /// `run_func` bodies): the only contexts whose node addresses are stable
     /// enough to memoize type flags against. See `sim/type_flags.rs`.
     expr_memo: std::cell::Cell<bool>,
+    /// Whether the expression currently being evaluated belongs to a
+    /// Simulator-lifetime-stable tree (flat/arena-owned) — the gate for the
+    /// bytecode compile cache (`expr_code`). True everywhere except the
+    /// per-call clone contexts (procedure bodies, PCA registrations, edge
+    /// `iff` clones, widened RHS rewrites), which set it false like
+    /// `expr_memo`. See `sim/bytecode.rs`.
+    stable_trees: std::cell::Cell<bool>,
+    /// Compiled-expression cache: (tree root, frame-length tag) → bytecode.
+    /// See `sim/bytecode.rs`.
+    expr_code: std::cell::RefCell<bytecode::CodeMemo>,
+    /// Reused value stack for the bytecode runner.
+    code_stack: std::cell::RefCell<Vec<Value>>,
 }
 
 impl Simulator {

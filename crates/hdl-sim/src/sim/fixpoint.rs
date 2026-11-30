@@ -45,7 +45,10 @@ impl Simulator {
         // False only until the first settle (and after a checkpoint
         // restore): that fixpoint evaluates every assign.
         let all = !std::mem::replace(&mut self.assigns_ever_settled, true);
-        let mut wave = self.wavefront_after(&dirty, all);
+        // The wavefront buffer is the kernel's scratch, put back at every
+        // exit so the next fixpoint reuses it instead of allocating.
+        let mut wave = std::mem::take(&mut self.wave_scratch);
+        self.fill_wavefront(&dirty, all, &mut wave);
         let mut evals = 0u64;
         for sweep in 0..10_000 {
             self.delta_guard += 1;
@@ -59,6 +62,7 @@ impl Simulator {
                 Some(FixStop::Runaway) => {
                     self.cur_proc = None;
                     self.expr_memo.set(saved_memo);
+                    self.wave_scratch = wave;
                     return any;
                 }
                 // Same for an external interrupt: report it at the pump
@@ -66,6 +70,7 @@ impl Simulator {
                 // the sentinel cur_proc so the dump names the wavefront.
                 Some(FixStop::Interrupt) => {
                     self.expr_memo.set(saved_memo);
+                    self.wave_scratch = wave;
                     return any;
                 }
                 None => {}
@@ -77,21 +82,25 @@ impl Simulator {
             // they walk uncached (see sim/type_flags.rs), and they
             // re-evaluate in every wavefront as they did in every sweep.
             let pca_memo = self.expr_memo.replace(false);
+            let pca_stable = self.stable_trees.replace(false);
             if self.eval_proc_assigns(&mut n_changed) {
                 changed = true;
             }
             self.expr_memo.set(pca_memo);
+            self.stable_trees.set(pca_stable);
             self.fix_changed = n_changed;
             any |= changed;
             if !changed {
                 self.cur_proc = None;
                 self.expr_memo.set(saved_memo);
+                self.wave_scratch = wave;
                 return any;
             }
             let dirty = std::mem::take(&mut self.dirty_sigs);
-            wave = self.wavefront_after(&dirty, false);
+            self.fill_wavefront(&dirty, false, &mut wave);
         }
         self.expr_memo.set(saved_memo);
+        self.wave_scratch = wave;
         self.fail_comb_loop();
         any
     }

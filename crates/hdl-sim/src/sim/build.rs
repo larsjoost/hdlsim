@@ -184,6 +184,9 @@ impl Simulator {
         self.max_func_depth = 200;
         self.max_fn_calls = 100_000_000;
         self.max_mem_kb = crate::meminfo::mem_limit_kb();
+        // Stable-tree gate for the bytecode cache (sim/bytecode.rs): on
+        // unless a per-call clone context disarms it.
+        self.stable_trees.set(true);
     }
 
     /// Register `flat.functions` by lowercase name. Overloads share a bare
