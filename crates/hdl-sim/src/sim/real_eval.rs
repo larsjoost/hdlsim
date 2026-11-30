@@ -12,7 +12,13 @@ impl Simulator {
     /// One operand of a real-typed binop as f64: real operands decode their
     /// bit pattern, integer operands convert their integer value.
     fn operand_f64(&self, e: &Expr, v: &Value, locals: Option<&Vec<Value>>) -> Option<f64> {
-        if self.expr_real(e, locals) || v.real {
+        self.operand_f64_flagged(v, self.expr_real(e, locals))
+    }
+
+    /// [`Self::operand_f64`] with the operand's real flag supplied (the
+    /// bytecode path bakes it at compile time, so no expr walk is needed).
+    fn operand_f64_flagged(&self, v: &Value, real: bool) -> Option<f64> {
+        if real || v.real {
             v.to_f64()
         } else {
             // Integer operand in a real context: a value conversion
@@ -47,6 +53,25 @@ impl Simulator {
     ) -> Value {
         let a = self.operand_f64(l, lv, locals);
         let b = self.operand_f64(r, rv, locals);
+        self.real_binop(op, a, b)
+    }
+
+    /// Value-level real binop for compiled ops: operand real flags baked.
+    pub(super) fn eval_bin_real_v(
+        &self,
+        op: BinOp,
+        l_real: bool,
+        r_real: bool,
+        lv: &Value,
+        rv: &Value,
+    ) -> Value {
+        let a = self.operand_f64_flagged(lv, l_real);
+        let b = self.operand_f64_flagged(rv, r_real);
+        self.real_binop(op, a, b)
+    }
+
+    /// The op dispatch shared by both real paths.
+    fn real_binop(&self, op: BinOp, a: Option<f64>, b: Option<f64>) -> Value {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => match (a, b) {
                 (Some(x), Some(y)) => Value::from_f64(match op {

@@ -31,7 +31,7 @@ pub fn set_progress_interval(d: std::time::Duration) {
     );
 }
 
-fn progress_interval() -> std::time::Duration {
+pub(super) fn progress_interval() -> std::time::Duration {
     std::time::Duration::from_millis(
         PROGRESS_INTERVAL_MS.load(std::sync::atomic::Ordering::Relaxed),
     )

@@ -194,16 +194,10 @@ impl Simulator {
         } else if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
             let w = self.flat.signals[sig as usize].width;
             let v = self.convert_for_target(lhs, rhs, v, None);
-            self.time_events
-                .entry(self.time + t)
-                .or_default()
-                .push(Ev::Nba(sig, fit_width(v, w), self.cur_proc));
+            self.push_time_event(self.time + t, Ev::Nba(sig, fit_width(v, w), self.cur_proc));
         } else {
             let lhs = self.concretize_target(lhs);
-            self.time_events
-                .entry(self.time + t)
-                .or_default()
-                .push(Ev::NbaExpr(lhs, v, self.cur_proc));
+            self.push_time_event(self.time + t, Ev::NbaExpr(lhs, v, self.cur_proc));
         }
         Control::Done
     }
@@ -307,10 +301,7 @@ impl Simulator {
             self.park(pid, edges);
         }
         if deadline != u64::MAX {
-            self.time_events
-                .entry(deadline)
-                .or_default()
-                .push(Ev::WaitTimeout(pid, gen));
+            self.push_time_event(deadline, Ev::WaitTimeout(pid, gen));
         }
         Control::Wait
     }

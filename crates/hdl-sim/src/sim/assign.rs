@@ -365,8 +365,10 @@ impl Simulator {
         // evaluation walks uncached; the flags consulted on the flat-owned
         // `rhs` above still memoize.
         let saved_memo = self.expr_memo.replace(false);
+        let saved_stable = self.stable_trees.replace(false);
         let v = self.eval_expr(&widened, locals);
         self.expr_memo.set(saved_memo);
+        self.stable_trees.set(saved_stable);
         v
     }
 

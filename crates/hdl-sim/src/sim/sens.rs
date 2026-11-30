@@ -205,8 +205,10 @@ impl Simulator {
                 // classification. Walk uncached, like the PCA trees (see
                 // `sim/type_flags.rs`).
                 let saved = self.expr_memo.replace(false);
+                let saved_stable = self.stable_trees.replace(false);
                 let r = truthy(&self.eval_expr(c, None));
                 self.expr_memo.set(saved);
+                self.stable_trees.set(saved_stable);
                 r
             }
         }
