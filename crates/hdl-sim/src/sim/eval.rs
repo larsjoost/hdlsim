@@ -73,7 +73,26 @@ impl Simulator {
     /// Evaluate an expression tree to a value. `locals` is the subprogram
     /// frame: `Expr::Sig` ids below `locals.len()` are frame slots, not
     /// signals (matching `store_value` on the write side).
+    ///
+    /// Stable trees (flat/arena-owned — everything except the per-call
+    /// clones, see `stable_trees`) are compiled once to bytecode
+    /// (`sim/bytecode.rs`) and run as a flat op loop; anything else takes
+    /// the tree walk below.
     pub(super) fn eval_expr(&self, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
+        if self.stable_trees.get() {
+            let tag = locals.map_or(0, |l| l.len() as u32 + 1);
+            if let Some(code) = self.expr_code_for(e, tag) {
+                return self.run_code(&code, locals);
+            }
+        }
+        self.eval_tree(e, locals)
+    }
+
+    /// The tree-walking evaluator (the bytecode fallback, and the only path
+    /// in unstable-tree contexts). Recursive calls inside this module go
+    /// here directly — the compile cache is probed once per top-level
+    /// `eval_expr`, not per node.
+    pub(super) fn eval_tree(&self, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
         match e {
             Expr::Lit(v) => v.clone(),
             Expr::Real(x) => Value::from_f64(*x),
@@ -87,38 +106,38 @@ impl Simulator {
             Expr::ToString { e, boolean } => self.eval_to_string(e, *boolean, locals),
             Expr::Un { op, e } => self.eval_un(*op, e, locals),
             Expr::Cond { c, t, e } => {
-                let cv = self.eval_expr(c, locals);
+                let cv = self.eval_tree(c, locals);
                 if truthy(&cv) {
-                    self.eval_expr(t, locals)
+                    self.eval_tree(t, locals)
                 } else {
-                    self.eval_expr(e, locals)
+                    self.eval_tree(e, locals)
                 }
             }
             Expr::Concat(parts) => {
-                let vals: Vec<Value> = parts.iter().map(|p| self.eval_expr(p, locals)).collect();
+                let vals: Vec<Value> = parts.iter().map(|p| self.eval_tree(p, locals)).collect();
                 Value::concat(&vals)
             }
             // SV streaming operator `{<<W{e}}` (LRM 11.4.14): the operand's
             // value re-streamed in W-wide chunks (`>>` folded away at lower
             // time).
             Expr::Stream { e, slice } => {
-                let v = self.eval_expr(e, locals);
+                let v = self.eval_tree(e, locals);
                 stream_reverse(&v, *slice)
             }
             Expr::Replicate { count, e } => {
-                let n = self.eval_expr(count, locals).to_u64().unwrap_or(0) as usize;
-                let v = self.eval_expr(e, locals);
+                let n = self.eval_tree(count, locals).to_u64().unwrap_or(0) as usize;
+                let v = self.eval_tree(e, locals);
                 Value::concat(&vec![v; n])
             }
             Expr::Resize { e, width, signed } => {
-                let v = self.eval_expr(e, locals);
+                let v = self.eval_tree(e, locals);
                 if *signed && v.width() < *width {
                     sign_extend(&v, *width)
                 } else {
                     v.resize(*width)
                 }
             }
-            Expr::Signed(e) => self.eval_expr(e, locals),
+            Expr::Signed(e) => self.eval_tree(e, locals),
             Expr::Sel { e, msb, lsb } => self.eval_sel(e, msb, lsb, locals),
             Expr::Idx { e, i } => self.eval_idx(e, i, locals),
             Expr::Call { name, args, shapes } => self.eval_call(name, args, shapes, locals),
@@ -127,15 +146,20 @@ impl Simulator {
 
     /// Bit-select `e[msb:lsb]` with runtime bounds.
     fn eval_sel(&self, e: &Expr, msb: &Expr, lsb: &Expr, locals: Option<&Vec<Value>>) -> Value {
-        let v = self.eval_expr(e, locals);
-        let msb = self.eval_expr(msb, locals).to_u64().unwrap_or(0) as usize;
-        let lsb = self.eval_expr(lsb, locals).to_u64().unwrap_or(0) as usize;
+        let v = self.eval_tree(e, locals);
+        let msb = self.eval_tree(msb, locals).to_u64().unwrap_or(0) as usize;
+        let lsb = self.eval_tree(lsb, locals).to_u64().unwrap_or(0) as usize;
         v.slice(msb, lsb)
     }
 
     /// `sig'length` / `sig'high` / `sig'low` — attribute reads on signals
     /// and function formals.
-    fn eval_sig_attr(&self, sig: SigId, attr: &str, locals: Option<&Vec<Value>>) -> Value {
+    pub(super) fn eval_sig_attr(
+        &self,
+        sig: SigId,
+        attr: &str,
+        locals: Option<&Vec<Value>>,
+    ) -> Value {
         let sig = sig as usize;
         // Function-local slots share the id space with flat signals
         // (Expr::Sig resolves locals first); a formal's `sig'length`
@@ -181,7 +205,7 @@ impl Simulator {
 
     /// A plain signal (or frame slot) read; memory-backed signals read as
     /// their whole concatenated value (see `mem_flat`).
-    fn eval_sig_read(&self, s: SigId, locals: Option<&Vec<Value>>) -> Value {
+    pub(super) fn eval_sig_read(&self, s: SigId, locals: Option<&Vec<Value>>) -> Value {
         let i = s as usize;
         if let Some(l) = locals {
             if i < l.len() {
@@ -205,8 +229,8 @@ impl Simulator {
     /// real-typed, sign-extend when either side is VHDL signed, else the
     /// plain unsigned `Value::binop`.
     fn eval_bin(&self, op: BinOp, l: &Expr, r: &Expr, locals: Option<&Vec<Value>>) -> Value {
-        let lv = self.eval_expr(l, locals);
-        let rv = self.eval_expr(r, locals);
+        let lv = self.eval_tree(l, locals);
+        let rv = self.eval_tree(r, locals);
         // One flag lookup per operand yields both predicates (real, signed).
         // `Sig` operands — the common `a + b` shape — take the inlined
         // single-lookup path instead of a subtree walk; the value-level
@@ -234,7 +258,7 @@ impl Simulator {
 
     /// The signed-operand path of `eval_bin`: sign-extend both sides to the
     /// common width, then compare as i128 or run two's-complement arithmetic.
-    fn eval_bin_signed(&self, op: BinOp, lv: &Value, rv: &Value) -> Value {
+    pub(super) fn eval_bin_signed(&self, op: BinOp, lv: &Value, rv: &Value) -> Value {
         // Shifts/rotates: the amount must not widen the result.
         let w = if matches!(
             op,
@@ -270,7 +294,7 @@ impl Simulator {
     /// `negedge` probes): true only in the delta the change took effect —
     /// see `edge_current` for the epoch rule.
     fn eval_edge(&self, e: &Expr, locals: Option<&Vec<Value>>, rising: bool) -> Value {
-        let v = self.eval_expr(e, locals);
+        let v = self.eval_tree(e, locals);
         let i = match e {
             Expr::Sig(s) => *s as usize,
             _ => return Value::x(1),
@@ -292,7 +316,7 @@ impl Simulator {
     /// `sig'last_value` (`Expr::Prev`): the value before the current delta.
     fn eval_prev(&self, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
         // `sig'last_value`: the value before the current delta.
-        let v = self.eval_expr(e, locals);
+        let v = self.eval_tree(e, locals);
         match e {
             Expr::Sig(s) => {
                 let i = *s as usize;
@@ -309,7 +333,7 @@ impl Simulator {
     /// `to_integer(e)` (`Expr::ToInt`): a 32-bit two's complement result,
     /// rounding real operands to nearest.
     fn eval_to_int(&self, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
-        let v = self.eval_expr(e, locals);
+        let v = self.eval_tree(e, locals);
         // One walk for both flags; the value marker covers real
         // formals/locals in function frames.
         let (er, es) = self.expr_flags(e, locals);
@@ -344,7 +368,7 @@ impl Simulator {
     /// `to_string(e)` (`Expr::ToString`): the image rendering packed as a
     /// string value.
     fn eval_to_string(&self, e: &Expr, boolean: bool, locals: Option<&Vec<Value>>) -> Value {
-        let v = self.eval_expr(e, locals);
+        let v = self.eval_tree(e, locals);
         // A real-typed value from a function frame (or `real'image`) has no
         // static type metadata for `expr_real` to find — the value's own
         // marker is what says its bits are an IEEE-754 pattern, so the
@@ -356,7 +380,7 @@ impl Simulator {
 
     /// Unary operators; real operands go through f64 negation/abs.
     fn eval_un(&self, op: UnOp, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
-        let v = self.eval_expr(e, locals);
+        let v = self.eval_tree(e, locals);
         if self.expr_real(e, locals) || v.real {
             return match (op, v.to_f64()) {
                 (UnOp::Neg, Some(x)) => Value::from_f64(-x),
@@ -371,7 +395,7 @@ impl Simulator {
     /// Element read `e[i]`: memory words come from `mems`, plain vectors
     /// bit-select the whole value.
     fn eval_idx(&self, e: &Expr, i: &Expr, locals: Option<&Vec<Value>>) -> Value {
-        let addr = self.eval_expr(i, locals);
+        let addr = self.eval_tree(i, locals);
         let Some(a) = addr.to_u64() else {
             return Value::x(1);
         };
@@ -385,7 +409,7 @@ impl Simulator {
                 r
             }
             _ => {
-                let v = self.eval_expr(e, locals);
+                let v = self.eval_tree(e, locals);
                 Value::from_bit(v.bit(a as usize))
             }
         }
@@ -415,8 +439,8 @@ impl Simulator {
             // none added or removed).
             Expr::Stream { e, .. } => self.expr_width(e, locals),
             Expr::Sel { msb, lsb, .. } => {
-                let a = self.eval_expr(msb, locals).to_u64().unwrap_or(1) as usize;
-                let b = self.eval_expr(lsb, locals).to_u64().unwrap_or(0) as usize;
+                let a = self.eval_tree(msb, locals).to_u64().unwrap_or(1) as usize;
+                let b = self.eval_tree(lsb, locals).to_u64().unwrap_or(0) as usize;
                 a.abs_diff(b) + 1
             }
             Expr::Idx { .. } => 1,
@@ -430,7 +454,7 @@ impl Simulator {
                 // `std_ulogic_vector` overload and rendered bit characters.
                 if name == "$const_idx" {
                     if let Some(w) = args.get(2) {
-                        return self.eval_expr(w, locals).to_u64().unwrap_or(1).max(1) as usize;
+                        return self.eval_tree(w, locals).to_u64().unwrap_or(1).max(1) as usize;
                     }
                 }
                 self.func_match(name, args, locals)

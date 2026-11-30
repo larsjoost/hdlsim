@@ -50,24 +50,26 @@ impl Simulator {
         self.assign_index_built = true;
     }
 
-    /// The assign indexes to evaluate next, ascending and deduplicated:
-    /// dependents of the changed signals, plus eager assigns. `all`
-    /// short-circuits to every assign (first settle: initial values bypass
-    /// `set_sig`, so nothing is marked dirty yet).
-    pub(super) fn wavefront_after(&self, dirty: &[SigId], all: bool) -> Vec<usize> {
+    /// Fill `out` with the assign indexes to evaluate next, ascending and
+    /// deduplicated: dependents of the changed signals, plus eager assigns.
+    /// `all` short-circuits to every assign (first settle: initial values
+    /// bypass `set_sig`, so nothing is marked dirty yet). The caller owns
+    /// `out` (the kernel's `wave_scratch`), so a fixpoint does not allocate
+    /// a fresh Vec per wavefront.
+    pub(super) fn fill_wavefront(&self, dirty: &[SigId], all: bool, out: &mut Vec<usize>) {
+        out.clear();
         if all {
-            return (0..self.flat.assigns.len()).collect();
+            out.extend(0..self.flat.assigns.len());
+            return;
         }
-        let mut wave = Vec::new();
         for &s in dirty {
             if (s as usize) < self.sig_dependents.len() {
-                wave.extend_from_slice(&self.sig_dependents[s as usize]);
+                out.extend_from_slice(&self.sig_dependents[s as usize]);
             }
         }
-        wave.extend_from_slice(&self.assign_eager);
-        wave.sort_unstable();
-        wave.dedup();
-        wave
+        out.extend_from_slice(&self.assign_eager);
+        out.sort_unstable();
+        out.dedup();
     }
 }
 

@@ -78,14 +78,15 @@ impl Simulator {
     /// two separate `expr_real`/`expr_signed` walks.
     #[inline]
     pub(super) fn expr_flags(&self, e: &Expr, locals: Option<&Vec<Value>>) -> (bool, bool) {
+        let len = locals.map(|l| l.len());
         if !self.expr_memo.get() {
-            return self.compute_expr_flags(e, locals);
+            return self.compute_expr_flags_len(e, len);
         }
-        let key = (e as *const Expr, locals.map_or(0, |l| l.len() as u32 + 1));
+        let key = (e as *const Expr, len.map_or(0, |n| n as u32 + 1));
         if let Some(&f) = self.expr_flags_memo.borrow().get(&key) {
             return f;
         }
-        let f = self.compute_expr_flags(e, locals);
+        let f = self.compute_expr_flags_len(e, len);
         let mut memo = self.expr_flags_memo.borrow_mut();
         if memo.len() < MEMO_CAP {
             memo.insert(key, f);
@@ -98,8 +99,14 @@ impl Simulator {
     /// array lookup, no recursive walk.
     #[inline]
     pub(super) fn sig_flags(&self, s: u32, locals: Option<&Vec<Value>>) -> (bool, bool) {
+        self.sig_flags_len(s, locals.map(|l| l.len()))
+    }
+
+    /// [`Self::sig_flags`] by frame length — the compile-time (bytecode)
+    /// form, which has no frame to borrow.
+    pub(super) fn sig_flags_len(&self, s: u32, locals_len: Option<usize>) -> (bool, bool) {
         let i = s as usize;
-        if locals.is_some_and(|l| i < l.len()) {
+        if locals_len.is_some_and(|n| i < n) {
             return (false, false); // function/variable slots carry no type metadata
         }
         match self.flat.signals.get(i) {
@@ -108,22 +115,20 @@ impl Simulator {
         }
     }
 
+    /// Flags of `e` for a frame of `locals_len` slots (`None` = no frame).
+    /// `pub(super)` so the bytecode compiler bakes them into ops at compile
+    /// time (uncached — compilation runs once per tree).
     #[inline]
-    fn compute_expr_flags(&self, e: &Expr, locals: Option<&Vec<Value>>) -> (bool, bool) {
+    pub(super) fn compute_expr_flags_len(
+        &self,
+        e: &Expr,
+        locals_len: Option<usize>,
+    ) -> (bool, bool) {
         match e {
             Expr::Real(_) => (true, false),
-            Expr::Signed(e) => (self.expr_flags(e, locals).0, true),
-            Expr::Sig(s) => {
-                let i = *s as usize;
-                if locals.is_some_and(|l| i < l.len()) {
-                    return (false, false); // function/variable slots carry no type metadata
-                }
-                match self.flat.signals.get(i) {
-                    Some(s) => (s.kind == SigKind::Real, s.signed),
-                    None => (false, false),
-                }
-            }
-            Expr::Sel { e, msb, lsb } => (self.sel_real(e, msb, lsb, locals), false),
+            Expr::Signed(e) => (self.compute_expr_flags_len(e, locals_len).0, true),
+            Expr::Sig(s) => self.sig_flags_len(*s, locals_len),
+            Expr::Sel { e, msb, lsb } => (self.sel_real_len(e, msb, lsb, locals_len), false),
             // Element of an array-of-real object (`arr(i)`): the object
             // registers SigKind::Real (its width is n*64 f64 cells), so a
             // runtime index into it reads an f64. Constants take the
@@ -132,7 +137,7 @@ impl Simulator {
                 let Expr::Sig(s) = &**e else {
                     unreachable!("guarded by the matches! above")
                 };
-                if locals.is_some_and(|l| (*s as usize) < l.len()) {
+                if locals_len.is_some_and(|n| (*s as usize) < n) {
                     return (false, false); // frame slots carry no type metadata
                 }
                 (
@@ -143,39 +148,39 @@ impl Simulator {
                     false,
                 )
             }
-            Expr::Bin { op, l, r } => self.bin_flags(*op, l, r, locals),
+            Expr::Bin { op, l, r } => self.bin_flags_len(*op, l, r, locals_len),
             Expr::Un { op, e } => {
-                let (r, s) = self.expr_flags(e, locals);
+                let (r, s) = self.compute_expr_flags_len(e, locals_len);
                 (matches!(op, UnOp::Neg | UnOp::Pos | UnOp::Abs) && r, s)
             }
             Expr::Resize { e, signed, .. } => {
-                let (r, s) = self.expr_flags(e, locals);
+                let (r, s) = self.compute_expr_flags_len(e, locals_len);
                 (r, *signed || s)
             }
             Expr::Cond { c, t, e } => {
-                let cr = self.expr_flags(c, locals).0;
-                let tr = self.expr_flags(t, locals).0;
-                let er = self.expr_flags(e, locals).0;
+                let cr = self.compute_expr_flags_len(c, locals_len).0;
+                let tr = self.compute_expr_flags_len(t, locals_len).0;
+                let er = self.compute_expr_flags_len(e, locals_len).0;
                 (cr || tr || er, false)
             }
             // A streamed value keeps its operand's type flags: the chunks
             // are re-ordered, not re-typed (`{>>{e}}` folds to `e` at lower
             // time, so only `<<` reaches the IR).
-            Expr::Stream { e, .. } => self.expr_flags(e, locals),
+            Expr::Stream { e, .. } => self.compute_expr_flags_len(e, locals_len),
             _ => (false, false),
         }
     }
 
     #[inline]
-    fn bin_flags(
+    fn bin_flags_len(
         &self,
         op: BinOp,
         l: &Expr,
         r: &Expr,
-        locals: Option<&Vec<Value>>,
+        locals_len: Option<usize>,
     ) -> (bool, bool) {
-        let (lr, ls) = self.expr_flags(l, locals);
-        let (rr, rs) = self.expr_flags(r, locals);
+        let (lr, ls) = self.compute_expr_flags_len(l, locals_len);
+        let (rr, rs) = self.compute_expr_flags_len(r, locals_len);
         // Only arithmetic propagates realness; comparisons/logical ops
         // yield 1-bit results even on real operands. Shifts/rotates
         // preserve the operand's signedness (the amount is just a count);
@@ -198,16 +203,13 @@ impl Simulator {
     /// Record-field select on a real-typed field (`r.re`): decode the
     /// slice as IEEE-754 instead of an integer bit pattern. Constant
     /// bounds only — the lowerer emits literals for record fields.
-    fn sel_real(&self, e: &Expr, msb: &Expr, lsb: &Expr, locals: Option<&Vec<Value>>) -> bool {
-        let (Expr::Sig(s), Some(m), Some(l)) = (
-            e,
-            self.const_bound(msb, locals),
-            self.const_bound(lsb, locals),
-        ) else {
+    fn sel_real_len(&self, e: &Expr, msb: &Expr, lsb: &Expr, locals_len: Option<usize>) -> bool {
+        let (Expr::Sig(s), Some(m), Some(l)) = (e, self.const_bound(msb), self.const_bound(lsb))
+        else {
             return false;
         };
         let i = *s as usize;
-        if locals.is_some_and(|lc| i < lc.len()) {
+        if locals_len.is_some_and(|n| i < n) {
             return self.slot_sel_real(i, l, m);
         }
         self.flat
@@ -237,10 +239,13 @@ impl Simulator {
     }
 
     /// Constant bound of a select (record-field bounds are literals from
-    /// the lowerer); dynamic bounds conservatively report None.
-    fn const_bound(&self, e: &Expr, locals: Option<&Vec<Value>>) -> Option<u32> {
-        if matches!(e, Expr::Lit(_)) {
-            return self.eval_expr(e, locals).to_u64().map(|v| v as u32);
+    /// the lowerer); dynamic bounds conservatively report None. Reads the
+    /// literal directly — `eval_expr(Lit)` is just a clone, and this must
+    /// not re-enter the evaluator (the bytecode runner holds the value
+    /// stack while ops run).
+    fn const_bound(&self, e: &Expr) -> Option<u32> {
+        if let Expr::Lit(v) = e {
+            return v.to_u64().map(|x| x as u32);
         }
         None
     }

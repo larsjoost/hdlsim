@@ -73,7 +73,10 @@ impl Observer for Transcript {
         false
     }
     fn on_event(&mut self, ev: &SimEvent) {
-        let color = hdl_syntax::diagnostic::color_enabled();
+        // `color_enabled` is only consulted for message lines: with the
+        // default color mode it reads NO_COLOR and probes the terminal per
+        // call, and this observer sees one event per timestamp — hoisting
+        // it here cost ~10% of a long plain run.
         if let SimEvent::Message {
             text,
             span,
@@ -82,6 +85,7 @@ impl Observer for Transcript {
             ..
         } = ev
         {
+            let color = hdl_syntax::diagnostic::color_enabled();
             // Legacy text sniff for lines without an explicit severity —
             // kernel guards predate the field, and replayed .hwf transcripts
             // lose it (like the span). Their level is in the text.

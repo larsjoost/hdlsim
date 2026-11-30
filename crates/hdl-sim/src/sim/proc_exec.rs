@@ -103,12 +103,7 @@ impl Simulator {
         // plain match, not a retry loop.
         match self.exec_frames(pid) {
             Control::Done | Control::Break | Control::Continue => self.end_activation(pid),
-            Control::Suspend(at) => {
-                self.time_events
-                    .entry(at)
-                    .or_default()
-                    .push(Ev::Resume(pid));
-            }
+            Control::Suspend(at) => self.push_time_event(at, Ev::Resume(pid)),
             Control::Wait => {} // parked (see self.parked) until an edge
         }
         self.cur_proc = None;

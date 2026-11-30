@@ -363,6 +363,19 @@ impl Simulator {
         true
     }
 
+    /// Queue one event at `t`, reusing a recycled per-timestamp list when
+    /// the pool has one (see `ev_pool`).
+    pub(super) fn push_time_event(&mut self, t: u64, ev: Ev) {
+        match self.time_events.entry(t) {
+            std::collections::btree_map::Entry::Occupied(mut o) => o.get_mut().push(ev),
+            std::collections::btree_map::Entry::Vacant(v) => {
+                let mut list = self.ev_pool.pop().unwrap_or_default();
+                list.push(ev);
+                v.insert(list);
+            }
+        }
+    }
+
     /// Advance to the settled timestamp `t` and dispatch its events.
     /// Returns the new delta-cycle budget, or `None` when the memory guard
     /// stopped the run (the events at `t` stay queued, as before).
@@ -373,7 +386,13 @@ impl Simulator {
         // at one timestamp would spin forever.
         if t > self.time {
             delta_count = 0;
-            self.last_advance = Some(std::time::Instant::now());
+            // `last_advance` only feeds the "still running" heartbeat —
+            // skip the clock read entirely when the heartbeat is off (the
+            // default): it ran once per time advance, i.e. twice per clock
+            // cycle on clocked designs.
+            if !super::progress::progress_interval().is_zero() {
+                self.last_advance = Some(std::time::Instant::now());
+            }
         }
         self.time = t;
         self.emit(SimEvent::TimeAdvance { time_fs: t });
@@ -381,14 +400,18 @@ impl Simulator {
         if !self.check_mem() {
             return None;
         }
-        let evs = self.time_events.remove(&t).unwrap_or_default();
-        for ev in evs {
+        let mut evs = self.time_events.remove(&t).unwrap_or_default();
+        for ev in evs.drain(..) {
             match ev {
                 Ev::Resume(pid) => self.activate(pid),
                 Ev::WaitTimeout(pid, gen) => self.wait_timeout(pid, gen),
                 Ev::Nba(sig, v, drv) => self.nba.push((sig, v, drv)),
                 Ev::NbaExpr(lhs, v, drv) => self.nba_exprs.push((lhs, v, drv)),
             }
+        }
+        // Recycle the emptied list instead of freeing it (bounded pool).
+        if self.ev_pool.len() < 4096 {
+            self.ev_pool.push(evs);
         }
         Some(delta_count)
     }
