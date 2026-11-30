@@ -103,9 +103,9 @@ fn is_strength_text(t: &str) -> bool {
 }
 
 /// One parsed gate instance: an optional range plus lowered terminals.
-struct GateInstance {
-    range: Option<SyntaxNode>,
-    terms: Vec<Expr>,
+pub(super) struct GateInstance {
+    pub(super) range: Option<SyntaxNode>,
+    pub(super) terms: Vec<Expr>,
 }
 
 impl<'a> Lower<'a> {
@@ -151,7 +151,7 @@ impl<'a> Lower<'a> {
     /// Split a gate `Inst` node's children into per-instance groups: after
     /// the gate-keyword `Name` and an optional `(strength, ...)` group, each
     /// `[name] [range] (terminals)` is one instance.
-    fn gate_instance_groups(
+    pub(super) fn gate_instance_groups(
         &mut self,
         kids: &[SyntaxNode],
         inst: &SyntaxNode,
@@ -272,7 +272,7 @@ impl<'a> Lower<'a> {
     }
 
     /// Const-eval a gate instance range `[msb:lsb]` to its index set.
-    fn range_indices(
+    pub(super) fn range_indices(
         &mut self,
         r: &SyntaxNode,
         env: &HashMap<String, Value>,

@@ -26,6 +26,12 @@ impl<'a> Lower<'a> {
             self.lower_gate_inst(module, inst, &module_name, env);
             return;
         }
+        // A user-defined primitive instantiation lowers like a gate (own
+        // per-instance terminal lists): to assigns, or a process + assign.
+        if self.udps.contains_key(&module_name) {
+            self.lower_udp_inst_stmt(module, inst, &module_name, env);
+            return;
+        }
         let mut conns = Vec::new();
         for c in &kids[i..] {
             if c.kind() == SyntaxKind::PortConn {
