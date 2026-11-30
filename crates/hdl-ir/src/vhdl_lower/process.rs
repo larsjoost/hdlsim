@@ -342,7 +342,7 @@ impl<'a> Lower<'a> {
             .first()
             .is_some_and(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "(")
         {
-            if let Some(out) = self.lower_agg_target_assign(s, &kids) {
+            if let Some(out) = self.lower_agg_target_assign(&kids) {
                 return Some(out);
             }
         }
@@ -409,19 +409,21 @@ impl<'a> Lower<'a> {
     /// packed bit for positional slot `j` is `rhs_w - 1 - offset`: element
     /// 0 of an ascending range and element N-1 of a descending one both
     /// sit at the value's MSB, so one rule covers both directions.
-    /// `None` (statement dropped, as before) unless every target is a
-    /// scalar name and the widths add up.
-    fn lower_agg_target_assign(&mut self, s: &SyntaxNode, kids: &[SyntaxNode]) -> Option<ConcOut> {
+    /// `None` (statement dropped, as before) unless every target width
+    /// folds and the widths add up exactly — a function-call bound
+    /// (`fun(15) downto 1`) or a value wider than the target list (the
+    /// prefix consumption GHDL tolerates) stays a silent drop, not a
+    /// compile error.
+    fn lower_agg_target_assign(&mut self, kids: &[SyntaxNode]) -> Option<ConcOut> {
         let (targets, le_pos) = self.agg_target_names(kids)?;
         let elems = self.waveform_elems(kids, le_pos + 1);
         if elems.is_empty() {
             return None;
         }
         if elems.iter().any(|e| e.cond.is_some() || e.delay.is_some()) {
-            self.err(
-                s.span(),
-                "aggregate assignment target: conditional/delayed waveform not supported",
-            );
+            // Conditional/delayed aggregate targets keep the historical
+            // behavior (statement dropped): an error here would turn a
+            // previously clean-compiling shape into a regression.
             return None;
         }
         let elems: Vec<WaveElem> = elems
@@ -437,7 +439,6 @@ impl<'a> Lower<'a> {
             let te = self.lower_expr(t, &self.consts.clone());
             let tw = self.expr_width_est(&te);
             if offset + tw > rhs_w {
-                self.err(s.span(), "aggregate target does not fit the assigned value");
                 return None;
             }
             let bit = rhs_w - 1 - offset;
@@ -451,10 +452,6 @@ impl<'a> Lower<'a> {
             offset += tw;
         }
         if offset != rhs_w {
-            self.err(
-                s.span(),
-                "aggregate target width differs from the assigned value",
-            );
             return None;
         }
         Some(ConcOut::Assigns(assigns))
