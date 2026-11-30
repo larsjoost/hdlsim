@@ -52,9 +52,8 @@ fn eq_string_loose(a: &Value, b: &Value) -> bool {
     }
     // Char-per-bit spelling of a bit vector.
     if ww == nb * 8 {
-        return (0..nb).all(|i| {
-            byte(wide, nbytes - nb + i) == if narrow.bit(i) == V1 { b'1' } else { b'0' }
-        });
+        return (0..nb)
+            .all(|i| byte(wide, nbytes - nb + i) == if narrow.bit(i) == V1 { b'1' } else { b'0' });
     }
     false
 }

@@ -439,9 +439,7 @@ impl<'a> ProcRunner<'a> {
             if let Some(sig) = lhs_sig(lhs) {
                 let w = self.sim.flat.signals[sig as usize].width;
                 let v = self.sim.convert_for_target(lhs, rhs, v, Some(self.locals));
-                self.sim
-                    .nba
-                    .push((sig, fit_width(v, w), self.sim.cur_proc));
+                self.sim.nba.push((sig, fit_width(v, w), self.sim.cur_proc));
             } else {
                 let lhs = self.sim.concretize_target(lhs);
                 self.sim.nba_apply_later(lhs, v);
