@@ -7,7 +7,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
-use super::value_util::{eq_strict, lhs_sig, truthy};
+use super::value_util::{eq_strict, fit_width, lhs_sig, truthy};
 use super::{Control, Ev, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::value::{Value, VX};
@@ -303,7 +303,7 @@ impl<'a> ProcRunner<'a> {
                 .time_events
                 .entry(self.sim.time + t)
                 .or_default()
-                .push(Ev::Nba(sig, v.resize(w.max(1)), self.sim.cur_proc));
+                .push(Ev::Nba(sig, fit_width(v, w), self.sim.cur_proc));
         } else {
             let lhs = self.sim.concretize_target(lhs);
             self.sim
@@ -439,9 +439,7 @@ impl<'a> ProcRunner<'a> {
             if let Some(sig) = lhs_sig(lhs) {
                 let w = self.sim.flat.signals[sig as usize].width;
                 let v = self.sim.convert_for_target(lhs, rhs, v, Some(self.locals));
-                self.sim
-                    .nba
-                    .push((sig, v.resize(w.max(1)), self.sim.cur_proc));
+                self.sim.nba.push((sig, fit_width(v, w), self.sim.cur_proc));
             } else {
                 let lhs = self.sim.concretize_target(lhs);
                 self.sim.nba_apply_later(lhs, v);

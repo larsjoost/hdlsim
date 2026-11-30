@@ -32,8 +32,14 @@ impl Simulator {
                 let target_real = sig.kind == SigKind::Real;
                 // A real-marked value (mem word of a real array, function
                 // slot holding f64 bits) stays real even though the expr
-                // carries no type metadata.
-                let src_real = self.expr_real(rhs, locals) || v.real;
+                // carries no type metadata. Leaf RHS shapes answer without
+                // a subtree walk.
+                let src_real = match rhs {
+                    Expr::Real(_) => true,
+                    Expr::Lit(_) => false,
+                    Expr::Sig(s) => self.sig_flags(*s, locals).0,
+                    _ => self.expr_real(rhs, locals),
+                } || v.real;
                 if target_real && !src_real {
                     // Integer -> real signal assignment: two's-complement
                     // bits decode as signed at the source width (see
@@ -201,17 +207,26 @@ impl Simulator {
     fn eval_bin(&self, op: BinOp, l: &Expr, r: &Expr, locals: Option<&Vec<Value>>) -> Value {
         let lv = self.eval_expr(l, locals);
         let rv = self.eval_expr(r, locals);
+        // One flag lookup per operand yields both predicates (real, signed).
+        // `Sig` operands — the common `a + b` shape — take the inlined
+        // single-lookup path instead of a subtree walk; the value-level
+        // `real` markers cover function frames, whose slots have no type
+        // metadata the walk can see — test them first.
+        let (lr, ls) = match l {
+            Expr::Sig(s) => self.sig_flags(*s, locals),
+            _ => self.expr_flags(l, locals),
+        };
+        let (rr, rs) = match r {
+            Expr::Sig(s) => self.sig_flags(*s, locals),
+            _ => self.expr_flags(r, locals),
+        };
         // Real-typed expression: IEEE-754 arithmetic on f64 operands.
-        // A value-level marker covers function frames, whose slots
-        // have no type metadata (`expr_real` cannot see a real
-        // formal/variable behind a slot id) — test it before the
-        // (memoized) subtree walks.
-        if lv.real || rv.real || self.expr_real(l, locals) || self.expr_real(r, locals) {
+        if lv.real || rv.real || lr || rr {
             return self.eval_bin_real(op, l, r, &lv, &rv, locals);
         }
         // VHDL signed operands: sign-extend both to the wider width
         // before arithmetic/comparison (zero-extend is the default).
-        if self.expr_signed(l, locals) || self.expr_signed(r, locals) {
+        if ls || rs {
             return self.eval_bin_signed(op, &lv, &rv);
         }
         lv.binop(op, &rv)
@@ -295,10 +310,12 @@ impl Simulator {
     /// rounding real operands to nearest.
     fn eval_to_int(&self, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
         let v = self.eval_expr(e, locals);
+        // One walk for both flags; the value marker covers real
+        // formals/locals in function frames.
+        let (er, es) = self.expr_flags(e, locals);
         // Real operand (`integer(r)`, `to_integer(r)`): round to the
-        // nearest integer, ties away from zero (VHDL LRM). The value
-        // marker covers real formals/locals in function frames.
-        if self.expr_real(e, locals) || v.real {
+        // nearest integer, ties away from zero (VHDL LRM).
+        if er || v.real {
             return match v.to_f64() {
                 Some(f) => Value::from_u64(32, (f.round() as i64) as u64),
                 None => Value::x(32),
@@ -308,7 +325,7 @@ impl Simulator {
             Some(n) => {
                 // Signed operand (e.g. `to_integer(signed_val)`): decode
                 // as a signed value, keep the 32-bit two's complement.
-                if self.expr_signed(e, locals) {
+                if es {
                     let w = v.width();
                     let x = if w < 64 && (n >> (w - 1)) & 1 == 1 {
                         (n | (u64::MAX << w)) as i64
@@ -332,12 +349,8 @@ impl Simulator {
         // static type metadata for `expr_real` to find — the value's own
         // marker is what says its bits are an IEEE-754 pattern, so the
         // renderer must honor it too or print the raw bit integer.
-        let s = image::format_image(
-            &v,
-            self.expr_real(e, locals) || v.real,
-            self.expr_signed(e, locals),
-            boolean,
-        );
+        let (er, es) = self.expr_flags(e, locals);
+        let s = image::format_image(&v, er || v.real, es, boolean);
         pack_str_value(&s)
     }
 

@@ -167,6 +167,8 @@ impl Simulator {
         self.parked = vec![false; np];
         self.saved_sens = vec![Vec::new(); np];
         self.sens_index = vec![Vec::new(); n];
+        self.arm_gen = vec![0; np];
+        self.park_seq = 0;
         self.in_active = vec![false; np];
         self.objmem = build_objmem(&self.flat);
     }
@@ -255,10 +257,11 @@ impl Simulator {
                 }
             };
             // Non-parked processes wake on their declared sensitivity; the
-            // entry stays armed for the process's whole life (park adds
-            // wait entries without removing these — see `sens.rs`).
+            // generation-0 entry stays armed for the process's whole life
+            // (park adds higher-generation wait entries without removing
+            // these — see `sens.rs`).
             for e in &list {
-                self.sens_index[e.sig as usize].push(pid as u32);
+                self.sens_index[e.sig as usize].push((pid as u32, 0));
             }
             self.cur_sens.push(list.clone());
             self.proc_sens.push(list);

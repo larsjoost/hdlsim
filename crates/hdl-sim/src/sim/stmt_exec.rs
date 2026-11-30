@@ -13,7 +13,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
-use super::{lhs_sig, truthy, Control, Ev, Frame, Simulator, StmtMeta};
+use super::{fit_width, lhs_sig, truthy, Control, Ev, Frame, Simulator, StmtMeta};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
 use hdl_ir::value::Value;
@@ -186,7 +186,7 @@ impl Simulator {
             if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
                 let w = self.flat.signals[sig as usize].width;
                 let v = self.convert_for_target(lhs, rhs, v, None);
-                self.nba.push((sig, v.resize(w.max(1)), self.cur_proc));
+                self.nba.push((sig, fit_width(v, w), self.cur_proc));
             } else {
                 let lhs = self.concretize_target(lhs);
                 self.nba_apply_later(lhs, v);
@@ -197,7 +197,7 @@ impl Simulator {
             self.time_events
                 .entry(self.time + t)
                 .or_default()
-                .push(Ev::Nba(sig, v.resize(w.max(1)), self.cur_proc));
+                .push(Ev::Nba(sig, fit_width(v, w), self.cur_proc));
         } else {
             let lhs = self.concretize_target(lhs);
             self.time_events
@@ -227,11 +227,9 @@ impl Simulator {
     /// which distributes across words.
     fn stmt_assign_nba(&mut self, lhs: &Expr, rhs: &Expr, v: Value) {
         if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
-            let cur = self.vals[sig as usize].clone();
             let w = self.flat.signals[sig as usize].width;
             let v = self.convert_for_target(lhs, rhs, v, None);
-            self.nba.push((sig, v.resize(w.max(1)), self.cur_proc));
-            let _ = cur;
+            self.nba.push((sig, fit_width(v, w), self.cur_proc));
         } else {
             // Memory/part write with NBA: capture the target
             // address now, apply in the NBA region.

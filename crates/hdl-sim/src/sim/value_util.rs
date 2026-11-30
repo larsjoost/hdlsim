@@ -100,6 +100,17 @@ pub(super) fn truthy(v: &Value) -> bool {
     v.to_u64().is_some_and(|x| x != 0)
 }
 
+/// Resize an owned value to `w` bits, moving it through when the width already
+/// matches — the hot case on the assign path (a same-width NBA write must not
+/// pay a repack/clone for a resize that is the identity).
+pub(super) fn fit_width(v: Value, w: usize) -> Value {
+    if v.width() == w.max(1) {
+        v
+    } else {
+        v.resize(w)
+    }
+}
+
 pub(super) fn eq_strict(a: &Value, b: &Value) -> bool {
     a.binop(BinOp::EqStrict, b).to_u64() == Some(1)
 }

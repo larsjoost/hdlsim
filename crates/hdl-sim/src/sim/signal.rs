@@ -35,24 +35,30 @@ impl Simulator {
         if self.vals[sig as usize] == v {
             return false;
         }
-        // One clone each for `vals`/`prev`; the owned pair moves into the
-        // change event when one is built (gated below — inline Values clone
-        // as plain bytes, the saved work is the event build + dispatch).
-        let old = std::mem::replace(&mut self.vals[sig as usize], v.clone());
+        // The new value moves into `vals` (no clone); `prev` keeps one clone
+        // of the old. Scheduling reads only the two bit-0 states (edge
+        // tests), so it takes them as plain bytes — the full values are
+        // only cloned for the watch/event paths, which are gated below.
+        let old_bit = self.vals[sig as usize].bit(0);
+        let new_bit = v.bit(0);
+        let old = std::mem::replace(&mut self.vals[sig as usize], v);
         self.prev[sig as usize] = old.clone();
         // Worklist seed: the assign fixpoint re-evaluates exactly the
         // assigns reading this signal (see sim/depend.rs).
         self.dirty_sigs.push(sig);
         // Stamp the change's delta epoch — edge tests read it (see field docs).
         self.sig_evt[sig as usize] = self.delta_epoch;
-        if !self.watch.is_empty() {
-            self.watch_change(sig, &old, &v);
-        }
-        if !self.when_rules.is_empty() {
-            self.when_change(sig, &old, &v);
+        if !self.watch.is_empty() || !self.when_rules.is_empty() {
+            let new = self.vals[sig as usize].clone();
+            if !self.watch.is_empty() {
+                self.watch_change(sig, &old, &new);
+            }
+            if !self.when_rules.is_empty() {
+                self.when_change(sig, &old, &new);
+            }
         }
         // Scheduling only enqueues (the pump runs processes): no emitted line changes.
-        self.schedule_sensitive(sig, &old, &v);
+        self.schedule_sensitive(sig, old_bit, new_bit);
         // The change events serve wave/debug/coverage consumers (see
         // `Observer::wants_signal_changes`); a plain run's transcript opts
         // out, so the events are not built at all.
@@ -60,7 +66,7 @@ impl Simulator {
             self.emit(SimEvent::SignalChange {
                 sig,
                 old,
-                new: v,
+                new: self.vals[sig as usize].clone(),
                 time_fs: self.time,
             });
             if let Some(p) = self.cur_proc {

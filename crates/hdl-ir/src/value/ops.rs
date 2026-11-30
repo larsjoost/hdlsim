@@ -31,13 +31,10 @@ fn eq_string_loose(a: &Value, b: &Value) -> bool {
     if nb == 0 || ww == 0 || ww % 8 != 0 || !wide.is_known() || !narrow.is_known() {
         return false;
     }
-    let wide_bits = wide.bits();
-    let narrow_bits = narrow.bits();
-    let byte = |bits: &[u8], bi: usize| -> u8 {
-        bits[bi * 8..bi * 8 + 8]
-            .iter()
-            .enumerate()
-            .fold(0u8, |acc, (j, &x)| acc | (((x == V1) as u8) << j))
+    // Byte `bi` of a value read straight from the packed words — no
+    // per-bit Vec materialization on this comparison hot path.
+    let byte = |v: &Value, bi: usize| -> u8 {
+        (0..8).fold(0u8, |acc, j| acc | (((v.bit(bi * 8 + j) == V1) as u8) << j))
     };
     let nbytes = ww / 8;
     // Padded char strings: `resize` zero-pads on the MSB side, which is the
@@ -47,17 +44,16 @@ fn eq_string_loose(a: &Value, b: &Value) -> bool {
     if nb % 8 == 0 {
         let nch = nb / 8;
         if nbytes > nch
-            && (nch..nbytes).all(|bi| byte(&wide_bits, bi) == 0)
-            && (0..nch).all(|bi| byte(&wide_bits, bi) == byte(&narrow_bits, bi))
+            && (nch..nbytes).all(|bi| byte(wide, bi) == 0)
+            && (0..nch).all(|bi| byte(wide, bi) == byte(narrow, bi))
         {
             return true;
         }
     }
     // Char-per-bit spelling of a bit vector.
     if ww == nb * 8 {
-        return (0..nb).all(|i| {
-            byte(&wide_bits, nbytes - nb + i) == if narrow_bits[i] == V1 { b'1' } else { b'0' }
-        });
+        return (0..nb)
+            .all(|i| byte(wide, nbytes - nb + i) == if narrow.bit(i) == V1 { b'1' } else { b'0' });
     }
     false
 }
