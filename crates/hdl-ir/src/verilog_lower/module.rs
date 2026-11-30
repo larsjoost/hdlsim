@@ -6,8 +6,8 @@
 
 use std::collections::HashMap;
 
-use super::{is_module_item, real_children, Lower, TypeKind};
-use crate::ir::{ArgMode, Dir, FuncIr, ModuleIr, PortIr, SigId, SigKind, SignalIr};
+use super::{is_expr_node, is_module_item, real_children, Lower, TypeKind};
+use crate::ir::{ArgMode, Dir, Expr, FuncIr, ModuleIr, PortIr, SigId, SigKind, SignalIr};
 use crate::value::Value;
 use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::kinds::SyntaxKind;
@@ -87,6 +87,7 @@ impl<'a> Lower<'a> {
         // module of a file would be skipped as "already known" from the first.
         self.names.clear();
         self.sig_types.clear();
+        self.sig_dims.clear();
         self.sig_is_mem.clear();
         self.class_mems.clear();
         self.inst_conns.clear();
@@ -314,15 +315,7 @@ impl<'a> Lower<'a> {
         let n = self.text(k);
         if self.sig_id(&n).is_none() {
             let id = module.signals.len() as SigId;
-            // Memory dimension after the name: `mem [0:255]`,
-            // dynamic `da []` / queue `q [$]`.
-            let mem = dk.get(i + 1).and_then(|r| {
-                if r.kind() == SyntaxKind::Range {
-                    Some(self.range_depth(r, env))
-                } else {
-                    None
-                }
-            });
+            let (dims, mem) = self.unpacked_dims(dk, i, env);
             module.signals.push(SignalIr {
                 name: n.clone(),
                 width,
@@ -344,7 +337,77 @@ impl<'a> Lower<'a> {
             if mem.is_some() {
                 self.sig_is_mem.insert(id);
             }
+            if !dims.is_empty() {
+                self.sig_dims.insert(id, dims);
+            }
             self.names.insert(n, id);
+        }
+    }
+
+    /// Unpacked dimensions after the declared name: `mem [0:1][0:3]` records
+    /// both ranges (flattened at index time) with the product depth;
+    /// dynamic `da []` / queue `q [$]` have no constant bounds and keep the
+    /// legacy single-range depth.
+    fn unpacked_dims(
+        &mut self,
+        dk: &[SyntaxNode],
+        i: usize,
+        env: &HashMap<String, Value>,
+    ) -> (Vec<(i64, i64)>, Option<usize>) {
+        let mut dims: Vec<(i64, i64)> = Vec::new();
+        let mut j = i + 1;
+        while let Some(r) = dk.get(j) {
+            if r.kind() == SyntaxKind::Name {
+                break;
+            }
+            if r.kind() == SyntaxKind::Range {
+                match self.range_bounds(r, env) {
+                    Some(b) => dims.push(b),
+                    None => {
+                        dims.clear();
+                        break;
+                    }
+                }
+            }
+            j += 1;
+        }
+        let mem = if dims.is_empty() {
+            dk.get(i + 1).and_then(|r| {
+                if r.kind() == SyntaxKind::Range {
+                    Some(self.range_depth(r, env))
+                } else {
+                    None
+                }
+            })
+        } else {
+            Some(
+                dims.iter()
+                    .map(|(a, b)| (a - b).unsigned_abs() as usize + 1)
+                    .product(),
+            )
+        };
+        (dims, mem)
+    }
+
+    /// Constant `(msb, lsb)` bounds of a range node; single bound `[N]` is
+    /// `(N, 0)`. None for dynamic (`[]`, `[$]`) or non-constant keys.
+    fn range_bounds(&mut self, r: &SyntaxNode, env: &HashMap<String, Value>) -> Option<(i64, i64)> {
+        let exprs: Vec<Expr> = real_children(r)
+            .into_iter()
+            .filter(|c| is_expr_node(c.kind()))
+            .map(|c| self.lower_expr(&c, env))
+            .collect();
+        match exprs.len() {
+            1 => self
+                .ce(&exprs[0], env)
+                .and_then(|v| v.to_i64())
+                .map(|v| (v, 0)),
+            2 => {
+                let a = self.ce(&exprs[0], env).and_then(|v| v.to_i64())?;
+                let b = self.ce(&exprs[1], env).and_then(|v| v.to_i64())?;
+                Some((a, b))
+            }
+            _ => None,
         }
     }
 

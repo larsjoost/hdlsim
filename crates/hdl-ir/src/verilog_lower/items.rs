@@ -291,13 +291,15 @@ impl<'a> Lower<'a> {
         name: &str,
         env: &HashMap<String, Value>,
     ) -> usize {
-        // Optional memory dimension after the name: `reg [7:0] mem [0:255]`.
-        if kids
-            .get(i + 1)
-            .is_some_and(|k| k.kind() == SyntaxKind::Range)
-        {
-            self.decl_init_mem(module, name, &kids[i + 1], env);
-            return i + 2;
+        // Optional memory dimension(s) after the name: `reg [7:0] mem [0:255]`,
+        // multi-dimensional `m [0:1][0:3]` — the depth is the product.
+        let mut j = i + 1;
+        while kids.get(j).is_some_and(|k| k.kind() == SyntaxKind::Range) {
+            j += 1;
+        }
+        if j > i + 1 {
+            self.decl_init_mem(module, &kids[i + 1..j], name, env);
+            return j;
         }
         // Optional `= expr` after the name.
         if kids.get(i + 1).is_some_and(|k| self.text(k) == "=") {
@@ -310,15 +312,16 @@ impl<'a> Lower<'a> {
         i + 1
     }
 
-    /// Record the memory dimension of the declared name.
+    /// Record the memory depth of the declared name: the product over all
+    /// unpacked ranges (`m [0:1][0:3]` → 8), flattened at index time.
     fn decl_init_mem(
         &mut self,
         module: &mut ModuleIr,
+        ranges: &[SyntaxNode],
         name: &str,
-        r: &SyntaxNode,
         env: &HashMap<String, Value>,
     ) {
-        let depth = self.range_depth(r, env);
+        let depth: usize = ranges.iter().map(|r| self.range_depth(r, env)).product();
         if let Some(id) = self.sig_id(name) {
             module.signals[id as usize].mem = Some(depth);
         }
