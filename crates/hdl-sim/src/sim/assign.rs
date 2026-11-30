@@ -147,7 +147,16 @@ impl Simulator {
 
     /// Assign `v` to the target of `lhs`. Returns true if a signal changed.
     pub(super) fn assign_to(&mut self, lhs: &Expr, v: Value, locals: Option<&Vec<Value>>) -> bool {
-        match lhs {
+        // The `lhs` tree is not always flat-owned: the fixpoint clones it per
+        // sweep (`fix_eval_assign`) and the NBA region stores concretized
+        // clones (`Ev::NbaExpr`), and a dropped clone's address can be
+        // recycled by a later tree — a pointer-keyed cache entry from the
+        // recycled address would then serve the wrong code/flags. Only the
+        // target-resolution subtrees (indices, bounds) are evaluated here
+        // (the RHS value arrives already computed), so walk them uncached.
+        let saved_stable = self.stable_trees.replace(false);
+        let saved_memo = self.expr_memo.replace(false);
+        let r = match lhs {
             Expr::Sig(s) => {
                 let sig = *s as FlatSigId;
                 // Whole-array assign (`arr <= arr_port`): distribute the
@@ -158,7 +167,10 @@ impl Simulator {
             Expr::Sel { e, msb, lsb } => self.assign_slice(e, msb, lsb, v, locals),
             Expr::Concat(parts) => self.assign_concat(parts, v, locals),
             _ => false,
-        }
+        };
+        self.stable_trees.set(saved_stable);
+        self.expr_memo.set(saved_memo);
+        r
     }
 
     /// `sig(i) <= v`: a memory word write for memories, a bit write
