@@ -168,12 +168,32 @@ impl Simulator {
         };
         let i = *s as usize;
         if locals.is_some_and(|lc| i < lc.len()) {
-            return false;
+            return self.slot_sel_real(i, l, m);
         }
         self.flat
             .signals
             .get(i)
             .is_some_and(|s| s.real_ranges.iter().any(|&(lo, hi)| lo == l && hi == m))
+    }
+
+    /// Real-field select of a subprogram formal slot (`l.value` where `l`
+    /// is a record formal): slots carry no type registry, so consult the
+    /// executing subprogram's per-formal real ranges
+    /// (`FlatFunc::arg_real_ranges`). Slot 0 is the return slot — no
+    /// ranges; slots past the formals (shapes, locals) fall out as false.
+    fn slot_sel_real(&self, slot: usize, lo: u32, hi: u32) -> bool {
+        let Some(fi) = self.cur_fn.get() else {
+            return false;
+        };
+        let Some(f) = self.flat.functions.get(fi) else {
+            return false;
+        };
+        let Some(ai) = slot.checked_sub(1) else {
+            return false;
+        };
+        f.arg_real_ranges
+            .get(ai)
+            .is_some_and(|rs| rs.iter().any(|&(l, h)| l == lo && h == hi))
     }
 
     /// Constant bound of a select (record-field bounds are literals from
