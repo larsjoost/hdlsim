@@ -32,8 +32,11 @@ pub(super) type FlagMemo =
     HashMap<(*const Expr, u32), (bool, bool), std::hash::BuildHasherDefault<PtrHasher>>;
 
 /// Entry bound: pathological assign trees could pile up entries beyond
-/// any useful size; a clear only costs re-walks.
-const MEMO_CAP: usize = 1 << 16;
+/// any useful size. At the cap the memo stops inserting instead of
+/// clearing: only flat-owned (Simulator-lifetime-stable) nodes are ever
+/// cached, so existing entries never go stale and clearing would only
+/// force re-walks of the whole tree on the next evaluation (thrash).
+const MEMO_CAP: usize = 1 << 18;
 
 /// Multiply-shift hasher for pointer-keyed entries: one 64-bit mix, no
 /// SipHash cost. The map only holds live-`flat`-tree nodes (≤ `MEMO_CAP`),
@@ -70,9 +73,11 @@ impl Simulator {
     }
 
     /// Both flags for `e`, memoized when the enclosing tree is stable
-    /// (`expr_memo` — see the module docs).
+    /// (`expr_memo` — see the module docs). `pub(super)` so the evaluator
+    /// can fetch real+signed in ONE subtree walk per operand instead of
+    /// two separate `expr_real`/`expr_signed` walks.
     #[inline]
-    fn expr_flags(&self, e: &Expr, locals: Option<&Vec<Value>>) -> (bool, bool) {
+    pub(super) fn expr_flags(&self, e: &Expr, locals: Option<&Vec<Value>>) -> (bool, bool) {
         if !self.expr_memo.get() {
             return self.compute_expr_flags(e, locals);
         }
@@ -82,13 +87,28 @@ impl Simulator {
         }
         let f = self.compute_expr_flags(e, locals);
         let mut memo = self.expr_flags_memo.borrow_mut();
-        if memo.len() >= MEMO_CAP {
-            memo.clear();
+        if memo.len() < MEMO_CAP {
+            memo.insert(key, f);
         }
-        memo.insert(key, f);
         f
     }
 
+    /// Flags of a plain signal read, inlined at the evaluator's hot sites:
+    /// for `Expr::Sig` operands (the common `a + b` shape) this is one
+    /// array lookup, no recursive walk.
+    #[inline]
+    pub(super) fn sig_flags(&self, s: u32, locals: Option<&Vec<Value>>) -> (bool, bool) {
+        let i = s as usize;
+        if locals.is_some_and(|l| i < l.len()) {
+            return (false, false); // function/variable slots carry no type metadata
+        }
+        match self.flat.signals.get(i) {
+            Some(sig) => (sig.kind == SigKind::Real, sig.signed),
+            None => (false, false),
+        }
+    }
+
+    #[inline]
     fn compute_expr_flags(&self, e: &Expr, locals: Option<&Vec<Value>>) -> (bool, bool) {
         match e {
             Expr::Real(_) => (true, false),
@@ -127,6 +147,7 @@ impl Simulator {
         }
     }
 
+    #[inline]
     fn bin_flags(
         &self,
         op: BinOp,

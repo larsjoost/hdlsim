@@ -53,7 +53,7 @@ impl Simulator {
     fn wake_mem_watchers(&mut self, sig: usize, a: usize, old_elem: Value) {
         let new_elem = self.mems[sig][a].clone();
         if old_elem != new_elem {
-            self.schedule_sensitive(sig as FlatSigId, &old_elem, &new_elem);
+            self.schedule_sensitive(sig as FlatSigId, old_elem.bit(0), new_elem.bit(0));
         }
     }
 
@@ -67,7 +67,7 @@ impl Simulator {
             self.mem_distribute(sig as usize, v)
         } else {
             let w = self.flat.signals[sig as usize].width.max(1);
-            self.set_sig(sig, v.resize(w))
+            self.set_sig(sig, super::fit_width(v, w))
         }
     }
 
@@ -89,7 +89,7 @@ impl Simulator {
         }
         let n = self.mems[sig].len();
         let total = w * n;
-        let flat = v.resize(total);
+        let flat = super::fit_width(v, total);
         for i in 0..n {
             let el = flat.slice(total - 1 - i * w, total - (i + 1) * w);
             if self.mems[sig][i] != el {

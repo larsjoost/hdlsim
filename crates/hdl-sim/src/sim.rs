@@ -307,14 +307,23 @@ pub struct Simulator {
     /// "Parked at a wait" per process — O(1) park check and wake. The wait's
     /// wake edges live in `sens_index` while parked (see `park`).
     parked: Vec<bool>,
-    /// Inverse of the processes' CURRENT sensitivity: signal → parked proc
-    /// ids woken by a change on it. Entries are armed lazily — `park` pushes
-    /// the wait's signals and leaves older entries in place; `schedule_sensitive`
-    /// resolves each candidate against the process's live list (`cur_sens`)
-    /// and compacts stale entries when they dominate. Scheduling a changed
-    /// signal is O(fanout) instead of scanning every process's sensitivity
-    /// list — the dominant cost on big designs.
-    sens_index: Vec<Vec<u32>>,
+    /// Inverse of the processes' CURRENT sensitivity: signal → (proc id,
+    /// arm generation) pairs woken by a change on it. Generation 0 entries
+    /// are the declared sensitivity, pushed once at build and kept for the
+    /// process's whole life; `park` pushes the wait's signals with a fresh
+    /// generation, so entries from older parks turn stale and the compaction
+    /// in `schedule_sensitive` actually reclaims them — without the stamp,
+    /// a testbench re-parking on the same signal every `@(posedge clk)` would
+    /// grow the signal's list by one per wait and make the wake scan O(n²) in
+    /// the cycle count. `schedule_sensitive` resolves each candidate against
+    /// the process's live list (`cur_sens`) — scheduling a changed signal is
+    /// O(fanout) instead of scanning every process's sensitivity list.
+    sens_index: Vec<Vec<(u32, u64)>>,
+    /// Per-process arm generation: which `sens_index` entries are live for
+    /// it (0 = the declared list, restored by `unpark`/`park_declared`).
+    arm_gen: Vec<u64>,
+    /// Source of fresh park generations (see `sens_index`).
+    park_seq: u64,
     /// Each process's live wake list — the declared sensitivity, or the
     /// edges of the wait it is parked on (`park` swaps them in, `unpark`
     /// restores the declared list from `proc_sens`).

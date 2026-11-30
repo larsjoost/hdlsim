@@ -406,6 +406,12 @@ impl Value {
     pub fn resize(&self, width: usize) -> Value {
         let w = width.max(1);
         let src_w = self.width as usize;
+        // Equal width is the hot case (assigns between same-width signals):
+        // padding nibbles are canonical zero, so the value is already in
+        // resize form and only needs a copy — skip the per-nibble repack.
+        if w == src_w {
+            return self.clone();
+        }
         let ws = self.words();
         let meta = self.has_meta();
         let real = self.real;

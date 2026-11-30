@@ -41,8 +41,14 @@ impl Simulator {
         }
         self.saved_sens[i] = std::mem::take(&mut self.cur_sens[i]);
         self.cur_sens[i] = edges;
+        // Fresh generation: entries this park pushes are the only live
+        // wait entries; entries from earlier parks on the same signals turn
+        // stale and get compacted instead of piling up one per re-park.
+        self.park_seq += 1;
+        let gen = self.park_seq;
+        self.arm_gen[i] = gen;
         for e in &self.cur_sens[i] {
-            self.sens_index[e.sig as usize].push(pid);
+            self.sens_index[e.sig as usize].push((pid, gen));
         }
         self.parked[i] = true;
     }
@@ -57,6 +63,9 @@ impl Simulator {
             return;
         }
         self.parked[i] = true;
+        // `cur_sens` already holds the declared list, whose generation-0
+        // index entries are the live ones again.
+        self.arm_gen[i] = 0;
     }
 
     /// Release a process from its wait, restoring its declared sensitivity.
@@ -69,23 +78,20 @@ impl Simulator {
         self.parked[i] = false;
         // Swap the declared list back out of the stash. An empty stash
         // means the process parked on its declared list (`park_declared`)
-        // — `cur_sens` already holds it.
-        let declared = std::mem::take(&mut self.saved_sens[i]);
-        if !declared.is_empty() {
-            self.cur_sens[i] = declared;
+        // — `cur_sens` already holds it (the common case: skip the take).
+        if !self.saved_sens[i].is_empty() {
+            self.cur_sens[i] = std::mem::take(&mut self.saved_sens[i]);
         }
+        // The declared list is live again: its generation-0 entries are.
+        self.arm_gen[i] = 0;
     }
 
     /// A signal changed: wake the processes in its fanout whose edge kind
-    /// matches the transition and whose `iff` qualifier (if any) is true at
-    /// the edge.
-    pub(super) fn schedule_sensitive(
-        &mut self,
-        sig: FlatSigId,
-        old: &super::Value,
-        new: &super::Value,
-    ) {
-        // Lowering-internal signals (`__for_i` loop variables, `__pN_var_*`
+    /// matches the transition (`old_bit`/`new_bit` are the values' bit 0 —
+    /// all the edge test reads) and whose `iff` qualifier (if any) is true
+    /// at the edge.
+    pub(super) fn schedule_sensitive(&mut self, sig: FlatSigId, old_bit: u8, new_bit: u8) {
+        // Lowering-internal signals (`__for_i` loop variables, `__pN_var_*
         // variable mirrors) are not VHDL signals: writing them must never
         // wake a process. A (ALL) process's collect_sigs sensitivity
         // includes them — the loop reads its own variable, the body reads
@@ -97,23 +103,32 @@ impl Simulator {
             return;
         }
         let edge_of = |ek: &EdgeKind| match ek {
-            EdgeKind::Pos => new.bit(0) == V1 && old.bit(0) != V1,
-            EdgeKind::Neg => new.bit(0) == V0 && old.bit(0) != V0,
+            EdgeKind::Pos => new_bit == V1 && old_bit != V1,
+            EdgeKind::Neg => new_bit == V0 && old_bit != V0,
             EdgeKind::Any => true,
         };
         // Fanout-driven wake: only processes whose CURRENT sensitivity (declared
         // list, or the wait they are parked on) includes `sig` are considered —
         // O(fanout) instead of scanning every process per write. Both passes
-        // below only read `self` (the edge test uses old/new, the `iff` gate
+        // below only read `self` (the edge test uses the passed bits, the `iff` gate
         // evaluates through `&self`), so the fanout list is iterated in place.
         //
         // Each candidate's edge comes from its live list, not the index: the
-        // index may hold stale duplicates from earlier parks (lazy removal —
-        // see `park`), which are skipped here and compacted when they dominate.
+        // index may hold stale entries from earlier parks (lazy removal —
+        // see `park`), which are skipped here and compacted when they
+        // dominate. An entry is stale when its generation is not the
+        // process's current arm generation (a re-park on the same signal
+        // leaves the older entry behind — this is what keeps the list from
+        // growing by one per wait) or when the process's live list no
+        // longer contains the signal.
         let mut to_wake = std::mem::take(&mut self.wake_scratch);
         to_wake.clear();
         let mut stale = 0usize;
-        for &pid in &self.sens_index[sig as usize] {
+        for &(pid, gen) in &self.sens_index[sig as usize] {
+            if gen != 0 && gen != self.arm_gen[pid as usize] {
+                stale += 1;
+                continue;
+            }
             let Some(e) = self.cur_sens[pid as usize].iter().find(|e| e.sig == sig) else {
                 stale += 1;
                 continue;
@@ -126,25 +141,52 @@ impl Simulator {
         if stale >= 8 && stale * 2 >= fanout {
             self.compact_sens_index(sig);
         }
+        // Hoisted out of the loop: a &mut self call below would force a
+        // reload of the field per iteration.
+        let trace_on = self.trace_on;
         for pid in to_wake.drain(..) {
-            if self.parked[pid as usize] && self.trace_on {
+            if self.parked[pid as usize] && trace_on {
                 self.trace(format!(
                     "{}: woken by edge on signal {sig} ({})",
                     self.flat.procs[pid as usize].origin, self.flat.signals[sig as usize].name
                 ));
             }
-            self.unpark(pid);
-            self.activate(pid);
+            self.wake_proc(pid);
         }
         self.wake_scratch = to_wake;
     }
 
-    /// Drop a signal's stale index entries (processes that no longer list
-    /// the signal in their live wake list). Piggybacks on the wake scan,
-    /// which already classified every entry.
+    /// Release a process from its wait and queue it for the active drain in
+    /// one pass over the park/active flags — the wake loop runs this per
+    /// fanout candidate, so the two flag checks must not be paid twice
+    /// (once in `unpark`, once in `activate`).
+    fn wake_proc(&mut self, pid: u32) {
+        let i = pid as usize;
+        if self.parked[i] {
+            self.parked[i] = false;
+            // Same restore as `unpark`: an empty stash means the process
+            // parked on its declared list (`park_declared`) — `cur_sens`
+            // already holds it. The declared list is live again, so its
+            // generation-0 index entries are armed again.
+            if !self.saved_sens[i].is_empty() {
+                self.cur_sens[i] = std::mem::take(&mut self.saved_sens[i]);
+            }
+            self.arm_gen[i] = 0;
+        }
+        if !self.in_active[i] {
+            self.in_active[i] = true;
+            self.active.push_back(pid);
+        }
+    }
+
+    /// Drop a signal's stale index entries. Generation-0 (declared)
+    /// entries are permanent — the process's declared list comes back on
+    /// every `unpark`/`park_declared`, so they must survive while the
+    /// process is parked on a wait. Wait entries are kept only while their
+    /// generation is the process's current arm generation.
     fn compact_sens_index(&mut self, sig: FlatSigId) {
         let idx = &mut self.sens_index[sig as usize];
-        idx.retain(|&pid| self.cur_sens[pid as usize].iter().any(|e| e.sig == sig));
+        idx.retain(|&(pid, gen)| gen == 0 || gen == self.arm_gen[pid as usize]);
     }
 
     /// The `iff` gate of a wake edge (SV LRM 9.4.2.3): the edge fires only
