@@ -6,6 +6,7 @@
 
 mod dyn_width;
 mod header;
+mod slot_records;
 
 use header::SubprogramHeader;
 
@@ -167,42 +168,6 @@ impl<'a> Lower<'a> {
     /// entries, so `x.field` member selects resolve over formals and locals
     /// alike. Only names present in `types` get entries; a slot whose type
     /// is neither record, array-of-record, nor protected is left untouched.
-    pub(super) fn map_slot_records(
-        &mut self,
-        slots: &[(String, usize)],
-        types: &[(String, String)],
-    ) {
-        for (i, (n, _)) in slots.iter().enumerate() {
-            // Slot ids alias across subprograms: drop whatever a previously
-            // lowered function recorded at this index before inserting this
-            // slot's own type, so a scalar slot never inherits another
-            // function's record type (a stale entry made every operator on
-            // the variable lower as a user-overload call).
-            let id = i as SigId;
-            self.sig_rec.remove(&id);
-            self.sig_elem_rec.remove(&id);
-            self.sig_arr_type.remove(&id);
-            self.sig_prot.remove(&id);
-            let tn = types
-                .iter()
-                .find(|(an, _)| an == n)
-                .map(|(_, tn)| tn.clone());
-            if let Some(tn) = tn {
-                if let Some(rn) = self.as_record(&tn) {
-                    self.sig_rec.insert(i as SigId, rn);
-                }
-                if let Some(en) = self.as_elem_record(&tn) {
-                    self.sig_elem_rec.insert(i as SigId, en);
-                    self.sig_arr_type.insert(i as SigId, tn.clone());
-                }
-                // Protected-type object local: member selects placeholder.
-                if matches!(self.types.get(&tn), Some(TypeInfo::Handle)) {
-                    self.sig_prot.insert(i as SigId, tn.clone());
-                }
-            }
-        }
-    }
-
     /// Resolve a subprogram local's declared width: `resolve_type`, then an
     /// unconstrained array mark with a static constraint
     /// (`register_definition_array_t(0 to 63)`) multiplies in the element
@@ -324,6 +289,12 @@ impl<'a> Lower<'a> {
         let init_ex = self.lower_fn_local_init(&dk, colon, tmark, w, &dyn_w);
         for n in names {
             let id = fd.slots.len() as SigId;
+            // This scope's slot extent grows with its locals — keep the
+            // open-scope record current so a nested subprogram's stale-entry
+            // drop skips these ids too.
+            if let Some(extent) = self.fn_open_slot_lens.last_mut() {
+                *extent = (*extent).max(id as usize + 1);
+            }
             if let Some(tm) = &tmark {
                 fd.local_types.push((n.clone(), self.kw(tm)));
             }

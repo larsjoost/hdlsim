@@ -157,6 +157,13 @@ pub(super) struct Lower<'a> {
     /// `sig_dims` entry for the same slot id (slot ids alias across
     /// subprograms).
     pub(super) fn_formals: std::collections::HashSet<SigId>,
+    /// Slot extent (highest owned slot id + 1) of every OPEN subprogram
+    /// scope, outermost first, current last. Slot ids alias across
+    /// subprograms, so a nested subprogram's stale-entry drop must skip
+    /// ids an enclosing scope still owns — its formals and locals are
+    /// live and referenced from the nested body (`outer_formal.field`).
+    /// Grows when a scope allocates locals; popped by the slot guard.
+    pub(super) fn_open_slot_lens: Vec<usize>,
     /// Shape-bound (unconstrained 1-D vector) formal slot id → its hidden
     /// (lo, asc) shape slot ids. The body's element/slice addressing remaps
     /// through them (the formal takes the actual's index range, LRM 1076

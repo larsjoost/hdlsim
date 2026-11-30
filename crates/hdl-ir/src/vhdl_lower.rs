@@ -192,6 +192,7 @@ impl<'a> Lower<'a> {
             pkg_sig_widths: HashMap::new(),
             sig_elem_rec: HashMap::new(),
             sig_arr_type: HashMap::new(),
+            fn_open_slot_lens: Vec::new(),
             sig_width: HashMap::new(),
             sig_dims: HashMap::new(),
             obj_dims: HashMap::new(),

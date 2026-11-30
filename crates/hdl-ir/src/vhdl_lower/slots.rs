@@ -49,6 +49,7 @@ impl FnSlotScope {
         self.saved_shapes.restore(lx);
         lx.fn_formals = self.saved_formals;
         lx.formal_dyn = self.saved_formal_dyn;
+        lx.fn_open_slot_lens.pop();
     }
 }
 
@@ -293,6 +294,11 @@ impl<'a> Lower<'a> {
         self.fn_formals = (1..slots.len()).map(|i| i as SigId).collect();
         let saved_formal_dyn = std::mem::take(&mut self.formal_dyn);
         let (hidden, hidden_sigs) = self.alloc_hidden_shape_slots(&mut slots, arg_shapes);
+        // Publish this scope's slot extent so a nested subprogram's
+        // stale-entry drop never touches ids this scope owns (its formals
+        // and so-far-declared locals are live in the nested body). The
+        // guard pops it at exit.
+        self.fn_open_slot_lens.push(slots.len());
         // Capture the pre-call shape/record state and clear the shape
         // entries under this subprogram's slot ids — a stale entry would
         // mis-address this one's slices and fold its attributes from another
