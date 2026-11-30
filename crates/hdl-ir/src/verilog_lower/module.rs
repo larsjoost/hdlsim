@@ -357,6 +357,7 @@ impl<'a> Lower<'a> {
                     name: format!("{}::{}", ci.name, m.name),
                     ret_width: m.ret_width,
                     args: m.args.clone(),
+                    arg_real_ranges: Vec::new(),
                     defaults: m.defaults.clone(),
                     modes: vec![ArgMode::In; m.args.len()],
                     locals: m.locals.clone(),

@@ -74,13 +74,25 @@ impl<'a> Lower<'a> {
 
     /// A selected type is visible with its structure (LRM 10.4): walking
     /// `r.f.g` needs the nested record's layout, and `a(i).f` the element
-    /// record's, even though only the outer type mark was use'd. Merge the
-    /// type infos reachable through field and element links from the same
-    /// package alongside the selected one.
+    /// record's, even though only the outer type mark was use'd. A selected
+    /// constant exposes its own type mark's structure the same way —
+    /// `use pkg.c_rec;` must make `c_rec.field` / `c_rec(i)` walkable even
+    /// though only the constant was named. Merge the type infos reachable
+    /// through field and element links from the same package alongside the
+    /// selected name.
     fn merge_linked_types(&mut self, p: &PackageIr, item: Option<&str>) {
         let Some(i) = item else { return };
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut queue: Vec<String> = vec![i.to_ascii_lowercase()];
+        if let Some((_, tn)) = p.const_tys.iter().find(|(n, _)| n.eq_ignore_ascii_case(i)) {
+            let tn = tn.to_ascii_lowercase();
+            if !seen.contains(&tn) {
+                if let Some((_, ti)) = p.types.iter().find(|(n, _)| n.eq_ignore_ascii_case(&tn)) {
+                    self.types.entry(tn.clone()).or_insert_with(|| ti.clone());
+                    queue.push(tn);
+                }
+            }
+        }
         while let Some(cur) = queue.pop() {
             if !seen.insert(cur.clone()) {
                 continue;

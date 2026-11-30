@@ -29,10 +29,200 @@ impl<'a> Lower<'a> {
         if exprs.len() == 2 {
             let le = self.lower_expr(exprs[0], env);
             let re = self.lower_expr(exprs[1], env);
+            // A user-defined operator overload on record-typed operands
+            // must run as a call: the kernel's flat BinOp would add the
+            // packed record fields as one integer, which has no VHDL
+            // meaning (and X data fields poison every bit — see the
+            // decimal_t `+`/`*` pipeline case).
+            if let Some(cname) = self.record_op_call_name(&op_text, exprs[0], exprs[1]) {
+                return Expr::Call {
+                    name: cname,
+                    args: vec![le, re],
+                    shapes: Vec::new(),
+                };
+            }
             self.mark_signed_compare(op, le, re)
         } else {
             Expr::Lit(Value::x(1))
         }
+    }
+
+    /// Whether an infix operator must lower to a call of the user's
+    /// overload: a visible function carries the operator's name
+    /// (`FUNCTION "+" (...)`) and at least one operand resolves to a
+    /// record type by name. Scalar and vector operands keep the raw
+    /// BinOp: their binop is the predefined one, and the width model
+    /// cannot always separate same-width overloads.
+    /// Name for the call a record-typed infix operator lowers to: the
+    /// bare operator name, a specialization of the unique visible
+    /// overload that takes the operands' record types, or None to keep
+    /// the predefined binop.
+    ///
+    /// The runtime pool has no type registry: widths alias (an
+    /// unconstrained `complex_array_t` formal and a `complex` element
+    /// are both w128), so a wrong-type pick recurses forever (`z1 * z2`
+    /// landing in the array overload's element multiply, which
+    /// multiplies elements again). When the lowerer knows both operand
+    /// types and exactly one distinct bodied overload takes them, it
+    /// emits the call to a specialization — a one-candidate clone of
+    /// that overload registered under `op#ltype,rtype` — so dispatch
+    /// cannot land on a differently-typed same-width overload (LRM 1076
+    /// §4.3.3 resolves overloads by parameter type mark before any
+    /// width tie-break). With several type-matching overloads the bare
+    /// name keeps runtime width arbitration; with none the predefined
+    /// binop stands.
+    fn record_op_call_name(
+        &mut self,
+        op: &str,
+        ln: &SyntaxNode,
+        rn: &SyntaxNode,
+    ) -> Option<String> {
+        let fname = op.to_ascii_lowercase();
+        if !self.funcs.contains_key(&fname) && !self.funcs_ce.contains_key(&fname) {
+            return None;
+        }
+        let lt = self.operand_record_type(ln);
+        let rt = self.operand_record_type(rn);
+        if lt.is_none() && rt.is_none() {
+            return None;
+        }
+        let takers = self.bodied_type_takers(&fname, lt.as_deref(), rt.as_deref());
+        match takers.as_slice() {
+            [one] if lt.is_some() && rt.is_some() => Some(self.register_op_specialization(
+                &fname,
+                one,
+                lt.as_deref().unwrap_or_default(),
+                rt.as_deref().unwrap_or_default(),
+            )),
+            [] => None,
+            _ => Some(fname),
+        }
+    }
+
+    /// Visible bodied overloads whose declared formal type marks accept
+    /// the operands' record types positionally (`FuncIr.args[j].2`; an
+    /// unknown operand type on one side is accepted by any bodied
+    /// formal). Both tables count: package overloads reach a use site
+    /// through the design-wide `funcs_ce` mirror, while the unit's own
+    /// functions are in `funcs` — the same overload registered in both
+    /// is one taker (deduplicated by signature). A bodiless declaration
+    /// (the ieee packages ship spec-only here) never counts: the
+    /// runtime prefers bodied candidates, so a bodiless taker would
+    /// green-light a dispatch the runtime then answers with a
+    /// wrong-type bodied overload.
+    fn bodied_type_takers(&self, fname: &str, lt: Option<&str>, rt: Option<&str>) -> Vec<FuncIr> {
+        let takes = |f: &FuncIr, pos: usize, ty: Option<&str>| match ty {
+            None => true,
+            Some(t) => f.args.get(pos).is_some_and(|a| !a.2.is_empty() && a.2 == t),
+        };
+        let sig = |f: &FuncIr| {
+            (
+                f.name.to_ascii_lowercase(),
+                f.args
+                    .iter()
+                    .map(|a| (a.1, a.2.clone()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let mut cands: Vec<&FuncIr> = Vec::new();
+        if let Some(c) = self.funcs.get(fname) {
+            cands.extend(c.iter());
+        }
+        if let Some(c) = self.funcs_ce.get(fname) {
+            cands.extend(c.iter().map(|f| &**f));
+        }
+        let mut takers: Vec<FuncIr> = Vec::new();
+        let mut seen: Vec<(String, Vec<(usize, String)>)> = Vec::new();
+        for f in cands {
+            if crate::ir::is_bodiless(&f.body) || seen.contains(&sig(f)) {
+                continue;
+            }
+            if takes(f, 0, lt) && takes(f, 1, rt) {
+                seen.push(sig(f));
+                takers.push(f.clone());
+            }
+        }
+        takers
+    }
+
+    /// Register the one-candidate specialization `op#ltype,rtype` for a
+    /// unique type-matching overload: a clone in the unit's function
+    /// list (the runtime pool), the lowerer's dispatch table, and the
+    /// shared const-eval table (specialized on write — it is an `Rc`
+    /// cloned into every unit lowerer). Idempotent per operand-type
+    /// pair, so many call sites share one registration.
+    fn register_op_specialization(
+        &mut self,
+        fname: &str,
+        taker: &FuncIr,
+        lt: &str,
+        rt: &str,
+    ) -> String {
+        let mangled = format!("{}#{},{}", fname, lt, rt);
+        if self.funcs.contains_key(&mangled) {
+            return mangled;
+        }
+        let mut spec = taker.clone();
+        spec.name = mangled.clone();
+        self.pending_funcs.push(spec.clone());
+        self.funcs.entry(mangled.clone()).or_default().push(spec);
+        let mut ce_spec = taker.clone();
+        ce_spec.name = mangled.clone();
+        std::rc::Rc::make_mut(&mut self.funcs_ce)
+            .entry(mangled.clone())
+            .or_default()
+            .push(std::rc::Rc::new(ce_spec));
+        mangled
+    }
+
+    /// Record type of an operator operand: a bare or indexed name of a
+    /// record-valued object. The node kind picks the view:
+    /// - bare `sig` — the object's own type (a record's type mark, or the
+    ///   ARRAY type mark for an array of records: the element type would
+    ///   hijack `a * b` to the element overload, whose body's element
+    ///   multiply then recurses);
+    /// - indexed `a(i)` (a `Call` node) — one ELEMENT: the element record
+    ///   (`sig_elem_rec`), the type the element overload takes;
+    /// - slice `a(0 to 1)` (a `PartSelect`) — still the array type mark.
+    ///
+    /// Anything else returns None: a selected name `sig.field` is the
+    /// FIELD's type, not the base object's (the field may be real/scalar
+    /// — treating it as the record would dispatch field arithmetic to the
+    /// record overload and recurse). Mis-detecting an operand would
+    /// hijack predefined binops.
+    fn operand_record_type(&self, n: &SyntaxNode) -> Option<String> {
+        let indexed = n.kind() == SyntaxKind::Call;
+        let sliced = n.kind() == SyntaxKind::PartSelect;
+        let t = self.text(n);
+        if t.contains('.') {
+            return None;
+        }
+        let base = t
+            .split(|c: char| c == '(' || c.is_whitespace())
+            .next()?
+            .to_ascii_lowercase();
+        if base.is_empty() {
+            return None;
+        }
+        if let Some(id) = self.sig_id(&base) {
+            if indexed {
+                return self.sig_elem_rec.get(&id).cloned();
+            }
+            if sliced {
+                return self.sig_arr_type.get(&id).cloned();
+            }
+            if let Some(rn) = self.sig_rec.get(&id) {
+                return Some(rn.clone());
+            }
+            // An array-of-records operand keeps its OWN type mark (see
+            // the bare-name arm above).
+            if let Some(an) = self.sig_arr_type.get(&id) {
+                return Some(an.clone());
+            }
+        }
+        self.const_types
+            .get(&base)
+            .and_then(|ty| self.as_record(ty))
     }
 
     pub(super) fn lower_unary_expr(

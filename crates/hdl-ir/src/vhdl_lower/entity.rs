@@ -104,10 +104,8 @@ impl<'a> Lower<'a> {
                 SyntaxKind::PortClause => self.lower_port_clause(module, k),
                 SyntaxKind::ConstantDecl => self.lower_constant_decl(k),
                 // Entity-level signals/variables are real module signals: an
-                // architecture sees the entity's declarative region, so e.g.
-                // `signal TransRec : RecType(...);` in the entity is usable
-                // (and its record member selects resolve) in every
-                // architecture of the entity.
+                // architecture sees the entity's declarative region, so its
+                // record member selects resolve in every architecture.
                 SyntaxKind::SignalDecl => self.lower_signal_decl(module, k),
                 SyntaxKind::VariableDecl => self.lower_signal_decl(module, k),
                 SyntaxKind::TypeDecl => self.lower_type_decl(k),
@@ -569,6 +567,7 @@ impl<'a> Lower<'a> {
             }
             if let Some(en) = self.as_elem_record(&tn) {
                 self.sig_elem_rec.insert(id, en);
+                self.sig_arr_type.insert(id, tn.clone());
             }
             if let Some(TypeInfo::Array { dims, .. }) = self.types.get(&tn) {
                 if !dims.is_empty() {

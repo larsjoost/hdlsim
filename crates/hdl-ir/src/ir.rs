@@ -274,6 +274,11 @@ pub struct FuncIr {
     /// bodies address through, in slot order. Empty when every formal is
     /// scalar or statically constrained (all Verilog subprograms, e.g.).
     pub hidden: Vec<FormalShape>,
+    /// Per-formal real-field bit ranges for record formals whose fields
+    /// include IEEE-754 reals (parallel to `args`, empty elsewhere). Frame
+    /// slots carry no type registry at runtime, so the simulator decodes
+    /// those slices of a formal slot as reals (see the sim's `sel_real`).
+    pub arg_real_ranges: Vec<Vec<(u32, u32)>>,
     /// Const-evaluated default value per formal (same order as `args`),
     /// `None` where the formal has no default. A call may omit trailing
     /// actuals whose formals carry `Some`. Empty when no formal has one.

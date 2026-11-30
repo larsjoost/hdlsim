@@ -252,6 +252,7 @@ impl<'a> Lower<'a> {
             }
             SyntaxKind::ConcAssign => match self.lower_conc_assign(s, *proc_idx) {
                 Some(ConcOut::Assign(a)) => module.assigns.push(a),
+                Some(ConcOut::Assigns(as_)) => module.assigns.extend(as_),
                 Some(ConcOut::Proc(p)) => {
                     module.processes.push(p);
                     *proc_idx += 1;

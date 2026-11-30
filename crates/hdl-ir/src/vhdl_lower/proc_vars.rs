@@ -57,8 +57,12 @@ impl<'a> Lower<'a> {
             .and_then(|e| self.lower_const_object_init(e, type_mark, width));
         for n in &names {
             let id = module.signals.len() as SigId;
+            // Key the elab real-range map by the flat signal name, never the
+            // source name (`ModuleIr::real_ranges` is read back by
+            // `SignalIr::name`).
+            let flat = format!("__p{}_var_{}", proc_idx, n);
             module.signals.push(SignalIr {
-                name: format!("__p{}_var_{}", proc_idx, n),
+                name: flat.clone(),
                 width,
                 kind: if real { SigKind::Real } else { SigKind::Wire },
                 init: init_v.clone(),
@@ -68,7 +72,7 @@ impl<'a> Lower<'a> {
             self.sig_signed.insert(id, signed);
             self.sig_width.insert(id, width);
             self.record_obj_shape(id, type_mark, constraint);
-            self.record_var_object_shape(module, id, n, type_name.as_ref(), constraint);
+            self.record_var_object_shape(module, id, &flat, type_name.as_ref(), constraint);
             bound.push((n.clone(), self.names.insert(n.clone(), id)));
         }
     }
@@ -112,6 +116,7 @@ impl<'a> Lower<'a> {
             }
             if let Some(en) = self.as_elem_record(tn) {
                 self.sig_elem_rec.insert(id, en);
+                self.sig_arr_type.insert(id, tn.clone());
             }
             // Protected-type object local: member selects placeholder.
             if matches!(self.types.get(tn), Some(TypeInfo::Handle)) {

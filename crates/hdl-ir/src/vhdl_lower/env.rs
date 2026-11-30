@@ -59,6 +59,11 @@ pub(super) struct Lower<'a> {
     pub(super) mems: HashMap<SigId, usize>,
     /// Signal id → signed flag (for `resize`/`to_signed` context).
     pub(super) sig_signed: HashMap<SigId, bool>,
+    /// Type marks whose left value is `false` (LRM 1076 §5.2.3: boolean and
+    /// its subtypes). A signal of such a type without an initializer starts
+    /// FALSE, not X — `q.valid = (rdy = '1')` style asserts compare it on
+    /// the first clock, before any driver, and must see the LRM default.
+    pub(super) bool_types: std::collections::HashSet<String>,
     /// Signal id → std_logic_arith comparison class (see [`ObjClass`]).
     pub(super) sig_class: HashMap<SigId, ObjClass>,
     /// std_logic_arith's wrap-semantics mixed comparisons are in scope
@@ -80,6 +85,11 @@ pub(super) struct Lower<'a> {
     /// Signal id → element record type name for arrays of records, so
     /// `arr(i).field` lowers to a slice of the memory element.
     pub(super) sig_elem_rec: HashMap<SigId, String>,
+    /// Signal id → the object's own array type mark for arrays of records,
+    /// so an operator on the whole array (`a * b`) dispatches by the
+    /// array's type, not its element's (`sig_elem_rec` stays the element
+    /// view for field selects).
+    pub(super) sig_arr_type: HashMap<SigId, String>,
     /// Signal id → width in bits (for `'length`/`'high`/… attributes).
     pub(super) sig_width: HashMap<SigId, usize>,
     /// Signal id → array dimensions [(low, size), …] (for `m(i, j)` flat index).

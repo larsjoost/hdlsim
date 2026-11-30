@@ -80,7 +80,7 @@ impl<'a> Lower<'a> {
         self.cur_scope = name.to_ascii_lowercase();
         let kids0 = real_children(p);
         self.seed_package_body(&kids0, &name);
-        let types_before: std::collections::HashSet<String> = self.types.keys().cloned().collect();
+        let types_before: std::collections::HashMap<String, TypeInfo> = self.types.clone();
         let consts_before = self.consts.clone();
         // Snapshot so the package body's protected-type entry (which gains
         // state fields + initializers over the declaration's) is exported too.
@@ -284,13 +284,19 @@ impl<'a> Lower<'a> {
 
     /// Types this package added (`use`ing files see new type marks; forced
     /// merges from instantiations can override — the delta is what matters).
+    /// A package's own declarations must be exported even when a `use`d
+    /// package already brought a same-named type into scope (e.g. a package
+    /// imports another's `complex_array_t`, then declares its own array of a
+    /// different element) — keep new or overridden entries, mirroring
+    /// `exported_consts`. Equal entries stay skipped: the imported homograph
+    /// is structurally identical, so downstream resolution is unaffected.
     fn exported_types(
         &self,
-        types_before: &std::collections::HashSet<String>,
+        types_before: &std::collections::HashMap<String, TypeInfo>,
     ) -> Vec<(String, TypeInfo)> {
         self.types
             .iter()
-            .filter(|(k, _)| !types_before.contains(*k))
+            .filter(|(k, v)| types_before.get(*k) != Some(*v))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect()
     }

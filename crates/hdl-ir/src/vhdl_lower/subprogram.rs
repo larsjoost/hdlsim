@@ -5,6 +5,9 @@
 //! Extracted verbatim from vhdl_lower.rs (pure move, no logic changes).
 
 mod dyn_width;
+mod header;
+
+use header::SubprogramHeader;
 
 use super::slots::{FnLocalDecls, FnSpace};
 use super::*;
@@ -52,7 +55,12 @@ impl<'a> Lower<'a> {
             match k.kind() {
                 SyntaxKind::Ident if self.kw(k) == "return" => seen_return = true,
                 SyntaxKind::Ident if self.kw(k) == "begin" => seen_begin = true,
-                SyntaxKind::Name if !seen_return && name.is_empty() => name = self.text(k),
+                // Operator-symbol subprogram (`FUNCTION "+" (...)`): the
+                // parser wraps the quoted name in a Name node; strip the
+                // quotes so uses and calls dispatch by the bare operator.
+                SyntaxKind::Name if !seen_return && name.is_empty() => {
+                    name = self.text(k).trim_matches('"').to_string();
+                }
                 SyntaxKind::PortDecl if !seen_begin => {
                     let pk = real_children(k);
                     if let Some(colon) = pk
@@ -77,6 +85,7 @@ impl<'a> Lower<'a> {
             args: (0..nargs)
                 .map(|i| (format!("a{i}"), 32, String::new()))
                 .collect(),
+            arg_real_ranges: Vec::new(),
             defaults: Vec::new(),
             modes: vec![ArgMode::In; nargs],
             locals: Vec::new(),
@@ -84,161 +93,6 @@ impl<'a> Lower<'a> {
             body: Stmt::Null,
             hidden: Vec::new(),
         })
-    }
-
-    /// VHDL-2019 `return rv_t of elem_t`: register the return type mark as
-    /// an alias of an array of the `of` element type, so the mark resolves
-    /// when the formal loop reads it. A missing element type falls back to
-    /// the unsigned-vector default.
-    fn register_of_return_alias(
-        &mut self,
-        ret_mark: &Option<SyntaxNode>,
-        of_mark: &Option<SyntaxNode>,
-    ) {
-        if let (Some(rm), Some(om)) = (ret_mark, of_mark) {
-            let rn = self.kw(rm).to_ascii_lowercase();
-            let on = self.kw(om).to_ascii_lowercase();
-            let ti = self
-                .types
-                .get(&on)
-                .cloned()
-                .unwrap_or(TypeInfo::Vector { signed: false });
-            self.types.insert(rn, ti);
-        }
-    }
-
-    /// Split a subprogram's CST into its syntactic parts, registering a
-    /// VHDL-2019 subprogram-generic clause if present. `None` for a
-    /// nameless (malformed) subprogram.
-    fn split_subprogram_header(&mut self, f: &SyntaxNode) -> Option<SubprogramHeader> {
-        let kids = real_children(f);
-        let mut name = String::new();
-        let mut ret_mark: Option<SyntaxNode> = None;
-        let mut of_mark: Option<SyntaxNode> = None;
-        let mut decl_nodes: Vec<SyntaxNode> = Vec::new();
-        let mut nested_fns: Vec<SyntaxNode> = Vec::new();
-        let mut stmt_nodes: Vec<SyntaxNode> = Vec::new();
-        let mut seen_return = false;
-        let mut seen_of = false;
-        let mut seen_begin = false;
-        for k in &kids {
-            match k.kind() {
-                SyntaxKind::Ident if self.kw(k) == "return" => seen_return = true,
-                SyntaxKind::Ident if self.kw(k) == "of" && seen_return => seen_of = true,
-                SyntaxKind::Ident if self.kw(k) == "begin" => seen_begin = true,
-                // VHDL-2019 subprogram generic clause (`function f generic
-                // (type T) parameter ...`): register its type formals so the
-                // parameter list (`a : T`, `b : a'subtype`) resolves.
-                SyntaxKind::GenericClause if !seen_begin => {
-                    let _ = self.lower_generic_decls(k, &HashMap::new());
-                }
-                SyntaxKind::Name if !seen_return && name.is_empty() => name = self.text(k),
-                SyntaxKind::Name if seen_return && !seen_begin && ret_mark.is_none() => {
-                    ret_mark = Some(k.clone())
-                }
-                // VHDL-2019 `return rv_t of std_logic_vector`: the `of` clause
-                // names the element type; the return type mark is an alias of
-                // an array of it (register before resolving the mark below).
-                SyntaxKind::Name if seen_of && !seen_begin && of_mark.is_none() => {
-                    of_mark = Some(k.clone())
-                }
-                // Declarative items in textual order: each may reference the
-                // ones before it (params, types, constants, locals).
-                _ if !seen_begin && is_decl_item(k.kind()) => decl_nodes.push(k.clone()),
-                // Nested function declarations (`impure function f return t is
-                // ...`) — lowered after the outer slot map is installed below,
-                // so outer parameters/locals are visible via the names stack.
-                SyntaxKind::Function if !seen_begin => nested_fns.push(k.clone()),
-                _ if seen_begin && is_stmt_node(k.kind()) => stmt_nodes.push(k.clone()),
-                _ => {}
-            }
-        }
-        if name.is_empty() {
-            return None;
-        }
-        self.register_of_return_alias(&ret_mark, &of_mark);
-        Some(SubprogramHeader {
-            name,
-            ret_mark,
-            decl_nodes,
-            nested_fns,
-            stmt_nodes,
-        })
-    }
-
-    /// Split one PortDecl interface into its formals' names, type mark, and
-    /// optional range constraint, plus the formals' mode (`in`/`out`/`inout`).
-    fn formal_parts(
-        &self,
-        pd: &SyntaxNode,
-    ) -> (Vec<String>, Option<SyntaxNode>, Option<SyntaxNode>, ArgMode) {
-        let pk = real_children(pd);
-        let colon = pk
-            .iter()
-            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ":");
-        // Mode keyword between the colon and the type mark (`variable x :
-        // inout integer` — LRM 1076 §6.5.2); the class marker before the
-        // colon is not a mode. Absent or unknown → `in`.
-        let mode = colon
-            .and_then(|c| self.iface_type_mark(&pk[c + 1..]))
-            .and_then(|tm| pk.iter().position(|k| std::ptr::eq(k, tm)))
-            .and_then(|tp| {
-                pk[colon.unwrap_or(0) + 1..tp]
-                    .iter()
-                    .find(|k| k.kind() == SyntaxKind::Ident)
-                    .map(|k| self.kw(k))
-            })
-            .map_or(ArgMode::In, |w| match w.as_str() {
-                "inout" => ArgMode::Inout,
-                "out" => ArgMode::Out,
-                _ => ArgMode::In,
-            });
-        let names: Vec<String> = pk[..colon.unwrap_or(pk.len())]
-            .iter()
-            .filter(|k| k.kind() == SyntaxKind::Name)
-            .map(|k| self.text(k))
-            .collect();
-        // Type mark is the first Name after `:` — a mode keyword
-        // (`inout`, `out`, …) or a `view V of` prefix may sit between.
-        let tmark = colon.and_then(|c| self.iface_type_mark(&pk[c + 1..]).cloned());
-        let constraint = tmark
-            .as_ref()
-            .and_then(|tm| {
-                pk.iter()
-                    .position(|k| std::ptr::eq(k, tm))
-                    .and_then(|i| pk.get(i + 1))
-            })
-            .filter(|k| k.kind() == SyntaxKind::Range)
-            .cloned();
-        (names, tmark, constraint, mode)
-    }
-
-    /// Interface default (`a, b : natural := 3`): const-eval now and record
-    /// one entry per formal of this decl — a call may omit the
-    /// corresponding actual. Defaults are static expressions; one
-    /// referencing a formal, a later declaration, or a name from a
-    /// package hdlsim does not have (ieee.fixed_pkg formal styles) stays
-    /// unrecorded (an omitted actual then reads X, as before this feature).
-    /// Lower leniently: a diagnostic here would fail files that never omit
-    /// these actuals. `:=` lexes as the `=` punct (same as declaration
-    /// initializers).
-    fn iface_default(&mut self, pk: &[SyntaxNode], w: usize) -> Option<Value> {
-        pk.iter()
-            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "=")
-            .and_then(|eq| {
-                pk[eq + 1..]
-                    .iter()
-                    .find(|k| is_expr_node(k.kind()))
-                    .cloned()
-            })
-            .map(|e| {
-                self.suppress_err += 1;
-                let ex = self.lower_expr(&e, &self.consts.clone());
-                self.suppress_err -= 1;
-                ex
-            })
-            .and_then(|ex| self.ce(&ex))
-            .map(|v| v.resize(w.max(1)))
     }
 
     /// Collect a subprogram's interface from its PortDecl declarative
@@ -319,6 +173,16 @@ impl<'a> Lower<'a> {
         types: &[(String, String)],
     ) {
         for (i, (n, _)) in slots.iter().enumerate() {
+            // Slot ids alias across subprograms: drop whatever a previously
+            // lowered function recorded at this index before inserting this
+            // slot's own type, so a scalar slot never inherits another
+            // function's record type (a stale entry made every operator on
+            // the variable lower as a user-overload call).
+            let id = i as SigId;
+            self.sig_rec.remove(&id);
+            self.sig_elem_rec.remove(&id);
+            self.sig_arr_type.remove(&id);
+            self.sig_prot.remove(&id);
             let tn = types
                 .iter()
                 .find(|(an, _)| an == n)
@@ -329,6 +193,7 @@ impl<'a> Lower<'a> {
                 }
                 if let Some(en) = self.as_elem_record(&tn) {
                     self.sig_elem_rec.insert(i as SigId, en);
+                    self.sig_arr_type.insert(i as SigId, tn.clone());
                 }
                 // Protected-type object local: member selects placeholder.
                 if matches!(self.types.get(&tn), Some(TypeInfo::Handle)) {
@@ -357,6 +222,7 @@ impl<'a> Lower<'a> {
         tmark: Option<&SyntaxNode>,
         constraint: Option<&SyntaxNode>,
         span: Span,
+        dyn_inits: &HashMap<SigId, Expr>,
     ) -> (usize, bool, bool, Option<Expr>) {
         let (w, signed, _, real) = match tmark {
             Some(tm) => self.resolve_type(tm, constraint, span),
@@ -380,7 +246,7 @@ impl<'a> Lower<'a> {
                     && !self.text(c).contains("<>")
                     && !self.constraint_folds(c) =>
             {
-                Some(self.dyn_width_expr(tm, c))
+                Some(self.dyn_width_expr(tm, c, dyn_inits))
             }
             _ => None,
         };
@@ -434,15 +300,7 @@ impl<'a> Lower<'a> {
     /// dynamic-constraint fallback), register shapes/dyn mappings, and queue
     /// the per-call initializer. Subprogram locals are flat values, never
     /// mems. Malformed decls (no `:`) are skipped.
-    fn lower_fn_local_variable(
-        &mut self,
-        d: &SyntaxNode,
-        slots: &mut Vec<(String, usize)>,
-        locals: &mut Vec<SignalIr>,
-        local_types: &mut Vec<(String, String)>,
-        dyn_locals: &mut Vec<(SigId, Expr)>,
-        pending_const_inits: &mut Vec<(SigId, Expr)>,
-    ) {
+    fn lower_fn_local_variable(&mut self, d: &SyntaxNode, fd: &mut FnLocalDecls) {
         let dk = real_children(d);
         let Some(colon) = dk
             .iter()
@@ -461,28 +319,29 @@ impl<'a> Lower<'a> {
         let constraint = dk[colon + 1..]
             .iter()
             .find(|k| k.kind() == SyntaxKind::Range);
-        let (w, signed, real, dyn_w) = self.resolve_fn_local_width(tmark, constraint, d.span());
+        let (w, signed, real, dyn_w) =
+            self.resolve_fn_local_width(tmark, constraint, d.span(), &fd.dyn_const_inits);
         let init_ex = self.lower_fn_local_init(&dk, colon, tmark, w, &dyn_w);
         for n in names {
-            let id = slots.len() as SigId;
+            let id = fd.slots.len() as SigId;
             if let Some(tm) = &tmark {
-                local_types.push((n.clone(), self.kw(tm)));
+                fd.local_types.push((n.clone(), self.kw(tm)));
             }
-            slots.push((n.clone(), w));
+            fd.slots.push((n.clone(), w));
             self.names.insert(n.clone(), id);
             self.sig_signed.insert(id, signed);
             self.sig_width.insert(id, w);
             self.record_obj_shape(id, tmark, constraint);
             if let Some(wexpr) = &dyn_w {
-                dyn_locals.push((id, wexpr.clone()));
+                fd.dyn_locals.push((id, wexpr.clone()));
                 // The addressing remaps must size slices from the
                 // per-call width, not the registration fallback.
                 self.sig_dynw.insert(id, wexpr.clone());
             }
             if let Some(ex) = &init_ex {
-                pending_const_inits.push((id, ex.clone()));
+                fd.pending_const_inits.push((id, ex.clone()));
             }
-            locals.push(SignalIr {
+            fd.locals.push(SignalIr {
                 name: n,
                 width: w,
                 kind: if real { SigKind::Real } else { SigKind::Wire },
@@ -521,14 +380,7 @@ impl<'a> Lower<'a> {
                     self.register_attr_decl(d);
                 }
                 SyntaxKind::FileDecl => self.lower_file_decl(d),
-                SyntaxKind::VariableDecl => self.lower_fn_local_variable(
-                    d,
-                    &mut fd.slots,
-                    &mut fd.locals,
-                    &mut fd.local_types,
-                    &mut fd.dyn_locals,
-                    &mut fd.pending_const_inits,
-                ),
+                SyntaxKind::VariableDecl => self.lower_fn_local_variable(d, fd),
                 _ => {}
             }
         }
@@ -546,6 +398,28 @@ impl<'a> Lower<'a> {
     /// the runtime and const-eval slot space match), and pending
     /// constant-initializer assignments are prepended to the body (they run
     /// on every call, before any statement).
+    /// The function body lowered with the string-return context installed
+    /// (`RETURN "0"` is text, not a 1-bit std_logic value); the pending
+    /// local-constant initializers ride into the body as leading
+    /// assignments.
+    fn lower_fn_body_in_ret_ctx(
+        &mut self,
+        ret_mark: &Option<SyntaxNode>,
+        stmt_nodes: &[SyntaxNode],
+        fd: &mut FnLocalDecls,
+    ) -> Stmt {
+        let saved_ret_str = self.fn_ret_str;
+        self.fn_ret_str = ret_mark.as_ref().is_some_and(|tm| self.string_typed(tm));
+        let body = self.lower_fn_body(
+            stmt_nodes,
+            &fd.slots,
+            &mut fd.locals,
+            std::mem::take(&mut fd.pending_const_inits),
+        );
+        self.fn_ret_str = saved_ret_str;
+        body
+    }
+
     fn lower_fn_body(
         &mut self,
         stmt_nodes: &[SyntaxNode],
@@ -668,6 +542,7 @@ impl<'a> Lower<'a> {
             local_types: Vec::new(),
             pending_const_inits: Vec::new(),
             dyn_locals: Vec::new(),
+            dyn_const_inits: HashMap::new(),
         };
         // Pre-register nested subprograms so constant initializers in the
         // declarative part can reference them (`constant r : string := f;`);
@@ -675,18 +550,12 @@ impl<'a> Lower<'a> {
         // Declarative items in textual order: each may reference the ones
         // before it (parameters, types, constants, locals). Nested function
         // declarations lower last, now that all outer slots are visible.
+        // The record-map pass walks all slots and drops stale entries at
+        // every untyped slot id, so the formals mapped in `install_fn_slots`
+        // must stay typed here too.
+        fd.local_types.extend(arg_types.iter().cloned());
         self.lower_fn_declarative_items(decl_nodes, nested_fns, &mut fd);
-        // The return expression of a string-returning function lowers in the
-        // string context (`RETURN "0"` is text, not a 1-bit std_logic value).
-        let saved_ret_str = self.fn_ret_str;
-        self.fn_ret_str = ret_mark.as_ref().is_some_and(|tm| self.string_typed(tm));
-        let body = self.lower_fn_body(
-            stmt_nodes,
-            &fd.slots,
-            &mut fd.locals,
-            fd.pending_const_inits,
-        );
-        self.fn_ret_str = saved_ret_str;
+        let body = self.lower_fn_body_in_ret_ctx(ret_mark, stmt_nodes, &mut fd);
         self.names = self.names_stack.pop().unwrap_or_default();
         self.fn_scope -= 1;
         let ret_width = self.unconstrained_ret_width(ret_mark, &body, ret_width);
@@ -694,10 +563,17 @@ impl<'a> Lower<'a> {
         // `FnSlotScope`): this runs after the return-width fixup above,
         // which still reads the function's own slot mappings.
         guard.restore(self);
+        // Per-formal real-field ranges while the type registry is still
+        // installed (slots carry no type metadata at runtime).
+        let arg_real_ranges = args
+            .iter()
+            .map(|(_, _, tn)| self.formal_real_ranges(tn))
+            .collect();
         FuncIr {
             name,
             ret_width: ret_width.max(1),
             args,
+            arg_real_ranges,
             defaults,
             modes,
             locals: fd.locals,
@@ -705,6 +581,13 @@ impl<'a> Lower<'a> {
             body,
             hidden,
         }
+    }
+
+    /// Real-field bit ranges of a formal's declared type mark: record
+    /// types recurse (first field = MSB), every other type has none.
+    fn formal_real_ranges(&self, tn: &str) -> Vec<(u32, u32)> {
+        self.as_record(tn)
+            .map_or_else(Vec::new, |rn| self.record_real_ranges(&rn))
     }
 }
 
@@ -724,15 +607,4 @@ struct FormalParams {
     modes: Vec<ArgMode>,
     /// return width, resolved after the formal loop
     ret_width: usize,
-}
-
-/// One subprogram's syntactic parts, split from the CST: the bare name, the
-/// return type mark, declarative items in textual order, nested function
-/// declarations, and the statement nodes after `begin`.
-struct SubprogramHeader {
-    name: String,
-    ret_mark: Option<SyntaxNode>,
-    decl_nodes: Vec<SyntaxNode>,
-    nested_fns: Vec<SyntaxNode>,
-    stmt_nodes: Vec<SyntaxNode>,
 }

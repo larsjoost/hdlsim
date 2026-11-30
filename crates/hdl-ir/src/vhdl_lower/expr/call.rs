@@ -23,21 +23,22 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.lower_attr_callee(e, env, &kids, attr_pos) {
             return ex;
         }
-        let (name, fname, arg_nodes, args) = self.call_callee_args(&kids, attr_pos, env);
-        self.route_call(e, env, name, fname, arg_nodes, args)
+        let (name, _, arg_nodes, args, named) = self.call_callee_args(&kids, attr_pos, env);
+        self.route_call(e, env, name, arg_nodes, args, &named)
     }
 
-    /// The callee name, its last dotted segment, the argument nodes, and
-    /// the lowered arguments. The callee is the first Name child (absent
-    /// for attribute calls like `integer'image(x)`, where kids are
-    /// [Attr, args...]); arguments are every other expression child —
-    /// plain names included (`rising_edge(clk)`).
+    /// The callee name, its last dotted segment, the argument nodes, the
+    /// lowered arguments, and each argument's formal name (named
+    /// association support, see `call_args.rs`). The callee is the first
+    /// Name child (absent for attribute calls like `integer'image(x)`,
+    /// where kids are [Attr, args...]); arguments are every other
+    /// expression child — plain names included (`rising_edge(clk)`).
     fn call_callee_args(
         &mut self,
         kids: &[SyntaxNode],
         attr_pos: Option<usize>,
         env: &HashMap<String, Value>,
-    ) -> (String, String, Vec<SyntaxNode>, Vec<Expr>) {
+    ) -> (String, String, Vec<SyntaxNode>, Vec<Expr>, NamedArgs) {
         let name_pos = kids.iter().position(|k| k.kind() == SyntaxKind::Name);
         let name = name_pos.map(|i| self.text(&kids[i])).unwrap_or_default();
         let fname = name
@@ -45,27 +46,42 @@ impl<'a> Lower<'a> {
             .next()
             .unwrap_or(name.as_str())
             .to_ascii_lowercase();
-        let arg_nodes: Vec<SyntaxNode> = kids
-            .iter()
-            .enumerate()
-            .filter(|(i, k)| Some(*i) != name_pos && Some(*i) != attr_pos && is_expr_node(k.kind()))
-            .map(|(_, k)| k.clone())
-            .collect();
+        let (arg_nodes, named) = match self.named_call_args(kids) {
+            Some((nodes, named)) => (nodes, named),
+            None => (
+                kids.iter()
+                    .enumerate()
+                    .filter(|(i, k)| {
+                        Some(*i) != name_pos && Some(*i) != attr_pos && is_expr_node(k.kind())
+                    })
+                    .map(|(_, k)| k.clone())
+                    .collect(),
+                Vec::new(),
+            ),
+        };
         let args: Vec<Expr> = arg_nodes.iter().map(|k| self.lower_expr(k, env)).collect();
-        (name, fname, arg_nodes, args)
+        (name, fname, arg_nodes, args, named)
     }
 
     /// The sequential early-return routes after the callee/argument
-    /// prelude, then the fname dispatch.
+    /// prelude, then the fname dispatch. The named-association formals
+    /// ride along: only the user-subprogram dispatch (`plain_call`) binds
+    /// by name — the earlier routes and the builtin fname routes keep the
+    /// positional lowering.
     fn route_call(
         &mut self,
         e: &SyntaxNode,
         env: &HashMap<String, Value>,
         name: String,
-        fname: String,
         arg_nodes: Vec<SyntaxNode>,
         args: Vec<Expr>,
+        named: &NamedArgs,
     ) -> Expr {
+        let fname = name
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         if let Some(ex) = self.const_chain_call(e, env, &name) {
             return ex;
         }
@@ -90,7 +106,7 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.prot_self_call(&fname, &args) {
             return ex;
         }
-        self.dispatch_call(base_id, fname, args, &arg_nodes, env)
+        self.dispatch_call(base_id, fname, args, &arg_nodes, named, env)
     }
 
     /// `c_vec(0).f(0)` — a selected-name chain as the callee: the parser

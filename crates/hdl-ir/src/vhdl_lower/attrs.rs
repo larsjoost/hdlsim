@@ -135,8 +135,10 @@ impl<'a> Lower<'a> {
     /// element width would describe only the innermost dimension.
     pub(super) fn array_elem_width(&self, tn: &str) -> Option<usize> {
         match self.types.get(tn) {
-            Some(TypeInfo::Array { elem, depth: 1, .. }) => Some((*elem).max(1)),
-            Some(TypeInfo::Array { .. }) => None,
+            // `depth` is the element count (memory words), not a dimension
+            // count — a concrete 1-D array of vectors reports its element
+            // width like an unconstrained one.
+            Some(TypeInfo::Array { elem, .. }) => Some((*elem).max(1)),
             Some(TypeInfo::Vector { .. }) => Some(
                 self.type_elem
                     .get(tn)
@@ -230,9 +232,20 @@ impl<'a> Lower<'a> {
         // A string-typed object initialized from a literal takes the
         // literal's range, `1 TO n` (LRM 7.3.1 string literal index
         // subtype) — element addressing `s(k)` is 1-based off this low
-        // bound. Non-string array types keep the element-count shape:
-        // their declared range (possibly descending) is unknown here.
-        let lo = if elem == 8 { 1 } else { 0 };
+        // bound. Other array types keep the element-count shape with a
+        // 0-based flat mapping: an 8-bit-element vector array
+        // (`array (natural range <>) of std_ulogic_vector(0 to 7)`) is
+        // not a string, and its declared range reads 0-based here.
+        let stringish = tn == "string"
+            || matches!(
+                self.types.get(tn),
+                Some(TypeInfo::Array {
+                    elem_name: Some(en),
+                    ..
+                }) if en == "character" || en == "char"
+            )
+            || self.type_elem.get(tn) == Some(&8);
+        let lo = if stringish { 1 } else { 0 };
         Some(vec![(lo, n)])
     }
 

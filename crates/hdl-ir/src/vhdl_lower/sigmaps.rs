@@ -11,6 +11,8 @@ use super::*;
 pub struct SigMaps {
     pub(super) mems: HashMap<SigId, usize>,
     pub(super) sig_signed: HashMap<SigId, bool>,
+    /// Type marks whose left value is FALSE (see [`Lower::bool_types`]).
+    pub(super) bool_types: std::collections::HashSet<String>,
     /// [`ObjClass`] per signal — see [`ObjClass`].
     pub(super) sig_class: HashMap<SigId, ObjClass>,
     /// std_logic_arith was use-visible when the entity was lowered — its
@@ -18,6 +20,7 @@ pub struct SigMaps {
     pub(super) arith: bool,
     pub(super) sig_rec: HashMap<SigId, String>,
     pub(super) sig_elem_rec: HashMap<SigId, String>,
+    pub(super) sig_arr_type: HashMap<SigId, String>,
     pub(super) sig_width: HashMap<SigId, usize>,
     pub(super) sig_dims: HashMap<SigId, Vec<(i64, usize)>>,
     pub(super) sig_asc: HashMap<SigId, (i64, bool)>,
@@ -65,7 +68,7 @@ impl SigMaps {
 }
 
 /// Static type info for a VHDL type mark.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TypeInfo {
     /// Scalar 1-bit (std_logic, bit, boolean).
     Scalar,
@@ -89,12 +92,18 @@ pub enum TypeInfo {
     /// Array type: element width + total depth (memories) + per-index
     /// dimensions [(low, size), …] for multi-dimensional flat indexing.
     /// `elem_name` is the element type mark (for arrays of records, so
-    /// `arr(i).field` can be lowered).
+    /// `arr(i).field` can be lowered). `asc` is the single concrete range's
+    /// direction (`None` for unconstrained/multi-dimensional index
+    /// constraints): an ascending array addresses element 0 at the value's
+    /// most significant bits, a descending one at the least significant —
+    /// element/slice remaps need it when the object declares no constraint
+    /// of its own.
     Array {
         elem: usize,
         depth: usize,
         dims: Vec<(i64, usize)>,
         elem_name: Option<String>,
+        asc: Option<bool>,
     },
     /// Record type: fields as (name, width, signed) in declaration order.
     /// Lowered as one flat vector; the first declared field is the MSB.

@@ -24,6 +24,13 @@ pub(super) struct FnLocalDecls {
     pub(super) local_types: Vec<(String, String)>,
     pub(super) dyn_locals: Vec<(SigId, Expr)>,
     pub(super) pending_const_inits: Vec<(SigId, Expr)>,
+    /// Dynamic fn-local constants (name → slot id, initializer): their
+    /// slots only get values from body-prepended assignments, so a
+    /// dynamic-width local whose constraint reads one (`variable v :
+    /// signed(cr - 1 downto 0)` off `constant cr := arg'length - 1`)
+    /// substitutes the initializer into its recorded width expression —
+    /// the frame-build fold runs before any body statement.
+    pub(super) dyn_const_inits: HashMap<SigId, Expr>,
 }
 
 /// Saved outer-scope state from installing a subprogram's slot space:
@@ -71,21 +78,32 @@ struct SlotShapeSave {
     dims: HashMap<SigId, Option<Vec<(i64, usize)>>>,
     rec: HashMap<SigId, Option<String>>,
     elem_rec: HashMap<SigId, Option<String>>,
+    arr_rec: HashMap<SigId, Option<String>>,
     prot: HashMap<SigId, Option<String>>,
     signed: HashMap<SigId, Option<bool>>,
     width: HashMap<SigId, Option<usize>>,
 }
 
-fn capture_map<T: Clone>(map: &HashMap<SigId, T>, len: usize) -> HashMap<SigId, Option<T>> {
-    (0..len)
-        .map(|i| {
-            let id = i as SigId;
-            (id, map.get(&id).cloned())
-        })
-        .collect()
+fn capture_map<T: Clone>(map: &HashMap<SigId, T>) -> HashMap<SigId, Option<T>> {
+    map.iter().map(|(id, v)| (*id, Some(v.clone()))).collect()
 }
 
 fn restore_map<T: Clone>(map: &mut HashMap<SigId, T>, saved: HashMap<SigId, Option<T>>) {
+    // Full-snapshot restore: entries the scope ADDED (keys absent from the
+    // snapshot) must be removed, not just pre-existing keys put back. A
+    // subprogram's locals allocate slot ids beyond the entry-time formal
+    // count, and those ids collide with design-signal ids in the same
+    // module — a leaked `sig_rec` for a function-local record made the
+    // later signal at the same id dispatch its operators to the local's
+    // type mark.
+    let added: Vec<SigId> = map
+        .keys()
+        .copied()
+        .filter(|id| !saved.contains_key(id))
+        .collect();
+    for id in added {
+        map.remove(&id);
+    }
     for (id, v) in saved {
         match v {
             Some(v) => {
@@ -102,15 +120,16 @@ impl SlotShapeSave {
     fn capture(lx: &Lower<'_>, len: usize) -> Self {
         Self {
             len,
-            elem: capture_map(&lx.sig_elem, len),
-            asc: capture_map(&lx.sig_asc, len),
-            dynw: capture_map(&lx.sig_dynw, len),
-            dims: capture_map(&lx.sig_dims, len),
-            rec: capture_map(&lx.sig_rec, len),
-            elem_rec: capture_map(&lx.sig_elem_rec, len),
-            prot: capture_map(&lx.sig_prot, len),
-            signed: capture_map(&lx.sig_signed, len),
-            width: capture_map(&lx.sig_width, len),
+            elem: capture_map(&lx.sig_elem),
+            asc: capture_map(&lx.sig_asc),
+            dynw: capture_map(&lx.sig_dynw),
+            dims: capture_map(&lx.sig_dims),
+            rec: capture_map(&lx.sig_rec),
+            elem_rec: capture_map(&lx.sig_elem_rec),
+            arr_rec: capture_map(&lx.sig_arr_type),
+            prot: capture_map(&lx.sig_prot),
+            signed: capture_map(&lx.sig_signed),
+            width: capture_map(&lx.sig_width),
         }
     }
 
@@ -135,6 +154,7 @@ impl SlotShapeSave {
         restore_map(&mut lx.sig_dims, self.dims);
         restore_map(&mut lx.sig_rec, self.rec);
         restore_map(&mut lx.sig_elem_rec, self.elem_rec);
+        restore_map(&mut lx.sig_arr_type, self.arr_rec);
         restore_map(&mut lx.sig_prot, self.prot);
         restore_map(&mut lx.sig_signed, self.signed);
         restore_map(&mut lx.sig_width, self.width);

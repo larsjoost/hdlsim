@@ -247,6 +247,7 @@ impl Flat {
                 arity: f.args.len(),
                 slots,
                 formal_types: f.args.iter().map(|(_, _, t)| t.clone()).collect(),
+                arg_real_ranges: f.arg_real_ranges.clone(),
                 defaults: f.defaults.clone(),
                 modes: f.modes.clone(),
                 hidden: f.hidden.clone(),

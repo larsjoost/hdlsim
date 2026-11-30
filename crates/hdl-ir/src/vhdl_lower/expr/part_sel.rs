@@ -341,7 +341,7 @@ impl<'a> Lower<'a> {
     /// `string` characters are 8 bits, so the element must lower to a sized
     /// `Sel`, not a raw 1-bit `Idx`. `None` keeps `Idx` — a 1-bit descending
     /// range from 0, where raw bit addressing is already correct.
-    pub(super) fn elem_sel(&self, sid: SigId, k: &Expr) -> Option<Expr> {
+    pub(in crate::vhdl_lower) fn elem_sel(&self, sid: SigId, k: &Expr) -> Option<Expr> {
         let ew = self.sig_elem.get(&sid).copied().unwrap_or(1).max(1) as u64;
         // A shape-bound formal addresses through its hidden shape slots —
         // the actual's low bound and direction, bound per call — so element

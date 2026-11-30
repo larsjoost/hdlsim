@@ -13,7 +13,12 @@ impl<'a> Lower<'a> {
     /// per character, other vectors 1). Direction decides which bound is
     /// high; a null or reversed range still yields the (hi - lo + 1) shape
     /// the runtime assign would produce.
-    pub(super) fn dyn_width_expr(&mut self, tm: &SyntaxNode, c: &SyntaxNode) -> Expr {
+    pub(super) fn dyn_width_expr(
+        &mut self,
+        tm: &SyntaxNode,
+        c: &SyntaxNode,
+        dyn_inits: &HashMap<SigId, Expr>,
+    ) -> Expr {
         let tn = self
             .kw(tm)
             .rsplit('.')
@@ -32,7 +37,7 @@ impl<'a> Lower<'a> {
         if let Some(e) = self.dyn_attr_length(&r) {
             return e;
         }
-        let Some((hi, lo)) = self.dyn_range_bounds(&r) else {
+        let Some((hi, lo)) = self.dyn_range_bounds(&r, dyn_inits) else {
             return Expr::Lit(Value::x(32));
         };
         let count = Expr::Bin {
@@ -103,13 +108,20 @@ impl<'a> Lower<'a> {
     /// Lower the Range's bound expressions and order them `(hi, lo)`: the
     /// `downto` keyword decides which bound is high; a single-bound form
     /// (`(expr)`) counts one element from 1. `None` on any other shape —
-    /// the width falls back to X.
-    fn dyn_range_bounds(&mut self, r: &SyntaxNode) -> Option<(Expr, Expr)> {
+    /// the width falls back to X. References to dynamic fn-local constants
+    /// are replaced by their initializer expressions: those slots only get
+    /// values from body-prepended assignments, but the recorded width is
+    /// re-folded at frame build, before the body runs.
+    fn dyn_range_bounds(
+        &mut self,
+        r: &SyntaxNode,
+        dyn_inits: &HashMap<SigId, Expr>,
+    ) -> Option<(Expr, Expr)> {
         let env = self.consts.clone();
         let exprs: Vec<Expr> = real_children(r)
             .into_iter()
             .filter(|k| is_expr_node(k.kind()))
-            .map(|k| self.lower_expr(&k, &env))
+            .map(|k| subst_dyn_consts(&self.lower_expr(&k, &env), dyn_inits))
             .collect();
         match exprs.len() {
             2 if self.text(r).to_ascii_lowercase().contains("downto") => {
@@ -148,5 +160,81 @@ impl<'a> Lower<'a> {
             }),
             e: Box::new(inner),
         })
+    }
+}
+
+/// Replace references to dynamic fn-local constants with their initializer
+/// expressions, recursively (a chain `constant cr := cd - 1; constant cs :=
+/// cr + 1;` splices cs → cr + 1 → (cd - 1) + 1). Variants outside a bound
+/// expression's shape pass through unchanged — the width fold then falls
+/// back to the registration width, exactly as before.
+fn subst_dyn_consts(e: &Expr, inits: &HashMap<SigId, Expr>) -> Expr {
+    match e {
+        Expr::Sig(id) => subst_sig(id, inits, e),
+        Expr::Bin { op, l, r } => Expr::Bin {
+            op: *op,
+            l: Box::new(subst_dyn_consts(l, inits)),
+            r: Box::new(subst_dyn_consts(r, inits)),
+        },
+        Expr::Un { op, e: inner } => Expr::Un {
+            op: *op,
+            e: Box::new(subst_dyn_consts(inner, inits)),
+        },
+        Expr::Cond { c, t, e: els } => Expr::Cond {
+            c: Box::new(subst_dyn_consts(c, inits)),
+            t: Box::new(subst_dyn_consts(t, inits)),
+            e: Box::new(subst_dyn_consts(els, inits)),
+        },
+        Expr::Call { name, args, shapes } => Expr::Call {
+            name: name.clone(),
+            args: args.iter().map(|a| subst_dyn_consts(a, inits)).collect(),
+            shapes: shapes.clone(),
+        },
+        Expr::Concat(parts) => {
+            Expr::Concat(parts.iter().map(|p| subst_dyn_consts(p, inits)).collect())
+        }
+        Expr::Sel { e: inner, msb, lsb } => Expr::Sel {
+            e: Box::new(subst_dyn_consts(inner, inits)),
+            msb: Box::new(subst_dyn_consts(msb, inits)),
+            lsb: Box::new(subst_dyn_consts(lsb, inits)),
+        },
+        Expr::Idx { e: inner, i } => Expr::Idx {
+            e: Box::new(subst_dyn_consts(inner, inits)),
+            i: Box::new(subst_dyn_consts(i, inits)),
+        },
+        Expr::ToInt(inner) => Expr::ToInt(subst1(inner, inits)),
+        Expr::Signed(inner) => Expr::Signed(subst1(inner, inits)),
+        Expr::Rising(inner) => Expr::Rising(subst1(inner, inits)),
+        Expr::Falling(inner) => Expr::Falling(subst1(inner, inits)),
+        Expr::Prev(inner) => Expr::Prev(subst1(inner, inits)),
+        Expr::Resize {
+            e: inner,
+            width,
+            signed,
+        } => Expr::Resize {
+            e: Box::new(subst_dyn_consts(inner, inits)),
+            width: *width,
+            signed: *signed,
+        },
+        Expr::Lit(_) | Expr::Real(_) | Expr::SigAttr { .. } => e.clone(),
+        // Streaming/replicate/image forms do not occur in index bounds; keep
+        // them verbatim rather than guess at their shape.
+        _ => e.clone(),
+    }
+}
+
+/// Single-child wrapper arm of `subst_dyn_consts`: splice the substitution
+/// under the box.
+fn subst1(inner: &Expr, inits: &HashMap<SigId, Expr>) -> Box<Expr> {
+    Box::new(subst_dyn_consts(inner, inits))
+}
+
+/// The splice core: a reference to a dynamic local constant becomes its
+/// initializer expression, re-substituted (chains splice transitively);
+/// anything else keeps the original expression.
+fn subst_sig(id: &SigId, inits: &HashMap<SigId, Expr>, orig: &Expr) -> Expr {
+    match inits.get(id) {
+        Some(init) => subst_dyn_consts(init, inits),
+        None => orig.clone(),
     }
 }
