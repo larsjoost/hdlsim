@@ -28,7 +28,6 @@ impl Simulator {
     /// until a full change-free pass. Returns true if any signal changed
     /// (which may have scheduled processes).
     pub(super) fn eval_assigns_fixpoint(&mut self) -> bool {
-        let mut any = false;
         self.cur_proc = Some(u32::MAX);
         // The sweep is not a source statement: messages emitted here must not
         // inherit the last process statement's span.
@@ -49,6 +48,14 @@ impl Simulator {
         // exit so the next fixpoint reuses it instead of allocating.
         let mut wave = std::mem::take(&mut self.wave_scratch);
         self.fill_wavefront(&dirty, all, &mut wave);
+        self.fixpoint_loop(&mut wave, saved_memo)
+    }
+
+    /// The sweep loop of [`Simulator::eval_assigns_fixpoint`], split out to
+    /// stay under the standards line limit. Puts `wave` back into
+    /// `wave_scratch` on every exit; returns whether any signal changed.
+    fn fixpoint_loop(&mut self, wave: &mut Vec<usize>, saved_memo: bool) -> bool {
+        let mut any = false;
         let mut evals = 0u64;
         for sweep in 0..10_000 {
             self.delta_guard += 1;
@@ -56,13 +63,13 @@ impl Simulator {
             self.maybe_heartbeat();
             let mut changed = false;
             let mut n_changed = 0u64;
-            match self.eval_wave(&wave, &mut evals, &mut changed, &mut n_changed) {
+            match self.eval_wave(wave, &mut evals, &mut changed, &mut n_changed) {
                 // Runaway: clear the sentinel proc so the report is
                 // not attributed to the wavefront.
                 Some(FixStop::Runaway) => {
                     self.cur_proc = None;
                     self.expr_memo.set(saved_memo);
-                    self.wave_scratch = wave;
+                    self.wave_scratch = std::mem::take(wave);
                     return any;
                 }
                 // Same for an external interrupt: report it at the pump
@@ -70,7 +77,7 @@ impl Simulator {
                 // the sentinel cur_proc so the dump names the wavefront.
                 Some(FixStop::Interrupt) => {
                     self.expr_memo.set(saved_memo);
-                    self.wave_scratch = wave;
+                    self.wave_scratch = std::mem::take(wave);
                     return any;
                 }
                 None => {}
@@ -93,14 +100,14 @@ impl Simulator {
             if !changed {
                 self.cur_proc = None;
                 self.expr_memo.set(saved_memo);
-                self.wave_scratch = wave;
+                self.wave_scratch = std::mem::take(wave);
                 return any;
             }
             let dirty = std::mem::take(&mut self.dirty_sigs);
-            self.fill_wavefront(&dirty, false, &mut wave);
+            self.fill_wavefront(&dirty, false, wave);
         }
         self.expr_memo.set(saved_memo);
-        self.wave_scratch = wave;
+        self.wave_scratch = std::mem::take(wave);
         self.fail_comb_loop();
         any
     }

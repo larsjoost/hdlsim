@@ -95,7 +95,11 @@ impl Simulator {
         if let Some(c) = self.expr_code.borrow().get(&key) {
             return c.clone();
         }
-        let len = if tag == 0 { None } else { Some(tag as usize - 1) };
+        let len = if tag == 0 {
+            None
+        } else {
+            Some(tag as usize - 1)
+        };
         let code = self.compile_expr(e, len).filter(|c| c.ops.len() >= MIN_OPS);
         {
             let mut map = self.expr_code.borrow_mut();
@@ -154,9 +158,21 @@ mod tests {
         Simulator::new(flat)
     }
 
-    /// The compiled path must agree with the tree walk on every op shape.
+    /// Every tree must evaluate identically through the bytecode
+    /// dispatcher and the plain tree walk (the cached run included).
+    fn check_agrees(sim: &Simulator, trees: &[Expr]) {
+        for t in trees {
+            let via_tree = sim.eval_tree(t, None);
+            let via_code = sim.eval_expr(t, None); // dispatcher → bytecode
+            assert_eq!(via_tree, via_code, "mismatch on {t:?}");
+            // And the cached run must agree a second time.
+            assert_eq!(sim.eval_expr(t, None), via_tree);
+        }
+    }
+
+    /// Arithmetic and the ternary, through both evaluators.
     #[test]
-    fn bytecode_matches_tree_walk() {
+    fn bytecode_matches_tree_walk_arith_cond() {
         let mut sim = sim_with(&[(8, false), (8, true), (1, false), (32, false)]);
         sim.vals[0] = Value::from_u64(8, 200);
         sim.vals[1] = Value::from_u64(8, 100);
@@ -168,56 +184,68 @@ mod tests {
             r: Box::new(r),
         };
         let sig = |i: u32| Expr::Sig(i);
-        let trees = vec![
-            bin(BinOp::Add, sig(0), sig(1)),
-            bin(BinOp::Mul, sig(0), Expr::Lit(Value::from_u64(8, 3))),
-            bin(BinOp::Lt, sig(0), sig(1)),
-            Expr::Cond {
-                c: Box::new(bin(BinOp::Ge, sig(0), sig(1))),
-                t: Box::new(sig(0)),
-                e: Box::new(Expr::Un {
-                    op: UnOp::BNot,
-                    e: Box::new(sig(1)),
-                }),
-            },
-            Expr::Concat(vec![sig(2), sig(0)]),
-            Expr::Replicate {
-                count: Box::new(Expr::Lit(Value::from_u64(32, 3))),
-                e: Box::new(sig(2)),
-            },
-            Expr::Resize {
-                e: Box::new(sig(0)),
-                width: 16,
-                signed: false,
-            },
-            Expr::Sel {
-                e: Box::new(sig(0)),
-                msb: Box::new(Expr::Lit(Value::from_u64(32, 5))),
-                lsb: Box::new(Expr::Lit(Value::from_u64(32, 2))),
-            },
-            Expr::Idx {
-                e: Box::new(sig(0)),
-                i: Box::new(Expr::Lit(Value::from_u64(32, 3))),
-            },
-            Expr::Rising(Box::new(sig(2))),
-            Expr::Prev(Box::new(sig(0))),
-            Expr::ToInt(Box::new(sig(3))),
-            Expr::Stream {
-                e: Box::new(sig(0)),
-                slice: 4,
-            },
-            Expr::SigAttr {
-                sig: 0,
-                attr: "length",
-            },
-        ];
-        for t in &trees {
-            let via_tree = sim.eval_tree(t, None);
-            let via_code = sim.eval_expr(t, None); // dispatcher → bytecode
-            assert_eq!(via_tree, via_code, "mismatch on {t:?}");
-            // And the cached run must agree a second time.
-            assert_eq!(sim.eval_expr(t, None), via_tree);
-        }
+        check_agrees(
+            &sim,
+            &[
+                bin(BinOp::Add, sig(0), sig(1)),
+                bin(BinOp::Mul, sig(0), Expr::Lit(Value::from_u64(8, 3))),
+                bin(BinOp::Lt, sig(0), sig(1)),
+                Expr::Cond {
+                    c: Box::new(bin(BinOp::Ge, sig(0), sig(1))),
+                    t: Box::new(sig(0)),
+                    e: Box::new(Expr::Un {
+                        op: UnOp::BNot,
+                        e: Box::new(sig(1)),
+                    }),
+                },
+            ],
+        );
+    }
+
+    /// The compound/index/edge/convert shapes, through both evaluators.
+    #[test]
+    fn bytecode_matches_tree_walk_shapes() {
+        let mut sim = sim_with(&[(8, false), (8, true), (1, false), (32, false)]);
+        sim.vals[0] = Value::from_u64(8, 200);
+        sim.vals[1] = Value::from_u64(8, 100);
+        sim.vals[2] = Value::from_u64(1, 1);
+        sim.vals[3] = Value::from_u64(32, 7);
+        let sig = |i: u32| Expr::Sig(i);
+        check_agrees(
+            &sim,
+            &[
+                Expr::Concat(vec![sig(2), sig(0)]),
+                Expr::Replicate {
+                    count: Box::new(Expr::Lit(Value::from_u64(32, 3))),
+                    e: Box::new(sig(2)),
+                },
+                Expr::Resize {
+                    e: Box::new(sig(0)),
+                    width: 16,
+                    signed: false,
+                },
+                Expr::Sel {
+                    e: Box::new(sig(0)),
+                    msb: Box::new(Expr::Lit(Value::from_u64(32, 5))),
+                    lsb: Box::new(Expr::Lit(Value::from_u64(32, 2))),
+                },
+                Expr::Idx {
+                    e: Box::new(sig(0)),
+                    i: Box::new(Expr::Lit(Value::from_u64(32, 3))),
+                },
+                Expr::Rising(Box::new(sig(2))),
+                Expr::Prev(Box::new(sig(0))),
+                Expr::ToInt(Box::new(sig(3))),
+                Expr::Stream {
+                    e: Box::new(sig(0)),
+                    slice: 4,
+                },
+                Expr::SigAttr {
+                    sig: 0,
+                    attr: "length",
+                },
+            ],
+        );
     }
 
     /// A Call makes the tree uncompilable: the dispatcher must fall back to

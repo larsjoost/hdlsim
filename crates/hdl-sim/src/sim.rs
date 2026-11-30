@@ -22,8 +22,8 @@ use std::rc::Rc;
 use hdl_syntax::source::Span;
 
 mod assign;
-mod bytecode;
 mod build;
+mod bytecode;
 mod ckpt;
 mod control;
 mod depend;

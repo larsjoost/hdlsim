@@ -154,7 +154,12 @@ impl Simulator {
 
     /// `sig'length` / `sig'high` / `sig'low` — attribute reads on signals
     /// and function formals.
-    pub(super) fn eval_sig_attr(&self, sig: SigId, attr: &str, locals: Option<&Vec<Value>>) -> Value {
+    pub(super) fn eval_sig_attr(
+        &self,
+        sig: SigId,
+        attr: &str,
+        locals: Option<&Vec<Value>>,
+    ) -> Value {
         let sig = sig as usize;
         // Function-local slots share the id space with flat signals
         // (Expr::Sig resolves locals first); a formal's `sig'length`

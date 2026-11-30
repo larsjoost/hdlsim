@@ -20,12 +20,7 @@ pub(super) struct Pools {
 
 impl Simulator {
     /// Emit the ops for `e`; false when a `Call` is met (abort: tree walk).
-    pub(super) fn emit_expr(
-        &self,
-        e: &Expr,
-        locals_len: Option<usize>,
-        p: &mut Pools,
-    ) -> bool {
+    pub(super) fn emit_expr(&self, e: &Expr, locals_len: Option<usize>, p: &mut Pools) -> bool {
         match e {
             Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } => {
                 self.emit_leaf(e, p)
@@ -37,9 +32,7 @@ impl Simulator {
             }
             Expr::Resize { .. } | Expr::Signed(_) => self.emit_resize(e, locals_len, p),
             Expr::Sel { .. } | Expr::Idx { .. } => self.emit_select(e, locals_len, p),
-            Expr::Rising(_) | Expr::Falling(_) | Expr::Prev(_) => {
-                self.emit_edge(e, locals_len, p)
-            }
+            Expr::Rising(_) | Expr::Falling(_) | Expr::Prev(_) => self.emit_edge(e, locals_len, p),
             Expr::ToInt(_) | Expr::ToString { .. } => self.emit_convert(e, locals_len, p),
             // Calls take `&[Expr]` args + shape binds — not compiled.
             Expr::Call { .. } => false,
@@ -80,7 +73,8 @@ impl Simulator {
                 if !self.emit_expr(e, locals_len, p) {
                     return false;
                 }
-                p.ops.push(Op::Un(*op, self.compute_expr_flags_len(e, locals_len).0));
+                p.ops
+                    .push(Op::Un(*op, self.compute_expr_flags_len(e, locals_len).0));
             }
             _ => return false,
         }

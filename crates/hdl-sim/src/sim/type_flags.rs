@@ -119,7 +119,11 @@ impl Simulator {
     /// `pub(super)` so the bytecode compiler bakes them into ops at compile
     /// time (uncached — compilation runs once per tree).
     #[inline]
-    pub(super) fn compute_expr_flags_len(&self, e: &Expr, locals_len: Option<usize>) -> (bool, bool) {
+    pub(super) fn compute_expr_flags_len(
+        &self,
+        e: &Expr,
+        locals_len: Option<usize>,
+    ) -> (bool, bool) {
         match e {
             Expr::Real(_) => (true, false),
             Expr::Signed(e) => (self.compute_expr_flags_len(e, locals_len).0, true),
@@ -200,11 +204,8 @@ impl Simulator {
     /// slice as IEEE-754 instead of an integer bit pattern. Constant
     /// bounds only — the lowerer emits literals for record fields.
     fn sel_real_len(&self, e: &Expr, msb: &Expr, lsb: &Expr, locals_len: Option<usize>) -> bool {
-        let (Expr::Sig(s), Some(m), Some(l)) = (
-            e,
-            self.const_bound(msb),
-            self.const_bound(lsb),
-        ) else {
+        let (Expr::Sig(s), Some(m), Some(l)) = (e, self.const_bound(msb), self.const_bound(lsb))
+        else {
             return false;
         };
         let i = *s as usize;

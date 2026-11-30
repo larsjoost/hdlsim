@@ -96,7 +96,13 @@ impl Simulator {
                 let lv = stack.pop().unwrap_or_else(|| Value::x(1));
                 let real = lv.real || rv.real || flags & 0b0101 != 0;
                 if real {
-                    stack.push(self.eval_bin_real_v(*bop, flags & 1 != 0, flags & 4 != 0, &lv, &rv));
+                    stack.push(self.eval_bin_real_v(
+                        *bop,
+                        flags & 1 != 0,
+                        flags & 4 != 0,
+                        &lv,
+                        &rv,
+                    ));
                 } else if flags & 0b1010 != 0 {
                     stack.push(self.eval_bin_signed(*bop, &lv, &rv));
                 } else {
