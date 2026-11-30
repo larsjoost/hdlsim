@@ -98,7 +98,13 @@ impl Simulator {
             .max(1) as usize;
         let total = v.width();
         if total >= (a + 1) * w && a * w < total {
-            v.slice(total - 1 - a * w, total - (a + 1) * w)
+            let mut r = v.slice(total - 1 - a * w, total - (a + 1) * w);
+            // An element of a real-marked array blob is an f64 pattern
+            // (array-of-real constants; the lowerer marks the blob).
+            if v.real && w == 64 {
+                r.real = true;
+            }
+            r
         } else {
             Value::x(w)
         }

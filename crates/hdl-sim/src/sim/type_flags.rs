@@ -104,6 +104,25 @@ impl Simulator {
                 }
             }
             Expr::Sel { e, msb, lsb } => (self.sel_real(e, msb, lsb, locals), false),
+            // Element of an array-of-real object (`arr(i)`): the object
+            // registers SigKind::Real (its width is n*64 f64 cells), so a
+            // runtime index into it reads an f64. Constants take the
+            // value-marker path (`$const_idx` slices a real-marked blob).
+            Expr::Idx { e, .. } if matches!(**e, Expr::Sig(_)) => {
+                let Expr::Sig(s) = &**e else {
+                    unreachable!("guarded by the matches! above")
+                };
+                if locals.is_some_and(|l| (*s as usize) < l.len()) {
+                    return (false, false); // frame slots carry no type metadata
+                }
+                (
+                    self.flat
+                        .signals
+                        .get(*s as usize)
+                        .is_some_and(|sig| sig.kind == SigKind::Real),
+                    false,
+                )
+            }
             Expr::Bin { op, l, r } => self.bin_flags(*op, l, r, locals),
             Expr::Un { op, e } => {
                 let (r, s) = self.expr_flags(e, locals);

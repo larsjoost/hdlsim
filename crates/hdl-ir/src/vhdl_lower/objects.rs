@@ -159,6 +159,21 @@ impl<'a> Lower<'a> {
             }) => matches!(self.types.get(en), Some(TypeInfo::Integer { .. })),
             _ => false,
         };
+        // An element of an array-of-real constant is an f64 bit pattern:
+        // mark the blob real so `$const_idx`'s 64-bit slices decode as
+        // IEEE-754 (`LOG`'s 129-entry LOGF_HEAD table read ln(2) as
+        // 2.2e18 otherwise).
+        let mut val = val;
+        let real_elem = match self.types.get(&tn) {
+            Some(TypeInfo::Array {
+                elem_name: Some(en),
+                ..
+            }) => matches!(self.types.get(en), Some(TypeInfo::Real)),
+            _ => false,
+        };
+        if real_elem {
+            val.real = true;
+        }
         let elem = Expr::Call {
             name: "$const_idx".into(),
             args: vec![

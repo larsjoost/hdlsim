@@ -105,8 +105,12 @@ impl<'a> Lower<'a> {
                 (w, false, None, false)
             }
             TypeInfo::Array {
-                elem, depth, dims, ..
-            } => self.resolve_array_mark(elem, depth, &dims, constraint),
+                elem,
+                depth,
+                dims,
+                elem_name,
+                ..
+            } => self.resolve_array_mark(elem, depth, &dims, elem_name.as_deref(), constraint),
             TypeInfo::Record { fields } => (
                 fields.iter().map(|f| f.1).sum::<usize>().max(1),
                 false,
@@ -194,6 +198,7 @@ impl<'a> Lower<'a> {
         elem: usize,
         depth: usize,
         dims: &[(i64, usize)],
+        elem_name: Option<&str>,
         constraint: Option<&SyntaxNode>,
     ) -> (usize, bool, Option<usize>, bool) {
         let w = if dims.is_empty() {
@@ -228,7 +233,17 @@ impl<'a> Lower<'a> {
         } else {
             depth
         };
-        (w, false, Some(depth), false)
+        // An array whose ELEMENT type is real carries real element
+        // semantics: the object registers as SigKind::Real so indexed
+        // reads (`arr(i)`) decode f64, and whole-object arithmetic keeps
+        // IEEE-754 behavior. Without it every element read is an integer
+        // bit pattern (LOG's LOGF_HEAD tables read 2.2e18 for ln(2) and
+        // every downstream real computation diverged).
+        let real = elem_name
+            .and_then(|en| self.types.get(en))
+            .map(|t| matches!(t, TypeInfo::Real))
+            .unwrap_or(false);
+        (w, false, Some(depth), real)
     }
 
     pub(super) fn lower_subtype_decl(&mut self, d: &SyntaxNode) {
