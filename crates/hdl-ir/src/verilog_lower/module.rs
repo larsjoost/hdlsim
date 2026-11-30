@@ -42,6 +42,9 @@ impl<'a> Lower<'a> {
             self.names.insert(sig.name.clone(), id);
             module.signals.push(sig);
         }
+        // Resolved nets (`wand`/`wor`/`tri`/...): merge their drivers into one
+        // `$resolve_*` assign now that every item has been lowered.
+        self.merge_resolved_nets(&mut module);
         module
     }
 
@@ -87,6 +90,7 @@ impl<'a> Lower<'a> {
         self.sig_is_mem.clear();
         self.class_mems.clear();
         self.inst_conns.clear();
+        self.netres.clear();
         self.gconsts
             .insert("null".to_string(), Value::from_u64(64, u64::MAX));
         module
@@ -249,9 +253,36 @@ impl<'a> Lower<'a> {
         let width = self.decl_width(&dk, env);
         let is_real = self.decl_is_real(&dk);
         let tname = self.decl_type_name(&dk);
+        let net_kind = self.decl_net_kind(&dk);
+        // `supply0`/`supply1` are constant strong drivers, not resolved nets.
+        let supply_bit = dk
+            .iter()
+            .find(|k| k.kind() == SyntaxKind::Ident)
+            .and_then(|k| match self.text(k).as_str() {
+                "supply0" => Some(crate::value::V0),
+                "supply1" => Some(crate::value::V1),
+                _ => None,
+            });
         for (i, k) in dk.iter().enumerate() {
             if k.kind() == SyntaxKind::Name {
                 self.register_decl_name(module, &dk, i, k, width, is_real, &tname, env);
+                if let Some(id) = self.sig_id(&self.text(k)) {
+                    if let Some(nk) = net_kind {
+                        self.netres.resolved_nets.insert(id, nk);
+                    }
+                    if let Some(b) = supply_bit {
+                        module.assigns.push(crate::ir::AssignIr {
+                            lhs: crate::ir::Expr::Sig(id),
+                            rhs: crate::ir::Expr::Lit(crate::value::Value::from_bits(vec![
+                                b;
+                                width
+                                    .max(
+                                        1
+                                    )
+                            ])),
+                        });
+                    }
+                }
             }
         }
     }
