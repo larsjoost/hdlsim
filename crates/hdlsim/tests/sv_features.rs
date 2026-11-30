@@ -284,3 +284,54 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn matches_operator_with_wildcards() {
+    assert_pass(
+        "matches_op",
+        r#"
+module tb;
+  logic [3:0] a, b;
+  initial begin
+    a = 4'b1010; b = 4'b1xz0;
+    if (!(a matches 4'b1??0)) $error("m1");
+    else if (a matches 4'b1??1) $error("m2");
+    else if (!(b matches 4'b1??0)) $error("m3");
+    else if ((4'bxxxx matches 4'b???0) !== 1'bx) $error("m4");
+    else if (!(a matches 4'b1010)) $error("m5");
+    else if (!(a matches 4'b1??0 && !(a matches 4'b0000) && b matches 4'b1xz0)) $error("m6");
+    else $display("PASS");
+    $finish;
+  end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn foreach_multi_index_over_2d_array() {
+    assert_pass(
+        "foreach_2d",
+        r#"
+module tb;
+  bit [3:0] mem [0:1][0:3];
+  integer i, j;
+  integer sum;
+  initial begin
+    sum = 0;
+    for (i = 0; i < 2; i = i + 1)
+      for (j = 0; j < 4; j = j + 1)
+        mem[i][j] = i * 4 + j;
+    if (mem[1][2] !== 4'd6) $error("read: %0d", mem[1][2]);
+    foreach (mem[i, j]) begin
+      if (mem[i][j] !== i * 4 + j) $error("fe: i=%0d j=%0d v=%0d", i, j, mem[i][j]);
+      sum = sum + mem[i][j];
+    end
+    if (sum !== 28) $error("sum: %0d", sum);
+    else $display("PASS");
+    $finish;
+  end
+endmodule
+"#,
+    );
+}
