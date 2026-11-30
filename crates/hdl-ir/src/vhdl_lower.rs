@@ -90,6 +90,7 @@ pub use units::{Binding, BlockCfg, ConfigIr, Lowered, ObjClass, ObjDims, Package
 use units::{ConcOut, VariantSpec, WaveElem};
 mod variant;
 mod width;
+use expr::call_args::NamedArgs;
 pub(crate) use scalar::*;
 use variant::{apply_default_archs, arch_entity};
 pub use variant::{lower_entity_variant, lower_pending_architectures, stem_key};
@@ -181,6 +182,7 @@ impl<'a> Lower<'a> {
             type_elem: HashMap::new(),
             type_dims: HashMap::new(),
             names: HashMap::new(),
+            bool_types: ["boolean".to_string()].into_iter().collect(),
             mems: HashMap::new(),
             sig_signed: HashMap::new(),
             sig_class: HashMap::new(),
@@ -189,6 +191,8 @@ impl<'a> Lower<'a> {
             pkg_sig_types: HashMap::new(),
             pkg_sig_widths: HashMap::new(),
             sig_elem_rec: HashMap::new(),
+            sig_arr_type: HashMap::new(),
+            fn_open_slot_lens: Vec::new(),
             sig_width: HashMap::new(),
             sig_dims: HashMap::new(),
             obj_dims: HashMap::new(),
@@ -276,10 +280,12 @@ impl<'a> Lower<'a> {
         let maps = SigMaps {
             mems: self.mems.clone(),
             sig_signed: self.sig_signed.clone(),
+            bool_types: self.bool_types.clone(),
             sig_class: self.sig_class.clone(),
             arith: self.arith_visible,
             sig_rec: self.sig_rec.clone(),
             sig_elem_rec: self.sig_elem_rec.clone(),
+            sig_arr_type: self.sig_arr_type.clone(),
             sig_width: self.sig_width.clone(),
             sig_dims: self.sig_dims.clone(),
             sig_asc: self.sig_asc.clone(),
@@ -304,6 +310,7 @@ impl<'a> Lower<'a> {
         self.sig_class.clear();
         self.sig_rec.clear();
         self.sig_elem_rec.clear();
+        self.sig_arr_type.clear();
         self.sig_width.clear();
         self.sig_dims.clear();
         self.sig_asc.clear();
@@ -329,12 +336,14 @@ impl<'a> Lower<'a> {
             .unwrap_or_default();
         self.mems = m.mems;
         self.sig_signed = m.sig_signed;
+        self.bool_types.extend(m.bool_types);
         self.sig_class = m.sig_class;
         // OR, not assign: an arch file's own `use ieee.std_logic_arith`
         // must survive the entity's install (and vice versa).
         self.arith_visible |= m.arith;
         self.sig_rec = m.sig_rec;
         self.sig_elem_rec = m.sig_elem_rec;
+        self.sig_arr_type = m.sig_arr_type;
         self.sig_width = m.sig_width;
         self.sig_dims = m.sig_dims;
         self.sig_asc = m.sig_asc;
@@ -452,9 +461,19 @@ impl<'a> Lower<'a> {
                 && w[1].kind() == SyntaxKind::Punct
                 && self.text(&w[1]) == ">"
         })?;
-        ck[..arrow]
-            .iter()
-            .rposition(|c| c.kind() == SyntaxKind::Name)
+        ck[..arrow].iter().rposition(|c| self.is_assoc_formal(c))
+    }
+
+    /// Whether a node can be the formal of a named association: a plain
+    /// `Name`, or an indexed/sliced/selected one — `a(0)`, `a(7 downto 0)`,
+    /// `a.b` — which the parser roots at a `PartSelect`/`Index`/`Call` node
+    /// whose lossless text still starts with the base name (the caller
+    /// strips the index/selection to recover it).
+    fn is_assoc_formal(&self, c: &SyntaxNode) -> bool {
+        matches!(
+            c.kind(),
+            SyntaxKind::Name | SyntaxKind::PartSelect | SyntaxKind::Index | SyntaxKind::Call
+        )
     }
 
     // ---- declarations ------------------------------------------------------------

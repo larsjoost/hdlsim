@@ -264,6 +264,7 @@ impl<'a> Lower<'a> {
             name: format!("{}::new", name),
             ret_width: 1,
             args: Vec::new(),
+            arg_real_ranges: Vec::new(),
             defaults: Vec::new(),
             modes: Vec::new(),
             locals: Vec::new(),
@@ -453,6 +454,14 @@ impl<'a> Lower<'a> {
             Some(e) => self.resolve_type(&e, elem_constraint, d.span()),
             None => (8, false, None, false),
         };
+        // A single concrete range records its direction for element/slice
+        // addressing on objects declared without a constraint of their own;
+        // multi-dimensional and unconstrained index constraints keep `None`.
+        let asc = if dims.len() == 1 {
+            range.and_then(|r| self.constraint_ascending(r))
+        } else {
+            None
+        };
         self.types.insert(
             name.to_string(),
             TypeInfo::Array {
@@ -460,6 +469,7 @@ impl<'a> Lower<'a> {
                 depth,
                 dims,
                 elem_name,
+                asc,
             },
         );
         true

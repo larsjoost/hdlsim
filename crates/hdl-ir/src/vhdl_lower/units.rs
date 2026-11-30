@@ -198,6 +198,8 @@ pub enum Binding {
 /// assign or (for delayed waveforms) a one-shot process.
 pub(crate) enum ConcOut {
     Assign(AssignIr),
+    /// Aggregate assignment target: one assign per target element.
+    Assigns(Vec<AssignIr>),
     Proc(ProcessIr),
 }
 

@@ -67,7 +67,7 @@ impl<'a> Lower<'a> {
             }
             None => TypeInfo::Scalar,
         };
-        self.types.insert(name, ti);
+        self.types.insert(name.clone(), ti);
     }
 
     pub(super) fn resolve_type(
@@ -295,10 +295,10 @@ impl<'a> Lower<'a> {
                         }
                     }
                 }
-                self.types.insert(name, ti);
+                self.types.insert(name.clone(), ti);
             }
             _ if is_real => {
-                self.types.insert(name, TypeInfo::Real);
+                self.types.insert(name.clone(), TypeInfo::Real);
             }
             _ => {
                 if constraint.is_some() {
@@ -325,8 +325,15 @@ impl<'a> Lower<'a> {
                 if let Some(e) = self.array_elem_width(base_name) {
                     self.type_elem.insert(name.clone(), e);
                 }
-                self.types.insert(name, TypeInfo::Vector { signed });
+                self.types.insert(name.clone(), TypeInfo::Vector { signed });
             }
+        }
+        // A subtype of boolean is boolean (LRM 1076 §5.2.3): its left
+        // value stays FALSE, so the object default follows the base.
+        if matches!(self.types.get(base_name), Some(TypeInfo::Scalar))
+            && self.bool_types.contains(base_name)
+        {
+            self.bool_types.insert(name);
         }
     }
 }

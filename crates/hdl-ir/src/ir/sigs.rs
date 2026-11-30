@@ -84,10 +84,10 @@ impl Stmt {
                 default,
                 ..
             } => case_sigs(expr, items, default.as_deref(), out),
-            Stmt::Assign { lhs, rhs, .. } => assign_sigs(lhs, rhs, None, out),
-            Stmt::ProcContAssign { lhs, rhs } => assign_sigs(lhs, rhs, None, out),
+            Stmt::Assign { rhs, .. } => assign_sigs(rhs, None, out),
+            Stmt::ProcContAssign { rhs, .. } => assign_sigs(rhs, None, out),
             Stmt::Deassign { lhs } => lhs.collect_sigs(out),
-            Stmt::AssignDelayed { lhs, rhs, delay } => assign_sigs(lhs, rhs, Some(delay), out),
+            Stmt::AssignDelayed { rhs, delay, .. } => assign_sigs(rhs, Some(delay), out),
             Stmt::Delay { stmt, .. } => stmt.collect_sigs(out),
             Stmt::Wait { sens, body } => {
                 edge_sigs(sens, out);
@@ -118,8 +118,18 @@ impl Stmt {
 
 /// An assignment reads the LHS roots and the RHS — plus the delay expression
 /// of a delayed assignment.
-fn assign_sigs(lhs: &Expr, rhs: &Expr, delay: Option<&Expr>, out: &mut Vec<SigId>) {
-    lhs.collect_sigs(out);
+/// A procedural/concurrent assignment contributes its RHS reads (and delay
+/// expression) to an implicit sensitivity set — never the target. `process
+/// (all)` (VHDL-2008 §11.3) and Verilog `@*` are sensitive to the signals
+/// the statement READS; a target that is also an RHS reference is collected
+/// through that reference. Collecting the target would make a `process(all)`
+/// wake on its own output: every two-step assign (default-then-value, e.g.
+/// `r <= (others => '0'); CASE ... r <= v;`) emits an intermediate event
+/// that re-triggers the process — an unbounded zero-delay loop (seen on
+/// multistream_operator_stage's `process(all)` blocks). Callers that need
+/// the referenced target too (BMC classification, frame-slot liveness)
+/// collect the lhs explicitly at the call site.
+fn assign_sigs(rhs: &Expr, delay: Option<&Expr>, out: &mut Vec<SigId>) {
     rhs.collect_sigs(out);
     if let Some(d) = delay {
         d.collect_sigs(out);

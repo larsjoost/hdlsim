@@ -278,6 +278,23 @@ impl<'a> Lower<'a> {
                 // slice remaps. An explicit 1 equals the consumers' default.
                 self.sig_elem.insert(id, ew);
             }
+            // A concrete 1-D array-of-multi-bit-element type without an
+            // object constraint (`variable r : table_t;`): the type's own
+            // range is the object's index range — record its (low, asc) so
+            // element/slice remaps land at the type's layout (ascending
+            // element 0 at the most significant bits, like `$const_idx`).
+            // 1-bit elements keep the plain bit-index addressing.
+            if let Some(TypeInfo::Array {
+                elem,
+                dims,
+                asc: Some(asc),
+                ..
+            }) = self.types.get(&tn)
+            {
+                if *elem > 1 && dims.len() == 1 && !self.sig_asc.contains_key(&id) {
+                    self.sig_asc.insert(id, (dims[0].0, *asc));
+                }
+            }
             if tn == "string" && !self.sig_asc.contains_key(&id) {
                 // Predefined `string` is positive-range ascending, and an
                 // unconstrained formal takes the actual's range — (1 to n)

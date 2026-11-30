@@ -138,6 +138,7 @@ impl<'a> Lower<'a> {
                 name: n.to_string(),
                 ret_width: ret,
                 args: Vec::new(),
+                arg_real_ranges: Vec::new(),
                 defaults: Vec::new(),
                 modes: Vec::new(),
                 locals: Vec::new(),

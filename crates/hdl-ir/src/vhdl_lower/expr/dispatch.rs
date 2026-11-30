@@ -21,6 +21,7 @@ impl<'a> Lower<'a> {
         fname: String,
         args: Vec<Expr>,
         arg_nodes: &[SyntaxNode],
+        named: &NamedArgs,
         env: &HashMap<String, Value>,
     ) -> Expr {
         // Indexed write/read of a signal: v(i) → Idx; multi-dimensional
@@ -64,7 +65,7 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.alias_call(&fname, &args, arg_nodes) {
             return ex;
         }
-        self.plain_call(fname, args, arg_nodes)
+        self.plain_call(fname, args, arg_nodes, named)
     }
 
     /// Signal indexing under the dispatch's first guard: multi-
@@ -343,7 +344,26 @@ impl<'a> Lower<'a> {
     }
 
     /// Every other name: a runtime call with the resolved shape binds.
-    fn plain_call(&mut self, fname: String, args: Vec<Expr>, arg_nodes: &[SyntaxNode]) -> Expr {
+    /// Named associations (`f(pc => 1)`) bind by formal name first — the
+    /// parser's flat argument tokens would otherwise bind the actual
+    /// positionally — and fall back positionally when the callee is
+    /// unknown or a formal cannot be resolved.
+    fn plain_call(
+        &mut self,
+        fname: String,
+        args: Vec<Expr>,
+        arg_nodes: &[SyntaxNode],
+        named: &NamedArgs,
+    ) -> Expr {
+        if let Some((ordered, nodes)) = self.order_named_call_args(&fname, &args, arg_nodes, named)
+        {
+            let shapes = self.call_shape_binds_opt(&fname, &ordered, &nodes);
+            return Expr::Call {
+                name: fname,
+                args: ordered,
+                shapes,
+            };
+        }
         let shapes = self.call_shape_binds(&fname, &args, arg_nodes);
         Expr::Call {
             name: fname,

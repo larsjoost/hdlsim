@@ -334,6 +334,18 @@ impl<'a> Lower<'a> {
 
     pub(super) fn lower_conc_assign(&mut self, s: &SyntaxNode, idx: usize) -> Option<ConcOut> {
         let kids = real_children(s);
+        // Aggregate assignment target `(t0, t1, ...) <= v;` (LRM 11.5):
+        // `parse_assign_target` keeps the element names as top-level kids,
+        // which the single-name path below would misread as one target
+        // plus stray waveform elements.
+        if kids
+            .first()
+            .is_some_and(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "(")
+        {
+            if let Some(out) = self.lower_agg_target_assign(&kids) {
+                return Some(out);
+            }
+        }
         let lhs_pos = kids.iter().position(|k| {
             k.kind() == SyntaxKind::Name
                 || k.kind() == SyntaxKind::Call
@@ -362,6 +374,87 @@ impl<'a> Lower<'a> {
             .collect();
         let rhs = self.lower_rhs(&kids[lhs_pos], &elems.last()?.val, &self.consts.clone());
         Some(ConcOut::Assign(AssignIr { lhs, rhs }))
+    }
+
+    /// Aggregate assignment target `(t0, t1, ...) <= v;`: one element
+    /// The bare-name target list of an aggregate assignment, plus the
+    /// position of `<=` (the waveform starts right after it). `None` when
+    /// the statement is not the shape the parser builds (`(a, b) <= v`).
+    fn agg_target_names(&self, kids: &[SyntaxNode]) -> Option<(Vec<SyntaxNode>, usize)> {
+        let close = kids
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ")")?;
+        // `<=` reaches the CST as one merged punct or as the `<` `=` pair.
+        let le_pos = kids.iter().enumerate().position(|(i, k)| {
+            k.kind() == SyntaxKind::Punct
+                && (self.text(k) == "<="
+                    || (self.text(k) == "<"
+                        && kids.get(i + 1).is_some_and(|n| self.text(n) == "=")))
+        })?;
+        if close < 2 || close > le_pos {
+            return None;
+        }
+        let mut targets: Vec<SyntaxNode> = Vec::new();
+        for k in &kids[1..close] {
+            match k.kind() {
+                SyntaxKind::Name => targets.push(k.clone()),
+                SyntaxKind::Punct if self.text(k) == "," => {}
+                _ => return None, // not the bare-name target list the parser builds
+            }
+        }
+        Some((targets, le_pos))
+    }
+
+    /// assign per target name, taking the RHS value left-to-right. The
+    /// packed bit for positional slot `j` is `rhs_w - 1 - offset`: element
+    /// 0 of an ascending range and element N-1 of a descending one both
+    /// sit at the value's MSB, so one rule covers both directions.
+    /// `None` (statement dropped, as before) unless every target width
+    /// folds and the widths add up exactly — a function-call bound
+    /// (`fun(15) downto 1`) or a value wider than the target list (the
+    /// prefix consumption GHDL tolerates) stays a silent drop, not a
+    /// compile error.
+    fn lower_agg_target_assign(&mut self, kids: &[SyntaxNode]) -> Option<ConcOut> {
+        let (targets, le_pos) = self.agg_target_names(kids)?;
+        let elems = self.waveform_elems(kids, le_pos + 1);
+        if elems.is_empty() {
+            return None;
+        }
+        if elems.iter().any(|e| e.cond.is_some() || e.delay.is_some()) {
+            // Conditional/delayed aggregate targets keep the historical
+            // behavior (statement dropped): an error here would turn a
+            // previously clean-compiling shape into a regression.
+            return None;
+        }
+        let elems: Vec<WaveElem> = elems
+            .into_iter()
+            .filter(|e| !self.is_unaffected_val(&e.val))
+            .collect();
+        let rhs_node = elems.last()?.val.clone();
+        let rhs = self.lower_rhs(&targets[0], &rhs_node, &self.consts.clone());
+        let rhs_w = self.expr_width_est(&rhs);
+        let mut assigns: Vec<AssignIr> = Vec::new();
+        let mut offset = 0usize;
+        for t in &targets {
+            let te = self.lower_expr(t, &self.consts.clone());
+            let tw = self.expr_width_est(&te);
+            if offset + tw > rhs_w {
+                return None;
+            }
+            let bit = rhs_w - 1 - offset;
+            assigns.push(AssignIr {
+                lhs: te,
+                rhs: Expr::Idx {
+                    e: Box::new(rhs.clone()),
+                    i: Box::new(Expr::Lit(Value::from_u64(32, bit as u64))),
+                },
+            });
+            offset += tw;
+        }
+        if offset != rhs_w {
+            return None;
+        }
+        Some(ConcOut::Assigns(assigns))
     }
 
     /// Delayed waveform elements → `AssignDelayed` statements (one per

@@ -366,7 +366,7 @@ impl<'a> Lower<'a> {
         } else {
             fname
         };
-        let (args, arg_nodes) = self.call_stmt_args(&src, name_pos);
+        let (args, arg_nodes, named) = self.call_stmt_args(&src, name_pos);
         if let Some(stmt) = self.prot_method_call(&raw, &name, &args) {
             return stmt;
         }
@@ -375,9 +375,23 @@ impl<'a> Lower<'a> {
         } else {
             name
         };
-        // A user procedure's shape-bound formals take the actuals' ranges:
-        // bind what the actual's shape resolves to, omit the rest.
-        let shapes = self.call_shape_binds(&name, &args, &arg_nodes);
+        // Named procedure arguments bind by formal name (see
+        // `order_named_call_args`); a default-filled gap carries no node
+        // and omits its shape bind. Unresolved names keep the positional
+        // lowering and its shape binds.
+        let (args, shapes) = match self.order_named_call_args(&name, &args, &arg_nodes, &named) {
+            Some((ordered, nodes)) => {
+                let shapes = self.call_shape_binds_opt(&name, &ordered, &nodes);
+                (ordered, shapes)
+            }
+            None => {
+                // A user procedure's shape-bound formals take the actuals'
+                // ranges: bind what the actual's shape resolves to, omit
+                // the rest.
+                let shapes = self.call_shape_binds(&name, &args, &arg_nodes);
+                (args, shapes)
+            }
+        };
         Stmt::SysCall { name, args, shapes }
     }
 
@@ -439,24 +453,32 @@ impl<'a> Lower<'a> {
         &mut self,
         src: &[SyntaxNode],
         name_pos: Option<usize>,
-    ) -> (Vec<Expr>, Vec<SyntaxNode>) {
-        let is_assoc_key: Vec<bool> = src
-            .iter()
-            .enumerate()
-            .map(|(i, k)| {
-                k.kind() == SyntaxKind::Name
-                    && src
-                        .get(i + 1)
-                        .map(|n| self.text(n) == "=>")
-                        .unwrap_or(false)
-            })
-            .collect();
-        let nodes: Vec<SyntaxNode> = src
-            .iter()
-            .enumerate()
-            .filter(|(i, k)| Some(*i) != name_pos && is_expr_node(k.kind()) && !is_assoc_key[*i])
-            .map(|(_, k)| k.clone())
-            .collect();
+    ) -> (Vec<Expr>, Vec<SyntaxNode>, NamedArgs) {
+        let (nodes, named) = match self.named_call_args(src) {
+            Some((nodes, named)) => (nodes, named),
+            None => {
+                let is_assoc_key: Vec<bool> = src
+                    .iter()
+                    .enumerate()
+                    .map(|(i, k)| {
+                        k.kind() == SyntaxKind::Name
+                            && src
+                                .get(i + 1)
+                                .map(|n| self.text(n) == "=>")
+                                .unwrap_or(false)
+                    })
+                    .collect();
+                let nodes: Vec<SyntaxNode> = src
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, k)| {
+                        Some(*i) != name_pos && is_expr_node(k.kind()) && !is_assoc_key[*i]
+                    })
+                    .map(|(_, k)| k.clone())
+                    .collect();
+                (nodes, Vec::new())
+            }
+        };
         let args = nodes
             .iter()
             .map(|k| {
@@ -470,7 +492,7 @@ impl<'a> Lower<'a> {
                 }
             })
             .collect();
-        (args, nodes)
+        (args, nodes, named)
     }
 
     pub(super) fn lower_if(&mut self, s: &SyntaxNode) -> Stmt {

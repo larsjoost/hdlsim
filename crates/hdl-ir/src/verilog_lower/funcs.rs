@@ -62,6 +62,7 @@ impl<'a> Lower<'a> {
             // Verilog task formals record no directions today — all `in`.
             modes: vec![ArgMode::In; args.len()],
             args,
+            arg_real_ranges: Vec::new(),
             defaults: Vec::new(),
             locals,
             dyn_locals: Vec::new(),

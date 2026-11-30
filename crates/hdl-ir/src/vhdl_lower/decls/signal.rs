@@ -30,6 +30,57 @@ impl<'a> Lower<'a> {
             self.err(d.span(), "malformed signal declaration");
             return;
         };
+        let (names, type_mark, constraint, init) = self.split_signal_decl(&kids, colon);
+        let span = d.span();
+        let type_name = type_mark
+            .as_ref()
+            .map(|tm| self.text(tm).to_ascii_lowercase());
+        let (width, signed, mem, real) = match type_mark.as_ref() {
+            Some(tm) => self.resolve_type(tm, constraint.as_ref(), span),
+            None => (1, false, None, false),
+        };
+        let width = self.mem_row_width(type_mark.as_ref(), width);
+        let kind = if real { SigKind::Real } else { SigKind::Wire };
+        let init = self
+            .signal_init(init, type_mark.as_ref(), width)
+            .or_else(|| {
+                // No explicit initializer: LRM 1076 §14.4.2 — the object takes
+                // its subtype's left value. Booleans store as 1-bit values
+                // (V0 = FALSE), so their left value is 0; other scalars keep
+                // the X default ('U' for std_ulogic, its left value, rendered
+                // as x; integer's left value is a separate consideration).
+                self.lrm_default_init(type_mark.as_ref(), width, mem)
+            });
+        let shape = SigShape {
+            width,
+            signed,
+            mem,
+            kind,
+            init,
+            type_name,
+            type_mark: type_mark.as_ref(),
+            constraint: constraint.as_ref(),
+        };
+        for n in &names {
+            self.register_signal(module, n, &shape);
+        }
+    }
+
+    /// Lower the `:=` initializer: a string-typed aggregate is lowered with
+    /// the target's width so an `(others => ' ')` replicate covers the whole
+    /// object (see `agg_target_w`), then const-folded.
+    /// The declarative parts of one signal declaration: names, type mark,
+    /// range constraint, and the `:=` initializer node.
+    fn split_signal_decl(
+        &self,
+        kids: &[SyntaxNode],
+        colon: usize,
+    ) -> (
+        Vec<String>,
+        Option<SyntaxNode>,
+        Option<SyntaxNode>,
+        Option<SyntaxNode>,
+    ) {
         let names: Vec<String> = kids[..colon]
             .iter()
             .filter(|k| k.kind() == SyntaxKind::Name)
@@ -37,10 +88,12 @@ impl<'a> Lower<'a> {
             .collect();
         let type_mark = kids[colon + 1..]
             .iter()
-            .find(|k| k.kind() == SyntaxKind::Name);
+            .find(|k| k.kind() == SyntaxKind::Name)
+            .cloned();
         let constraint = kids[colon + 1..]
             .iter()
-            .find(|k| k.kind() == SyntaxKind::Range);
+            .find(|k| k.kind() == SyntaxKind::Range)
+            .cloned();
         // The initializer follows `:=`; it may be a bare name (a constant or
         // a parameterless function call — `SIGNAL w : natural := C_WIDTH;`),
         // so look past the `=` rather than skipping Name nodes (same pattern
@@ -54,33 +107,9 @@ impl<'a> Lower<'a> {
                     .find(|k| is_expr_node(k.kind()))
                     .cloned()
             });
-        let span = d.span();
-        let type_name = type_mark.map(|tm| self.text(tm).to_ascii_lowercase());
-        let (width, signed, mem, real) = match type_mark {
-            Some(tm) => self.resolve_type(tm, constraint, span),
-            None => (1, false, None, false),
-        };
-        let width = self.mem_row_width(type_mark, width);
-        let kind = if real { SigKind::Real } else { SigKind::Wire };
-        let init = self.signal_init(init, type_mark, width);
-        let shape = SigShape {
-            width,
-            signed,
-            mem,
-            kind,
-            init,
-            type_name,
-            type_mark,
-            constraint,
-        };
-        for n in &names {
-            self.register_signal(module, n, &shape);
-        }
+        (names, type_mark, constraint, init)
     }
 
-    /// Lower the `:=` initializer: a string-typed aggregate is lowered with
-    /// the target's width so an `(others => ' ')` replicate covers the whole
-    /// object (see `agg_target_w`), then const-folded.
     fn signal_init(
         &mut self,
         init: Option<SyntaxNode>,
@@ -98,6 +127,80 @@ impl<'a> Lower<'a> {
             self.agg_target_w = saved_w;
             self.ce(&ex)
         })
+    }
+
+    /// The LRM left-value default of an un-initialized signal: boolean
+    /// scalars are FALSE; a record builds a flat value with FALSE in its
+    /// boolean fields and X elsewhere (a record field of another scalar
+    /// type keeps the X default — only boolean's left value is
+    /// representable without changing the field's encoding); an array
+    /// replicates its element's default across the depth (`init_mems`
+    /// slices the full init value into per-element words).
+    fn lrm_default_init(
+        &mut self,
+        type_mark: Option<&SyntaxNode>,
+        width: usize,
+        mem: Option<usize>,
+    ) -> Option<Value> {
+        let tn = type_mark.map(|tm| self.kw(tm).to_ascii_lowercase())?;
+        if let Some(rec) = self.as_record(&tn) {
+            let r = self.record_default_init(&rec, width);
+            return r;
+        }
+        if self.bool_types.contains(&tn) {
+            return Some(Value::from_u64(width.max(1), 0));
+        }
+        let Some(TypeInfo::Array {
+            elem_name: Some(elem_name),
+            ..
+        }) = self.types.get(&tn)
+        else {
+            return None;
+        };
+        let en = elem_name.to_ascii_lowercase();
+        let elem_def = if let Some(rec) = self.as_record(&en) {
+            self.record_default_init(&rec, width)
+        } else if self.bool_types.contains(&en) {
+            Some(Value::from_u64(width.max(1), 0))
+        } else {
+            None
+        }?;
+        let w = width.max(1);
+        let mut bits = Vec::with_capacity(w * mem.unwrap_or(1).max(1));
+        for _ in 0..mem.unwrap_or(1).max(1) {
+            for p in 0..w {
+                bits.push(elem_def.bit(p));
+            }
+        }
+        Some(Value::from_bits(bits))
+    }
+
+    /// Flat default of a record signal: FALSE bits in boolean (or nested
+    /// record containing boolean) fields, X elsewhere. Field offsets come
+    /// from the record layout (first field = MSB, `record_fields_of_type`).
+    fn record_default_init(&self, rec: &str, width: usize) -> Option<Value> {
+        let fields = self.record_fields_of_type(rec);
+        if fields.is_empty() {
+            return None;
+        }
+        let mut bits = vec![VX; width.max(1)];
+        for (fname, lsb, fw) in fields {
+            let Some(fty) = self.rec_field_ty.get(&(rec.to_string(), fname.clone())) else {
+                continue;
+            };
+            if self.bool_types.contains(fty) {
+                for b in 0..fw {
+                    bits[lsb + b] = V0;
+                }
+            } else if let Some(nested) = self.as_record(fty) {
+                if let Some(nv) = self.record_default_init(&nested, fw) {
+                    for b in 0..fw {
+                        bits[lsb + b] = nv.bit(b);
+                    }
+                }
+            }
+        }
+        Some(Value::from_bits(bits))
     }
 
     /// Register one declared name: skip same-scope duplicates, push the
@@ -141,6 +244,7 @@ impl<'a> Lower<'a> {
             // from the array type declaration.
             if let Some(en) = self.as_elem_record(tn) {
                 self.sig_elem_rec.insert(id, en);
+                self.sig_arr_type.insert(id, tn.clone());
             }
             self.sig_array_dims(id, n, tn, s.constraint);
             self.sig_prot_object(module, id, n, tn);

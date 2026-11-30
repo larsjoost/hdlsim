@@ -357,6 +357,16 @@ impl<'a> Lower<'a> {
         }
         if args.len() == 1 {
             let idx = self.lower_expr(&args[0], env);
+            // Multi-bit-element arrays held as flat slots (process
+            // variables, function locals/formals): element `k` addresses a
+            // stride-`ew` slice, not bit `k` — route through the same
+            // element remap as constrained slices. Memories keep the word
+            // index; 1-bit elements keep the established bit read.
+            if !is_mem && self.sig_elem.get(&sid).copied().unwrap_or(1) > 1 {
+                if let Some(se) = self.elem_sel(sid, &idx) {
+                    return Some((se, None));
+                }
+            }
             Some((
                 Expr::Idx {
                     e: Box::new(Expr::Sig(sid)),

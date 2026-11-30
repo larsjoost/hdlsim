@@ -10,6 +10,7 @@ use super::*;
 mod aggregate;
 mod attr_expr;
 mod call;
+pub(in crate::vhdl_lower) mod call_args;
 mod dispatch;
 mod literal;
 mod name;
@@ -83,6 +84,20 @@ impl<'a> Lower<'a> {
         args: &[Expr],
         nodes: &[SyntaxNode],
     ) -> Vec<ShapeBind> {
+        let owned: Vec<Option<SyntaxNode>> = nodes.iter().cloned().map(Some).collect();
+        self.call_shape_binds_opt(fname, args, &owned)
+    }
+
+    /// [`Self::call_shape_binds`] over per-formal argument nodes where a
+    /// default-filled gap carries `None` (named-association reordering,
+    /// see `call_args.rs`): the gap omits its bind and the callee falls
+    /// back to its recorded convention.
+    pub(super) fn call_shape_binds_opt(
+        &self,
+        fname: &str,
+        args: &[Expr],
+        nodes: &[Option<SyntaxNode>],
+    ) -> Vec<ShapeBind> {
         let Some(cands) = self.funcs.get(fname) else {
             return Vec::new();
         };
@@ -97,7 +112,8 @@ impl<'a> Lower<'a> {
             let Some(a) = args.get(p) else {
                 continue;
             };
-            let Some((lo, asc)) = self.actual_shape(a, nodes.get(p)) else {
+            let node = nodes.get(p).and_then(|n| n.as_ref());
+            let Some((lo, asc)) = self.actual_shape(a, node) else {
                 continue;
             };
             binds.push(ShapeBind { formal: p, lo, asc });

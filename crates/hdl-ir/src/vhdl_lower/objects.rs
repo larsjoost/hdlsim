@@ -21,6 +21,7 @@ impl<'a> Lower<'a> {
             depth,
             dims,
             elem_name,
+            ..
         } = ti
         else {
             return;

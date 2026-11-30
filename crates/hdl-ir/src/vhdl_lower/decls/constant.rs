@@ -445,6 +445,7 @@ impl<'a> Lower<'a> {
             // default width silently — the real value is computed per
             // call.
             fd.pending_const_inits.push((id, ex.clone()));
+            fd.dyn_const_inits.insert(id, ex.clone());
             self.dump_const(
                 n,
                 "local",

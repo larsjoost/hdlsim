@@ -179,7 +179,14 @@ impl<'a> Lower<'a> {
         // actuals; a stale `sig_width`/`sig_dims` entry
         // left by a previously lowered subprogram under
         // the same slot id must not bake a constant.
-        if self.fn_formals.contains(&id) || (dims.is_none() && mem_w.is_none() && sig_w.is_none()) {
+        // Dynamic-width locals (`variable v : signed(len-1
+        // downto 0)` off a formal) re-fold per call — their
+        // registration width is a fallback, so `'length`
+        // must resolve at runtime from the live frame value.
+        if self.fn_formals.contains(&id)
+            || self.sig_dynw.contains_key(&id)
+            || (dims.is_none() && mem_w.is_none() && sig_w.is_none())
+        {
             return self.unsized_sig_attr(id, attr);
         }
         // Arrays: element count = product of dimension sizes

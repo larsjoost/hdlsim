@@ -2,13 +2,16 @@
   "cognitive_complexity": {},
   "module_lines": {
     "crates/hdl-ir/src/verilog_lower.rs": 914,
-    "crates/hdl-ir/src/vhdl_lower/subprogram.rs": 738,
+    "crates/hdl-ir/src/vhdl_lower/entity.rs": 601,
+    "crates/hdl-ir/src/vhdl_lower/subprogram.rs": 610,
     "crates/hdl-syntax/src/verilog/parser.rs": 843,
     "crates/hdlsim/src/commands/lsp.rs": 650,
     "crates/hdlsim/src/tcl.rs": 627
   },
   "too_many_lines": {
     "crates/hdl-ir/src/vhdl_lower.rs": 1,
+    "crates/hdl-ir/src/vhdl_lower/proc_vars.rs": 1,
+    "crates/hdl-ir/src/vhdl_lower/process.rs": 1,
     "crates/hdlsim/src/commands/prove.rs": 1
   }
 }

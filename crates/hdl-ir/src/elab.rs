@@ -101,6 +101,11 @@ pub struct FlatFunc {
     /// widths alone cannot separate them, and a wrong pick lets the
     /// delegating overload bodies recurse to the depth guard.
     pub formal_types: Vec<String>,
+    /// Per-formal real-field bit ranges for record formals whose fields
+    /// include IEEE-754 reals (parallel to the formals, empty elsewhere),
+    /// carried from `FuncIr::arg_real_ranges`: frame slots have no type
+    /// registry, so the simulator decodes those slices as IEEE-754.
+    pub arg_real_ranges: Vec<Vec<(u32, u32)>>,
     /// Recorded interface defaults, one per formal (`None` where the formal
     /// has none). A call may omit trailing actuals whose entries are `Some`;
     /// empty means no formal carries a default.

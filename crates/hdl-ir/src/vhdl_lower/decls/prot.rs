@@ -37,6 +37,7 @@ impl<'a> Lower<'a> {
             name,
             ret_width: ret_width.max(1),
             args,
+            arg_real_ranges: Vec::new(),
             defaults: Vec::new(),
             modes: Vec::new(),
             locals: Vec::new(),

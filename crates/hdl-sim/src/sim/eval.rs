@@ -30,10 +30,25 @@ impl Simulator {
             if i < self.flat.signals.len() {
                 let sig = &self.flat.signals[i];
                 let target_real = sig.kind == SigKind::Real;
-                let src_real = self.expr_real(rhs, locals);
+                // A real-marked value (mem word of a real array, function
+                // slot holding f64 bits) stays real even though the expr
+                // carries no type metadata.
+                let src_real = self.expr_real(rhs, locals) || v.real;
                 if target_real && !src_real {
+                    // Integer -> real signal assignment: two's-complement
+                    // bits decode as signed at the source width (see
+                    // `operand_f64` — zero-extension turned `r <= -2`
+                    // into 4294967294.0).
                     return match v.to_u64() {
-                        Some(n) => Value::from_f64(n as f64),
+                        Some(n) => {
+                            let w = v.width();
+                            let f = if w < 64 && (n >> (w - 1)) & 1 == 1 {
+                                ((n | (u64::MAX << w)) as i64) as f64
+                            } else {
+                                n as f64
+                            };
+                            Value::from_f64(f)
+                        }
                         None => Value::x(64),
                     };
                 }
@@ -313,9 +328,13 @@ impl Simulator {
     /// string value.
     fn eval_to_string(&self, e: &Expr, boolean: bool, locals: Option<&Vec<Value>>) -> Value {
         let v = self.eval_expr(e, locals);
+        // A real-typed value from a function frame (or `real'image`) has no
+        // static type metadata for `expr_real` to find — the value's own
+        // marker is what says its bits are an IEEE-754 pattern, so the
+        // renderer must honor it too or print the raw bit integer.
         let s = image::format_image(
             &v,
-            self.expr_real(e, locals),
+            self.expr_real(e, locals) || v.real,
             self.expr_signed(e, locals),
             boolean,
         );
@@ -346,10 +365,11 @@ impl Simulator {
         match e {
             Expr::Sig(s) if (*s as usize) < self.is_mem.len() && self.is_mem[*s as usize] => {
                 let sig = *s as usize;
-                self.mems[sig]
+                let r = self.mems[sig]
                     .get(a as usize)
                     .cloned()
-                    .unwrap_or_else(|| Value::x(self.flat.signals[sig].width.max(1)))
+                    .unwrap_or_else(|| Value::x(self.flat.signals[sig].width.max(1)));
+                r
             }
             _ => {
                 let v = self.eval_expr(e, locals);
