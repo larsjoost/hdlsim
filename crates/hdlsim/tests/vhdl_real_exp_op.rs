@@ -16,8 +16,8 @@ fn hdlsim() -> Command {
 
 #[test]
 fn real_base_integer_exponent_evaluates() {
-    let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/vhdl_real_exp_op_tb.vhd");
+    let f =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_real_exp_op_tb.vhd");
     let out = hdlsim()
         .args(["run", "--top", "tb_real_exp_op", "--max-time", "100ns"])
         .arg(&f)
