@@ -25,6 +25,7 @@ mod const_eval;
 mod expr;
 mod expr_name;
 mod funcs;
+mod gate;
 mod generate;
 mod inst;
 mod items;
@@ -118,6 +119,7 @@ fn lowerer_from_scope<'a>(
         class_mems: HashMap::new(),
         cur_class: None,
         inst_conns: HashMap::new(),
+        netres: gate::NetState::default(),
         gen_path: Vec::new(),
     }
 }
@@ -334,14 +336,12 @@ struct Lower<'a> {
     class_mems: HashMap<String, SigId>,
     /// Class whose method body is being lowered (for `this`/bare fields).
     cur_class: Option<String>,
-    /// Current module's instances: instance name → port connections, for
-    /// hierarchical reads `inst.port`.
+    /// Instance name → port connections, for hierarchical reads `inst.port`.
     inst_conns: HashMap<String, Vec<Conn>>,
-    /// Generate blocks currently being unrolled, innermost last: one element
-    /// per enclosing for-generate, `label[index]` (genvar-name fallback when
-    /// the block is unlabeled). Processes and instances lowered inside get it
-    /// as an instance-path suffix, so two unrolled lanes are distinguishable
-    /// in the transcript and in signal names.
+    /// Gate/resolved-net state of the current module (see `gate.rs`).
+    netres: gate::NetState,
+    /// Generate blocks being unrolled, innermost last (`label[index]`); a
+    /// lane suffix so unrolled instances stay distinguishable.
     gen_path: Vec<String>,
 }
 

@@ -20,6 +20,12 @@ impl<'a> Lower<'a> {
     ) {
         let kids = real_children(inst);
         let (module_name, mut inst_name, i) = self.inst_header(&kids);
+        // Gate primitives (`and g(o,a,b);`, unnamed and multi-instance forms
+        // included) lower to continuous assigns, not to a module instance.
+        if super::gate::is_gate(&module_name) {
+            self.lower_gate_inst(module, inst, &module_name, env);
+            return;
+        }
         let mut conns = Vec::new();
         for c in &kids[i..] {
             if c.kind() == SyntaxKind::PortConn {
@@ -107,7 +113,7 @@ impl<'a> Lower<'a> {
         (name, expr)
     }
 
-    fn lower_conn(&mut self, c: &SyntaxNode, env: &HashMap<String, Value>) -> Conn {
+    pub(super) fn lower_conn(&mut self, c: &SyntaxNode, env: &HashMap<String, Value>) -> Conn {
         let kids = real_children(c);
         // `.*` — the wildcard marker is the lone `*` punct child.
         if kids
