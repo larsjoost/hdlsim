@@ -29,29 +29,12 @@ impl<'a> Lower<'a> {
             .map(|(_, s)| s.clone())
             .unwrap_or_default();
         let midx = *entities.get(&entity_name)?;
-        // Variant re-lowering: name the arch module after the variant entity.
         let disp = self.arch_display_name(&entity_name);
         let arch_name = self.arch_name_of(&kids);
-        let mut module_owned = modules[midx].clone();
-        module_owned.name = format!("{disp}/{arch_name}");
-        self.cur_scope = module_owned.name.clone();
+        let mut module_owned =
+            self.prep_arch_module(modules, midx, &disp, &arch_name, &entity_name);
         let module = &mut module_owned;
-        self.names = module
-            .signals
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.name.clone(), i as SigId))
-            .collect();
-        self.install_entity_maps(&entity_name);
-        self.restore_arch_generics(modules, midx);
-        // Declarative part: everything before `begin`.
-        let begin_pos = kids
-            .iter()
-            .position(|k| k.kind() == SyntaxKind::Ident && self.kw(k) == "begin");
-        let decls: Vec<&SyntaxNode> = match begin_pos {
-            Some(b) => kids[..b].iter().collect(),
-            None => kids.iter().collect(),
-        };
+        let (decls, stmts) = self.arch_decl_stmt_split(&kids);
         // Start from the entity declarative part's aliases (an architecture
         // sees the entity's declarative region, LRM 1076 §1.2), then add the
         // architecture's own.
@@ -64,17 +47,16 @@ impl<'a> Lower<'a> {
         self.pre_register_fn_stubs(&decls);
         let config_specs = self.lower_arch_decls(module, &decls);
         self.rebuild_arch_names(module);
-        // Concurrent statements: after `begin`.
-        let stmts: Vec<&SyntaxNode> = match begin_pos {
-            Some(b) => kids[b + 1..].iter().collect(),
-            None => Vec::new(),
-        };
         let mut proc_idx = 0;
         for s in &stmts {
             self.lower_conc_stmt(module, s, &mut proc_idx);
         }
         // Protected-type methods + ctors lowered from arch-level type bodies.
         module.functions.append(&mut self.pending_funcs);
+        // Runtime-slot constants (function-call initializers): their t=0
+        // init process, after all processes are lowered so pending ids are
+        // complete.
+        self.flush_runtime_const_inits(module);
         self.apply_config_specs(module, &config_specs);
         module_owned.sig_dims_debug = Some(self.sig_dims.clone());
         modules.push(module_owned);
@@ -89,6 +71,47 @@ impl<'a> Lower<'a> {
             .nth(1)
             .map(|k| self.text(k).to_ascii_lowercase())
             .unwrap_or_default()
+    }
+
+    /// Clone the entity's module for re-lowering as this architecture:
+    /// rename it, rebuild the name→signal map, and install the entity's
+    /// scope tables (maps and generics).
+    fn prep_arch_module(
+        &mut self,
+        modules: &[ModuleIr],
+        midx: usize,
+        disp: &str,
+        arch_name: &str,
+        entity_name: &str,
+    ) -> ModuleIr {
+        // Variant re-lowering: name the arch module after the variant entity.
+        let mut module_owned = modules[midx].clone();
+        module_owned.name = format!("{disp}/{arch_name}");
+        self.cur_scope = module_owned.name.clone();
+        self.names = module_owned
+            .signals
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.name.clone(), i as SigId))
+            .collect();
+        self.install_entity_maps(entity_name);
+        self.restore_arch_generics(modules, midx);
+        module_owned
+    }
+
+    /// Kids of the architecture split at `begin`: declarative items before
+    /// it, concurrent statements after.
+    fn arch_decl_stmt_split<'k>(
+        &self,
+        kids: &'k [SyntaxNode],
+    ) -> (Vec<&'k SyntaxNode>, Vec<&'k SyntaxNode>) {
+        let begin_pos = kids
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Ident && self.kw(k) == "begin");
+        match begin_pos {
+            Some(b) => (kids[..b].iter().collect(), kids[b + 1..].iter().collect()),
+            None => (kids.iter().collect(), Vec::new()),
+        }
     }
 
     /// Variant re-lowering: name the arch module after the variant entity.
@@ -157,7 +180,7 @@ impl<'a> Lower<'a> {
             match d.kind() {
                 SyntaxKind::SignalDecl => self.lower_signal_decl(module, d),
                 SyntaxKind::ConstantDecl => {
-                    self.lower_constant_decl(d);
+                    self.lower_constant_decl(Some(module), d);
                     self.materialize_const(module, d);
                 }
                 SyntaxKind::VariableDecl => self.lower_signal_decl(module, d), // rare at arch level

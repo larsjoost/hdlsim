@@ -132,6 +132,41 @@ impl<'a> Lower<'a> {
             .insert(hidden.to_string(), self.record_real_ranges(tn));
     }
 
+    /// Emit the t=0 init process for runtime-slot constants
+    /// (`const_bind_runtime`): one `Stmt::Assign` per pending slot, run
+    /// once at simulation start so the design-function-call initializers
+    /// evaluate in the kernel (which runs subprogram bodies at runtime,
+    /// unlike the lowerer's const-eval). Inserted at the FRONT of the
+    /// process list: the constants must settle in the first delta, before
+    /// other t=0 processes read them.
+    pub(in crate::vhdl_lower) fn flush_runtime_const_inits(&mut self, module: &mut ModuleIr) {
+        if self.pending_runtime_const_inits.is_empty() {
+            return;
+        }
+        let inits = std::mem::take(&mut self.pending_runtime_const_inits);
+        let body = Stmt::Block(
+            inits
+                .into_iter()
+                .map(|(id, e)| Stmt::Assign {
+                    lhs: Expr::Sig(id),
+                    rhs: e,
+                    nba: false,
+                })
+                .collect(),
+        );
+        module.processes.insert(
+            0,
+            ProcessIr {
+                kind: ProcKind::Initial,
+                sens: Sens::List(Vec::new()),
+                body,
+                origin: "constant initializers".to_string(),
+                gen_scope: String::new(),
+                initial: true,
+            },
+        );
+    }
+
     /// `c(i)` / `c(i, j)` where `c` is an array- or vector-typed constant
     /// (e.g. a function-local constant, which cannot be a module signal
     /// because function bodies lower in slot space): lower to a `$const_idx`

@@ -252,6 +252,43 @@ impl<'a> Lower<'a> {
         self.names.insert(n.to_string(), id);
     }
 
+    /// Create the module-level runtime slot backing a constant whose
+    /// initializer only evaluates at runtime (a design-function call):
+    /// a plain-named signal registered exactly like a signal declaration,
+    /// so every bookkeeping path (mems, dims, record selects, realness)
+    /// treats it like the array/record object it holds. Returns the slot
+    /// id, or `None` when the name is taken (caller keeps the X binding).
+    pub(in crate::vhdl_lower) fn register_runtime_const_slot(
+        &mut self,
+        module: &mut ModuleIr,
+        n: &str,
+        type_mark: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+        span: Span,
+    ) -> Option<SigId> {
+        if self.names.contains_key(n) || self.names.keys().any(|k| k.eq_ignore_ascii_case(n)) {
+            return None;
+        }
+        let (width, signed, mem, real) = match type_mark {
+            Some(tm) => self.resolve_type(tm, constraint, span),
+            None => (1, false, None, false),
+        };
+        let width = self.mem_row_width(type_mark, width);
+        let shape = SigShape {
+            width,
+            signed,
+            mem,
+            kind: if real { SigKind::Real } else { SigKind::Wire },
+            init: None,
+            type_name: type_mark.map(|tm| self.text(tm).to_ascii_lowercase()),
+            type_mark,
+            constraint,
+        };
+        let id = module.signals.len() as SigId;
+        self.register_signal(module, n, &shape);
+        Some(id)
+    }
+
     /// Dim bookkeeping of an array-typed signal: the object's own
     /// constraint wins, else the type declaration's dims; an unconstrained
     /// array base with an inline object constraint records the dims on the

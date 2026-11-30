@@ -87,7 +87,9 @@ impl<'a> Lower<'a> {
                     self.lower_signal_decl(module, d)
                 }
                 SyntaxKind::ConstantDecl => {
-                    self.lower_constant_decl(d);
+                    // Generate-local declarations keep the X binding:
+                    // per-iteration slots would collide on the plain name.
+                    self.lower_constant_decl(None, d);
                     self.materialize_const(module, d);
                 }
                 SyntaxKind::TypeDecl => self.lower_type_decl(d),

@@ -277,6 +277,10 @@ pub(super) struct Lower<'a> {
     pub(super) per_instance_names: std::collections::HashSet<String>,
     /// Impure function designators in this file (lowercase): `refs_impure_call`.
     pub(super) impure_fns: std::collections::HashSet<String>,
+    /// Runtime-slot constant initializers awaiting the module's t=0 init
+    /// process: `(slot id, init expr)` in declaration order (see
+    /// `Lower::const_bind_runtime`).
+    pub(super) pending_runtime_const_inits: Vec<(SigId, Expr)>,
     /// User-defined attribute names in scope (`attribute a : T;` in this file
     /// or a `use`d package) — `x'a` lowers to X silently for these.
     pub(super) attr_decls: std::collections::HashSet<String>,

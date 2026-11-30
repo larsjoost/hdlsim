@@ -100,7 +100,7 @@ impl<'a> Lower<'a> {
                 self.lower_process_var(module, k, idx, bound_vars);
             }
             SyntaxKind::ConstantDecl => {
-                self.lower_constant_decl(k);
+                self.lower_constant_decl(None, k);
                 self.materialize_const(module, k);
             }
             SyntaxKind::TypeDecl => self.lower_type_decl(k),

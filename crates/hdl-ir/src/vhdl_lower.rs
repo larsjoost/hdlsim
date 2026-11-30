@@ -61,6 +61,7 @@ pub use context::{
 };
 mod arch;
 mod attrs;
+mod call_refs;
 mod chains;
 mod char_lits;
 mod compare;
@@ -238,6 +239,7 @@ impl<'a> Lower<'a> {
             str_ctx: false,
             per_instance_names: std::collections::HashSet::new(),
             impure_fns: std::collections::HashSet::new(),
+            pending_runtime_const_inits: Vec::new(),
             prot_types: HashMap::new(),
             prot_body_ctx: None,
             sig_prot: HashMap::new(),
