@@ -59,11 +59,49 @@ fn collect_group_dirs(root: &Path, out: &mut Vec<PathBuf>) {
 /// The OSVVM model tree is handled by [`osvvm_repo_groups`].
 fn corpus_groups() -> Vec<(String, Vec<PathBuf>)> {
     let mut out = Vec::new();
-    for sub in ["verilog", "vhdl", "vhdl-vunit", "vhdl-uvvm"] {
+    for sub in [
+        "verilog",
+        "vhdl",
+        "vhdl-vunit",
+        "vhdl-uvvm",
+        "vhdl-pyunit",
+        "vhdl-ghdl-extra",
+    ] {
         out.push((sub.to_string(), dir_sources(&corpus_dir().join(sub))));
     }
     osvvm_repo_groups(&mut out);
+    ghdl_libs_groups(&mut out);
     out
+}
+
+/// GHDL's bundled vendor libraries (`vhdl-ghdl-libs/<vendor>/`, e.g. the
+/// Synopsys `std_logic_*` packages): one group per directory that directly
+/// holds sources (recursive, so e.g. `openieee/v87`, `openieee/v93`,
+/// `openieee/v08` stay separate libraries and their same-named packages
+/// don't collide).
+fn ghdl_libs_groups(out: &mut Vec<(String, Vec<PathBuf>)>) {
+    let root = corpus_dir().join("vhdl-ghdl-libs");
+    let Ok(rd) = std::fs::read_dir(&root) else {
+        return;
+    };
+    let mut vendors: Vec<PathBuf> = rd
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_dir())
+        .collect();
+    vendors.sort();
+    for vendor in vendors {
+        let mut dirs = Vec::new();
+        collect_group_dirs(&vendor, &mut dirs);
+        for d in dirs {
+            let files = dir_sources(&d);
+            let rel = d
+                .strip_prefix(corpus_dir())
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, files));
+        }
+    }
 }
 
 /// OSVVM model repos are grouped per subproject (`vhdl-osvvm/<repo>/<sub>`
@@ -246,6 +284,26 @@ fn compile_group(sub: &str, files: &[PathBuf]) -> LibraryManager {
             mgr.add_library_dir("uvvm_assertions", &dir);
             mgr.add_library_dir("uvvm_vvc_framework", &dir);
             mgr.add_library_dir("work", &dir);
+        }
+        // GHDL's pyunit examples: the StopWatch example maps its `Utilities`
+        // package onto the logical library name `lib_Utilities`.
+        "vhdl-pyunit" => {
+            mgr.add_library_dir("work", &dir);
+            mgr.add_library_dir("lib_utilities", &dir);
+        }
+        // GHDL's bundled vendor libraries (see ghdl_libs_groups): each
+        // source-holding dir is registered as `work` and under the vendor's
+        // logical library name (e.g. `synopsys`, `ieee2008`).
+        _ if sub.starts_with("vhdl-ghdl-libs/") => {
+            let vendor = sub
+                .strip_prefix("vhdl-ghdl-libs/")
+                .unwrap()
+                .split('/')
+                .next()
+                .unwrap()
+                .to_string();
+            mgr.add_library_dir("work", &dir);
+            mgr.add_library_dir(&vendor, &dir);
         }
         // OSVVM model tree (see register_osvvm_libraries).
         _ if sub.starts_with("vhdl-osvvm/") => register_osvvm_libraries(&mut mgr, &dir),
