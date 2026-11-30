@@ -391,8 +391,8 @@ impl<'a> ProcRunner<'a> {
         let uses_locals = reads.iter().any(|s| (*s as usize) < self.locals.len());
         match lhs_sig(lhs) {
             Some(sig) if !uses_locals => {
-                self.sim.proc_assigns.retain(|(s, _, _)| *s != sig);
-                self.sim.proc_assigns.push((sig, lhs.clone(), rhs.clone()));
+                self.sim
+                    .register_pca(sig, lhs, rhs, self.locals.len());
             }
             _ => self.sim.emit(SimEvent::Message {
                 scope: self.sim.cur_scope(),
@@ -411,7 +411,7 @@ impl<'a> ProcRunner<'a> {
     /// `deassign` inside a procedure body: drop the target's registration.
     fn exec_proc_deassign(&mut self, lhs: &Expr) -> Control {
         if let Some(sig) = lhs_sig(lhs) {
-            self.sim.proc_assigns.retain(|(s, _, _)| *s != sig);
+            self.sim.remove_pca(sig);
         }
         Control::Done
     }
