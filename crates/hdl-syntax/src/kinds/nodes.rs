@@ -73,6 +73,7 @@ const VERILOG_NODES: &[SyntaxKind] = &[
     SyntaxKind::Constraint,
     SyntaxKind::Package,
     SyntaxKind::Allocator,
+    SyntaxKind::Udp,
 ];
 
 /// Every node kind of the VHDL AST, in declaration order.

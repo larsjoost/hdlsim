@@ -1,26 +1,21 @@
 //! Verilog recursive-descent parser: tokens → CST via [`TreeBuilder`].
 //!
-//! One function per grammar production (IEEE 1364-2005 subset), so the code can
-//! be reviewed against the standard. The parser is lossless and never panics:
-//! on unexpected input it records a diagnostic, skips the offending token, and
-//! continues — the tree always covers the whole file.
+//! One function per grammar production (IEEE 1364-2005 subset). The parser is
+//! lossless and never panics: on unexpected input it records a diagnostic,
+//! skips the token, and continues — the tree always covers the whole file.
 //!
 //! Covered: modules (ANSI and non-ANSI ports), net/reg/logic/integer/real/time
-//! and the SystemVerilog scalar types (bit/byte/shortint/int/longint/string/
-//! chandle), parameters (body, `#(...)` header, `parameter type`), continuous
-//! assign (with `#delay` and drive strengths), always/always_comb/always_ff/
-//! always_latch (with @ sensitivity, posedge/negedge, `@*`, `iff` event
-//! qualifiers), initial, final,
-//! functions (incl. `automatic`/`void` and ANSI port lists), tasks, generate
-//! for/if/case and named generate blocks, module and gate-primitive
-//! instantiations, defparam, event declarations and triggers, typedef/enum/
-//! struct/union, if/else, case/casez/casex (incl. `unique`/`priority` and
-//! `inside`), blocking/non-blocking assignments, `#delay` (incl. SV time
-//! literals `#1ns`, `#(2*1ns)`), `@`/wait event controls,
-//! while/repeat/forever/do-while, fork/join, disable, SV immediate
-//! assertions, system task calls, concatenation/replication, part-selects,
-//! casts (`signed'(e)`, `8'(e)`), and the full expression operator set via
-//! precedence climbing. Escaped identifiers (`\foo `) are lexed as names.
+//! and the SystemVerilog scalar types, parameters, continuous assign (with
+//! `#delay` and drive strengths), always/always_comb/always_ff/always_latch
+//! (with @ sensitivity, posedge/negedge, `@*`, `iff`), initial, final,
+//! functions/tasks, generate blocks, module/gate/UDP instantiations,
+//! user-defined primitives (`primitive/endprimitive`), defparam, events,
+//! typedef/enum/struct/union, if/else, case/casez/casex (incl. `unique`/
+//! `priority` and `inside`), blocking/non-blocking assignments, `#delay`
+//! (incl. SV time literals), `@`/wait event controls, while/repeat/forever/
+//! do-while/foreach (multi-index), fork/join, disable, SV assertions, system
+//! task calls, concatenation/replication, part-selects, casts, and the full
+//! expression operator set via precedence climbing (incl. `matches`).
 
 use crate::cst::{SyntaxNode, TreeBuilder};
 use crate::diagnostic::Diagnostic;
@@ -39,6 +34,7 @@ mod stmt;
 mod stream;
 mod sva;
 mod types;
+mod udp;
 
 /// Output of parsing one file.
 pub struct ParsedFile {
@@ -48,8 +44,7 @@ pub struct ParsedFile {
     pub timescale: Option<String>,
 }
 
-/// Parse a `` `timescale `` argument (`"1ns/1ps"`, `"10ps/1ps"`, …) into the
-/// time unit in femtoseconds. Defaults to 1 ns when the text is unusable.
+/// Parse a `` `timescale `` argument into the time unit in fs (default 1 ns).
 pub fn timescale_to_fs(text: &str) -> u64 {
     let unit = text.split('/').next().unwrap_or(text).trim();
     let (num, u) = unit
@@ -134,8 +129,7 @@ struct Parser<'a> {
     builder: TreeBuilder,
     diags: Vec<Diagnostic>,
     timescale: Option<String>,
-    /// User type names seen so far (typedefs, classes) — lets the parser tell
-    /// `word_t w;` (declaration) apart from `foo bar(...)` (instantiation).
+    /// User type names seen so far — tells `word_t w;` (decl) from `foo bar(...)`.
     user_types: HashSet<String>,
 }
 
@@ -148,9 +142,8 @@ const MULTI_OPS: &[&str] = &[
     "~^", "^~",
 ];
 
-/// Keywords that open a data (net/reg/variable) declaration in a module
-/// body, a function/task body, or a statement position. One table for all
-/// three dispatch sites, so the keyword sets cannot drift apart.
+/// Keywords that open a data declaration in a module body, function/task
+/// body, or statement position — one table for all three dispatch sites.
 pub(super) const DECL_KEYWORDS: &[&str] = &[
     "wire", "reg", "logic", "integer", "real", "time", "genvar", "tri", "tri0", "tri1", "trireg",
     "wand", "wor", "supply0", "supply1", "bit", "byte", "shortint", "int", "longint", "string",
@@ -205,8 +198,7 @@ impl<'a> Parser<'a> {
         self.peek_op_n(3)
     }
 
-    /// Up to `n` adjacent punct tokens forming a known multi-char operator
-    /// (longest match wins).
+    /// Up to `n` adjacent punct tokens forming a known multi-char operator.
     fn peek_op_n(&self, n: usize) -> Option<String> {
         let i0 = self.skip_trivia_from(self.pos);
         let mut texts = Vec::new();
@@ -240,11 +232,9 @@ impl<'a> Parser<'a> {
         t.kind == TokenKind::Ident && self.peek_text() == kw
     }
 
-    /// SV time-unit identifier directly after the number being parsed (`1`
-    /// `ns`): the lexed shape of a time literal (SV LRM 5.7.1, with or
-    /// without a space). `N unit` is never valid Verilog otherwise, so
-    /// absorbing the unit into the Literal node cannot misparse a legal
-    /// program.
+    /// SV time-unit identifier directly after the number (`1ns`, `1 ns`):
+    /// `N unit` is never valid Verilog otherwise, so absorbing the unit into
+    /// the Literal node cannot misparse a legal program (SV LRM 5.7.1).
     fn at_time_unit(&self) -> bool {
         self.peek2().kind == TokenKind::Ident && TIME_UNITS.contains(&self.peek2_text().as_str())
     }
@@ -335,9 +325,8 @@ impl<'a> Parser<'a> {
         d
     }
 
-    /// After `endclass`/`endpackage`: the optional trailing name — only if
-    /// it matches the construct's name AND is followed by `;`, so a
-    /// following declaration (`endclass\nC c;`) is not eaten.
+    /// After `endclass`/`endpackage`: the optional trailing name, only when
+    /// it matches and is followed by `;` (a following decl is not eaten).
     fn eat_matching_trailing_name(&mut self, name: &str) {
         if !name.is_empty()
             && self.peek().kind == TokenKind::Ident
@@ -363,8 +352,10 @@ impl<'a> Parser<'a> {
             } else if self.at_kw("class") || (self.at_kw("virtual") && self.peek2_text() == "class")
             {
                 self.parse_class();
+            } else if self.at_kw("primitive") {
+                self.parse_udp();
             } else {
-                self.error_here("expected `module` or a compiler directive");
+                self.error_here("expected `module`/`primitive` or a compiler directive");
                 self.bump();
             }
         }
@@ -749,6 +740,15 @@ impl<'a> Parser<'a> {
             "endmodule" => {
                 self.error_here("unexpected `endmodule`");
                 self.bump();
+            }
+            // A known UDP name opens a primitive instantiation, which shares
+            // the gate grammar (optional name/range, own terminal list).
+            _ if self.user_types.contains(text)
+                && (self.peek2_text() == "("
+                    || (self.peek2().kind == TokenKind::Ident
+                        && (self.peek3_text() == "(" || self.peek3_text() == "["))) =>
+            {
+                self.parse_gate_inst()
             }
             _ if GATE_KEYWORDS.contains(&text) => self.parse_gate_inst(),
             "specify" => self.parse_specify_block(),
