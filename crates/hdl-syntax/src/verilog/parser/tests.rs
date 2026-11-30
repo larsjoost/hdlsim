@@ -222,6 +222,42 @@ endmodule
 }
 
 #[test]
+fn parses_multi_instance_and_unnamed_gates() {
+    // IEEE 1364-2005 §7.4: every gate instance has its own terminal list and
+    // an optional name — one `Inst` node per statement, paren-delimited
+    // groups per instance.
+    let sexp = ok(r#"module m(input a, b, c, output y, z, w);
+  and g1(y, a, b), (z, b, c), g2[1:0] (w, a, b);
+endmodule
+"#);
+    assert_eq!(sexp.matches("(Inst").count(), 1, "{}", sexp);
+    // Three terminal groups in the one statement (two named, one unnamed),
+    // three terminals each.
+    assert_eq!(sexp.matches(r#"(Name Ident "g1")"#).count(), 1, "{}", sexp);
+    assert_eq!(sexp.matches(r#"(Name Ident "g2")"#).count(), 1, "{}", sexp);
+    assert_eq!(sexp.matches("(PortConn").count(), 9, "{}", sexp);
+    assert!(sexp.contains("(Range"), "{}", sexp);
+}
+
+#[test]
+fn parses_trireg_charge_strength_and_net_types() {
+    let sexp = ok(r#"module m;
+  trireg (small) tr;
+  trireg (large) [3:0] bus;
+  wand w;
+  wor o;
+  tri0 t0;
+  tri1 t1;
+  supply0 g;
+  supply1 v;
+endmodule
+"#);
+    assert!(sexp.contains("small"), "{}", sexp);
+    assert!(sexp.contains("large"), "{}", sexp);
+    assert_eq!(sexp.matches("(Decl").count(), 8, "{}", sexp);
+}
+
+#[test]
 fn parses_typedef_enum_and_struct() {
     let sexp = ok(r#"module m;
 typedef enum logic [1:0] { IDLE = 0, RUN = 1, DONE = 2 } state_t;

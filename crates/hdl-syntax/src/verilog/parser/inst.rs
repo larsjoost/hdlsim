@@ -115,13 +115,17 @@ impl super::Parser<'_> {
         }
     }
 
-    /// Gate primitive instantiation: `and (o, a, b);`, `pullup (x);`,
-    /// optionally with a drive-strength pair `(strong1, pull0)`.
+    /// Gate primitive instantiation (IEEE 1364-2005 §7.4):
+    /// `gate [strength] [name [range]] (terminals) {, [name [range]] (terminals)} ;`
+    /// — the instance name is optional and every instance carries its own
+    /// terminal list. One `Inst` node holds the gate keyword as its first
+    /// `Name` child; the `(...)` groups stay delimited by their punct
+    /// children, so the lowerer splits instances on the parens.
     pub(super) fn parse_gate_inst(&mut self) {
         self.builder.start_node(SyntaxKind::Inst);
-        self.builder.start_node(SyntaxKind::Name);
-        self.bump(); // gate keyword
-        self.builder.finish_node();
+        // bump_name_node flushes leading trivia first — a comment directly
+        // above must not join the gate keyword, which the lowerer matches.
+        self.bump_name_node(); // gate keyword
         if self.at_punct('(') && self.peek2().kind == TokenKind::Ident && self.is_strength(1) {
             self.bump();
             loop {
@@ -132,19 +136,19 @@ impl super::Parser<'_> {
             }
             self.expect_punct(')', "to close the strength list");
         }
-        // Optional instance name(s): `nand g1 [3:0] (n, a, b);`
-        while self.peek().kind == TokenKind::Ident {
-            self.builder.start_node(SyntaxKind::Name);
-            self.bump();
-            self.builder.finish_node();
-            self.parse_optional_range();
+        loop {
+            // Optional instance name and range: `nand g1 [3:0] (n, a, b);`
+            if self.peek().kind == TokenKind::Ident {
+                self.bump_name_node();
+                self.parse_optional_range();
+            }
+            self.expect_punct('(', "before the gate ports");
+            self.parse_port_conn_list();
+            self.expect_punct(')', "to close the gate ports");
             if !self.eat_punct(',') {
                 break;
             }
         }
-        self.expect_punct('(', "before the gate ports");
-        self.parse_port_conn_list();
-        self.expect_punct(')', "to close the gate ports");
         self.expect_punct(';', "to end the gate instantiation");
         self.builder.finish_node();
     }

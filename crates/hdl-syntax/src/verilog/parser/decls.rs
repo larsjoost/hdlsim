@@ -79,6 +79,15 @@ impl super::Parser<'_> {
         while self.at_kw("signed") || self.at_kw("unsigned") {
             self.bump();
         }
+        // `trireg` charge strength: `trireg (small|medium|large) name;`.
+        if self.at_punct('(')
+            && self.peek2().kind == TokenKind::Ident
+            && matches!(self.peek2_text().as_str(), "small" | "medium" | "large")
+        {
+            self.bump();
+            self.bump();
+            self.expect_punct(')', "to close the charge strength");
+        }
         while self.at_punct('[') {
             self.parse_optional_range(); // multi-dimensional: `logic [A][B] x;`
         }
