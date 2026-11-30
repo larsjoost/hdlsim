@@ -92,6 +92,13 @@ impl<'a> Lower<'a> {
         {
             return self.lower_inside(&kids, env);
         }
+        // `a matches pattern` — wildcard compare; the pattern must const-eval.
+        if kids
+            .iter()
+            .any(|k| k.kind() == SyntaxKind::Ident && self.text(k) == "matches")
+        {
+            return self.lower_matches(&kids, env);
+        }
         let expr_nodes: Vec<&SyntaxNode> = kids.iter().filter(|k| is_expr_node(k.kind())).collect();
         let op_text: String = kids
             .iter()
@@ -412,20 +419,6 @@ impl<'a> Lower<'a> {
         }
     }
 
-    fn lower_index_expr(&mut self, e: &SyntaxNode, env: &HashMap<String, Value>) -> Expr {
-        let kids = real_children(e);
-        let exprs: Vec<&SyntaxNode> = kids.iter().filter(|k| is_expr_node(k.kind())).collect();
-        if exprs.len() == 2 {
-            Expr::Idx {
-                e: Box::new(self.lower_expr(exprs[0], env)),
-                i: Box::new(self.lower_expr(exprs[1], env)),
-            }
-        } else {
-            Expr::Lit(Value::x(1))
-        }
-    }
-
-    /// `lhs inside { a, b, [lo:hi], ... }` — OR chain of `lhs == item` and
     /// `lo <= lhs <= hi` range comparisons.
     fn lower_inside(&mut self, kids: &[SyntaxNode], env: &HashMap<String, Value>) -> Expr {
         let inside_pos = kids
