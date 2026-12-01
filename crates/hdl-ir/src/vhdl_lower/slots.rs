@@ -282,6 +282,21 @@ impl<'a> Lower<'a> {
             .enumerate()
             .map(|(i, (n, _))| (n.clone(), i as SigId))
             .collect();
+        let saved_formals = std::mem::take(&mut self.fn_formals);
+        self.fn_formals = (1..slots.len()).map(|i| i as SigId).collect();
+        let saved_formal_dyn = std::mem::take(&mut self.formal_dyn);
+        // Capture the pre-call shape/record state and clear the shape
+        // entries under this subprogram's slot ids — a stale entry would
+        // mis-address this one's slices and fold its attributes from another
+        // function's object. `record_obj_shape` re-adds what this
+        // subprogram's objects have; the exit restore is the guard's.
+        // This must precede the slot-width install below: the slot ids
+        // alias declared signals (id 0 is both a flat signal and the
+        // return slot), and a capture after the install would snapshot the
+        // slot widths as the outer state, permanently clobbering the real
+        // objects' widths for every later slice/attribute in the scope.
+        let saved_shapes = SlotShapeSave::capture(self, slots.len());
+        saved_shapes.drop_entries(self);
         // Slot widths must be visible to the width estimator
         // (`expr_width_est` reads `sig_width`): without an entry an
         // unconstrained formal falls back to 32, and a `pre & acc` return
@@ -290,22 +305,12 @@ impl<'a> Lower<'a> {
         for (i, (_, w)) in slots.iter().enumerate() {
             self.sig_width.insert(i as SigId, *w);
         }
-        let saved_formals = std::mem::take(&mut self.fn_formals);
-        self.fn_formals = (1..slots.len()).map(|i| i as SigId).collect();
-        let saved_formal_dyn = std::mem::take(&mut self.formal_dyn);
         let (hidden, hidden_sigs) = self.alloc_hidden_shape_slots(&mut slots, arg_shapes);
         // Publish this scope's slot extent so a nested subprogram's
         // stale-entry drop never touches ids this scope owns (its formals
         // and so-far-declared locals are live in the nested body). The
         // guard pops it at exit.
         self.fn_open_slot_lens.push(slots.len());
-        // Capture the pre-call shape/record state and clear the shape
-        // entries under this subprogram's slot ids — a stale entry would
-        // mis-address this one's slices and fold its attributes from another
-        // function's object. `record_obj_shape` re-adds what this
-        // subprogram's objects have; the exit restore is the guard's.
-        let saved_shapes = SlotShapeSave::capture(self, slots.len());
-        saved_shapes.drop_entries(self);
         for (n, tmark, constraint) in arg_shapes {
             if let Some(&id) = self.names.get(n) {
                 self.record_obj_shape(id, tmark.as_ref(), constraint.as_ref());
