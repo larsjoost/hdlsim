@@ -116,19 +116,6 @@ const fn spread_byte(b: u8) -> u64 {
     r
 }
 
-/// Nibbles of byte `b` gathered to bits: nibble `j`'s low bit → bit `j`.
-/// Only meaningful for known (0/1) nibbles — `to_u64` gates on `NOT01` first.
-const fn gather_byte(b: u8) -> u8 {
-    let b = b as u32; // nibble shifts reach bit 12 — u8 would overflow
-    let mut r = 0u8;
-    let mut j = 0;
-    while j < 4 {
-        r |= (((b >> (4 * j)) & 1) << j) as u8;
-        j += 1;
-    }
-    r
-}
-
 const fn make_spread() -> [u64; 256] {
     let mut t = [0u64; 256];
     let mut b = 0usize;
@@ -139,19 +126,23 @@ const fn make_spread() -> [u64; 256] {
     t
 }
 
-const fn make_gather() -> [u8; 256] {
-    let mut t = [0u8; 256];
-    let mut b = 0usize;
-    while b < 256 {
-        t[b] = gather_byte(b as u8);
-        b += 1;
-    }
-    t
-}
-
-/// Compile-time byte tables (2 KB total) for nibble spread/gather.
+/// Compile-time byte table (2 KB) for nibble spread in `from_u64`.
 static SPREAD: [u64; 256] = make_spread();
-static GATHER: [u8; 256] = make_gather();
+
+/// Gather the low bit of each of a word's 16 nibbles into 16 contiguous bits
+/// (result bit `i` = bit 0 of nibble `i`). SWAR compaction — four
+/// shift/or/and stages — replacing the old per-byte table loop: `to_u64` is
+/// the hottest `Value` method (every arithmetic/compare binop reads both
+/// operands through it), and table lookups cost more than the ALU chain.
+/// Only meaningful for known (0/1) nibbles — `to_u64` gates on `NOT01`.
+#[inline]
+fn gather_nibbles(w: u64) -> u64 {
+    let v = w & SET; // one candidate bit per nibble, at position 4i
+    let v = (v | (v >> 3)) & 0x0303_0303_0303_0303; // byte m: nibbles 2m, 2m+1
+    let v = (v | (v >> 6)) & 0x000F_000F_000F_000F; // 16-bit lane m: nibbles 4m..4m+3
+    let v = (v | (v >> 12)) & 0x00FF_00FF_00FF_00FF; // 32-bit lane m: 8 nibbles
+    (v | (v >> 24)) & 0x0000_FFFF // low 16 bits: all 16 nibbles
+}
 
 /// Zero the padding nibbles (positions ≥ `width`) of a packed word slice.
 /// The inline form always carries four words, so widths that end inside a
@@ -331,22 +322,16 @@ impl Value {
     /// Numeric value if all bits are 0/1, else None.
     pub fn to_u64(&self) -> Option<u64> {
         let ws = self.words();
-        for &word in ws {
-            if word & NOT01 != 0 {
-                return None;
-            }
+        if ws.iter().any(|&w| w & NOT01 != 0) {
+            return None;
         }
         // Padding nibbles are canonical 0, so gathering whole words — beyond
         // min(width, 64) bits as well — yields the same zero-extension the
         // per-nibble fold produced. Each word's 16 nibbles gather to 16
-        // value bits (2 per byte, 8 bytes per word).
+        // value bits via SWAR (`gather_nibbles`).
         let mut v = 0u64;
         for (k, &word) in ws.iter().take(4).enumerate() {
-            let mut g = 0u64;
-            for b in 0..8 {
-                g |= (GATHER[((word >> (8 * b)) & 0xFF) as usize] as u64) << (2 * b);
-            }
-            v |= g << (16 * k);
+            v |= gather_nibbles(word) << (16 * k);
         }
         Some(v)
     }
@@ -414,18 +399,54 @@ impl Value {
         }
         let ws = self.words();
         let meta = self.has_meta();
-        let real = self.real;
-        let mut v = Value::pack(w, |i| {
-            if i < src_w {
-                nib(ws, i)
-            } else if meta {
-                VX // extension bits of an X/Z value stay X
-            } else {
-                V0
+        // Word-wise copy: whole words move verbatim and whole extension words
+        // are a fill constant (X when the source has metavalues, else 0).
+        // Same result as the per-nibble repack, without a closure call per
+        // bit — plus an in-word X fill, because the source's padding nibbles
+        // are canonical zero while a metavalue source extends as X.
+        let ext = if meta {
+            (VX as u64).wrapping_mul(SET)
+        } else {
+            0
+        };
+        let mut packed = Value::storage(w);
+        {
+            let dst = packed.words_mut();
+            let n = dst.len().min(ws.len());
+            dst[..n].copy_from_slice(&ws[..n]);
+            for word in &mut dst[n..] {
+                *word = ext;
             }
-        });
-        v.real = real;
-        v
+            if meta && w > src_w {
+                for (j, word) in dst.iter_mut().enumerate() {
+                    let base = j * 16;
+                    if base >= w {
+                        break;
+                    }
+                    let lo = src_w.saturating_sub(base);
+                    if lo >= 16 {
+                        continue; // whole word is below src_w: pure source data
+                    }
+                    if base >= src_w {
+                        *word = ext;
+                        continue;
+                    }
+                    let hi = (w - base).min(16);
+                    let m = if hi >= 16 {
+                        u64::MAX
+                    } else {
+                        (1u64 << (4 * hi)) - 1
+                    } & !((1u64 << (4 * lo)) - 1);
+                    *word = (*word & !m) | (ext & m);
+                }
+            }
+            mask_padding(dst, w);
+        }
+        Value {
+            width: w as u32,
+            real: self.real,
+            packed,
+        }
     }
 
     /// VHDL-2008 matching equality (`?=` / `case?`): choice bits of `VDASH`

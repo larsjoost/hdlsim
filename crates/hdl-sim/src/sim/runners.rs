@@ -455,8 +455,10 @@ fn assign_local_slot(sim: &Simulator, locals: &mut Vec<Value>, lhs: &Expr, v: Va
         Expr::Sig(s) => {
             let i = *s as usize;
             if i < locals.len() {
-                let w = locals[i].width();
-                locals[i] = v.resize(w.max(1));
+                let w = locals[i].width().max(1);
+                // Equal width needs no repack — move the value instead of
+                // resize's copy.
+                locals[i] = if v.width() == w { v } else { v.resize(w) };
             }
         }
         // `v(i) := x` / `v(hi downto lo) := x` on a local slot:
