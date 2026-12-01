@@ -422,7 +422,7 @@ impl<'a> ProcRunner<'a> {
     fn assign(&mut self, lhs: &Expr, rhs: &Expr, v: Value, nba: bool) {
         let base = match lhs {
             Expr::Sig(_) => Some(lhs),
-            Expr::Idx { e, .. } | Expr::Sel { e, .. } => Some(&**e),
+            Expr::Idx { e, .. } | Expr::Sel { e, .. } => target_root(e),
             _ => None,
         };
         if let Some(Expr::Sig(s)) = base {
@@ -460,7 +460,7 @@ fn assign_local_slot(sim: &Simulator, locals: &mut Vec<Value>, lhs: &Expr, v: Va
         }
         // `v(i) := x` / `v(hi downto lo) := x` on a local slot:
         // splice the rhs bits in at the offset, growing with X.
-        Expr::Idx { e, i } => {
+        Expr::Idx { e, i } if matches!(&**e, Expr::Sig(_)) => {
             if let Expr::Sig(s) = &**e {
                 let idx = sim.eval_expr(i, Some(locals));
                 if let Some(a) = idx.to_u64() {
@@ -471,7 +471,7 @@ fn assign_local_slot(sim: &Simulator, locals: &mut Vec<Value>, lhs: &Expr, v: Va
                 }
             }
         }
-        Expr::Sel { e, msb, lsb } => {
+        Expr::Sel { e, msb, lsb } if matches!(&**e, Expr::Sig(_)) => {
             if let Expr::Sig(s) = &**e {
                 let m = sim.eval_expr(msb, Some(locals));
                 let l = sim.eval_expr(lsb, Some(locals));
@@ -484,7 +484,55 @@ fn assign_local_slot(sim: &Simulator, locals: &mut Vec<Value>, lhs: &Expr, v: Va
                 }
             }
         }
+        // Nested base (`rec.field(k) := x` on a record local): unwind
+        // the chain to the root slot and an absolute bit offset.
+        Expr::Idx { .. } | Expr::Sel { .. } => {
+            let Some((slot, off, w)) = local_slot_target(sim, locals, lhs, v.width().max(1)) else {
+                return;
+            };
+            slot_splice(locals, slot, off, w, &v);
+        }
         _ => {}
+    }
+}
+
+/// (root slot, absolute low bit, width) of a write target over a local
+/// slot: a nested slice's bounds index its base span's value (bit 0 = the
+/// span's LSB end), so each level shifts by the base span's low bound; an
+/// element write keeps the value's width (`def_w`).
+fn local_slot_target(
+    sim: &Simulator,
+    locals: &Vec<Value>,
+    lhs: &Expr,
+    def_w: usize,
+) -> Option<(usize, usize, usize)> {
+    match lhs {
+        Expr::Sig(s) => {
+            let s = *s as usize;
+            (s < locals.len()).then_some((s, 0, 1))
+        }
+        Expr::Idx { e, i } => {
+            let (slot, off, _) = local_slot_target(sim, locals, e, 1)?;
+            let a = sim.eval_expr(i, Some(locals)).to_u64()? as usize;
+            Some((slot, off + a, def_w))
+        }
+        Expr::Sel { e, msb, lsb } => {
+            let (slot, off, _) = local_slot_target(sim, locals, e, 1)?;
+            let m = sim.eval_expr(msb, Some(locals)).to_u64()? as usize;
+            let l = sim.eval_expr(lsb, Some(locals)).to_u64()? as usize;
+            Some((slot, off + l, m.saturating_sub(l) + 1))
+        }
+        _ => None,
+    }
+}
+
+/// Innermost base of an indexed/sliced target chain: the storage the
+/// chain actually addresses.
+fn target_root(lhs: &Expr) -> Option<&Expr> {
+    match lhs {
+        Expr::Sig(_) => Some(lhs),
+        Expr::Idx { e, .. } | Expr::Sel { e, .. } => target_root(e),
+        _ => None,
     }
 }
 

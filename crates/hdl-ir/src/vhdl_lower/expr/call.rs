@@ -195,28 +195,76 @@ impl<'a> Lower<'a> {
     fn dotted_field_index(&self, base: &str, fname: &str, k: &Expr) -> Option<Expr> {
         let id = self.sig_id(base)?;
         let tn = self.sig_rec.get(&id).cloned()?;
-        let Some(TypeInfo::Record { fields }) = self.types.get(&tn) else {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(&tn) else {
             return None;
         };
         let fl = fname.to_ascii_lowercase();
         let total: usize = fields.iter().map(|f| f.1).sum();
         let mut run = 0usize;
-        for (fn_, w, _) in fields {
+        for (idx, (fn_, w, _)) in fields.iter().enumerate() {
             let lsb = total - run - w;
+            run += w;
             if fn_.to_ascii_lowercase() == fl {
                 let sel = Expr::Sel {
                     e: Box::new(Expr::Sig(id)),
                     msb: Box::new(Expr::Lit(Value::from_u64(32, (lsb + w - 1) as u64))),
                     lsb: Box::new(Expr::Lit(Value::from_u64(32, lsb as u64))),
                 };
-                return Some(Expr::Idx {
-                    e: Box::new(sel),
-                    i: Box::new(k.clone()),
-                });
+                return self.field_elem_expr(sel, &tn, idx, fname, *w, k);
             }
-            run += w;
         }
         None
+    }
+
+    /// Value-bit addressing of element `k` within field `idx`'s span
+    /// (`[lsb, lsb+w)` of the flat record vector). A raw `Idx` is exact
+    /// for a descending field from 0 with 1-bit elements; anything else
+    /// remaps through the field's recorded shape, same convention as
+    /// `elem_sel` on a plain signal (first declared field is the record's
+    /// MSB, so ascending fields address mirrored).
+    fn field_elem_expr(
+        &self,
+        sel: Expr,
+        tn: &str,
+        idx: usize,
+        fname: &str,
+        fw: usize,
+        k: &Expr,
+    ) -> Option<Expr> {
+        let asc = match self.types.get(tn) {
+            Some(TypeInfo::Record { field_asc, .. }) => field_asc.get(idx).copied().flatten(),
+            _ => None,
+        };
+        let key = (tn.to_string(), fname.to_string());
+        let ew = self
+            .rec_field_ty
+            .get(&key)
+            .and_then(|t| self.array_elem_width(t))
+            .unwrap_or(1)
+            .max(1) as u64;
+        let (flo, _) = self
+            .rec_field_dims
+            .get(&key)
+            .and_then(|d| d.first().copied())
+            .unwrap_or((0, fw));
+        if !asc.unwrap_or(false) && flo == 0 && ew == 1 {
+            return Some(Expr::Idx {
+                e: Box::new(sel),
+                i: Box::new(k.clone()),
+            });
+        }
+        let off = || Expr::Bin {
+            op: BinOp::Sub,
+            l: Box::new(k.clone()),
+            r: Box::new(Expr::Lit(Value::from_u64(32, flo.max(0) as u64))),
+        };
+        let (msb, flsb) =
+            super::part_sel::field_elem_window(off(), off(), fw as u64, ew, asc.unwrap_or(false));
+        Some(Expr::Sel {
+            e: Box::new(sel),
+            msb: Box::new(msb),
+            lsb: Box::new(flsb),
+        })
     }
 
     /// Fully-qualified call `work.pkg.f(...)` with no `use` clause for pkg:

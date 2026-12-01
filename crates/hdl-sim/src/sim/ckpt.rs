@@ -13,7 +13,7 @@ use hdl_ir::elab::Flat;
 use hdl_ir::{Edge, EdgeKind, Expr, ShapeBind};
 
 const MAGIC: &[u8; 8] = b"HDLCKPT1";
-const FORMAT_VERSION: u32 = 7;
+const FORMAT_VERSION: u32 = 8;
 
 mod codec;
 mod ir;
@@ -300,6 +300,7 @@ mod tests {
                     formal: 0,
                     lo: sig(6),
                     asc: sig(7),
+                    ty: String::new(),
                 }],
             },
             Expr::Concat(vec![sig(1), sig(2)]),

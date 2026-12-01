@@ -436,7 +436,7 @@ impl<'a> Lower<'a> {
             // gets its default value at elaboration.
             let init_v = self.port_default_value(&dk);
             let span = d.span();
-            let (width, signed, mem, _real) = match &type_mark {
+            let (width, signed, mem, real) = match &type_mark {
                 Some(tm) => self.resolve_type(tm, constraint.as_ref(), span),
                 None => (1, false, None, false),
             };
@@ -446,6 +446,8 @@ impl<'a> Lower<'a> {
                 "inout" => (Dir::Inout, SigKind::Inout),
                 _ => (Dir::In, SigKind::Input),
             };
+            // Real ports keep SigKind::Real: the kernel's real/integer conversion keys on the kind.
+            let kind = if real { SigKind::Real } else { kind };
             for n in &names {
                 let id = module.signals.len() as SigId;
                 self.port_shape_maps(module, id, n, type_mark.as_ref(), constraint.as_ref(), mem);

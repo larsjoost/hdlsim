@@ -184,6 +184,14 @@ impl Simulator {
     ) -> bool {
         let addr = self.eval_expr(i, locals);
         let Some(a) = addr.to_u64() else { return false };
+        // An element of a slice base (`rec.field(k)`): the index is a bit
+        // position within the span's value (bit 0 = its LSB end), so shift
+        // it by the span's low bound and write the base.
+        if let Expr::Sel { e: inner, msb, lsb } = e {
+            let (_, il) = self.slice_bounds(msb, lsb, locals);
+            let abs = Expr::Lit(Value::from_u64(32, (il + a as usize) as u64));
+            return self.assign_indexed(inner, &abs, v, locals);
+        }
         match e {
             Expr::Sig(s) if self.is_mem[*s as usize] => self.assign_mem_word(*s as usize, a, v),
             _ => {
@@ -229,6 +237,14 @@ impl Simulator {
         changed
     }
 
+    /// Evaluated (msb, lsb) of a slice's bound expressions, clamped to
+    /// usize the same way every write path reads dynamic bounds.
+    fn slice_bounds(&self, msb: &Expr, lsb: &Expr, locals: Option<&Vec<Value>>) -> (usize, usize) {
+        let m = self.eval_expr(msb, locals).to_u64().unwrap_or(0);
+        let l = self.eval_expr(lsb, locals).to_u64().unwrap_or(0);
+        (m as usize, l as usize)
+    }
+
     /// `sig(msb downto lsb) <= v`: a memory word slice (`arr(i).field`)
     /// or a signal slice.
     fn assign_slice(
@@ -239,8 +255,21 @@ impl Simulator {
         v: Value,
         locals: Option<&Vec<Value>>,
     ) -> bool {
-        let msb = self.eval_expr(msb, locals).to_u64().unwrap_or(0) as usize;
-        let lsb = self.eval_expr(lsb, locals).to_u64().unwrap_or(0) as usize;
+        // A nested slice base (`rec.field(a to b)`): the outer bounds index
+        // the base span's value (bit 0 = its LSB end), so shift them into
+        // absolute positions and write the base.
+        if let Expr::Sel {
+            e: inner,
+            msb: im,
+            lsb: il,
+        } = e
+        {
+            let (_, il) = self.slice_bounds(im, il, locals);
+            let (om, ol) = self.slice_bounds(msb, lsb, locals);
+            let shift = |x: usize| Expr::Lit(Value::from_u64(32, (il + x) as u64));
+            return self.assign_slice(inner, &shift(om), &shift(ol), v, locals);
+        }
+        let (msb, lsb) = self.slice_bounds(msb, lsb, locals);
         // `arr(i).field <= v` — slice write into a memory element.
         if let Expr::Idx { e: ie, i } = e {
             if let Expr::Sig(s) = &**ie {

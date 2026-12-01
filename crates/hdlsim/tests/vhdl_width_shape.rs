@@ -1,0 +1,88 @@
+//! Array-of-vector element indexing, function-slot shape capture, and
+//! real-typed port kinds regress:
+//!
+//! - `sig(k)` on a 1-D array of multi-bit elements selects the whole
+//!   element (not one bit of element 0), and a concat with a slice of it
+//!   keeps 32-bit elements.
+//! - A function call must capture the declared signals' widths before
+//!   installing its slot widths — slot ids alias signal ids, and a
+//!   post-install capture wrote slot widths over real objects.
+//! - A real-typed port keeps `SigKind::Real`, so an expression actual
+//!   bridged through the hidden port signal does not quantize the f64.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+fn hdlsim() -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+    c.arg("--no-cache");
+    c
+}
+
+fn run_fixture(top: &str, fixture: &str) -> (std::process::Output, String, String) {
+    let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(fixture);
+    let out = hdlsim()
+        .args(["run", "--top", top, "--max-time", "100ns"])
+        .arg(&f)
+        .output()
+        .expect("runs");
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    (out, stdout, stderr)
+}
+
+#[test]
+fn function_slot_install_keeps_array_signal_widths() {
+    let (out, stdout, stderr) = run_fixture("tb_fn_slot_shape", "vhdl_fn_slot_shape_tb.vhd");
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PROBE PASS"),
+        "expected PROBE PASS in output\n{}{}",
+        stdout,
+        stderr
+    );
+}
+
+#[test]
+fn array_of_vector_element_read_selects_whole_element() {
+    let (out, stdout, stderr) = run_fixture("tb_arr_vec_elem", "vhdl_arr_vec_elem_tb.vhd");
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PROBE PASS"),
+        "expected PROBE PASS in output\n{}{}",
+        stdout,
+        stderr
+    );
+}
+
+#[test]
+fn real_in_port_expression_actual_keeps_f64() {
+    let (out, stdout, stderr) = run_fixture("tb_real_port_actual", "vhdl_real_port_actual_tb.vhd");
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PROBE PASS"),
+        "expected PROBE PASS in output\n{}{}",
+        stdout,
+        stderr
+    );
+}

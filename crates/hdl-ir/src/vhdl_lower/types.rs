@@ -111,7 +111,7 @@ impl<'a> Lower<'a> {
                 elem_name,
                 ..
             } => self.resolve_array_mark(elem, depth, &dims, elem_name.as_deref(), constraint),
-            TypeInfo::Record { fields } => (
+            TypeInfo::Record { fields, .. } => (
                 fields.iter().map(|f| f.1).sum::<usize>().max(1),
                 false,
                 None,

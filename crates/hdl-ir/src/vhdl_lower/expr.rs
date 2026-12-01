@@ -116,9 +116,36 @@ impl<'a> Lower<'a> {
             let Some((lo, asc)) = self.actual_shape(a, node) else {
                 continue;
             };
-            binds.push(ShapeBind { formal: p, lo, asc });
+            let ty = self.actual_type_mark(a);
+            binds.push(ShapeBind {
+                formal: p,
+                lo,
+                asc,
+                ty,
+            });
         }
         binds
+    }
+
+    /// The actual's declared type mark for dispatch hints: the root
+    /// object's recorded mark (`sig_type`), looked through the
+    /// bit-identical wrappers (`Signed`, resizes, slices, element reads).
+    /// Empty when the actual carries no recorded object — constants,
+    /// operators, function results.
+    fn actual_type_mark(&self, a: &Expr) -> String {
+        let mut cur = a;
+        loop {
+            match cur {
+                Expr::Sig(s) => {
+                    return self.sig_type.get(s).cloned().unwrap_or_default();
+                }
+                Expr::Signed(e)
+                | Expr::Resize { e, .. }
+                | Expr::Sel { e, .. }
+                | Expr::Idx { e, .. } => cur = e,
+                _ => return String::new(),
+            }
+        }
     }
 
     /// One actual's index range in the caller's context, best-effort: an

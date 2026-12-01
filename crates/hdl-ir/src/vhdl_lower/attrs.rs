@@ -157,7 +157,7 @@ impl<'a> Lower<'a> {
     /// from the field type. `None` when the dotted name does not resolve to
     /// a record field of a multi-bit-element array type — the caller keeps
     /// the raw bounds.
-    pub(super) fn field_array_shape(&self, name: &str) -> Option<(i64, u64, u64)> {
+    pub(super) fn field_array_shape(&self, name: &str) -> Option<(i64, u64, u64, Option<bool>)> {
         let (root, rest) = name.split_once('.')?;
         let path: Vec<String> = rest.split('.').map(|s| s.to_ascii_lowercase()).collect();
         let last = path.last()?.clone();
@@ -168,6 +168,19 @@ impl<'a> Lower<'a> {
         }
         let (_, w) = self.record_field_offset(&ty, &[last.as_str()])?;
         let fty = self.rec_field_ty.get(&(ty.clone(), last.clone()))?.clone();
+        // Direction recorded at the record declaration wins; an array-typed
+        // field mark carries its own as a fallback.
+        let asc = match self.types.get(&ty) {
+            Some(TypeInfo::Record { fields, field_asc }) => fields
+                .iter()
+                .position(|(f, _, _)| f.to_ascii_lowercase() == last)
+                .and_then(|i| field_asc.get(i).copied().flatten()),
+            _ => None,
+        }
+        .or_else(|| match self.types.get(&fty) {
+            Some(TypeInfo::Array { asc, .. }) => *asc,
+            _ => None,
+        });
         let lo = self
             .rec_field_dims
             .get(&(ty, last))
@@ -184,10 +197,7 @@ impl<'a> Lower<'a> {
                     .and_then(|d| d.first().map(|&(l, _)| l))
             })?;
         let ew = self.array_elem_width(&fty)? as u64;
-        if ew <= 1 {
-            return None;
-        }
-        Some((lo, ew, w as u64))
+        Some((lo, ew, w as u64, asc))
     }
 
     /// Whether the type mark names a character-array type (`string` or a

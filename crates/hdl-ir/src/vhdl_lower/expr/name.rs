@@ -185,7 +185,7 @@ impl<'a> Lower<'a> {
     /// slices the element (first field = MSB). `None` when the type is not
     /// a record or the field is unknown — the caller falls through.
     fn indexed_field_sel(&self, base: Expr, tn: &str, field: &str) -> Option<Expr> {
-        let Some(TypeInfo::Record { fields }) = self.types.get(tn) else {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
             return None;
         };
         let total: usize = fields.iter().map(|f| f.1).sum();
@@ -270,7 +270,7 @@ impl<'a> Lower<'a> {
         // protected-type member select lowers to a placeholder
         // (not simulated).
         if let Some(tn) = self.pkg_sig_types.get(base).cloned() {
-            if let Some(TypeInfo::Record { fields }) = self.types.get(&tn) {
+            if let Some(TypeInfo::Record { fields, .. }) = self.types.get(&tn) {
                 if let Some((_, w, _)) = fields.iter().find(|(fn_, _, _)| *fn_ == field) {
                     return Some(Expr::Lit(Value::x((*w).max(1))));
                 }
@@ -478,7 +478,7 @@ impl<'a> Lower<'a> {
                 Some(TypeInfo::Vector { .. }) => {
                     self.type_widths.get(&tn).copied().unwrap_or(1).max(1)
                 }
-                Some(TypeInfo::Record { fields }) => {
+                Some(TypeInfo::Record { fields, .. }) => {
                     fields.iter().map(|f| f.1).sum::<usize>().max(1)
                 }
                 _ => 1,

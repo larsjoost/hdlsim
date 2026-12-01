@@ -289,6 +289,7 @@ impl<'a> Lower<'a> {
         // Fields: `name [, name...] : type [constraint];` — comma-separated
         // field names share one type mark.
         let mut fields: Vec<(String, usize, bool)> = Vec::new();
+        let mut field_asc: Vec<Option<bool>> = Vec::new();
         let mut i = 0;
         while i < kids.len() {
             if kids[i].kind() == SyntaxKind::Name {
@@ -301,10 +302,10 @@ impl<'a> Lower<'a> {
                         let constraint = kids.get(j + 2).filter(|k| k.kind() == SyntaxKind::Range);
                         let (w, signed) = self.record_field_width(tm, constraint, d.span());
                         let fty = self.kw(tm);
-                        let multi_elem = matches!(
-                            self.types.get(&fty),
-                            Some(TypeInfo::Array { dims, .. }) if dims.is_empty()
-                        ) || self.array_elem_width(&fty).is_some_and(|ew| ew > 1);
+                        let multi_elem =
+                            matches!(self.types.get(&fty), Some(TypeInfo::Array { .. }))
+                                || self.array_elem_width(&fty).is_some();
+                        let asc = constraint.and_then(|c| self.constraint_ascending(c));
                         for n in names {
                             self.rec_field_ty
                                 .insert((name.to_string(), n.clone()), fty.clone());
@@ -316,12 +317,13 @@ impl<'a> Lower<'a> {
                             // string subtype's range is lost when the
                             // field resolves to the bare type).
                             if let (true, Some(c)) = (multi_elem, constraint) {
-                                let lo = self.range_low(c, &self.consts.clone()).unwrap_or(0);
+                                let lo = self.range_bound_low(c, asc.unwrap_or(true)).unwrap_or(0);
                                 let cnt = self.constraint_width(c).max(1);
                                 self.rec_field_dims
                                     .insert((name.to_string(), n.clone()), vec![(lo, cnt)]);
                             }
                             fields.push((n, w, signed));
+                            field_asc.push(asc);
                         }
                         i = j + 2;
                         continue;
@@ -332,7 +334,7 @@ impl<'a> Lower<'a> {
         }
         if !fields.is_empty() {
             self.types
-                .insert(name.to_string(), TypeInfo::Record { fields });
+                .insert(name.to_string(), TypeInfo::Record { fields, field_asc });
         }
         true
     }

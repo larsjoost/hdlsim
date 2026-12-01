@@ -71,6 +71,10 @@ pub(super) struct Lower<'a> {
     pub(super) arith_visible: bool,
     /// Signal id → record type name (for `sig.field` selects), if record-typed.
     pub(super) sig_rec: HashMap<SigId, String>,
+    /// Signal id → the object's declared (lowercased) type mark. Feeds the
+    /// call-site shape binds' `ty` so dispatch can separate same-width
+    /// overloads that differ only by formal type.
+    pub(super) sig_type: HashMap<SigId, String>,
     /// (record type, field name) → effective element dims [(low, size), …]
     /// for fields whose type is an unconstrained array with a decl-site
     /// constraint (`leaves : leaf_vec_t(0 to 3)`) — the chain walker needs

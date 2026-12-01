@@ -8,7 +8,7 @@
 //! same pattern as `sim/ckpt.rs`.
 
 use hdl_ir::value::Value;
-use hdl_ir::{Expr, Stmt};
+use hdl_ir::{Expr, ShapeBind, Stmt};
 
 use super::Simulator;
 
@@ -32,7 +32,21 @@ impl Simulator {
         args: &[Expr],
         locals: Option<&Vec<Value>>,
     ) -> Option<usize> {
-        self.func_match_impl(name, args, locals, true)
+        self.func_match_impl(name, args, &[], locals, true)
+    }
+
+    /// [`Self::func_match`] with the call site's shape binds — a bind on
+    /// formal j is evidence the actual is a shaped vector object, which
+    /// only an unconstrained-formal candidate can legally take (LRM
+    /// implicit-conversion rules); those candidates win the width ties.
+    pub(super) fn func_match_shaped(
+        &self,
+        name: &str,
+        args: &[Expr],
+        shapes: &[ShapeBind],
+        locals: Option<&Vec<Value>>,
+    ) -> Option<usize> {
+        self.func_match_impl(name, args, shapes, locals, true)
     }
 
     /// Strict overload binding for built-in shadowing decisions (the to_*
@@ -50,13 +64,14 @@ impl Simulator {
         args: &[Expr],
         locals: Option<&Vec<Value>>,
     ) -> Option<usize> {
-        self.func_match_impl(name, args, locals, false)
+        self.func_match_impl(name, args, &[], locals, false)
     }
 
     fn func_match_impl(
         &self,
         name: &str,
         args: &[Expr],
+        shapes: &[ShapeBind],
         locals: Option<&Vec<Value>>,
         last_resort: bool,
     ) -> Option<usize> {
@@ -77,7 +92,7 @@ impl Simulator {
         let typed: Vec<usize> = fitting
             .iter()
             .copied()
-            .filter(|&i| self.func_type_ok(i, args))
+            .filter(|&i| self.func_type_ok(i, args, shapes))
             .collect();
         let picked = if last_resort {
             self.func_pick_in(&typed, nargs, args, locals)
@@ -95,7 +110,7 @@ impl Simulator {
             self.func_pick_width_in(&typed, args, locals)
                 .or_else(|| self.func_pick_width_in(&fitting, args, locals))?
         };
-        let picked = self.func_skip_pass_through(picked, &cands, args, locals, nargs, last_resort);
+        let picked = self.func_skip_pass_through(picked, &cands, args, shapes, locals, last_resort);
         if self.trace_dispatch {
             self.func_trace_dispatch(name, nargs, picked, &cands, args, locals);
         }
@@ -197,22 +212,42 @@ impl Simulator {
         }
     }
 
-    fn func_type_ok(&self, i: usize, args: &[Expr]) -> bool {
+    fn func_type_ok(&self, i: usize, args: &[Expr], shapes: &[ShapeBind]) -> bool {
         let f = &self.flat.functions[i];
-        args.iter()
-            .enumerate()
-            .all(|(j, a)| match Self::func_arg_hint(a) {
-                None => true,
-                // A `signed` hint covers the integer family too: an
-                // integer-typed actual lowers `Signed`-marked (bit-identical)
-                // and must prefer the `integer` formal over a same-width
-                // `std_ulogic_vector` formal, which no integer actual can
-                // bind implicitly (LRM 1076 §9.3.5 — no implicit conversion).
-                Some(h) => f
+        args.iter().enumerate().all(|(j, a)| {
+            // A `signed` hint covers the integer family too: an
+            // integer-typed actual lowers `Signed`-marked (bit-identical)
+            // and must prefer the `integer` formal over a same-width
+            // `std_ulogic_vector` formal, which no integer actual can
+            // bind implicitly (LRM 1076 §9.3.5 — no implicit conversion).
+            if let Some(h) = Self::func_arg_hint(a) {
+                if !f
                     .formal_types
                     .get(j)
-                    .is_none_or(|t| t.is_empty() || t == h || (h == "signed" && t == "integer")),
-            })
+                    .is_none_or(|t| t.is_empty() || t == h || (h == "signed" && t == "integer"))
+                {
+                    return false;
+                }
+            }
+            // The shape bind's recorded actual type mark: the bind exists
+            // only for formals unconstrained in some candidate, and the
+            // mark separates same-width overloads that differ only by
+            // formal type (`conv_integer(unsigned)` vs
+            // `conv_integer(std_ulogic_vector)`, both w1) — VHDL has no
+            // implicit conversion between the two, so a mismatched formal
+            // is not a legal binding. An empty mark or formal type stays
+            // unconstrained (Verilog stubs, unknown objects).
+            if let Some(b) = shapes.iter().find(|b| b.formal == j && !b.ty.is_empty()) {
+                if !f
+                    .formal_types
+                    .get(j)
+                    .is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case(&b.ty))
+                {
+                    return false;
+                }
+            }
+            true
+        })
     }
 
     fn func_pick_width_in(
@@ -262,10 +297,11 @@ impl Simulator {
         picked: usize,
         cands: &[usize],
         args: &[Expr],
+        shapes: &[ShapeBind],
         locals: Option<&Vec<Value>>,
-        nargs: usize,
         last_resort: bool,
     ) -> usize {
+        let nargs = args.len();
         if !(last_resort && Some(picked) == self.cur_fn.get()) {
             return picked;
         }
@@ -290,7 +326,7 @@ impl Simulator {
                 let typed_alts: Vec<usize> = alts
                     .iter()
                     .copied()
-                    .filter(|j| self.func_type_ok(*j, args))
+                    .filter(|j| self.func_type_ok(*j, args, shapes))
                     .collect();
                 self.func_pick_in(&typed_alts, nargs, args, locals)
                     .or_else(|| self.func_pick_in(&alts, nargs, args, locals))
