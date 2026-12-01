@@ -52,6 +52,15 @@ impl Simulator {
         let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n_sig];
         let mut eager: Vec<usize> = Vec::new();
         for (ai, a) in self.flat.assigns.iter().enumerate() {
+            // Parallel mode: this partition's fixpoint covers only its own
+            // assigns; foreign assigns are evaluated by their owner.
+            let own = self
+                .part
+                .as_ref()
+                .is_none_or(|p| p.owns_assign.get(ai).copied().unwrap_or(true));
+            if !own {
+                continue;
+            }
             let mut sigs = Vec::new();
             if self.assign_input_sigs(&a.rhs, &mut sigs) {
                 sigs.sort_unstable();

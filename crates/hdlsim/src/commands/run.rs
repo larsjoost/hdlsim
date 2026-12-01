@@ -1,14 +1,11 @@
 //! `hdlsim run` — compile (with libraries) and simulate one design.
 
+use super::run_build;
+use super::run_par;
 use super::transcript::Transcript;
-use super::{
-    build_manager, emit_diags, parse_time, parse_with, remap_into_bundle, Command, CommonArgs,
-    CommonOpts,
-};
+use super::{parse_time, parse_with, Command, CommonArgs, CommonOpts};
 use clap::Parser;
-use hdl_ir::elab;
 use hdl_ir::Design;
-use hdl_lib::LibraryManager;
 use hdl_sim::Simulator;
 use std::path::{Path, PathBuf};
 
@@ -16,12 +13,12 @@ use std::path::{Path, PathBuf};
 #[command(
     about = "compile and simulate a testbench: hdlsim run --top tb [files] [--vcd w.vcd] [--max-time 10us]"
 )]
-struct RunArgs {
+pub(super) struct RunArgs {
     #[command(flatten)]
     common: CommonArgs,
     /// Top-level unit (default: the single compiled module).
     #[arg(long)]
-    top: Option<String>,
+    pub(super) top: Option<String>,
     /// Override a top-level generic: `-g NAME=VALUE` (e.g.
     /// `-g G_DATA_WIDTH=32 -g G_VERBOSE=true`). Repeatable; names are
     /// case-insensitive. The top is re-lowered with the values applied
@@ -29,7 +26,7 @@ struct RunArgs {
     /// decisions see them. Values: signed decimal integer, VHDL based
     /// literal (`16#20#`), true/false, or a single bit state ('0','1','x','z').
     #[arg(short = 'g', long = "generic", value_name = "NAME=VALUE")]
-    generic: Vec<String>,
+    pub(super) generic: Vec<String>,
     /// Write waves to this VCD file.
     #[arg(long)]
     vcd: Option<PathBuf>,
@@ -44,7 +41,7 @@ struct RunArgs {
     wave: Option<PathBuf>,
     /// Open the live wave viewer in the browser.
     #[arg(long)]
-    live: bool,
+    pub(super) live: bool,
     /// Port for --live.
     #[arg(long, default_value_t = 8085)]
     port: u16,
@@ -55,25 +52,32 @@ struct RunArgs {
     /// run stops with a location dump and exit code 124.
     #[arg(long)]
     max_wall: Option<String>,
+    /// Run the simulation on N partitions in parallel (lockstep boundary
+    /// exchange between instance clusters). Default: all available cores
+    /// (cgroup CPU quota aware); 1 = serial. Designs with shared RNG calls,
+    /// cross-partition memories, class handles, or same-timestamp
+    /// cross-partition read/write races fall back to serial automatically.
+    #[arg(long)]
+    pub(super) jobs: Option<usize>,
     /// Print every change of the named signals: comma-separated
     /// hierarchical names (case-insensitive; a suffix like `dut.q` matches
     /// all instances; `--list-signals` prints the exact names). Lines look
     /// like:
     /// `watch t=15ns d3 tb.dut.q 0b0001->"xxxx" driver=foo.vhd:57`.
     #[arg(long, value_name = "NAMES")]
-    watch: Option<String>,
+    pub(super) watch: Option<String>,
     /// With --watch: print only transitions into x/z/metavalues, with the
     /// driving process — the fastest path to "where did the first X come
     /// from".
     #[arg(long)]
-    watch_x: bool,
+    pub(super) watch_x: bool,
     /// With --watch: also print a settled snapshot of the watched signals
     /// at every timestamp (`watch-snap` lines).
     #[arg(long)]
-    watch_deltas: bool,
+    pub(super) watch_deltas: bool,
     /// With --watch: cap on watch lines before suppression.
     #[arg(long, default_value_t = 2000)]
-    watch_max: u64,
+    pub(super) watch_max: u64,
     /// Echo a line when a signal changes and the rule matches:
     /// `--when 'sig=value@T0-T1'` — value and window are optional (`@T` =
     /// exactly at T, `@T0-T1` = inclusive range; value = exact bit-state
@@ -82,12 +86,12 @@ struct RunArgs {
     /// --watch). Lines look like:
     /// `when t=15ns d3 tb.dut.q 0b0001->"xxxx" driver=foo.vhd:57`.
     #[arg(long, value_name = "SPEC")]
-    when: Vec<String>,
+    pub(super) when: Vec<String>,
     /// Print a signal's settled value once: `--examine 'sig@2us'` prints the
     /// value at exactly 2us; bare `--examine sig` prints the end-of-run
     /// value. Repeatable.
     #[arg(long, value_name = "SPEC")]
-    examine: Vec<String>,
+    pub(super) examine: Vec<String>,
     /// Log every evaluation of the continuous assignments driving the named
     /// signals, with the values the RHS read:
     /// `trace-assign t=15ns d3 sweep1 assign#4 ->tb.dut.y = 0b0011 (was 0b0011) reads{tb.dut.a=0b0001}`.
@@ -95,7 +99,7 @@ struct RunArgs {
     /// around a sensitivity bug is itself the evidence. Repeatable;
     /// dot-suffix match like --watch.
     #[arg(long, value_name = "NAMES")]
-    trace_assign: Vec<String>,
+    pub(super) trace_assign: Vec<String>,
     /// List signal names (hierarchical) after elaboration and exit, no
     /// simulation — use it to find the exact name for --watch. Optional
     /// `=PATTERN` (case-insensitive substring) filters, e.g.
@@ -107,24 +111,24 @@ struct RunArgs {
         num_args = 0..=1,
         default_missing_value = ""
     )]
-    list_signals: Option<String>,
+    pub(super) list_signals: Option<String>,
     /// Save the simulator state here when the run stops (resume with --restore).
     #[arg(long)]
-    checkpoint: Option<PathBuf>,
+    pub(super) checkpoint: Option<PathBuf>,
     /// Start from a checkpoint saved by an earlier --checkpoint run.
     #[arg(long)]
-    restore: Option<PathBuf>,
+    pub(super) restore: Option<PathBuf>,
     /// Collect code coverage during the run and report it at the end.
     #[arg(long)]
-    coverage: bool,
+    pub(super) coverage: bool,
     /// Write the coverage report to this file (default: stdout).
     #[arg(long)]
     coverage_out: Option<PathBuf>,
     /// Seed for random stimulus ($random, $urandom): same seed, same sequence.
     #[arg(long)]
-    seed: Option<u64>,
+    pub(super) seed: Option<u64>,
     /// Source files.
-    files: Vec<PathBuf>,
+    pub(super) files: Vec<PathBuf>,
 }
 
 pub struct Run;
@@ -142,14 +146,7 @@ impl Command for Run {
             Err(code) => return Ok(code),
         };
         let opts = a.common.into_opts()?;
-        let max_time_fs = match &a.max_time {
-            Some(v) => parse_time(v)?,
-            None => u64::MAX,
-        };
-        let max_wall = match &a.max_wall {
-            Some(v) => Some(crate::commands::parse_wall_secs(v)?),
-            None => None,
-        };
+        let (max_time_fs, max_wall) = time_budgets(&a)?;
         // Files may be omitted when --top is given: the top (and its
         // dependencies) are then resolved on demand from the libraries.
         if a.files.is_empty() && a.top.is_none() {
@@ -157,11 +154,11 @@ impl Command for Run {
                 "no input files (or pass --top to resolve from libraries)"
             ));
         }
-        let (mgr, design, flat) = match compile_and_elaborate(&opts, &a)? {
+        let (mgr, design, flat) = match run_build::compile_and_elaborate(&opts, &a)? {
             Some(t) => t,
             None => return Ok(1),
         };
-        let Some(mut sim) = build_sim(flat, a.restore.as_ref())? else {
+        let Some(mut sim) = run_build::build_sim(flat.clone(), a.restore.as_ref())? else {
             return Ok(1);
         };
         if let Some(code) = list_signals_exit(&sim, a.list_signals.as_ref()) {
@@ -175,8 +172,18 @@ impl Command for Run {
         };
         let (live_bus, live_port) = attach_wave_sinks(&mut sim, &a)?;
         let interrupt_flag = arm_interrupt_guard(&mut sim, max_wall);
-        arm_probes(&mut sim, &a)?;
-        simulate_phase(&mut sim, max_time_fs);
+        let (mut sim, ran_parallel) = run_par::dispatch(
+            sim,
+            &flat,
+            &a,
+            &opts,
+            max_time_fs,
+            max_wall,
+            &interrupt_flag,
+        )?;
+        if !ran_parallel {
+            simulate_phase(&mut sim, max_time_fs);
+        }
         let code = run_exit_code(&mut sim, mgr.db(), &a, cov.as_ref())?;
         if code != 0 {
             return Ok(code);
@@ -186,96 +193,23 @@ impl Command for Run {
     }
 }
 
-/// Compile the explicit files, then elaborate the top: a `--top` value or the
-/// default top pick. `None` = compile/elaborate errors or a phase memory
-/// limit — the diagnostics are already printed, exit 1.
-fn compile_and_elaborate(
-    opts: &CommonOpts,
-    a: &RunArgs,
-) -> anyhow::Result<Option<(LibraryManager, Design, elab::Flat)>> {
-    let (mut mgr, root) = build_manager(opts)?;
-    let files: Vec<PathBuf> = a
-        .files
-        .iter()
-        .map(|f| remap_into_bundle(f, &root))
-        .collect();
-    let mut design = Design::default();
-    let compile_phase = crate::phase::Phase::start("compile");
-    mgr.compile_files(&mut design, &files);
-    compile_phase.done(format!("{} modules", design.modules.len()));
-    if mgr.diags().has_errors() {
-        emit_diags(mgr.diags(), mgr.db());
-        return Ok(None);
-    }
-    if crate::phase::over_mem_limit("compile") {
-        return Ok(None);
-    }
-    let top_name = match &a.top {
-        Some(t) => t.clone(),
-        None => super::pick_default_top(&design)?,
-    };
-    let generics = super::parse_generics(&a.generic)?;
-    let flat = elaborate_top(&mut design, &top_name, &mut mgr, &generics)?;
-    if crate::phase::over_mem_limit("elaborate") {
-        return Ok(None);
-    }
-    if !mgr.diags().is_empty() {
-        emit_diags(mgr.diags(), mgr.db());
-    }
-    if mgr.diags().has_errors() {
-        // On-demand resolution compiles dependencies during elaboration;
-        // their errors must stop the run here — simulating a design that
-        // failed to compile produces garbage results (or hangs).
-        return Ok(None);
-    }
-    Ok(Some((mgr, design, flat)))
-}
-
-/// Re-lower the top with `-g NAME=VALUE` overrides applied and report the
-/// elaborate phase line.
-fn elaborate_top(
-    design: &mut Design,
-    top_name: &str,
-    mgr: &mut LibraryManager,
-    generics: &[(String, String)],
-) -> anyhow::Result<elab::Flat> {
-    let elab_phase = crate::phase::Phase::start("elaborate");
-    let flat = elab::elaborate_with_opts(design, top_name, mgr, true, generics)
-        .map_err(|e| anyhow::anyhow!("elaboration error: {}", e))?;
-    elab_phase.done(format!(
-        "{} signals, {} processes, {} assigns, max-mem-depth {}",
-        flat.signals.len(),
-        flat.procs.len(),
-        flat.assigns.len(),
-        flat.signals.iter().filter_map(|s| s.mem).max().unwrap_or(0)
-    ));
-    Ok(flat)
-}
-
-/// Restore from `--restore`, or build fresh after the allocation guard.
-/// `None` = the `sim-init` phase crossed the memory limit.
-fn build_sim(flat: elab::Flat, restore: Option<&PathBuf>) -> anyhow::Result<Option<Simulator>> {
-    let init_phase = crate::phase::Phase::start("sim-init");
-    let sim = match restore {
-        Some(p) => Simulator::restore_checkpoint(flat, p).map_err(anyhow::Error::msg)?,
-        None => {
-            // Refuse runaway allocations with the top-allocator report
-            // instead of aborting inside the first big `vec![…]`.
-            Simulator::alloc_report(&flat).map_err(anyhow::Error::msg)?;
-            Simulator::new(flat)
-        }
-    };
-    init_phase.done("state initialized");
-    if crate::phase::over_mem_limit("sim-init") {
-        return Ok(None);
-    }
-    Ok(Some(sim))
-}
-
 /// `--list-signals`: a query, not a run — print the (optionally filtered)
 /// signal names and exit before any simulation. The names come from the same
 /// flat list `--watch` matches against, so a copied name always watches.
 /// Matches go to stdout (grep-able), the count to stderr.
+/// `--max-time` / `--max-wall` parsed to femtoseconds / seconds.
+fn time_budgets(a: &RunArgs) -> anyhow::Result<(u64, Option<f64>)> {
+    let max_time_fs = match &a.max_time {
+        Some(v) => parse_time(v)?,
+        None => u64::MAX,
+    };
+    let max_wall = match &a.max_wall {
+        Some(v) => Some(crate::commands::parse_wall_secs(v)?),
+        None => None,
+    };
+    Ok((max_time_fs, max_wall))
+}
+
 fn list_signals_exit(sim: &Simulator, pattern: Option<&String>) -> Option<i32> {
     let pattern = pattern?;
     let mut names = sim.signal_names();
@@ -443,7 +377,7 @@ fn arm_interrupt_guard(
 
 /// The in-simulation probes: `--watch` (with x/deltas/cap) and the
 /// when/examine/trace-assign rule lists.
-fn arm_probes(sim: &mut Simulator, a: &RunArgs) -> anyhow::Result<()> {
+pub(super) fn arm_probes(sim: &mut Simulator, a: &RunArgs) -> anyhow::Result<()> {
     if let Some(spec) = &a.watch {
         sim.set_watch(spec, a.watch_x, a.watch_deltas, a.watch_max)
             .map_err(anyhow::Error::msg)?;

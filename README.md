@@ -62,6 +62,12 @@ edit → simulate → diagnose cycle.
   shows how close it is to the stop time; without `--max-time`, rate-limited
   `hdlsim: sim t=...` lines (>= 500 ms apart, only when time moved). Off by
   default; all other output is byte-identical.
+- **Parallel simulation.** `hdlsim run --jobs N` partitions the design into N
+  instance clusters simulated in lockstep on separate cores (default: all
+  available cores, cgroup-quota aware; `--jobs 1` = serial). Designs that
+  cannot be split safely (shared RNG, cross-partition memories, same-timestamp
+  cross-partition races) fall back to serial automatically; results are
+  identical either way.
 - **Graphical display.** `hdlsim run tb --live` opens a real-time wave window in the
   browser (built-in HTTP server + SSE, pause/step controls); `--wave out.html`
   writes a self-contained interactive viewer; `--vcd` for interchange; `--fst`

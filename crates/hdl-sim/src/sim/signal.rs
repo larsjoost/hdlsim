@@ -82,7 +82,36 @@ impl Simulator {
         if let Some(p) = self.cur_proc {
             self.last_driver[sig as usize] = Some((p, self.time));
         }
+        // Parallel mode: an owned boundary signal's new value is published
+        // to the reading partitions at the next lockstep exchange.
+        let publish = self
+            .part
+            .as_ref()
+            .is_some_and(|p| p.owns_boundary.get(sig as usize).copied().unwrap_or(false));
+        if publish {
+            let nba = self.in_nba.get();
+            let epoch = self.delta_epoch;
+            self.boundary_out
+                .push((sig, self.vals[sig as usize].clone(), nba, epoch));
+        }
         true
+    }
+
+    /// Apply a boundary value received from another partition at a lockstep
+    /// exchange: update local state and wake local waiters, but emit no
+    /// events and do not re-publish — the owning partition already reported
+    /// the change (and owns the watch hooks for it).
+    pub(super) fn apply_boundary(&mut self, sig: FlatSigId, v: Value) {
+        let i = sig as usize;
+        if self.vals[i] == v {
+            return;
+        }
+        let old_bit = self.vals[i].bit(0);
+        let new_bit = v.bit(0);
+        self.prev[i] = std::mem::replace(&mut self.vals[i], v);
+        self.dirty_sigs.push(sig);
+        self.sig_evt[i] = self.delta_epoch;
+        self.schedule_sensitive(sig, old_bit, new_bit);
     }
 
     /// Whole-value view of a memory-backed signal: words concatenated
