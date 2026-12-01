@@ -76,7 +76,8 @@ impl<'a> FnRunner<'a> {
                 // here via `ProcRunner`-dispatched nested expression calls.
                 if (name.starts_with("$setf::") || name.starts_with("$randomize::")) =>
             {
-                self.sim.eval_call(name, args, &[], Some(self.locals));
+                self.sim
+                    .eval_call(std::ptr::null(), name, args, &[], Some(self.locals));
             }
             _ => {}
         }

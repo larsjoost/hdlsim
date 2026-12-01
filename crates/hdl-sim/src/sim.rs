@@ -448,6 +448,12 @@ pub struct Simulator {
     /// as a 1-element list, pushed when an activation starts with empty
     /// frames.
     proc_roots: Vec<u32>,
+    /// Function/procedure bodies as `Arc<Stmt>` (aliasing `flat.functions`):
+    /// stable node addresses for memo keys; `run_procedure` borrows the body
+    /// with a cheap `Arc` clone instead of deep-cloning `FlatFunc` per call.
+    fn_bodies: Vec<std::sync::Arc<Stmt>>,
+    /// Call-site overload-resolution memo (`sim/eval_call.rs`); stable trees only.
+    call_target: std::cell::RefCell<std::collections::HashMap<eval_call::CallKey, Option<usize>>>,
     /// Watched signals (`--watch`): (sig id, display name), resolved when
     /// `set_watch` arms it. Empty by default — the check in `set_sig` is
     /// one branch when nothing is watched.
