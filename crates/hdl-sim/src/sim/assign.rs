@@ -50,7 +50,7 @@ impl Simulator {
     /// on the signal (LRM 1076.4 sensitivity sets use the longest static
     /// prefix), so a process parked on the array must wake. Only a value
     /// change wakes, matching the scalar path.
-    fn wake_mem_watchers(&mut self, sig: usize, a: usize, old_elem: Value) {
+    pub(super) fn wake_mem_watchers(&mut self, sig: usize, a: usize, old_elem: Value) {
         let new_elem = self.mems[sig][a].clone();
         if old_elem != new_elem {
             self.schedule_sensitive(sig as FlatSigId, old_elem.bit(0), new_elem.bit(0));
@@ -225,6 +225,11 @@ impl Simulator {
             // elements re-evaluate (see sim/depend.rs).
             self.dirty_sigs.push(sig as SigId);
             self.wake_mem_watchers(sig, a as usize, old);
+            // Parallel mode: an owned boundary memory publishes its whole
+            // image so a foreign element read sees this write next round.
+            if changed {
+                self.publish_boundary(sig as SigId);
+            }
         } else if self.mem_grow_ok(sig, a as usize) {
             let old = Value::x(w);
             self.mems[sig].resize(a as usize + 1, Value::x(w));
@@ -233,6 +238,9 @@ impl Simulator {
             self.mems[sig][a as usize] = new;
             self.dirty_sigs.push(sig as SigId);
             self.wake_mem_watchers(sig, a as usize, old);
+            if changed {
+                self.publish_boundary(sig as SigId);
+            }
         }
         changed
     }

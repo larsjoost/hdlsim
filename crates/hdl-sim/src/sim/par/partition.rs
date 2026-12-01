@@ -31,7 +31,13 @@ pub(super) struct Plan {
 
 /// Partition `flat` into at most `k` partitions; `None` = run serially.
 pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
-    if k < 2 || has_nondet_calls(flat) {
+    if k < 2 {
+        return None;
+    }
+    if has_nondet_calls(flat) {
+        if std::env::var("HDL_PART_TRACE").is_ok() {
+            eprintln!("PART: nondet calls");
+        }
         return None;
     }
     let n_sig = flat.signals.len();
@@ -41,18 +47,15 @@ pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
     let (k, comp_part) = deal_clusters(&mut uf, n_proc, n_assign, k);
     let owner = assign_ownership(flat, &comp_part, n_proc, n_sig);
     let readers = compute_readers(flat, &comp_part, n_proc, &owner, n_sig);
-    // Memory shared across partitions cannot be exchanged per delta.
-    for (s, sig) in flat.signals.iter().enumerate() {
-        if sig.mem.is_some() && !readers[s].is_empty() {
-            return None;
-        }
-    }
     // An NBA-written (`<=`, VHDL signal assign) boundary signal read by a
     // foreign *continuous* assign is not safe to exchange per delta round:
     // the reader's re-evaluation timing within the timestamp depends on
     // delivery rounds, which lockstep cannot match to serial delta order.
     // Such designs run serially.
     if nba_boundary_comb_read(flat, n_proc, &comp_part, &owner, &readers) {
+        if std::env::var("HDL_PART_TRACE").is_ok() {
+            eprintln!("PART: nba boundary comb read");
+        }
         return None;
     }
     // A proc that can be woken by a cross-partition boundary event and also
@@ -61,6 +64,9 @@ pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
     // write of round r is visible to all readers in round r+1). Such designs
     // run serially.
     if racy_boundary_wake_read(flat, &comp_part, &owner) {
+        if std::env::var("HDL_PART_TRACE").is_ok() {
+            eprintln!("PART: racy boundary wake-read");
+        }
         return None;
     }
     let parts = build_parts(k, n_proc, n_assign, n_sig, &comp_part, &owner, &readers);
