@@ -50,3 +50,21 @@ fn function_slot_install_keeps_array_signal_widths() {
         stderr
     );
 }
+
+#[test]
+fn array_of_vector_element_read_selects_whole_element() {
+    let (out, stdout, stderr) = run_fixture("tb_arr_vec_elem", "vhdl_arr_vec_elem_tb.vhd");
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PROBE PASS"),
+        "expected PROBE PASS in output\n{}{}",
+        stdout,
+        stderr
+    );
+}

@@ -72,20 +72,24 @@ impl<'a> Lower<'a> {
     /// dimensional flat indexing via `sig_dims`, then single-index
     /// element select, then the plain call fallback.
     fn signal_index_call(&mut self, base: SigId, fname: &str, args: &[Expr]) -> Expr {
-        if let Some(ex) = self.flat_index_call(base, args) {
-            return ex;
-        }
-        if args.len() == 1 {
+        // 1-D arrays of multi-bit elements must scale the element select
+        // (`elem_sel`): the flat fold's raw `Idx` reads one bit at flat
+        // position k, which for a 32-bit-element array is one bit of
+        // element 0, not element k. Mem-backed arrays keep the fold (the
+        // kernel's `Idx` on a memory reads whole words); multi-dimensional
+        // bases keep it too.
+        if args.len() == 1 && !self.mems.contains_key(&base) {
             let k = &args[0];
-            if !self.mems.contains_key(&base) {
-                if let Some(se) = self.elem_sel(base, k) {
-                    return se;
-                }
+            if let Some(se) = self.elem_sel(base, k) {
+                return se;
             }
             return Expr::Idx {
                 e: Box::new(Expr::Sig(base)),
                 i: Box::new(k.clone()),
             };
+        }
+        if let Some(ex) = self.flat_index_call(base, args) {
+            return ex;
         }
         Expr::Call {
             name: fname.to_string(),
