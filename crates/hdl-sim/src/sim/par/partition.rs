@@ -35,9 +35,6 @@ pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
         return None;
     }
     if has_nondet_calls(flat) {
-        if std::env::var("HDL_PART_TRACE").is_ok() {
-            eprintln!("PART: nondet calls");
-        }
         return None;
     }
     let n_sig = flat.signals.len();
@@ -53,9 +50,6 @@ pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
     // delivery rounds, which lockstep cannot match to serial delta order.
     // Such designs run serially.
     if nba_boundary_comb_read(flat, n_proc, &comp_part, &owner, &readers) {
-        if std::env::var("HDL_PART_TRACE").is_ok() {
-            eprintln!("PART: nba boundary comb read");
-        }
         return None;
     }
     // A proc that can be woken by a cross-partition boundary event and also
@@ -64,9 +58,6 @@ pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
     // write of round r is visible to all readers in round r+1). Such designs
     // run serially.
     if racy_boundary_wake_read(flat, &comp_part, &owner) {
-        if std::env::var("HDL_PART_TRACE").is_ok() {
-            eprintln!("PART: racy boundary wake-read");
-        }
         return None;
     }
     let parts = build_parts(k, n_proc, n_assign, n_sig, &comp_part, &owner, &readers);
