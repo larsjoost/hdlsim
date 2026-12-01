@@ -103,12 +103,14 @@ impl<'a> FnRunner<'a> {
 
     fn exec_return(&mut self, e: &Expr) {
         let v = self.sim.eval_expr(e, Some(self.locals));
-        let w = self.locals[0].width().max(1);
-        // The return slot is a lower bound (declared subtype or
-        // 32-slot fallback for unconstrained vector returns): a
-        // wider value — a per-call dynamic local — keeps its width,
-        // exactly like const-eval (`slots[0] = v`, no resize).
-        self.locals[0] = v.resize(w.max(v.width()));
+        // The return value keeps its own width, exactly like const-eval
+        // (`slots[0] = v`, no resize): the slot width is only a lower
+        // bound. Padding up to the declared slot (the 32-slot fallback for
+        // an unconstrained vector return) made a 12-bit result read as 32
+        // in the caller — both `'length` of the bound formal and the bits
+        // beyond the real value — feeding `data(0 to data'length - 1)`
+        // writes outside the target field.
+        self.locals[0] = v;
         self.returned = true;
     }
 
@@ -226,9 +228,9 @@ impl<'a> ProcRunner<'a> {
 
     fn exec_return(&mut self, e: &Expr) -> Control {
         let v = self.sim.eval_expr(e, Some(self.locals));
-        let w = self.locals[0].width().max(1);
-        // Same lower-bound rule as `FnRunner`'s return.
-        self.locals[0] = v.resize(w.max(v.width()));
+        // Same lower-bound rule as `FnRunner`'s return: the value keeps
+        // its own width, no resize.
+        self.locals[0] = v;
         self.returned = true;
         Control::Done
     }
@@ -469,7 +471,7 @@ fn assign_local_slot(sim: &Simulator, locals: &mut Vec<Value>, lhs: &Expr, v: Va
                 if let Some(a) = idx.to_u64() {
                     let s = *s as usize;
                     if s < locals.len() {
-                        slot_splice(locals, s, a as usize, v.width().max(1), &v);
+                        slot_splice(sim, locals, s, a as usize, v.width().max(1), &v);
                     }
                 }
             }
@@ -481,8 +483,11 @@ fn assign_local_slot(sim: &Simulator, locals: &mut Vec<Value>, lhs: &Expr, v: Va
                 if let (Some(m), Some(l)) = (m.to_u64(), l.to_u64()) {
                     let s = *s as usize;
                     let (m, l) = (m as usize, l as usize);
-                    if s < locals.len() {
-                        slot_splice(locals, s, l, m.saturating_sub(l) + 1, &v);
+                    // A null range (m < l) selects no elements: the
+                    // write is a no-op, not a 1-bit splice at a
+                    // wrapped offset.
+                    if s < locals.len() && m >= l {
+                        slot_splice(sim, locals, s, l, m - l + 1, &v);
                     }
                 }
             }
@@ -493,7 +498,7 @@ fn assign_local_slot(sim: &Simulator, locals: &mut Vec<Value>, lhs: &Expr, v: Va
             let Some((slot, off, w)) = local_slot_target(sim, locals, lhs, v.width().max(1)) else {
                 return;
             };
-            slot_splice(locals, slot, off, w, &v);
+            slot_splice(sim, locals, slot, off, w, &v);
         }
         _ => {}
     }
@@ -521,9 +526,15 @@ fn local_slot_target(
         }
         Expr::Sel { e, msb, lsb } => {
             let (slot, off, _) = local_slot_target(sim, locals, e, 1)?;
-            let m = sim.eval_expr(msb, Some(locals)).to_u64()? as usize;
-            let l = sim.eval_expr(lsb, Some(locals)).to_u64()? as usize;
-            Some((slot, off + l, m.saturating_sub(l) + 1))
+            let mv = sim.eval_expr(msb, Some(locals));
+            let lv = sim.eval_expr(lsb, Some(locals));
+            let m = mv.to_u64()? as usize;
+            let l = lv.to_u64()? as usize;
+            // A null range (m < l) selects no elements: no write.
+            if m < l {
+                return None;
+            }
+            Some((slot, off + l, m - l + 1))
         }
         _ => None,
     }
@@ -541,7 +552,26 @@ fn target_root(lhs: &Expr) -> Option<&Expr> {
 
 /// Splice `v` into local slot `s` at bit offset `off`, growing the slot
 /// with X — the shared body of the indexed and sliced local writes.
-fn slot_splice(locals: &mut [Value], s: usize, off: usize, w: usize, v: &Value) {
+fn slot_splice(sim: &Simulator, locals: &mut [Value], s: usize, off: usize, w: usize, v: &Value) {
+    if off + w > (1 << 20) {
+        // A splice this far outside the slot can only come from a
+        // wrapped/garbage offset: growing the slot to `off + w` would
+        // try to allocate a multi-gigabit value inside a single
+        // evaluation, hanging the kernel with no guard to trip. Drop
+        // the write and latch a report — a silent drop would corrupt
+        // the design without a trace, and `&Simulator` cannot emit.
+        let fndesc = sim
+            .fn_stack
+            .borrow()
+            .last()
+            .and_then(|i| sim.flat.functions.get(*i))
+            .map(|f| format!(" in function '{}'", f.name))
+            .unwrap_or_default();
+        sim.slot_spill
+            .borrow_mut()
+            .get_or_insert(format!("slot {} bit offset {} (+{}){}", s, off, w, fndesc));
+        return;
+    }
     if locals[s].bits().len() < off + w {
         let mut bits = locals[s].bits().to_vec();
         bits.resize(off + w, VX);

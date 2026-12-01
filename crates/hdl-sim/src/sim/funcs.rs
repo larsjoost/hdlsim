@@ -178,11 +178,19 @@ impl Simulator {
             // null-range actual (`""`) keeps its zero width: padding it to
             // the slot width would report `'length = 1` and defeat
             // null-range guards (`if number'length = 0`).
-            lvals.push(if v.width() == 0 {
-                v
-            } else {
-                v.resize(w.max(v.width()))
-            });
+            // A shape-bound (unconstrained) formal also never pads UP: the
+            // formal's subtype is inferred from the actual, so `'length`
+            // must report the actual's width — padding it to the declared
+            // slot width (32 for unconstrained formals) made a 12-bit
+            // actual read as 32 and sent `data(0 to data'length - 1)`
+            // writes outside the target field.
+            lvals.push(
+                if v.width() == 0 || f.hidden.iter().any(|h| h.formal == i) {
+                    v
+                } else {
+                    v.resize(w.max(v.width()))
+                },
+            );
         }
         // Omitted trailing actuals take the formals' recorded interface
         // defaults (`w : natural := 8`); anything after the formals (locals)
@@ -296,11 +304,16 @@ impl Simulator {
             // parameters) keeps its full width — the slot is a lower bound,
             // never a truncation. A null-range actual keeps its zero width
             // (see run_func: `'length` of the formal must stay 0).
-            lvals.push(if v.width() == 0 {
-                v
-            } else {
-                v.resize(w.max(v.width()))
-            });
+            // Shape-bound (unconstrained) formals never pad up either: the
+            // formal's subtype is inferred from the actual (same rule as
+            // func_frame).
+            lvals.push(
+                if v.width() == 0 || f.hidden.iter().any(|h| h.formal == i) {
+                    v
+                } else {
+                    v.resize(w.max(v.width()))
+                },
+            );
         }
         while lvals.len() < f.slots.len() {
             lvals.push(Value::x(f.slots[lvals.len()]));

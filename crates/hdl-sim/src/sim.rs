@@ -290,6 +290,12 @@ pub struct Simulator {
     /// Latched when `fn_depth` passes the budget: the name of the function
     /// at detection. The pump reports it and stops the simulation.
     fn_recursion: std::cell::RefCell<Option<String>>,
+    /// Latched by `slot_splice` when a local-slot write's offset is so far
+    /// outside the slot that growing it would allocate a multi-gigabit
+    /// value (a wrapped `'length` on an unconstrained formal, historically).
+    /// The write is dropped; the pump reports the latch as a warning —
+    /// `&Simulator` cannot emit, so the latch defers to the pump loop.
+    slot_spill: std::cell::RefCell<Option<String>>,
     /// Function/procedure calls in the current process activation — runaway
     /// guard for loops whose body only calls functions (the per-activation
     /// interpreter-step budget in `exec_frames` cannot see inside one

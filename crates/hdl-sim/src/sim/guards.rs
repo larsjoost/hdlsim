@@ -55,6 +55,31 @@ impl Simulator {
         false
     }
 
+    /// Report a latched slot-splice guard drop (latched by `slot_splice`,
+    /// which only drops the write): emits the diagnostic as a warning and
+    /// lets the run continue — the drop corrupts the written slot, and the
+    /// design's own checks surface that, but the run stays bounded.
+    /// Checked at the top of the pump loop and before the no-events exit,
+    /// like [`Self::report_fn_recursion`]. Returns true when a latch was
+    /// pending.
+    pub(super) fn report_slot_spill(&mut self) -> bool {
+        if let Some(where_) = self.slot_spill.take() {
+            self.emit(SimEvent::Message {
+                scope: self.cur_scope(),
+                text: format!(
+                    "warning: local-slot write dropped at t={} — {} lies outside the 1M-bit slot guard, usually a wrong 'length on an unconstrained formal\n",
+                    fmt_time(self.time),
+                    where_
+                ),
+                time_fs: self.time,
+                span: self.cur_span,
+                severity: Some(MessageSeverity::Warning),
+            });
+            return true;
+        }
+        false
+    }
+
     /// Snapshot the active call chain (names, innermost last) for the
     /// latch reports — this reveals the recursion cycle or the misfit
     /// dispatch. Called when either latch fires.
