@@ -204,7 +204,6 @@ impl Simulator {
             let depth = self.flat.signals[sig].mem.unwrap_or(0).max(1);
             return Value::x(w.saturating_mul(depth));
         }
-        let words: Vec<Value> = m.iter().map(|el| el.clone().resize(w)).collect();
-        Value::concat(&words)
+        Value::concat_resized(m, w)
     }
 }
