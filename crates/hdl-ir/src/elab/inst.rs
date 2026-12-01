@@ -119,10 +119,18 @@ impl Flat {
                 None => {
                     let psig = &m.signals[port.sig as usize];
                     let imp_name = format!("{}.{}", where_, port.name);
+                    // A real-typed port keeps SigKind::Real — the kernel's
+                    // real/integer conversion keys on the kind (see
+                    // `bind_connected_port`).
+                    let kind = if psig.kind == SigKind::Real {
+                        SigKind::Real
+                    } else {
+                        port_dir_kind(port.dir)
+                    };
                     let imp = self.new_sig(
                         imp_name,
                         psig.width.max(1),
-                        port_dir_kind(port.dir),
+                        kind,
                         psig.init.clone(),
                         scope,
                         psig.signed,
@@ -155,14 +163,17 @@ impl Flat {
             }
             _ => {
                 let imp_name = format!("{}.{}", where_, port.name);
-                let imp = self.new_sig(
-                    imp_name,
-                    m.signals[port.sig as usize].width.max(1),
-                    port_dir_kind(port.dir),
-                    None,
-                    scope,
-                    m.signals[port.sig as usize].signed,
-                );
+                // The hidden bridge signal inherits a real port's type
+                // marker: `port_dir_kind` alone would make it an integer
+                // object and the kernel's `convert_for_target` would
+                // quantize every f64 actual to an integer.
+                let psig = &m.signals[port.sig as usize];
+                let kind = if psig.kind == SigKind::Real {
+                    SigKind::Real
+                } else {
+                    port_dir_kind(port.dir)
+                };
+                let imp = self.new_sig(imp_name, psig.width.max(1), kind, None, scope, psig.signed);
                 // Record-typed port bridged by an expression: keep
                 // the real-field layout for field selects.
                 if let Some(r) = m.real_ranges.get(&m.signals[port.sig as usize].name) {

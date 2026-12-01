@@ -68,3 +68,21 @@ fn array_of_vector_element_read_selects_whole_element() {
         stderr
     );
 }
+
+#[test]
+fn real_in_port_expression_actual_keeps_f64() {
+    let (out, stdout, stderr) = run_fixture("tb_real_port_actual", "vhdl_real_port_actual_tb.vhd");
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PROBE PASS"),
+        "expected PROBE PASS in output\n{}{}",
+        stdout,
+        stderr
+    );
+}
