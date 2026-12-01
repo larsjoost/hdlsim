@@ -23,6 +23,7 @@ impl Simulator {
         max_lines: u64,
     ) -> Result<(), String> {
         let mut unmatched: Vec<String> = Vec::new();
+        self.watch.clear();
         for cand in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             let hits = self.resolve_signal_pattern(cand);
             if hits.is_empty() {
