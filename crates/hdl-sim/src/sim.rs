@@ -38,6 +38,7 @@ mod image;
 mod introspect;
 mod memfile;
 mod observe;
+pub mod par;
 mod probe;
 mod proc_copyback;
 mod proc_exec;
@@ -228,6 +229,23 @@ pub struct Simulator {
     /// Parallel to `proc_assigns`: each PCA's classified dependence set
     /// (`None` = eager — re-evaluates every wavefront). See `sim/depend.rs`.
     proc_assign_deps: Vec<Option<Vec<SigId>>>,
+    /// Partition configuration when running under the lockstep parallel
+    /// driver (`sim/par.rs`): which procs/assigns this instance owns and
+    /// which owned signals are boundary (read by other partitions). `None`
+    /// = serial mode, the default.
+    part: Option<Box<par::PartCfg>>,
+    /// Boundary-signal writes made since the last lockstep exchange
+    /// (collected in `set_sig`, drained by the parallel driver). The flag is
+    /// true for writes applied from the NBA region, plus the writer's
+    /// `delta_epoch`: NBA writes are delivered to readers one or more rounds
+    /// later (ordered by epoch within the round) so a cross-partition reader
+    /// woken in the same round sees the pre-NBA value, matching serial delta
+    /// semantics.
+    boundary_out: Vec<(SigId, Value, bool, u64)>,
+    /// True while applying the NBA region (tags boundary publishes).
+    in_nba: std::cell::Cell<bool>,
+    /// Number of partitions the last parallel run used (0 = serial).
+    par_parts: usize,
     /// Function/procedure registry: name → indices into `flat.functions`.
     /// Overloads share a bare name, so lookups with several candidates
     /// resolve by formal count (`func_match`).
@@ -454,6 +472,9 @@ pub struct Simulator {
     /// RHS read — see `probe.rs`. Empty by default — the hot-path check in
     /// the fixpoint sweep is a bare `is_empty()`.
     trace_assigns: Vec<probe::TraceAssign>,
+    /// Silence the "N rule(s) armed" lines when arming probes (parallel
+    /// partitions arm silently; only partition 0 reports). Default false.
+    probe_silent: bool,
     /// Delta cycle number within the current timestamp (pump's
     /// `delta_count`), shown in watch lines so the settling sequence of a
     /// single timestamp is readable.

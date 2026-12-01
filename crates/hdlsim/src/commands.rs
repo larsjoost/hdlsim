@@ -34,6 +34,8 @@ mod prove;
 mod regress;
 pub mod report;
 mod run;
+mod run_build;
+mod run_par;
 mod transcript;
 mod wave;
 

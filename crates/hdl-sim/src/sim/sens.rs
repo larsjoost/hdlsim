@@ -161,6 +161,10 @@ impl Simulator {
     /// fanout candidate, so the two flag checks must not be paid twice
     /// (once in `unpark`, once in `activate`).
     fn wake_proc(&mut self, pid: u32) {
+        // Parallel mode: foreign processes stay parked in this partition.
+        if !self.owns_proc(pid) {
+            return;
+        }
         let i = pid as usize;
         if self.parked[i] {
             self.parked[i] = false;

@@ -14,6 +14,21 @@ use hdl_ir::fmt_time;
 use hdl_ir::{ProcKind, Sens};
 use hdl_syntax::source::Span;
 
+/// One `pump_step` outcome (see [`Simulator::pump_step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    /// More work at the current timestamp; step again.
+    Again,
+    /// The timestamp quiesced; the next local time event is at `u64`.
+    Settled(u64),
+    /// The timestamp quiesced and no local time event remains within the
+    /// budget. The serial pump stops here; the lockstep parallel driver
+    /// keeps the partition alive (a boundary delivery may still wake it).
+    Empty,
+    /// Terminal state or guard fired; the run is over.
+    Done,
+}
+
 impl Simulator {
     /// Run until `$finish`, until `max_time_fs`, or until no events remain.
     pub fn run(&mut self, max_time_fs: u64) {
@@ -31,7 +46,7 @@ impl Simulator {
         self.pump(target, true);
     }
 
-    fn ensure_started(&mut self) {
+    pub(super) fn ensure_started(&mut self) {
         if self.started {
             return;
         }
@@ -162,63 +177,83 @@ impl Simulator {
         let mut delta_count: u64 = 0;
         self.progress_arm(max_time_fs, soft);
         loop {
-            if self.pump_latch_gate() {
-                break;
-            }
-            delta_count += 1;
-            self.delta_no = delta_count;
-            // One pump iteration ≈ half a VHDL delta: updates are applied in
-            // this iteration, woken processes run in the next. The epoch
-            // never resets (unlike `delta_count`), so edge currency stamps
-            // stay comparable across time advances.
-            self.delta_epoch += 1;
-            if self.pump_stop_gate(delta_count) {
-                break;
-            }
-            self.maybe_heartbeat();
-            self.progress_wall_tick();
-            self.drain_active();
-            if self.finished || self.stopped {
-                break;
-            }
-            if self.apply_nba_region() {
-                continue;
-            }
-            if self.eval_assigns_fixpoint() {
-                continue; // assigns scheduled processes into active
-            }
-            self.check_monitors();
-            if !self.active.is_empty() {
-                continue;
-            }
-            // The timestamp has settled: drain done, scheduled assigns and
-            // the fixpoint applied, no runnable processes left.
-            self.watch_snapshot();
-            // Advance time to the next event.
-            let next = self.time_events.keys().next().copied();
-            self.examine_settle(next);
-            match next {
-                Some(t) if t <= max_time_fs => match self.advance_time(t, delta_count) {
+            match self.pump_step(max_time_fs, soft, &mut delta_count) {
+                Step::Again => {}
+                Step::Settled(t) => match self.advance_time(t, delta_count) {
                     Some(dc) => delta_count = dc,
                     None => break,
                 },
-                _ => {
-                    // A recursion-guard latch set while the last processes
-                    // ran must be reported here: the loop-top check would
-                    // never run again once the event queue is empty.
-                    let latched = self.report_fn_recursion() || self.report_fn_runaway();
-                    if !latched {
-                        if soft {
-                            break; // pause at the target; simulation stays resumable
-                        }
-                        self.emit(SimEvent::Stop { time_fs: self.time });
-                        self.stopped = true;
-                    }
-                    break;
-                }
+                Step::Empty => break,
+                Step::Done => break,
             }
         }
         self.finish_pump();
+    }
+
+    /// One pump-loop iteration, factored out so the lockstep parallel driver
+    /// (`sim/par.rs`) can step each partition with barriers in between.
+    /// `Again` = more work at the current timestamp, `Settled(t)` = the
+    /// timestamp quiesced and the next local event is at `t`, `Done` = the
+    /// run is over (terminal state or guard).
+    pub(super) fn pump_step(
+        &mut self,
+        max_time_fs: u64,
+        soft: bool,
+        delta_count: &mut u64,
+    ) -> Step {
+        if self.pump_latch_gate() {
+            return Step::Done;
+        }
+        *delta_count += 1;
+        self.delta_no = *delta_count;
+        // One pump iteration ≈ half a VHDL delta: updates are applied in
+        // this iteration, woken processes run in the next. The epoch
+        // never resets (unlike `delta_count`), so edge currency stamps
+        // stay comparable across time advances.
+        self.delta_epoch += 1;
+        if self.pump_stop_gate(*delta_count) {
+            return Step::Done;
+        }
+        self.maybe_heartbeat();
+        self.progress_wall_tick();
+        self.drain_active();
+        if self.finished || self.stopped {
+            return Step::Done;
+        }
+        if self.apply_nba_region() {
+            return Step::Again;
+        }
+        if self.eval_assigns_fixpoint() {
+            return Step::Again; // assigns scheduled processes into active
+        }
+        self.check_monitors();
+        if !self.active.is_empty() {
+            return Step::Again;
+        }
+        // The timestamp has settled: drain done, scheduled assigns and
+        // the fixpoint applied, no runnable processes left.
+        self.watch_snapshot();
+        // Advance time to the next event.
+        let next = self.time_events.keys().next().copied();
+        self.examine_settle(next);
+        match next {
+            Some(t) if t <= max_time_fs => Step::Settled(t),
+            _ => {
+                // A recursion-guard latch set while the last processes
+                // ran must be reported here: the loop-top check would
+                // never run again once the event queue is empty.
+                let latched = self.report_fn_recursion() || self.report_fn_runaway();
+                if latched {
+                    return Step::Done;
+                }
+                if !soft {
+                    self.emit(SimEvent::Stop { time_fs: self.time });
+                    self.stopped = true;
+                    return Step::Done;
+                }
+                Step::Empty
+            }
+        }
     }
 
     /// Loop-top gate: terminal states and the latches reported with
@@ -337,6 +372,7 @@ impl Simulator {
         if self.nba.is_empty() && self.nba_exprs.is_empty() {
             return false;
         }
+        let saved_in_nba = self.in_nba.replace(true);
         let nba = std::mem::take(&mut self.nba);
         for (sig, v, drv) in nba {
             if self.stop_requested() {
@@ -360,6 +396,7 @@ impl Simulator {
             }
         }
         self.cur_proc = None;
+        self.in_nba.set(saved_in_nba);
         true
     }
 
@@ -379,7 +416,7 @@ impl Simulator {
     /// Advance to the settled timestamp `t` and dispatch its events.
     /// Returns the new delta-cycle budget, or `None` when the memory guard
     /// stopped the run (the events at `t` stay queued, as before).
-    fn advance_time(&mut self, t: u64, mut delta_count: u64) -> Option<u64> {
+    pub(super) fn advance_time(&mut self, t: u64, mut delta_count: u64) -> Option<u64> {
         // Only a real advance resets the delta budget: same-time
         // event batches (delta cycles, `wait for 0 ns` loops) must
         // keep counting, or a process that keeps scheduling events
@@ -418,7 +455,7 @@ impl Simulator {
 
     /// Terminal bookkeeping after the loop: the Finish event and the
     /// one-shot on_finish notification to observers.
-    fn finish_pump(&mut self) {
+    pub(super) fn finish_pump(&mut self) {
         if self.finished {
             self.emit(SimEvent::Finish { time_fs: self.time });
         }

@@ -40,6 +40,10 @@ impl Simulator {
     /// parked. Without this, several sensitivity signals changing in one delta
     /// would queue the process several times and re-run its body repeatedly.
     pub(super) fn activate(&mut self, pid: u32) {
+        // Parallel mode: foreign processes never run in this partition.
+        if !self.owns_proc(pid) {
+            return;
+        }
         if self.in_active[pid as usize] || self.parked[pid as usize] {
             if self.trace_on {
                 self.trace(format!(

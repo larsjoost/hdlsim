@@ -2,10 +2,10 @@
 
 [![CI](https://github.com/larsjoost/hdlsim/actions/workflows/ci.yml/badge.svg)](https://github.com/larsjoost/hdlsim/actions/workflows/ci.yml)
 
-A self-contained VHDL + Verilog simulator written in Rust with only a small,
-vetted set of common external crates (declared in `[workspace.dependencies]`),
+A self-contained VHDL + Verilog simulator written in Rust, depending only on
+common general-purpose external crates (declared in `[workspace.dependencies]`),
 and no wrapping of GHDL, Icarus Verilog, Verilator, or any other existing
-simulator. Lexers, parsers, library manager, elaboration, simulation kernel, and
+simulator. VHDL/Verilog-specific crates (other HDL tools/parsers) are not used. Lexers, parsers, library manager, elaboration, simulation kernel, and
 the graphical wave display are all implemented here.
 
 **Primary aim: the debug and verification tool for AI-driven VHDL/Verilog
@@ -62,6 +62,12 @@ edit → simulate → diagnose cycle.
   shows how close it is to the stop time; without `--max-time`, rate-limited
   `hdlsim: sim t=...` lines (>= 500 ms apart, only when time moved). Off by
   default; all other output is byte-identical.
+- **Parallel simulation.** `hdlsim run --jobs N` partitions the design into N
+  instance clusters simulated in lockstep on separate cores (default: all
+  available cores, cgroup-quota aware; `--jobs 1` = serial). Designs that
+  cannot be split safely (shared RNG, cross-partition memories, same-timestamp
+  cross-partition races) fall back to serial automatically; results are
+  identical either way.
 - **Graphical display.** `hdlsim run tb --live` opens a real-time wave window in the
   browser (built-in HTTP server + SSE, pause/step controls); `--wave out.html`
   writes a self-contained interactive viewer; `--vcd` for interchange; `--fst`
@@ -125,7 +131,7 @@ cargo install hdlsim                  # from crates.io (once published)
 ```
 
 All six workspace crates (`hdl-syntax`, `hdl-lib`, `hdl-ir`, `hdl-sim`,
-`hdl-wave`, `hdlsim`) depend only on the vetted common crates from
+`hdl-wave`, `hdlsim`) depend only on common general-purpose crates from
 `[workspace.dependencies]` and are published-ready
 (`[workspace.package]` metadata + `repository`/`license` fields), so external
 tools can depend on e.g. `hdl-sim` or `hdl-syntax` directly to reuse the

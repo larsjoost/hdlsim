@@ -23,6 +23,7 @@ impl Simulator {
         max_lines: u64,
     ) -> Result<(), String> {
         let mut unmatched: Vec<String> = Vec::new();
+        self.watch.clear();
         for cand in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             let hits = self.resolve_signal_pattern(cand);
             if hits.is_empty() {
@@ -45,18 +46,20 @@ impl Simulator {
         self.watch_x_only = x_only;
         self.watch_snapshots = snapshots;
         self.watch_max_lines = max_lines.max(1);
-        eprintln!(
-            "watch: {} signal(s) [{}] — x-only={} snapshots={} cap={}",
-            self.watch.len(),
-            self.watch
-                .iter()
-                .map(|(_, n)| n.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
-            self.watch_x_only,
-            self.watch_snapshots,
-            self.watch_max_lines
-        );
+        if !self.probe_silent {
+            eprintln!(
+                "watch: {} signal(s) [{}] — x-only={} snapshots={} cap={}",
+                self.watch.len(),
+                self.watch
+                    .iter()
+                    .map(|(_, n)| n.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                self.watch_x_only,
+                self.watch_snapshots,
+                self.watch_max_lines
+            );
+        }
         Ok(())
     }
 
@@ -201,6 +204,9 @@ impl Simulator {
     /// metavarues print — the fastest path to "where did the first X
     /// come from, and who wrote it".
     pub(super) fn watch_change(&mut self, sig: FlatSigId, old: &Value, new: &Value) {
+        if !self.owns_sig(sig) {
+            return; // parallel mode: the owning partition reports the change
+        }
         if !self.watch.iter().any(|(id, _)| *id == sig) {
             return;
         }
@@ -239,6 +245,7 @@ impl Simulator {
         let vals: Vec<String> = self
             .watch
             .iter()
+            .filter(|(id, _)| self.owns_sig(*id))
             .map(|(id, name)| format!("{}={}", name, self.vals[*id as usize].fmt_value()))
             .collect();
         eprintln!(

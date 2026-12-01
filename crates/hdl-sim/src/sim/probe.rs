@@ -89,7 +89,9 @@ impl Simulator {
                 });
             }
         }
-        eprintln!("when: {} rule(s) armed", self.when_rules.len());
+        if !self.probe_silent {
+            eprintln!("when: {} rule(s) armed", self.when_rules.len());
+        }
         Ok(())
     }
 
@@ -121,13 +123,18 @@ impl Simulator {
                 });
             }
         }
-        eprintln!("examine: {} rule(s) armed", self.examine_rules.len());
+        if !self.probe_silent {
+            eprintln!("examine: {} rule(s) armed", self.examine_rules.len());
+        }
         Ok(())
     }
 
     /// One `when:` line per matching rule for a changed signal. Called from
     /// `set_sig` next to `watch_change`; the caller checks for empty rules.
     pub(super) fn when_change(&mut self, sig: FlatSigId, old: &Value, new: &Value) {
+        if !self.owns_sig(sig) {
+            return; // parallel mode: the owning partition fires the rule
+        }
         for r in &self.when_rules {
             if r.sig != sig || !in_window(r.t0, r.t1, self.time) {
                 continue;
@@ -383,7 +390,9 @@ impl Simulator {
                 skipped.join(", ")
             );
         }
-        eprintln!("trace-assign: {} rule(s) armed", self.trace_assigns.len());
+        if !self.probe_silent {
+            eprintln!("trace-assign: {} rule(s) armed", self.trace_assigns.len());
+        }
         Ok(())
     }
 

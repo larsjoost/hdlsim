@@ -103,10 +103,13 @@ author's own verdict — the transcript prints
   or wave data in tests, fixtures, examples, docs, commits, or PRs. Sim
   artifacts (waves, `.hdlsim-cache/`, logs) stay under `project/` (gitignored);
   never write them into tracked paths.
-- External crates are limited to the vetted set in `[workspace.dependencies]`
-  (thiserror, anyhow, clap, serde, serde_json, log, ctrlc); prefer std. A crate
-  opts in with `x.workspace = true`; anything outside the set needs a
-  justification in the PR description.
+- External crates: common, general-purpose crates (e.g. rayon) are allowed;
+  only VHDL/Verilog-specific crates are banned — never depend on another HDL
+  tool, simulator, parser, or wrapper (no GHDL/Icarus/Verilator equivalents).
+  The vetted set in `[workspace.dependencies]` (thiserror, anyhow, clap,
+  serde, serde_json, log, ctrlc) covers the usual needs; prefer std where it
+  suffices. A crate opts in with `x.workspace = true`; anything outside the
+  set needs a justification in the PR description.
 - `crates/hdlsim/tests/corpus/` contains third-party sources — keep upstream
   licensing intact when touching it.
 - New CLI subcommands: one module under `crates/hdlsim/src/commands/` plus one
