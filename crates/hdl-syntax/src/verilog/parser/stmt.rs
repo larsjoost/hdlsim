@@ -507,12 +507,24 @@ impl super::Parser<'_> {
         }
     }
 
-    /// `foreach ( arr[i] ) stmt` / `foreach ( arr[i, j] ) stmt`.
+    /// `foreach ( arr[i] ) stmt` / `foreach ( arr[i, j, ...] ) stmt` — the
+    /// header is a primary (the array) followed by one bracket holding a
+    /// comma-separated index list, wrapped in an `Index` node.
     fn parse_foreach(&mut self) {
         self.builder.start_node(SyntaxKind::Foreach);
         self.bump(); // foreach
         self.expect_punct('(', "after foreach");
-        self.parse_expression(); // array (possibly with [idx] selects)
+        self.parse_primary(); // array base name/path
+        if self.at_punct('[') {
+            self.builder.start_node(SyntaxKind::Index);
+            self.bump(); // [
+            self.parse_expression();
+            while self.eat_punct(',') {
+                self.parse_expression(); // additional index: `arr[i, j]`
+            }
+            self.expect_punct(']', "to close the foreach index list");
+            self.builder.finish_node();
+        }
         self.expect_punct(')', "to close the foreach header");
         self.parse_statement();
         self.builder.finish_node();

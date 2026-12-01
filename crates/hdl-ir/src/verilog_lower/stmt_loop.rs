@@ -12,53 +12,94 @@ use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::kinds::SyntaxKind;
 
 impl<'a> Lower<'a> {
-    /// `foreach (arr[i]) body` → for (i = 0; i < arr.size(); i++) body
+    /// `foreach (arr[i]) body` → `for (i = 0; i < arr.size(); i++) body`.
+    /// Multi-index `foreach (mem[i, j])` over a statically sized
+    /// multi-dimensional array becomes nested const-bound loops, one per
+    /// index variable.
     pub(super) fn lower_foreach(&mut self, s: &SyntaxNode, env: &HashMap<String, Value>) -> Stmt {
         let kids = real_children(s);
-        let hdr = kids.iter().find(|k| is_expr_node(k.kind())).cloned();
+        let expr_nodes: Vec<&SyntaxNode> = kids.iter().filter(|k| is_expr_node(k.kind())).collect();
         let body_node = kids.iter().find(|k| is_stmt_node(k.kind())).cloned();
-        let (arr_node, idx_name) = self.foreach_header(hdr.as_ref());
+        let (arr_node, idx_names) = self.foreach_header(&expr_nodes);
         let Some(arr_node) = arr_node else {
             self.err(s.span(), "foreach needs an array");
             return Stmt::Null;
         };
-        let id = (self.extra_base + self.extra_signals.len()) as SigId;
-        self.extra_signals.push(SignalIr {
-            name: format!("__foreach_{}", idx_name),
-            width: 32,
-            kind: SigKind::Wire,
-            init: None,
-            mem: None,
-            signed: false,
-        });
-        self.names.insert(idx_name, id);
+        let mut idxs: Vec<SigId> = Vec::new();
+        for n in &idx_names {
+            let id = (self.extra_base + self.extra_signals.len()) as SigId;
+            self.extra_signals.push(SignalIr {
+                name: format!("__foreach_{}", n),
+                width: 32,
+                kind: SigKind::Wire,
+                init: None,
+                mem: None,
+                signed: false,
+            });
+            self.names.insert(n.clone(), id);
+            idxs.push(id);
+        }
         let arr = self.lower_expr(&arr_node, env);
-        let idx = Expr::Sig(id);
         let body = body_node
             .map(|b| Box::new(self.lower_stmt(&b, env)))
             .unwrap_or_else(|| Box::new(Stmt::Null));
-        foreach_loop(idx, arr, body)
+        let dims = match &arr {
+            Expr::Sig(id) => self.sig_dims.get(id).cloned(),
+            _ => None,
+        };
+        let multi = idxs.len() > 1;
+        if multi && dims.as_ref().is_none_or(|d| d.len() != idxs.len()) {
+            self.err(
+                s.span(),
+                "foreach with multiple indices needs a statically sized multi-dimensional array"
+                    .to_string(),
+            );
+        }
+        let mut stmt = body;
+        for (k, id) in idxs.iter().enumerate().rev() {
+            let bound = foreach_bound(multi, dims.as_deref(), k, &arr);
+            stmt = Box::new(foreach_loop(Expr::Sig(*id), bound, stmt));
+        }
+        *stmt
     }
 
-    /// Split the foreach header into the array node and the index name
-    /// (`arr[i]`, default index `i`).
-    fn foreach_header(&self, hdr: Option<&SyntaxNode>) -> (Option<SyntaxNode>, String) {
-        match hdr {
-            Some(h) if h.kind() == SyntaxKind::Index => {
-                let ik = real_children(h);
-                let exprs: Vec<&SyntaxNode> =
-                    ik.iter().filter(|k| is_expr_node(k.kind())).collect();
-                let arr = exprs.first().map(|n| (*n).clone());
-                let idx = exprs
-                    .get(1)
-                    .filter(|n| n.kind() == SyntaxKind::Name)
-                    .map(|n| self.text(n))
-                    .unwrap_or_else(|| "i".to_string());
-                (arr, idx)
+    /// Split the foreach header into the array node and the index names:
+    /// either one expression-shaped `Index[arr, i]` node, or an array
+    /// expression followed by a standalone `Index[i, j]` node.
+    fn foreach_header(&self, expr_nodes: &[&SyntaxNode]) -> (Option<SyntaxNode>, Vec<String>) {
+        match expr_nodes {
+            [h] if h.kind() == SyntaxKind::Index => {
+                let hk = real_children(h);
+                let iexprs: Vec<&SyntaxNode> =
+                    hk.iter().filter(|k| is_expr_node(k.kind())).collect();
+                let arr = iexprs.first().map(|n| (*n).clone());
+                (arr, self.foreach_index_names(&iexprs[1..]))
             }
-            Some(h) => (Some(h.clone()), "i".to_string()),
-            None => (None, "i".to_string()),
+            [base, idx] if idx.kind() == SyntaxKind::Index => {
+                let ik = real_children(idx);
+                let iexprs: Vec<&SyntaxNode> =
+                    ik.iter().filter(|k| is_expr_node(k.kind())).collect();
+                (Some((*base).clone()), self.foreach_index_names(&iexprs))
+            }
+            [base] => (Some((*base).clone()), vec!["i".to_string()]),
+            _ => (None, vec!["i".to_string()]),
         }
+    }
+
+    /// Index variable names of a foreach header, defaulting to `i0`, `i1`, …
+    /// for non-name expressions.
+    fn foreach_index_names(&self, exprs: &[&SyntaxNode]) -> Vec<String> {
+        exprs
+            .iter()
+            .enumerate()
+            .map(|(k, n)| {
+                if n.kind() == SyntaxKind::Name {
+                    self.text(n)
+                } else {
+                    format!("i{}", k)
+                }
+            })
+            .collect()
     }
 
     pub(super) fn lower_for_stmt(&mut self, s: &SyntaxNode, env: &HashMap<String, Value>) -> Stmt {
@@ -165,9 +206,25 @@ impl<'a> Lower<'a> {
     }
 }
 
-/// The desugared `for` loop for `foreach`: index from 0 up to
-/// `$array_size(arr)`, stepping by one.
-fn foreach_loop(idx: Expr, arr: Expr, body: Box<Stmt>) -> Stmt {
+/// The loop bound of foreach index `k`: `$array_size(arr)` for the
+/// single-index form, the per-dimension constant for multi-index foreach.
+fn foreach_bound(multi: bool, dims: Option<&[(i64, i64)]>, k: usize, arr: &Expr) -> Expr {
+    if multi {
+        dims.and_then(|d| d.get(k))
+            .map(|(a, b)| Expr::Lit(Value::from_u64(32, (a - b).unsigned_abs() + 1)))
+            .unwrap_or_else(|| Expr::Lit(Value::from_u64(32, 1)))
+    } else {
+        Expr::Call {
+            name: "$array_size".to_string(),
+            args: vec![arr.clone()],
+            shapes: Vec::new(),
+        }
+    }
+}
+
+/// The desugared `for` loop for `foreach`: index from 0 up to `bound`
+/// (`$array_size(arr)` or a per-dimension constant), stepping by one.
+fn foreach_loop(idx: Expr, bound: Expr, body: Box<Stmt>) -> Stmt {
     Stmt::For {
         init: Box::new(Stmt::Assign {
             lhs: idx.clone(),
@@ -177,11 +234,7 @@ fn foreach_loop(idx: Expr, arr: Expr, body: Box<Stmt>) -> Stmt {
         cond: Expr::Bin {
             op: BinOp::Lt,
             l: Box::new(idx.clone()),
-            r: Box::new(Expr::Call {
-                name: "$array_size".to_string(),
-                args: vec![arr],
-                shapes: Vec::new(),
-            }),
+            r: Box::new(bound),
         },
         step: Box::new(Stmt::Assign {
             lhs: idx.clone(),

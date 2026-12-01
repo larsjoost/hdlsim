@@ -343,3 +343,19 @@ fn replicate_node_owns_both_closing_braces() {
     assert!(bin.contains("Punct \"^\" (Replicate"), "{}", bin);
     assert_eq!(bin.matches("Punct \"}\"").count(), 2, "{}", bin);
 }
+
+#[test]
+fn parses_foreach_multi_index_header() {
+    // `foreach (mem[i, j])` — the header keeps the array base and a single
+    // Index node holding both index expressions.
+    let sexp = ok(
+        "module m; int mem [0:1][0:3]; initial foreach (mem[i, j]) mem[i][j] = i + j; endmodule\n",
+    );
+    let fe = sexp.split("(Foreach").nth(1).unwrap_or("");
+    let fe = &fe[..fe.find("(For").unwrap_or(fe.len())];
+    assert!(fe.contains("(Index"), "{}", fe);
+    assert!(fe.matches("(Name").count() >= 3, "{}", fe);
+    assert!(fe.contains("Punct \",\""), "{}", fe);
+    // Single-index form still parses.
+    ok("module m; int a [0:3]; initial foreach (a[k]) a[k] = k; endmodule\n");
+}

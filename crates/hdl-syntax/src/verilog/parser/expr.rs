@@ -71,6 +71,15 @@ impl super::Parser<'_> {
                 self.builder.finish_node();
                 continue;
             }
+            // SystemVerilog `matches` operator: `expr matches pattern` — same
+            // precedence as `inside`; the rhs is a plain (constant) pattern.
+            if self.at_kw("matches") && 9 >= min_prec {
+                self.builder.start_node_at(mark, SyntaxKind::BinExpr);
+                self.bump(); // matches
+                self.parse_expr_prec(10);
+                self.builder.finish_node();
+                continue;
+            }
             let op = if let Some(op) = self.peek_op3().or_else(|| self.peek_op2()) {
                 op
             } else {

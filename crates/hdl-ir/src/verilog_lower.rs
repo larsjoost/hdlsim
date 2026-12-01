@@ -1,13 +1,6 @@
-//! Verilog lowering: CST (from `hdl-syntax`) → module IR (`crate::ir`).
-//!
-//! Deterministic and total: every construct either lowers or produces a
-//! diagnostic; nothing panics. Constant expressions (ranges, parameter
-//! defaults, generate-for bounds, part-selects) are evaluated here with
-//! [`const_eval`], with parameters/genvars supplied through an environment.
-//!
-//! Generate-for loops are unrolled at lowering time. Function bodies are
-//! lowered in "slot space": signal id `i` refers to slot `i` of the function
-//! (args first, then locals) — elaboration must not remap those ids.
+//! Verilog lowering: CST (from `hdl-syntax`) → module IR (`crate::ir`) —
+//! deterministic and total; constants use [`const_eval`]; generate-for unrolls
+//! at lowering time; function bodies lower in "slot space".
 
 use crate::ir::*;
 use crate::value::{Value, V0, V1};
@@ -23,6 +16,7 @@ mod ce_proc;
 mod class;
 mod const_eval;
 mod expr;
+mod expr_ext;
 mod expr_name;
 mod funcs;
 mod gate;
@@ -38,12 +32,12 @@ mod stmt_assign;
 mod stmt_loop;
 mod stream;
 mod types;
+mod udp;
 
 pub use const_eval::{const_eval, const_eval_f, const_eval_f_with_pkgs};
 pub use literals::parse_int_literal;
 pub use stream::stream_reverse;
-// Path stability for the sibling const-eval modules (`ce_proc.rs` imports
-// the interpreter core from `super::`).
+// Path stability for the sibling const-eval modules.
 pub(crate) use ce_func::{ce_stmt, CeFlow};
 pub(crate) use const_eval::{ce_impl, CE_DEPTH, CE_MAX_DEPTH};
 
@@ -120,6 +114,8 @@ fn lowerer_from_scope<'a>(
         cur_class: None,
         inst_conns: HashMap::new(),
         netres: gate::NetState::default(),
+        udps: HashMap::new(),
+        sig_dims: HashMap::new(),
         gen_path: Vec::new(),
     }
 }
@@ -187,10 +183,13 @@ pub fn lower_file_with_time_scoped(
     let _ = file; // spans on nodes already carry the file id
     let mut lx = lowerer_from_scope(db, diags, time_unit_fs, scope);
     // Classes first (modules may reference them), then packages, then modules.
+    // UDPs register here too: a module later in the file may instantiate one.
     let children = real_children(root);
     for child in &children {
-        if child.kind() == SyntaxKind::Class {
-            lx.lower_class(child);
+        match child.kind() {
+            SyntaxKind::Class => lx.lower_class(child),
+            SyntaxKind::Udp => lx.lower_udp_decl(child, &HashMap::new()),
+            _ => {}
         }
     }
     let mut modules = Vec::new();
@@ -310,7 +309,7 @@ struct Lower<'a> {
     time_unit_fs: u64,
     /// Current scope's name → signal id map (module signals, or function slots).
     names: HashMap<String, SigId>,
-    /// Signal id → typedef name (for struct field selects), current module.
+    /// Signal id → typedef name (struct field selects), current module.
     sig_types: HashMap<SigId, String>,
     /// User typedefs: name → type info (`pkg::name` entries included).
     types: HashMap<String, TypeDef>,
@@ -318,13 +317,11 @@ struct Lower<'a> {
     gconsts: HashMap<String, Value>,
     /// Lowered SV packages by name.
     packages: HashMap<String, ModuleIr>,
-    /// All lowered functions (package functions keyed `pkg::name`), for
-    /// const-evaluating calls like `cc_pkg::idx_width(Depth)` in param defaults.
+    /// All lowered functions (`pkg::name` keyed) for const-evaluating calls.
     funcs_all: HashMap<String, Vec<FuncIr>>,
     /// Signals allocated during statement lowering (e.g. foreach index vars).
     extra_signals: Vec<SignalIr>,
-    /// module.signals.len() after the registration pre-pass — the id base of
-    /// `extra_signals`.
+    /// module.signals.len() after the pre-pass — the id base of `extra_signals`.
     extra_base: usize,
     /// Signal ids that are memories/arrays.
     sig_is_mem: HashSet<SigId>,
@@ -340,8 +337,11 @@ struct Lower<'a> {
     inst_conns: HashMap<String, Vec<Conn>>,
     /// Gate/resolved-net state of the current module (see `gate.rs`).
     netres: gate::NetState,
-    /// Generate blocks being unrolled, innermost last (`label[index]`); a
-    /// lane suffix so unrolled instances stay distinguishable.
+    /// File-scope UDP definitions: name → parsed `primitive` table (udp.rs).
+    udps: HashMap<String, udp::UdpDef>,
+    /// Per-module: signal id → declared unpacked dims (foreach multi-index).
+    sig_dims: HashMap<SigId, Vec<(i64, i64)>>,
+    /// Generate blocks being unrolled, innermost last (`label[index]`).
     gen_path: Vec<String>,
 }
 

@@ -366,3 +366,31 @@ fn parses_bare_enum_decl_and_multidim_ports() {
     assert!(sexp.contains("(EnumType"), "{}", sexp);
     assert!((sexp.matches("(Range").count() >= 3), "{}", sexp);
 }
+
+#[test]
+fn parses_udp_primitive_and_instantiation() {
+    let src = "primitive udp_and(o, a, b);\n\
+               output o; input a, b;\n\
+               table 0 0 : 0; 1 1 : 1; x 1 : x; endtable\n\
+               endprimitive\n\
+               module m; wire a, b, o1, o2;\n\
+               udp_and g1(o1, a, b);\n\
+               udp_and (o2, a, b), g3(o1, a, b);\n\
+               udp_and g[3:0](o4, a4, b4);\n\
+               endmodule\n";
+    let sexp = ok(src);
+    assert!(sexp.contains("(Udp"), "{}", sexp);
+    assert!(sexp.contains("Ident \"table\""), "{}", sexp);
+    assert!(sexp.contains("Ident \"endtable\""), "{}", sexp);
+    assert!((sexp.matches("(Inst").count() >= 3), "{}", sexp);
+}
+
+#[test]
+fn parses_matches_operator_as_bin_expr_ident() {
+    let sexp = ok(
+        "module m(input logic [3:0] a, output logic b); assign b = a matches 4'b1??0; endmodule\n",
+    );
+    let bin = sexp.split("(BinExpr").nth(1).unwrap_or("");
+    assert!(bin.contains("Ident \"matches\""), "{}", bin);
+    assert!(bin.contains("4'b1??0") || bin.contains("'b"), "{}", bin);
+}

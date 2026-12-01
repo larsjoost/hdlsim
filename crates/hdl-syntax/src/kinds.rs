@@ -249,6 +249,8 @@ pub enum SyntaxKind {
     Pattern,
     /// SystemVerilog `constraint name { ... }` block.
     Constraint,
+    /// Verilog user-defined primitive: `primitive name (ports); ... table ... endtable endprimitive`.
+    Udp,
 }
 
 /// All variants in declaration order — index == `kind as u16`.
@@ -396,6 +398,7 @@ pub const ALL: &[SyntaxKind] = &[
     SyntaxKind::Foreach,
     SyntaxKind::Pattern,
     SyntaxKind::Constraint,
+    SyntaxKind::Udp,
 ];
 
 impl SyntaxKind {
@@ -451,7 +454,7 @@ mod tests {
 
     #[test]
     fn kind_index_roundtrips_for_all_variants() {
-        assert_eq!(ALL.len(), 129);
+        assert_eq!(ALL.len(), 130);
         for (i, k) in ALL.iter().enumerate() {
             assert_eq!(k.to_index() as usize, i, "{:?} out of order", k);
             assert_eq!(SyntaxKind::from_index(k.to_index()), Some(*k));
