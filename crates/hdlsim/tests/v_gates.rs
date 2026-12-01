@@ -274,3 +274,84 @@ endmodule
 "#,
     );
 }
+
+#[test]
+fn assign_gate_and_net_delays() {
+    // `assign #d`, gate `#d`, and net `wire #d` all delay the output.
+    assert_pass(
+        "assign_delay",
+        r#"`timescale 1ns/1ps
+module tb;
+  reg a;
+  wire wa, wg, wn;
+  assign #5 wa = a;
+  and #5 g(wg, a, a);
+  wire #5 wn;
+  assign wn = a;
+  initial begin
+    a = 1; #1;
+    if (wa !== 1'bx || wg !== 1'bx || wn !== 1'bx) $error("t=1: %b %b %b", wa, wg, wn);
+    #5;
+    if (wa !== 1'b1 || wg !== 1'b1 || wn !== 1'b1) $error("t=6: %b %b %b", wa, wg, wn);
+    a = 0; #1;
+    if (wa !== 1'b1) $error("t=7 hold: %b", wa);
+    #5;
+    if (wa !== 1'b0 || wg !== 1'b0 || wn !== 1'b0) $error("t=12: %b %b %b", wa, wg, wn);
+    else $display("PASS");
+    $finish;
+  end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn net_drive_strengths_in_declarations() {
+    assert_pass(
+        "decl_strengths",
+        r#"`timescale 1ns/1ps
+module tb;
+  wire (pull0) w0;
+  wire (pull1) w1;
+  wire (strong1, pull0) [3:0] w2;
+  reg d;
+  wire (pull1) driven;
+  assign driven = d;
+  initial begin
+    d = 0; #1;
+    if (w0 !== 1'b0 || w1 !== 1'b1 || w2 !== 4'b0000) $error("pulls: %b %b %b", w0, w1, w2);
+    else if (driven !== 1'b0) $error("driver beats pull: %b", driven);
+    d = 1; #1;
+    if (driven !== 1'b1) $error("driven=1: %b", driven);
+    else $display("PASS");
+    $finish;
+  end
+endmodule
+"#,
+    );
+}
+
+#[test]
+fn module_instance_range_unrolls_per_bit() {
+    assert_pass(
+        "inst_range",
+        r#"`timescale 1ns/1ps
+module inv(input wire a, output wire y);
+  assign y = ~a;
+endmodule
+module tb;
+  reg [3:0] a;
+  wire [3:0] y;
+  inv g[3:0](a, y);   // per-bit instances: y[i] = ~a[i]
+  initial begin
+    a = 4'b0000; #1;
+    if (y !== 4'b1111) $error("y=%b", y);
+    a = 4'b1010; #1;
+    if (y !== 4'b0101) $error("y=%b", y);
+    else $display("PASS");
+    $finish;
+  end
+endmodule
+"#,
+    );
+}
