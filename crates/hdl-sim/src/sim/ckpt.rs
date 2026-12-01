@@ -300,6 +300,7 @@ mod tests {
                     formal: 0,
                     lo: sig(6),
                     asc: sig(7),
+                    ty: String::new(),
                 }],
             },
             Expr::Concat(vec![sig(1), sig(2)]),

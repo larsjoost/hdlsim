@@ -110,8 +110,7 @@ impl Simulator {
             self.func_pick_width_in(&typed, args, locals)
                 .or_else(|| self.func_pick_width_in(&fitting, args, locals))?
         };
-        let picked =
-            self.func_skip_pass_through(picked, &cands, args, shapes, locals, nargs, last_resort);
+        let picked = self.func_skip_pass_through(picked, &cands, args, shapes, locals, last_resort);
         if self.trace_dispatch {
             self.func_trace_dispatch(name, nargs, picked, &cands, args, locals);
         }
@@ -300,9 +299,9 @@ impl Simulator {
         args: &[Expr],
         shapes: &[ShapeBind],
         locals: Option<&Vec<Value>>,
-        nargs: usize,
         last_resort: bool,
     ) -> usize {
+        let nargs = args.len();
         if !(last_resort && Some(picked) == self.cur_fn.get()) {
             return picked;
         }
