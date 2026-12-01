@@ -255,56 +255,21 @@ impl<'a> Lower<'a> {
         let (flo, few, fw, f_asc) = base
             .as_ref()
             .and_then(|b| self.field_array_shape(&self.text(b)))?;
-        let lo_e = Expr::Lit(Value::from_u64(32, flo.max(0) as u64));
-        let off_low = Expr::Bin {
-            op: BinOp::Sub,
-            l: Box::new(self.lower_expr(lsb, env)),
-            r: Box::new(lo_e.clone()),
-        };
-        let off_high = Expr::Bin {
-            op: BinOp::Sub,
-            l: Box::new(self.lower_expr(msb, env)),
-            r: Box::new(lo_e),
-        };
-        let scaled = |e: Expr, k: u64| Expr::Bin {
-            op: BinOp::Mul,
-            l: Box::new(e),
-            r: Box::new(Expr::Lit(Value::from_u64(32, k))),
-        };
-        let (msb_e, lsb_e) = if f_asc == Some(false) {
-            (
-                Expr::Bin {
-                    op: BinOp::Add,
-                    l: Box::new(scaled(off_high, few)),
-                    r: Box::new(Expr::Lit(Value::from_u64(32, few - 1))),
-                },
-                scaled(off_low, few),
-            )
-        } else {
-            (
-                Expr::Bin {
-                    op: BinOp::Sub,
-                    l: Box::new(Expr::Bin {
-                        op: BinOp::Sub,
-                        l: Box::new(Expr::Lit(Value::from_u64(32, fw))),
-                        r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
-                    }),
-                    r: Box::new(scaled(off_low, few)),
-                },
-                Expr::Bin {
-                    op: BinOp::Sub,
-                    l: Box::new(Expr::Lit(Value::from_u64(32, fw))),
-                    r: Box::new(scaled(
-                        Expr::Bin {
-                            op: BinOp::Add,
-                            l: Box::new(off_high),
-                            r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
-                        },
-                        few,
-                    )),
-                },
-            )
-        };
+        let (msb_e, lsb_e) = field_elem_window(
+            Expr::Bin {
+                op: BinOp::Sub,
+                l: Box::new(self.lower_expr(lsb, env)),
+                r: Box::new(Expr::Lit(Value::from_u64(32, flo.max(0) as u64))),
+            },
+            Expr::Bin {
+                op: BinOp::Sub,
+                l: Box::new(self.lower_expr(msb, env)),
+                r: Box::new(Expr::Lit(Value::from_u64(32, flo.max(0) as u64))),
+            },
+            fw,
+            few,
+            f_asc != Some(false),
+        );
         Some(Expr::Sel {
             e: Box::new(base_e.clone()),
             msb: Box::new(msb_e),
@@ -435,5 +400,59 @@ impl<'a> Lower<'a> {
             msb: Box::new(msb),
             lsb: Box::new(lsb),
         }
+    }
+}
+
+/// Bit window of elements `off_low..=off_high` inside a carrier of
+/// `fw` bits holding `few`-bit elements: a descending field
+/// addresses LSB-first (element k = value bits [(k-lo)·ew …]),
+/// an ascending field addresses MSB-first (element 0 = the most
+/// significant bits, matching `$const_idx` reads). Returns the
+/// (msb, lsb) value-bit expressions over that carrier.
+pub(super) fn field_elem_window(
+    off_low: Expr,
+    off_high: Expr,
+    fw: u64,
+    few: u64,
+    asc: bool,
+) -> (Expr, Expr) {
+    let scaled = |e: Expr, k: u64| Expr::Bin {
+        op: BinOp::Mul,
+        l: Box::new(e),
+        r: Box::new(Expr::Lit(Value::from_u64(32, k))),
+    };
+    if asc {
+        (
+            Expr::Bin {
+                op: BinOp::Sub,
+                l: Box::new(Expr::Bin {
+                    op: BinOp::Sub,
+                    l: Box::new(Expr::Lit(Value::from_u64(32, fw))),
+                    r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
+                }),
+                r: Box::new(scaled(off_low, few)),
+            },
+            Expr::Bin {
+                op: BinOp::Sub,
+                l: Box::new(Expr::Lit(Value::from_u64(32, fw))),
+                r: Box::new(scaled(
+                    Expr::Bin {
+                        op: BinOp::Add,
+                        l: Box::new(off_high),
+                        r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
+                    },
+                    few,
+                )),
+            },
+        )
+    } else {
+        (
+            Expr::Bin {
+                op: BinOp::Add,
+                l: Box::new(scaled(off_high, few)),
+                r: Box::new(Expr::Lit(Value::from_u64(32, few - 1))),
+            },
+            scaled(off_low, few),
+        )
     }
 }
