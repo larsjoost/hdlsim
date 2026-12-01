@@ -443,3 +443,109 @@ end architecture;
     assert!(sexp.contains("(Block"), "{}", sexp);
     assert!(sexp.contains("Ident \"configuration\""), "{}", sexp);
 }
+
+#[test]
+fn parses_vhdl2019_generate_labels_and_typed_ranges() {
+    // VHDL-2019: labels between `if`/`elsif`/`else` and the condition, branch
+    // terminators `end lbl;` before the final `end generate;`, and a subtype
+    // indication (`integer range 0 to 3`) as a for-generate discrete range.
+    let src = r#"architecture rtl of m is
+    signal s, t : bit;
+    constant k : bit := '1';
+begin
+    g1: if la : k = '1' generate
+        s2 : t <= s;
+    elsif lb : k = '0' generate
+        s3 : t <= s;
+    else lc : generate
+        s4 : t <= s;
+    end lc;
+    end generate;
+    g5: for i in integer range 0 to 3 generate
+    end generate;
+end architecture;
+"#;
+    let sexp = ok(src);
+    assert_eq!(sexp.matches("(GenIf").count(), 1, "{}", sexp);
+    assert_eq!(sexp.matches("(GenFor").count(), 1, "{}", sexp);
+}
+
+#[test]
+fn parses_case_generate_bare_block_vs_body() {
+    // `begin ... end;` after `=>` is a bare block; `begin ... end generate;`
+    // is the generate body (a following `when` starts the next alternative).
+    let src = r#"architecture rtl of m is
+    signal s, t : bit;
+    constant k : bit := '1';
+begin
+    g3: case k generate
+    when cl : 1 =>
+    begin
+    when ol : others =>
+    begin
+    end generate;
+    g4: case k generate
+    when 1 => begin end;
+    when others => begin end;
+    end generate;
+end architecture;
+"#;
+    let sexp = ok(src);
+    assert_eq!(sexp.matches("(GenCase").count(), 2, "{}", sexp);
+    assert_eq!(sexp.matches("(CaseItem").count(), 4, "{}", sexp);
+}
+
+#[test]
+fn parses_seq_selected_assign_and_force_release() {
+    // VHDL-2008 sequential selected assignment, and `s <= force v;` /
+    // `s <= release;` (release takes no value).
+    let src = r#"architecture rtl of m is
+    signal s : bit;
+begin
+    process is
+        variable v : bit;
+        variable sel : integer;
+    begin
+        with sel select
+            v := '1' when 0, '0' when others;
+        with sel select
+            s <= '1' when 0, '0' when others;
+        s <= force '1';
+        s <= release;
+    end process;
+end architecture;
+"#;
+    let sexp = ok(src);
+    assert_eq!(sexp.matches("(SelectedAssign").count(), 2, "{}", sexp);
+}
+
+#[test]
+fn parses_view_mode_subprogram_inst_and_misc_2019_forms() {
+    // View mode without `of` (`p : view V;`), `'converse` attribute on the
+    // view name, subprogram instantiation with a selected name
+    // (`is new work.G.f generic map ...`), `is <>;` subprogram default, the
+    // VHDL-87 file forms `is in`/`is out`, and an assert severity call.
+    let src = r#"package p is
+    view v of integer is
+        x : integer;
+    end view;
+    file f : text is in "in.txt";
+    file g : text is out "out.txt";
+    function h (x : integer) return boolean is <>;
+end package;
+package body p is
+    function fi is new work.p.h generic map (integer);
+end package body;
+entity e is
+    port (a : view v; b : view v'converse);
+end entity;
+architecture rtl of e is
+begin
+    process
+    begin
+        assert false report "x" severity sev(1);
+    end process;
+end architecture;
+"#;
+    ok(src);
+}

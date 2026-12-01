@@ -64,6 +64,7 @@ mod conc;
 mod decl;
 mod design;
 mod expr;
+mod gen;
 mod iface;
 mod lex;
 mod name;
