@@ -325,7 +325,11 @@ impl super::Parser<'_> {
         self.expect_punct(':', "before the file type");
         self.parse_type_mark();
         if self.eat_kw("is") {
-            // `file f : t is "path";` — no `open` keyword.
+            // `file f : t is "path";` — no `open` keyword; the VHDL-87 forms
+            // are `file f : t is in "path";` / `file f : t is out "path";`.
+            if self.at_kw("in") || self.at_kw("out") {
+                self.bump();
+            }
             self.parse_expression();
         }
         if self.at_kw("open") {
@@ -426,7 +430,24 @@ impl super::Parser<'_> {
         self.parse_subprogram_name();
         self.parse_subprogram_params();
         if self.eat_kw("is") {
-            self.parse_subprogram_body();
+            // VHDL-2008 subprogram instantiation:
+            // `function fi is new work.G.generic_f generic map (T => integer);`
+            // — the instantiated name may be a selected name.
+            if self.at_kw("new") {
+                self.bump();
+                self.parse_name();
+                if self.at_kw("generic") {
+                    self.bump();
+                    self.expect_kw("map", "after generic");
+                    self.parse_assoc_list();
+                }
+            } else if self.peek_op2().as_deref() == Some("<>") {
+                // `is <>;` — box default (subprogram with a default body).
+                self.bump();
+                self.bump();
+            } else {
+                self.parse_subprogram_body();
+            }
         }
         // Tolerate a missing ';' right before the ')' of a generic list
         // (some sources rely on it).

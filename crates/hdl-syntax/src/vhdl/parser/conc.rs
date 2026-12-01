@@ -2,8 +2,8 @@
 //! signal assignment and concurrent procedure call (incl. aggregate
 //! targets, conditional waveforms, delay mechanisms), selected signal
 //! assignment, block statements with their VHDL-2002+ headers, process
-//! statements, component/config instantiations, and the generate forms
-//! (`for`, `if`, `case` incl. VHDL-2008 labeled bare-block alternatives).
+//! statements, and component/config instantiations. The generate forms
+//! (`for`, `if`, `case`) live in `gen.rs`.
 //!
 //! Child module of `vhdl::parser`, the same pattern as `decl.rs`. The label
 //! of an instantiation is wrapped INTO the `Inst` node so the lowerer can
@@ -60,26 +60,6 @@ impl super::Parser<'_> {
             // also be an aggregate `(s1, s2, s3) <= v;`.
             self.parse_conc_assign_or_call();
         }
-    }
-
-    /// VHDL-2008 bare block as a generate-alternative body:
-    /// `begin concurrent-stmts end [label] ;` (checked before the
-    /// two-idents instantiation heuristic: `begin q <= ...`).
-    pub(super) fn parse_bare_block(&mut self, label_mark: Option<Mark>) {
-        match label_mark {
-            Some(m) => self.builder.start_node_at(m, SyntaxKind::Block),
-            None => self.start(SyntaxKind::Block),
-        }
-        self.bump(); // begin
-        while !self.at_kw("end") && self.peek().kind != TokenKind::Eof {
-            self.parse_concurrent_stmt();
-        }
-        self.expect_kw("end", "to close the block");
-        if self.peek().kind == TokenKind::Ident {
-            self.bump(); // optional label
-        }
-        self.expect_punct(';', "to end the block");
-        self.builder.finish_node();
     }
 
     /// The dispatch tail: concurrent signal assignment or concurrent
@@ -193,11 +173,12 @@ impl super::Parser<'_> {
         self.expect_kw("select", "in the selected signal assignment");
         // Target may be an aggregate `(s1, s2, ...)`.
         self.parse_assign_target();
-        if self.peek_op2().as_deref() == Some("<=") {
+        // `<='` in the concurrent form, `:=` in the VHDL-2008 sequential form.
+        if self.peek_op2().as_deref() == Some("<=") || self.peek_op2().as_deref() == Some(":=") {
             self.bump();
             self.bump();
         } else {
-            self.error_here("expected '<=' in the selected signal assignment");
+            self.error_here("expected '<=' or ':=' in the selected assignment");
         }
         loop {
             self.parse_waveform_value(); // waveform value
@@ -222,83 +203,8 @@ impl super::Parser<'_> {
                 break;
             }
         }
-        self.expect_punct(';', "to end the selected signal assignment");
+        self.expect_punct(';', "to end the selected assignment");
         self.builder.finish_node();
-    }
-
-    /// `[label :] case expr is when choices => concurrent-stmts ... end generate;`
-    pub(super) fn parse_gen_case(&mut self) {
-        self.start(SyntaxKind::GenCase);
-        self.bump(); // case
-        self.parse_expression();
-        self.eat_kw("is"); // tolerated though not standard
-        self.expect_kw("generate", "after the case-generate expression");
-        while !self.at_kw("end") && self.peek().kind != TokenKind::Eof {
-            self.parse_gen_case_item();
-        }
-        self.expect_kw("end", "to close the case-generate");
-        self.eat_kw("case"); // `end case generate;` / `end generate;`
-        self.eat_kw("generate");
-        if self.peek().kind == TokenKind::Ident {
-            self.bump(); // optional label
-        }
-        self.expect_punct(';', "to end the case-generate");
-        self.builder.finish_node();
-    }
-
-    /// One case-generate alternative: `when [lbl :] choices => body`. The
-    /// body is a bare block (`begin ... end lbl;`) for labeled alternatives,
-    /// otherwise declarations plus concurrent statements.
-    pub(super) fn parse_gen_case_item(&mut self) {
-        self.expect_kw("when", "before a case-generate alternative");
-        self.start(SyntaxKind::CaseItem);
-        let labeled = self.parse_gen_case_choices();
-        if self.peek_op2().as_deref() == Some("=>") {
-            self.bump();
-            self.bump();
-        } else {
-            self.error_here("expected '=>' in a case-generate alternative");
-        }
-        if labeled && self.at_kw("begin") {
-            self.parse_bare_block(None);
-        } else {
-            self.parse_gen_decl_part();
-            while !self.at_kw("when") && !self.at_kw("end") && self.peek().kind != TokenKind::Eof {
-                self.parse_concurrent_stmt();
-            }
-        }
-        self.builder.finish_node();
-    }
-
-    /// The choices of a case-generate alternative; returns whether the
-    /// alternative carried a VHDL-2008 label (`when lbl : choice =>`).
-    pub(super) fn parse_gen_case_choices(&mut self) -> bool {
-        if self.at_kw("others") {
-            self.start(SyntaxKind::Others);
-            self.bump();
-            self.builder.finish_node();
-            return false;
-        }
-        // VHDL-2008 alternative label: `when lbl : choice =>`.
-        let mut labeled = false;
-        if self.peek().kind == TokenKind::Ident
-            && self.peek2_text() == ":"
-            && self.peek3_text() != "="
-        {
-            self.bump();
-            self.bump();
-            labeled = true;
-        }
-        loop {
-            self.parse_expression();
-            if self.eat_punct('|') {
-                continue;
-            }
-            if !self.eat_punct(',') {
-                break;
-            }
-        }
-        labeled
     }
 
     /// `block [ (guard) ] [guarded] [is] decls begin concurrent-stmts end block [label] ;`
@@ -376,124 +282,6 @@ impl super::Parser<'_> {
                 self.parse_decl();
             }
         }
-    }
-
-    /// True when the next token starts a declarative item (as opposed to a
-    /// concurrent statement) inside a generate body. `for` is excluded: it
-    /// would be ambiguous with a nested for-generate.
-    pub(super) fn at_decl_start(&self) -> bool {
-        if self.peek().kind != TokenKind::Ident {
-            return false;
-        }
-        matches!(
-            self.peek_text().to_ascii_lowercase().as_str(),
-            "signal"
-                | "constant"
-                | "variable"
-                | "type"
-                | "subtype"
-                | "component"
-                | "function"
-                | "procedure"
-                | "shared"
-                | "alias"
-                | "attribute"
-                | "file"
-                | "use"
-                | "package"
-        )
-    }
-
-    /// Declarative part of a generate body: declarations up to an optional
-    /// `begin` keyword (required by VHDL only when declarations are present).
-    pub(super) fn parse_gen_decl_part(&mut self) {
-        while self.at_decl_start() && self.peek().kind != TokenKind::Eof {
-            self.parse_decl();
-        }
-        self.eat_kw("begin");
-    }
-
-    /// `[label :] for var in range generate [decls begin] concurrent-stmts end generate [label] ;`
-    pub(super) fn parse_gen_for(&mut self) {
-        self.start(SyntaxKind::GenFor);
-        self.bump(); // for
-        if self.peek().kind == TokenKind::Ident {
-            self.parse_name();
-        }
-        self.expect_kw("in", "in for-generate");
-        if self.at_kw("range") {
-            self.bump();
-            if self.at_punct('<') {
-                self.bump();
-                self.bump(); // range <>
-            } else {
-                self.parse_expression();
-                if self.at_kw("to") || self.at_kw("downto") {
-                    self.bump();
-                    self.parse_expression();
-                }
-            }
-        } else {
-            self.parse_expression();
-            if self.at_kw("to") || self.at_kw("downto") {
-                self.bump();
-                self.parse_expression();
-            }
-        }
-        self.expect_kw("generate", "in for-generate");
-        self.parse_gen_decl_part();
-        while !self.at_kw("end") && self.peek().kind != TokenKind::Eof {
-            self.parse_concurrent_stmt();
-        }
-        self.expect_kw("end", "to close for-generate");
-        self.eat_kw("for"); // `end for generate;` / `end generate;`
-        self.eat_kw("generate");
-        if self.peek().kind == TokenKind::Ident {
-            self.bump(); // optional label
-        }
-        self.expect_punct(';', "to end for-generate");
-        self.builder.finish_node();
-    }
-
-    /// `[label :] if cond generate stmts [elsif cond generate stmts]* [else generate stmts] end generate [label] ;`
-    pub(super) fn parse_gen_if(&mut self) {
-        self.start(SyntaxKind::GenIf);
-        self.bump(); // if
-        self.parse_expression();
-        self.expect_kw("generate", "in if-generate");
-        loop {
-            self.parse_gen_decl_part();
-            while !self.at_kw("end")
-                && !self.at_kw("elsif")
-                && !self.at_kw("else")
-                && self.peek().kind != TokenKind::Eof
-            {
-                self.parse_concurrent_stmt();
-            }
-            if self.at_kw("elsif") {
-                self.bump();
-                self.parse_expression();
-                self.expect_kw("generate", "in elsif-generate");
-                continue;
-            }
-            if self.at_kw("else") {
-                self.bump();
-                self.expect_kw("generate", "in else-generate");
-                self.parse_gen_decl_part();
-                while !self.at_kw("end") && self.peek().kind != TokenKind::Eof {
-                    self.parse_concurrent_stmt();
-                }
-            }
-            break;
-        }
-        self.expect_kw("end", "to close if-generate");
-        self.eat_kw("if"); // `end if generate;` / `end generate;`
-        self.eat_kw("generate");
-        if self.peek().kind == TokenKind::Ident {
-            self.bump(); // optional label
-        }
-        self.expect_punct(';', "to end if-generate");
-        self.builder.finish_node();
     }
 
     pub(super) fn parse_process(&mut self) {

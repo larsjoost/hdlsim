@@ -17,8 +17,15 @@ impl super::Parser<'_> {
         if self.eat_kw("report") {
             self.parse_expression();
         }
-        if self.eat_kw("severity") && self.peek().kind == TokenKind::Ident {
-            self.bump();
+        if self.eat_kw("severity") {
+            // Severity level: a bare name (`severity failure` — the lowerer
+            // reads a plain name as a bare identifier); VITAL packages use a
+            // call (`severity VitalMemoryErrorSeverity(ErrorId)`).
+            if self.peek().kind == TokenKind::Ident && self.peek2_text() != "(" {
+                self.bump();
+            } else {
+                self.parse_expression();
+            }
         }
         self.expect_punct(';', "to end the assert statement");
         self.builder.finish_node();
@@ -33,6 +40,10 @@ impl super::Parser<'_> {
             self.parse_if();
         } else if self.at_kw("case") {
             self.parse_case();
+        } else if self.at_kw("with") {
+            // VHDL-2008 sequential selected assignment:
+            // `with sel select v := '1' when 0, '0' when others;`
+            self.parse_selected_assign();
         } else if self.at_kw("block") {
             // Sequential block statement: `lbl : block ... begin ... end block;`
             self.parse_block_stmt();
@@ -151,7 +162,16 @@ impl super::Parser<'_> {
             self.builder.start_node_at(mark, SyntaxKind::SeqAssign);
             self.bump();
             self.bump();
-            self.parse_waveform_elements();
+            // VHDL-2008 force/release: `s <= force '1';` / `s <= release;`
+            // (release takes no value).
+            if self.at_kw("force") || self.at_kw("release") {
+                self.bump();
+                if !self.at_punct(';') {
+                    self.parse_waveform_elements();
+                }
+            } else {
+                self.parse_waveform_elements();
+            }
             self.expect_punct(';', "to end the signal assignment");
             self.builder.finish_node();
         } else if self.peek_op2().as_deref() == Some(":=") {

@@ -112,10 +112,13 @@ impl super::Parser<'_> {
                 self.parse_name(); // view name
                 self.expect_punct(')', "to close the parenthesized view name");
             } else {
-                self.parse_name(); // view name
+                self.parse_name(); // view name (may carry an attribute: `V'converse`)
             }
-            self.expect_kw("of", "in the view mode");
-            self.parse_type_mark();
+            // Record-view mode `view V of T`; a plain view mode `view V;`
+            // (VHDL-2019) omits the `of` clause.
+            if self.eat_kw("of") {
+                self.parse_type_mark();
+            }
         } else if self.at_kw("in")
             || self.at_kw("out")
             || self.at_kw("inout")
