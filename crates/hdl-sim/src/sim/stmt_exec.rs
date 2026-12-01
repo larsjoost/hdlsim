@@ -72,7 +72,7 @@ impl Simulator {
     /// held (LRM 9.2.2).
     fn stmt_deassign(&mut self, lhs: &Expr) -> Control {
         if let Some(sig) = lhs_sig(lhs) {
-            self.proc_assigns.retain(|(s, _, _)| *s != sig);
+            self.remove_pca(sig);
         }
         Control::Done
     }
@@ -240,9 +240,9 @@ impl Simulator {
             Some(sig) => {
                 // A later PCA on the same target replaces the earlier
                 // one (the LRM lvalue is a simple variable). The drive
-                // list owns its copies — registration clones once here.
-                self.proc_assigns.retain(|(s, _, _)| *s != sig);
-                self.proc_assigns.push((sig, lhs.clone(), rhs.clone()));
+                // list owns its copies and its dependence set — the
+                // registration helper clones once and classifies.
+                self.register_pca(sig, lhs, rhs, 0);
             }
             None => self.emit(SimEvent::Message {
                 scope: self.cur_scope(),

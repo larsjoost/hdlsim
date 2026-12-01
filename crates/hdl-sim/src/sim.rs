@@ -225,6 +225,9 @@ pub struct Simulator {
     /// `assign lhs = rhs;` in a process, removed by `deassign lhs;`. Swept
     /// with the continuous assigns in every fixpoint.
     proc_assigns: Vec<(FlatSigId, Expr, Expr)>,
+    /// Parallel to `proc_assigns`: each PCA's classified dependence set
+    /// (`None` = eager — re-evaluates every wavefront). See `sim/depend.rs`.
+    proc_assign_deps: Vec<Option<Vec<SigId>>>,
     /// Function/procedure registry: name → indices into `flat.functions`.
     /// Overloads share a bare name, so lookups with several candidates
     /// resolve by formal count (`func_match`).
@@ -406,6 +409,10 @@ pub struct Simulator {
     sig_dependents: Vec<Vec<usize>>,
     assign_eager: Vec<usize>,
     assign_index_built: bool,
+    /// Per-function dependence summaries (purity + global reads, see
+    /// `sim/depend.rs`), computed with the assign index; classifies
+    /// `Expr::Call` during worklist extraction.
+    func_deps: Vec<depend::FuncDep>,
     /// Signals changed since the last fixpoint entry (`set_sig` pushes):
     /// the next wavefront's seed.
     dirty_sigs: Vec<SigId>,

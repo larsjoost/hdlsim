@@ -37,17 +37,9 @@ impl Simulator {
                               // every wavefront, so their type flags memoize across delta cycles.
         let saved_memo = self.expr_memo.replace(true);
         self.ensure_assign_index();
-        // Wavefront 0: assigns reading anything written since the last
-        // settle; the first settle after construction or checkpoint restore
-        // evaluates everything (initial values bypass `set_sig`).
-        let dirty = std::mem::take(&mut self.dirty_sigs);
-        // False only until the first settle (and after a checkpoint
-        // restore): that fixpoint evaluates every assign.
-        let all = !std::mem::replace(&mut self.assigns_ever_settled, true);
         // The wavefront buffer is the kernel's scratch, put back at every
         // exit so the next fixpoint reuses it instead of allocating.
         let mut wave = std::mem::take(&mut self.wave_scratch);
-        self.fill_wavefront(&dirty, all, &mut wave);
         self.fixpoint_loop(&mut wave, saved_memo)
     }
 
@@ -57,44 +49,31 @@ impl Simulator {
     fn fixpoint_loop(&mut self, wave: &mut Vec<usize>, saved_memo: bool) -> bool {
         let mut any = false;
         let mut evals = 0u64;
+        let mut pca_wave: Vec<usize> = Vec::new();
+        // Designs without procedural continuous assigns skip the PCA
+        // wavefront entirely (the common case).
+        let has_pcas = !self.proc_assigns.is_empty();
+        // Wavefront 0: assigns reading anything written since the last
+        // settle; the first settle after construction or checkpoint restore
+        // evaluates everything (initial values bypass `set_sig`).
+        let mut dirty = std::mem::take(&mut self.dirty_sigs);
+        let all = !std::mem::replace(&mut self.assigns_ever_settled, true);
+        self.fill_wavefront(&dirty, all, wave);
+        if has_pcas {
+            self.fill_pca_wavefront(&dirty, all, &mut pca_wave);
+        }
         for sweep in 0..10_000 {
             self.delta_guard += 1;
             self.fix_sweep = sweep as u64 + 1;
             self.maybe_heartbeat();
             let mut changed = false;
             let mut n_changed = 0u64;
-            match self.eval_wave(wave, &mut evals, &mut changed, &mut n_changed) {
-                // Runaway: clear the sentinel proc so the report is
-                // not attributed to the wavefront.
-                Some(FixStop::Runaway) => {
-                    self.cur_proc = None;
-                    self.expr_memo.set(saved_memo);
-                    self.wave_scratch = std::mem::take(wave);
-                    return any;
-                }
-                // Same for an external interrupt: report it at the pump
-                // level (with the location) instead of grinding on. Keep
-                // the sentinel cur_proc so the dump names the wavefront.
-                Some(FixStop::Interrupt) => {
-                    self.expr_memo.set(saved_memo);
-                    self.wave_scratch = std::mem::take(wave);
-                    return any;
-                }
-                None => {}
+            if let Some(stop) = self.eval_wave(wave, &mut evals, &mut changed, &mut n_changed) {
+                return self.fix_stop(stop, wave, saved_memo, any);
             }
-            // Procedural continuous assignments drive in the same fixpoint as
-            // continuous assigns (their RHS may read either kind of source).
-            // Their trees are runtime-registered clones — removed by
-            // `deassign`, re-cloned on re-`assign` — not flat-stable, so
-            // they walk uncached (see sim/type_flags.rs), and they
-            // re-evaluate in every wavefront as they did in every sweep.
-            let pca_memo = self.expr_memo.replace(false);
-            let pca_stable = self.stable_trees.replace(false);
-            if self.eval_proc_assigns(&mut n_changed) {
+            if has_pcas && self.run_pcas(&pca_wave, &mut n_changed) {
                 changed = true;
             }
-            self.expr_memo.set(pca_memo);
-            self.stable_trees.set(pca_stable);
             self.fix_changed = n_changed;
             any |= changed;
             if !changed {
@@ -103,13 +82,49 @@ impl Simulator {
                 self.wave_scratch = std::mem::take(wave);
                 return any;
             }
-            let dirty = std::mem::take(&mut self.dirty_sigs);
+            dirty = std::mem::take(&mut self.dirty_sigs);
             self.fill_wavefront(&dirty, false, wave);
+            if has_pcas {
+                self.fill_pca_wavefront(&dirty, false, &mut pca_wave);
+            }
         }
         self.expr_memo.set(saved_memo);
         self.wave_scratch = std::mem::take(wave);
         self.fail_comb_loop();
         any
+    }
+
+    /// Unwind a runaway/interrupt guard: restore the flag memo, park the
+    /// wavefront buffer, and apply the stop-specific proc fixup. Runaway
+    /// clears the sentinel proc so the report is not attributed to the
+    /// wavefront; an interrupt keeps it so the dump names the wavefront.
+    fn fix_stop(
+        &mut self,
+        stop: FixStop,
+        wave: &mut Vec<usize>,
+        saved_memo: bool,
+        any: bool,
+    ) -> bool {
+        if matches!(stop, FixStop::Runaway) {
+            self.cur_proc = None;
+        }
+        self.expr_memo.set(saved_memo);
+        self.wave_scratch = std::mem::take(wave);
+        any
+    }
+
+    /// One wavefront of procedural continuous assigns (LRM 9.2.2): only the
+    /// registrations whose dependence set intersects the dirty signals (see
+    /// `fill_pca_wavefront`). Their trees are runtime-registered clones —
+    /// removed by `deassign`, re-cloned on re-`assign` — not flat-stable,
+    /// so they walk uncached (see sim/type_flags.rs).
+    fn run_pcas(&mut self, pca_wave: &[usize], n_changed: &mut u64) -> bool {
+        let pca_memo = self.expr_memo.replace(false);
+        let pca_stable = self.stable_trees.replace(false);
+        let changed = self.eval_proc_assigns(pca_wave, n_changed);
+        self.expr_memo.set(pca_memo);
+        self.stable_trees.set(pca_stable);
+        changed
     }
 
     /// One wavefront of the fixpoint: evaluate its assigns in order, with
@@ -174,12 +189,13 @@ impl Simulator {
         None
     }
 
-    /// One sweep of the active procedural continuous assignments (LRM 9.2.2).
-    /// Appends the number of changed writes to `n_changed`; returns true when
-    /// any signal changed (which may have scheduled processes).
-    fn eval_proc_assigns(&mut self, n_changed: &mut u64) -> bool {
+    /// One wavefront of the active procedural continuous assignments
+    /// (LRM 9.2.2), selected by `fill_pca_wavefront`. Appends the number of
+    /// changed writes to `n_changed`; returns true when any signal changed
+    /// (which may have scheduled processes).
+    fn eval_proc_assigns(&mut self, wave: &[usize], n_changed: &mut u64) -> bool {
         let mut changed = false;
-        for pi in 0..self.proc_assigns.len() {
+        for &pi in wave {
             let (_, lhs, rhs) = self.proc_assigns[pi].clone();
             let v = self.eval_assign_rhs(&lhs, &rhs, None);
             let v = self.convert_for_target(&lhs, &rhs, v, None);
