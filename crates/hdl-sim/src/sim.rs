@@ -290,11 +290,9 @@ pub struct Simulator {
     /// Latched when `fn_depth` passes the budget: the name of the function
     /// at detection. The pump reports it and stops the simulation.
     fn_recursion: std::cell::RefCell<Option<String>>,
-    /// Latched by `slot_splice` when a local-slot write's offset is so far
-    /// outside the slot that growing it would allocate a multi-gigabit
-    /// value (a wrapped `'length` on an unconstrained formal, historically).
-    /// The write is dropped; the pump reports the latch as a warning —
-    /// `&Simulator` cannot emit, so the latch defers to the pump loop.
+    /// Latched by `slot_splice` when dropping a write whose offset would
+    /// grow the slot into a multi-gigabit allocation; the pump reports it
+    /// (`&Simulator` cannot emit from inside one evaluation).
     slot_spill: std::cell::RefCell<Option<String>>,
     /// Function/procedure calls in the current process activation — runaway
     /// guard for loops whose body only calls functions (the per-activation
@@ -306,8 +304,7 @@ pub struct Simulator {
     /// name). The pump reports it and stops the simulation.
     fn_runaway: std::cell::RefCell<Option<(String, String)>>,
     /// Fast-path flag mirroring `fn_runaway.is_some()`: once latched, every
-    /// function call unwinds with X immediately instead of continuing the
-    /// runaway computation.
+    /// function call unwinds with X instead of grinding on.
     fn_runaway_hit: std::cell::Cell<bool>,
     /// Function index at call-tree depth 1 (the root of the current call
     /// tree) — reported with the runaway latch to identify the entry point.
