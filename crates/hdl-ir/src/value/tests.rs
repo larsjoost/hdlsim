@@ -297,3 +297,51 @@ fn rotates_stay_within_operand_width() {
     let s = Value::from_u64(8, 0xF0);
     assert_eq!(s.binop(BinOp::Sar, &one).to_u64(), Some(0xF8));
 }
+
+#[test]
+fn swar_gather_matches_per_nibble_reference() {
+    // gather_nibbles must equal the naive per-nibble fold for arbitrary
+    // known-nibble words (and degrade gracefully on junk above bit 0, which
+    // to_u64 gates out via NOT01 before calling).
+    let mut st = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        st ^= st << 13;
+        st ^= st >> 7;
+        st ^= st << 17;
+        st
+    };
+    for _ in 0..10_000 {
+        let w = next() & SET; // force known nibbles (0/1) so low bit = state
+        let mut want = 0u64;
+        for i in 0..16 {
+            want |= ((w >> (4 * i)) & 1) << i;
+        }
+        assert_eq!(gather_nibbles(w), want, "word {w:#x}");
+    }
+    // to_u64 end-to-end across widths, incl. heap width and X padding.
+    for w in [1usize, 3, 16, 17, 32, 33, 63, 64, 65, 100] {
+        let v = Value::from_u64(w, 0xDEAD_BEEF_CAFE_F00D);
+        let masked = if w >= 64 {
+            0xDEAD_BEEF_CAFE_F00D
+        } else {
+            0xDEAD_BEEF_CAFE_F00D & ((1u64 << w) - 1)
+        };
+        assert_eq!(v.to_u64(), Some(masked), "width {w}");
+        assert_eq!(v.resize(w + 7).to_u64(), Some(masked), "resize up {w}");
+        let tw = w.saturating_sub(5).max(1);
+        let narrow = v.resize(tw);
+        let expect = if tw >= 64 {
+            masked
+        } else {
+            masked & ((1u64 << tw) - 1)
+        };
+        assert_eq!(narrow.to_u64(), Some(expect), "resize down {w} -> {tw}");
+    }
+    // X value: to_u64 None, resize up extends with X.
+    let x = Value::x(8);
+    assert_eq!(x.to_u64(), None);
+    assert_eq!(x.resize(16).bit(15), VX);
+    assert_eq!(x.resize(16).bit(0), VX);
+    let z = Value::new(4, VZ);
+    assert_eq!(z.resize(12).bit(11), VX, "Z extends as X");
+}
