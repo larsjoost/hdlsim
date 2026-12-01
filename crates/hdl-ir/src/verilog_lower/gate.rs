@@ -6,101 +6,14 @@
 //! `$resolve_*` assign the kernel evaluates with net-resolution semantics.
 //! Split out of `verilog_lower.rs` to keep it at its standards baseline.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
+use super::netres::{is_strength_text, NetKind};
 use super::{real_children, Lower};
 use crate::ir::{AssignIr, Conn, Expr, ModuleIr, SigId};
 use crate::value::{BinOp, UnOp, Value, V0, V1, VX, VZ};
 use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::kinds::SyntaxKind;
-
-/// A resolved net type declared in a module (`wand`, `wor`, `tri`, ...).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum NetKind {
-    Tri,
-    Tri0,
-    Tri1,
-    /// `trireg` — charge storage is not modeled; resolves like `tri`.
-    TriReg,
-    Wand,
-    Wor,
-}
-
-impl NetKind {
-    /// The `$resolve_*` system-function suffix implementing this net's
-    /// resolution; `tri0`/`tri1`/`trireg` resolve as `tri` (their pull value
-    /// is the merge default, not the function).
-    fn resolve_fn(self) -> &'static str {
-        match self {
-            NetKind::Wand => "$resolve_wand",
-            NetKind::Wor => "$resolve_wor",
-            _ => "$resolve_tri",
-        }
-    }
-
-    /// The value a bit reads when no driver holds it: `tri0` pulls to 0,
-    /// `tri1` to 1, everything else is high-impedance.
-    fn idle_bit(self) -> u8 {
-        match self {
-            NetKind::Tri0 => V0,
-            NetKind::Tri1 => V1,
-            _ => VZ,
-        }
-    }
-}
-
-/// Per-module gate/resolved-net state, owned by `Lower` as one field so the
-/// parent file does not grow: resolved-net declarations, `pullup`/`pulldown`
-/// targets, and `tran`/`tranif` endpoints (which opt out of the merge).
-#[derive(Default)]
-pub(crate) struct NetState {
-    pub resolved_nets: HashMap<SigId, NetKind>,
-    pub pull_drivers: Vec<(SigId, u8)>,
-    pub switch_nets: HashSet<SigId>,
-}
-
-impl NetState {
-    pub fn clear(&mut self) {
-        self.resolved_nets.clear();
-        self.pull_drivers.clear();
-        self.switch_nets.clear();
-    }
-}
-
-/// Is `name` a gate primitive keyword (IEEE 1364-2005 §7)?
-pub(crate) fn is_gate(name: &str) -> bool {
-    matches!(
-        name,
-        "and"
-            | "nand"
-            | "or"
-            | "nor"
-            | "xor"
-            | "xnor"
-            | "buf"
-            | "not"
-            | "bufif0"
-            | "bufif1"
-            | "notif0"
-            | "notif1"
-            | "tran"
-            | "tranif0"
-            | "tranif1"
-            | "rtran"
-            | "rtranif0"
-            | "rtranif1"
-            | "pullup"
-            | "pulldown"
-    )
-}
-
-/// Drive-strength keyword of a gate/declaration strength list.
-fn is_strength_text(t: &str) -> bool {
-    matches!(
-        t,
-        "strong0" | "strong1" | "pull0" | "pull1" | "weak0" | "weak1" | "highz0" | "highz1"
-    )
-}
 
 /// One parsed gate instance: an optional range plus lowered terminals.
 pub(super) struct GateInstance {
@@ -143,8 +56,21 @@ impl<'a> Lower<'a> {
         env: &HashMap<String, Value>,
     ) {
         let kids = real_children(inst);
+        let delay = kids
+            .iter()
+            .find(|k| k.kind() == SyntaxKind::Delay)
+            .map(|d| self.delay_fs(d, env))
+            .unwrap_or(0);
         for gi in self.gate_instance_groups(&kids, inst, env) {
-            self.gate_instance_assigns(module, inst, gate, &gi.terms, gi.range.as_ref(), env);
+            self.gate_instance_assigns(
+                module,
+                inst,
+                gate,
+                &gi.terms,
+                gi.range.as_ref(),
+                delay,
+                env,
+            );
         }
     }
 
@@ -159,6 +85,9 @@ impl<'a> Lower<'a> {
     ) -> Vec<GateInstance> {
         let mut groups = Vec::new();
         let mut i = self.skip_strength_group(kids, 1); // past the gate-keyword Name
+        if kids.get(i).is_some_and(|k| k.kind() == SyntaxKind::Delay) {
+            i += 1; // shared `#delay` of the instantiation
+        }
         loop {
             if kids.get(i).is_some_and(|k| k.kind() == SyntaxKind::Name) {
                 i += 1; // instance name (unused: assigns carry no instance label)
@@ -244,6 +173,7 @@ impl<'a> Lower<'a> {
 
     /// Emit the continuous assigns for one gate instance. `range`
     /// (`and g[3:0] (...)`) unrolls per bit.
+    #[allow(clippy::too_many_arguments)]
     fn gate_instance_assigns(
         &mut self,
         module: &mut ModuleIr,
@@ -251,6 +181,7 @@ impl<'a> Lower<'a> {
         gate: &str,
         terms: &[Expr],
         range: Option<&SyntaxNode>,
+        delay: u64,
         env: &HashMap<String, Value>,
     ) {
         if let Some(bits) = range.map(|r| self.range_indices(r, env)) {
@@ -264,11 +195,11 @@ impl<'a> Lower<'a> {
                         i: Box::new(idx.clone()),
                     })
                     .collect();
-                self.gate_scalar_assigns(module, inst, gate, &bterms);
+                self.gate_scalar_assigns(module, inst, gate, &bterms, delay);
             }
             return;
         }
-        self.gate_scalar_assigns(module, inst, gate, terms);
+        self.gate_scalar_assigns(module, inst, gate, terms, delay);
     }
 
     /// Const-eval a gate instance range `[msb:lsb]` to its index set.
@@ -303,19 +234,20 @@ impl<'a> Lower<'a> {
         inst: &SyntaxNode,
         gate: &str,
         terms: &[Expr],
+        delay: u64,
     ) {
         match gate {
             "and" | "nand" | "or" | "nor" | "xor" | "xnor" => {
-                self.gate_logic_assigns(module, inst, gate, terms)
+                self.gate_logic_assigns(module, inst, gate, terms, delay)
             }
-            "buf" | "not" => self.gate_buf_not(module, inst, gate, terms),
+            "buf" | "not" => self.gate_buf_not(module, inst, gate, terms, delay),
             "bufif0" | "bufif1" | "notif0" | "notif1" => {
-                self.gate_tristate(module, inst, gate, terms)
+                self.gate_tristate(module, inst, gate, terms, delay)
             }
             "pullup" | "pulldown" => self.gate_pull(inst, gate, terms),
-            "tran" | "rtran" => self.gate_switch(module, inst, gate, terms, false),
+            "tran" | "rtran" => self.gate_switch(module, inst, gate, terms, false, delay),
             "tranif0" | "tranif1" | "rtranif0" | "rtranif1" => {
-                self.gate_switch(module, inst, gate, terms, true)
+                self.gate_switch(module, inst, gate, terms, true, delay)
             }
             _ => self.err(inst.span(), format!("unsupported gate '{gate}'")),
         }
@@ -329,6 +261,7 @@ impl<'a> Lower<'a> {
         inst: &SyntaxNode,
         gate: &str,
         terms: &[Expr],
+        delay: u64,
     ) {
         if terms.len() < 2 {
             self.err(
@@ -356,7 +289,7 @@ impl<'a> Lower<'a> {
                 e: Box::new(rhs),
             };
         }
-        self.push_gate_assign(module, terms[0].clone(), rhs);
+        self.push_gate_assign(module, terms[0].clone(), rhs, delay);
     }
 
     /// `buf`/`not`: all terminals but the last are outputs; the last is input.
@@ -366,6 +299,7 @@ impl<'a> Lower<'a> {
         inst: &SyntaxNode,
         gate: &str,
         terms: &[Expr],
+        delay: u64,
     ) {
         if terms.len() < 2 {
             self.err(
@@ -384,7 +318,7 @@ impl<'a> Lower<'a> {
             } else {
                 inp.clone()
             };
-            self.push_gate_assign(module, o.clone(), rhs);
+            self.push_gate_assign(module, o.clone(), rhs, delay);
         }
     }
 
@@ -397,6 +331,7 @@ impl<'a> Lower<'a> {
         inst: &SyntaxNode,
         gate: &str,
         terms: &[Expr],
+        delay: u64,
     ) {
         if terms.len() != 3 {
             self.err(inst.span(), format!("{gate} gate needs 3 terminals"));
@@ -420,7 +355,7 @@ impl<'a> Lower<'a> {
                 e: Box::new(Expr::Lit(Value::from_bits(vec![VX; w]))),
             }),
         };
-        self.push_gate_assign(module, terms[0].clone(), rhs);
+        self.push_gate_assign(module, terms[0].clone(), rhs, delay);
     }
 
     /// `ctrl === level` as a strict 1-bit compare.
@@ -458,6 +393,7 @@ impl<'a> Lower<'a> {
         gate: &str,
         terms: &[Expr],
         gated: bool,
+        delay: u64,
     ) {
         let n = if gated { 3 } else { 2 };
         if terms.len() != n {
@@ -490,12 +426,12 @@ impl<'a> Lower<'a> {
         if let Expr::Sig(id) = &terms[1] {
             self.netres.switch_nets.insert(*id);
         }
-        self.push_gate_assign(module, terms[0].clone(), rhs0);
-        self.push_gate_assign(module, terms[1].clone(), rhs1);
+        self.push_gate_assign(module, terms[0].clone(), rhs0, delay);
+        self.push_gate_assign(module, terms[1].clone(), rhs1, delay);
     }
 
-    fn push_gate_assign(&mut self, module: &mut ModuleIr, lhs: Expr, rhs: Expr) {
-        module.assigns.push(AssignIr { lhs, rhs });
+    fn push_gate_assign(&mut self, module: &mut ModuleIr, lhs: Expr, rhs: Expr, delay: u64) {
+        self.push_cont_assign(module, lhs, rhs, delay);
     }
 
     /// Declared width of an assign target when it is a plain signal.

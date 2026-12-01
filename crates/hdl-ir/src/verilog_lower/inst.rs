@@ -22,7 +22,7 @@ impl<'a> Lower<'a> {
         let (module_name, mut inst_name, i) = self.inst_header(&kids);
         // Gate primitives (`and g(o,a,b);`, unnamed and multi-instance forms
         // included) lower to continuous assigns, not to a module instance.
-        if super::gate::is_gate(&module_name) {
+        if super::netres::is_gate(&module_name) {
             self.lower_gate_inst(module, inst, &module_name, env);
             return;
         }
@@ -49,17 +49,56 @@ impl<'a> Lower<'a> {
             self.err(inst.span(), "instance without a name");
             return;
         }
-        self.inst_conns.insert(inst_name.clone(), conns.clone());
         if !self.gen_path.is_empty() {
             inst_name = format!("{}.{}", self.gen_path.join("."), inst_name);
         }
-        module.instances.push(InstIr {
-            module: module_name,
-            name: inst_name,
-            param_overrides,
-            conns,
-            config: None,
-        });
+        self.push_instances(
+            module,
+            &module_name,
+            &inst_name,
+            &param_overrides,
+            &conns,
+            kids.get(i).filter(|k| k.kind() == SyntaxKind::Range),
+            env,
+        );
+    }
+
+    /// Push one `InstIr` per instance — an instance range `m g[3:0](a, o);`
+    /// unrolls to one instance per bit, each terminal connected to that bit
+    /// (like a gate range).
+    #[allow(clippy::too_many_arguments)]
+    fn push_instances(
+        &mut self,
+        module: &mut ModuleIr,
+        module_name: &str,
+        inst_name: &str,
+        param_overrides: &[(Option<String>, Expr)],
+        conns: &[Conn],
+        range: Option<&SyntaxNode>,
+        env: &HashMap<String, Value>,
+    ) {
+        let bits: Vec<Option<usize>> = match range {
+            Some(r) => match self.range_indices(r, env) {
+                Some(v) => v.into_iter().map(Some).collect(),
+                None => return,
+            },
+            None => vec![None],
+        };
+        for b in bits {
+            let name = match b {
+                Some(bit) => format!("{inst_name}[{bit}]"),
+                None => inst_name.to_string(),
+            };
+            let bconns: Vec<Conn> = conns.iter().map(|c| self.bit_conn(c, b)).collect();
+            self.inst_conns.insert(name.clone(), bconns.clone());
+            module.instances.push(InstIr {
+                module: module_name.to_string(),
+                name,
+                param_overrides: param_overrides.to_vec(),
+                conns: bconns,
+                config: None,
+            });
+        }
     }
 
     /// Scan the instance header: module name, the `#(...)` parameter
@@ -143,5 +182,33 @@ impl<'a> Lower<'a> {
             (Some(n), None) => Conn::ByName(n),
             (None, None) => Conn::Positional(Expr::Lit(Value::x(1))),
         }
+    }
+}
+
+impl<'a> Lower<'a> {
+    /// One connection of a range instance, bit-selected to `bit` when the
+    /// instance is per-bit (`ByName` shorthand resolves to its whole signal
+    /// first, so it is wrapped too).
+    fn bit_conn(&self, c: &Conn, b: Option<usize>) -> Conn {
+        let Some(bit) = b else {
+            return c.clone();
+        };
+        match c {
+            Conn::Positional(e) => Conn::Positional(bit_expr(e, bit)),
+            Conn::Named(n, e) => Conn::Named(n.clone(), bit_expr(e, bit)),
+            Conn::ByName(n) => match self.sig_id(n) {
+                Some(id) => Conn::Positional(bit_expr(&Expr::Sig(id), bit)),
+                None => c.clone(),
+            },
+            Conn::Wildcard => c.clone(),
+        }
+    }
+}
+
+/// One terminal expr bit-selected to `bit` for a range instance.
+fn bit_expr(e: &Expr, bit: usize) -> Expr {
+    Expr::Idx {
+        e: Box::new(e.clone()),
+        i: Box::new(Expr::Lit(Value::from_u64(32, bit as u64))),
     }
 }
