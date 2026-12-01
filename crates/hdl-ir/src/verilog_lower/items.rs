@@ -122,16 +122,93 @@ impl<'a> Lower<'a> {
         if let Some(eq) = eq {
             let lhs = kids[..eq].iter().find(|k| is_expr_node(k.kind()));
             let rhs = kids[eq + 1..].iter().find(|k| is_expr_node(k.kind()));
+            let delay = kids
+                .iter()
+                .find(|k| k.kind() == SyntaxKind::Delay)
+                .map(|d| self.delay_fs(d, env))
+                .unwrap_or(0);
             match (lhs, rhs) {
-                (Some(l), Some(r)) => module.assigns.push(AssignIr {
-                    lhs: self.lower_expr(l, env),
-                    rhs: self.lower_expr(r, env),
-                }),
+                (Some(l), Some(r)) => {
+                    let lhs = self.lower_expr(l, env);
+                    let rhs = self.lower_expr(r, env);
+                    self.push_cont_assign(module, lhs, rhs, delay);
+                }
                 _ => self.err(item.span(), "malformed assign"),
             }
         } else {
             self.err(item.span(), "assign without `=`");
         }
+    }
+
+    /// Const-eval a `#delay` node to femtoseconds (timescale applied); the
+    /// first value of a `(rise, fall, ...)` list is the rise delay.
+    pub(super) fn delay_fs(&mut self, d: &SyntaxNode, env: &HashMap<String, Value>) -> u64 {
+        real_children(d)
+            .iter()
+            .find(|k| is_expr_node(k.kind()))
+            .map(|v| self.lower_expr(v, env))
+            .and_then(|e| const_eval(&e, env))
+            .and_then(|v| v.to_u64())
+            .map(|t| t * self.time_unit_fs)
+            .unwrap_or(0)
+    }
+
+    /// Push one continuous assign. A positive delay (explicit `#d` plus any
+    /// net delay declared on the target, `wire #5 w;`) desugars to an
+    /// `always @* #d lhs = rhs` process — the kernel's continuous-assign path
+    /// is zero-delay. Transport-delay approximation, not inertial.
+    pub(super) fn push_cont_assign(
+        &mut self,
+        module: &mut ModuleIr,
+        lhs: Expr,
+        rhs: Expr,
+        delay_fs: u64,
+    ) {
+        let net_delay = match &lhs {
+            Expr::Sig(id) => self.netres.delays.get(id).copied().unwrap_or(0),
+            _ => 0,
+        };
+        let total = delay_fs + net_delay;
+        if total == 0 {
+            module.assigns.push(AssignIr { lhs, rhs });
+            return;
+        }
+        let body = Stmt::Delay {
+            time_fs: total,
+            stmt: Box::new(Stmt::Assign {
+                lhs,
+                rhs: rhs.clone(),
+                nba: false,
+            }),
+        };
+        // Sensitivity is the RHS read set only (not the LHS, or the process
+        // would re-wake on its own delayed output). `initial` fires once at
+        // t=0 only for a constant RHS (no wake edges, so no re-trigger);
+        // with signal reads the t=0 start is left to the wake on the first
+        // RHS change — a t=0 start plus a t=0 RHS change would resume the
+        // suspended process instead of restarting it.
+        let mut sigs = Vec::new();
+        rhs.collect_sigs(&mut sigs);
+        sigs.sort_unstable();
+        sigs.dedup();
+        let initial = sigs.is_empty();
+        let sens = Sens::List(
+            sigs.into_iter()
+                .map(|sig| crate::ir::Edge {
+                    sig,
+                    kind: crate::ir::EdgeKind::Any,
+                    iff: None,
+                })
+                .collect(),
+        );
+        module.processes.push(ProcessIr {
+            kind: ProcKind::Always,
+            sens,
+            body,
+            origin: "delayed assign".to_string(),
+            gen_scope: self.gen_path.join("."),
+            initial,
+        });
     }
 
     /// A `generate` block: recurse into its for/if constructs and items.

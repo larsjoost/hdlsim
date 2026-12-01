@@ -25,6 +25,7 @@ mod inst;
 mod items;
 mod literals;
 mod module;
+mod netres;
 mod pattern;
 mod proc;
 mod stmt;
@@ -34,12 +35,11 @@ mod stream;
 mod types;
 mod udp;
 
+pub(crate) use ce_func::{ce_stmt, CeFlow};
+pub(crate) use const_eval::{ce_impl, CE_DEPTH, CE_MAX_DEPTH};
 pub use const_eval::{const_eval, const_eval_f, const_eval_f_with_pkgs};
 pub use literals::parse_int_literal;
 pub use stream::stream_reverse;
-// Path stability for the sibling const-eval modules.
-pub(crate) use ce_func::{ce_stmt, CeFlow};
-pub(crate) use const_eval::{ce_impl, CE_DEPTH, CE_MAX_DEPTH};
 
 /// Lower one parsed file into modules plus diagnostics, with the LRM default
 /// time unit of 1 ns.
@@ -113,7 +113,7 @@ fn lowerer_from_scope<'a>(
         class_mems: HashMap::new(),
         cur_class: None,
         inst_conns: HashMap::new(),
-        netres: gate::NetState::default(),
+        netres: netres::NetState::default(),
         udps: HashMap::new(),
         sig_dims: HashMap::new(),
         gen_path: Vec::new(),
@@ -336,7 +336,7 @@ struct Lower<'a> {
     /// Instance name → port connections, for hierarchical reads `inst.port`.
     inst_conns: HashMap<String, Vec<Conn>>,
     /// Gate/resolved-net state of the current module (see `gate.rs`).
-    netres: gate::NetState,
+    netres: netres::NetState,
     /// File-scope UDP definitions: name → parsed `primitive` table (udp.rs).
     udps: HashMap<String, udp::UdpDef>,
     /// Per-module: signal id → declared unpacked dims (foreach multi-index).

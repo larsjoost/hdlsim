@@ -394,3 +394,27 @@ fn parses_matches_operator_as_bin_expr_ident() {
     assert!(bin.contains("Ident \"matches\""), "{}", bin);
     assert!(bin.contains("4'b1??0") || bin.contains("'b"), "{}", bin);
 }
+
+#[test]
+fn parses_module_instance_range() {
+    // `m g[3:0](a, o);` — the range is a Range child of the Inst node.
+    let sexp = ok("module m(input a, output o); endmodule\nmodule tb; wire a, o; m g[3:0](a, o); m h(a, o); endmodule\n");
+    let inst = sexp.split("(Inst").nth(1).unwrap_or("");
+    assert!(inst.contains("(Range"), "{}", inst);
+    let inst2 = sexp.split("(Inst").nth(2).unwrap_or("");
+    assert!(!inst2.contains("(Range"), "{}", inst2);
+}
+
+#[test]
+fn parses_gate_delay_net_delay_and_decl_strengths() {
+    // Gate/UDP instantiation delay: `and #5 g(o, a);` — Delay child of Inst.
+    let sexp = ok("module tb; wire a, o; and #5 g(o, a); endmodule\n");
+    let inst = sexp.split("(Inst").nth(1).unwrap_or("");
+    assert!(inst.contains("(Delay"), "{}", inst);
+    // Net declaration strength + delay: `wire (strong1, pull0) #5 w;`
+    let sexp = ok("module tb; wire (strong1, pull0) [3:0] #5 w; endmodule\n");
+    let decl = sexp.split("(Decl").nth(1).unwrap_or("");
+    assert!(decl.contains("Ident \"pull0\""), "{}", decl);
+    assert!(decl.contains("(Delay"), "{}", decl);
+    assert!(decl.contains("(Range"), "{}", decl);
+}

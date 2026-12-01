@@ -264,28 +264,88 @@ impl<'a> Lower<'a> {
                 "supply1" => Some(crate::value::V1),
                 _ => None,
             });
+        // Net drive strengths (`wire (pull1) w;`) and net delay (`wire #5 w;`).
+        let strengths = self.decl_strengths(&dk);
+        let pull_bit = strengths.iter().find_map(|s| match s.as_str() {
+            "pull0" => Some(crate::value::V0),
+            "pull1" => Some(crate::value::V1),
+            _ => None,
+        });
+        let net_delay = dk
+            .iter()
+            .find(|k| k.kind() == SyntaxKind::Delay)
+            .map(|d| self.delay_fs(d, env))
+            .unwrap_or(0);
         for (i, k) in dk.iter().enumerate() {
             if k.kind() == SyntaxKind::Name {
                 self.register_decl_name(module, &dk, i, k, width, is_real, &tname, env);
                 if let Some(id) = self.sig_id(&self.text(k)) {
-                    if let Some(nk) = net_kind {
-                        self.netres.resolved_nets.insert(id, nk);
-                    }
-                    if let Some(b) = supply_bit {
-                        module.assigns.push(crate::ir::AssignIr {
-                            lhs: crate::ir::Expr::Sig(id),
-                            rhs: crate::ir::Expr::Lit(crate::value::Value::from_bits(vec![
-                                b;
-                                width
-                                    .max(
-                                        1
-                                    )
-                            ])),
-                        });
-                    }
+                    self.register_decl_extras(
+                        module, id, net_kind, pull_bit, net_delay, supply_bit, width,
+                    );
                 }
             }
         }
+    }
+
+    /// Per-name extras of a declaration: resolved-net kind, pull strength,
+    /// net delay, and the `supply0`/`supply1` constant driver.
+    #[allow(clippy::too_many_arguments)]
+    fn register_decl_extras(
+        &mut self,
+        module: &mut ModuleIr,
+        id: SigId,
+        net_kind: Option<super::netres::NetKind>,
+        pull_bit: Option<u8>,
+        net_delay: u64,
+        supply_bit: Option<u8>,
+        width: usize,
+    ) {
+        if let Some(nk) = net_kind {
+            self.netres.resolved_nets.insert(id, nk);
+        }
+        if let Some(b) = pull_bit {
+            self.netres.pull_drivers.push((id, b));
+            if net_kind.is_none() {
+                // A pull strength makes even a plain wire resolve like tri,
+                // with the pull as the idle value.
+                self.netres
+                    .resolved_nets
+                    .insert(id, super::netres::NetKind::Tri);
+            }
+        }
+        if net_delay > 0 {
+            self.netres.delays.insert(id, net_delay);
+        }
+        if let Some(b) = supply_bit {
+            module.assigns.push(crate::ir::AssignIr {
+                lhs: crate::ir::Expr::Sig(id),
+                rhs: crate::ir::Expr::Lit(crate::value::Value::from_bits(vec![b; width.max(1)])),
+            });
+        }
+    }
+
+    /// Drive-strength names of a declaration's first `(…)` group when it is
+    /// a strength list (`wire (strong1, pull0) w;`), else empty (the
+    /// `trireg (small)` charge-strength group is not one).
+    fn decl_strengths(&self, dk: &[SyntaxNode]) -> Vec<String> {
+        let mut out = Vec::new();
+        for (i, k) in dk.iter().enumerate() {
+            if k.kind() == SyntaxKind::Punct && self.text(k) == "(" {
+                for k2 in &dk[i + 1..] {
+                    if k2.kind() == SyntaxKind::Punct && self.text(k2) == ")" {
+                        break;
+                    }
+                    if k2.kind() == SyntaxKind::Ident
+                        && super::netres::is_strength_text(&self.text(k2))
+                    {
+                        out.push(self.text(k2));
+                    }
+                }
+                break;
+            }
+        }
+        out
     }
 
     /// The declaration is `real`, or names a user type marked real.

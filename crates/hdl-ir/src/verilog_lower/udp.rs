@@ -268,6 +268,11 @@ impl<'a> Lower<'a> {
             return;
         };
         let kids = real_children(inst);
+        let delay = kids
+            .iter()
+            .find(|k| k.kind() == SyntaxKind::Delay)
+            .map(|d| self.delay_fs(d, env))
+            .unwrap_or(0);
         for gi in self.gate_instance_groups(&kids, inst, env) {
             self.lower_udp_inst(
                 module,
@@ -276,6 +281,7 @@ impl<'a> Lower<'a> {
                 &gi.terms,
                 gi.range.as_ref(),
                 inst.span(),
+                delay,
                 env,
             );
         }
@@ -292,6 +298,7 @@ impl<'a> Lower<'a> {
         terms: &[Expr],
         range: Option<&SyntaxNode>,
         span: hdl_syntax::source::Span,
+        delay: u64,
         env: &HashMap<String, Value>,
     ) {
         let terms = terms.to_vec();
@@ -310,7 +317,7 @@ impl<'a> Lower<'a> {
             if def.sequential {
                 self.lower_udp_seq(module, name, def, &bterms, b);
             } else {
-                self.lower_udp_comb(module, def, &bterms);
+                self.lower_udp_comb(module, def, &bterms, delay);
             }
         }
     }
@@ -344,7 +351,7 @@ impl<'a> Lower<'a> {
     }
 
     /// Combinational UDP: one continuous assign, a Cond chain over entries.
-    fn lower_udp_comb(&mut self, module: &mut ModuleIr, def: &UdpDef, terms: &[Expr]) {
+    fn lower_udp_comb(&mut self, module: &mut ModuleIr, def: &UdpDef, terms: &[Expr], delay: u64) {
         let inputs = &terms[1..];
         let mut acc = Expr::Lit(Value::from_bit(VX));
         for e in def.entries.iter().rev() {
@@ -354,10 +361,8 @@ impl<'a> Lower<'a> {
                 e: Box::new(acc),
             };
         }
-        module.assigns.push(AssignIr {
-            lhs: terms[0].clone(),
-            rhs: acc,
-        });
+        let lhs = terms[0].clone();
+        self.push_cont_assign(module, lhs, acc, delay);
     }
 
     /// Sequential UDP: an internal state bit (init from the UDP's `initial`),
