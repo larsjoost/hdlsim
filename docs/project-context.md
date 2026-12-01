@@ -39,7 +39,7 @@ dependency order. `std`/`ieee` are built in as real VHDL sources embedded with
 
 | Layer     | Technology | Version / notes |
 |-----------|------------|-----------------|
-| Language  | Rust       | Workspace under `crates/`, vetted deps in `[workspace.dependencies]` |
+| Language  | Rust       | Workspace under `crates/`, common deps in `[workspace.dependencies]` |
 | CI        | GitHub Actions | `.github/workflows/ci.yml` |
 
 ## Build commands

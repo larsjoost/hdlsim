@@ -2,10 +2,10 @@
 
 [![CI](https://github.com/larsjoost/hdlsim/actions/workflows/ci.yml/badge.svg)](https://github.com/larsjoost/hdlsim/actions/workflows/ci.yml)
 
-A self-contained VHDL + Verilog simulator written in Rust with only a small,
-vetted set of common external crates (declared in `[workspace.dependencies]`),
+A self-contained VHDL + Verilog simulator written in Rust, depending only on
+common general-purpose external crates (declared in `[workspace.dependencies]`),
 and no wrapping of GHDL, Icarus Verilog, Verilator, or any other existing
-simulator. Lexers, parsers, library manager, elaboration, simulation kernel, and
+simulator. VHDL/Verilog-specific crates (other HDL tools/parsers) are not used. Lexers, parsers, library manager, elaboration, simulation kernel, and
 the graphical wave display are all implemented here.
 
 **Primary aim: the debug and verification tool for AI-driven VHDL/Verilog
@@ -125,7 +125,7 @@ cargo install hdlsim                  # from crates.io (once published)
 ```
 
 All six workspace crates (`hdl-syntax`, `hdl-lib`, `hdl-ir`, `hdl-sim`,
-`hdl-wave`, `hdlsim`) depend only on the vetted common crates from
+`hdl-wave`, `hdlsim`) depend only on common general-purpose crates from
 `[workspace.dependencies]` and are published-ready
 (`[workspace.package]` metadata + `repository`/`license` fields), so external
 tools can depend on e.g. `hdl-sim` or `hdl-syntax` directly to reuse the
