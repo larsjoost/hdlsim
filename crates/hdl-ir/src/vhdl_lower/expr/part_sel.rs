@@ -234,10 +234,13 @@ impl<'a> Lower<'a> {
     /// Slice of a record field that is itself an array
     /// (`r.options(0 to n)`, `r.description(1 to len)`): the
     /// bounds are element positions inside the field's packed
-    /// value. Field-array elements address MSB-first (element 0
-    /// = most significant bits, matching `$const_idx` reads), so
-    /// the bounds remap like an ascending signal slice over a
-    /// carrier of the field's bit width.
+    /// value. Bounds arrive normalized (msb = high index, lsb =
+    /// low index). An ascending (or direction-unknown) field
+    /// addresses MSB-first (element 0 = most significant bits,
+    /// matching `$const_idx` reads), so the bounds remap like an
+    /// ascending signal slice over a carrier of the field's bit
+    /// width; a descending field addresses LSB-first (element k =
+    /// value bits [(k-lo)·ew …]), like the plain-signal path.
     fn field_array_slice(
         &mut self,
         base: &Option<SyntaxNode>,
@@ -249,17 +252,16 @@ impl<'a> Lower<'a> {
         if !matches!(base_e, Expr::Sel { .. }) {
             return None;
         }
-        let (flo, few, fw) = base
+        let (flo, few, fw, f_asc) = base
             .as_ref()
             .and_then(|b| self.field_array_shape(&self.text(b)))?;
-        let w_e = Expr::Lit(Value::from_u64(32, fw));
         let lo_e = Expr::Lit(Value::from_u64(32, flo.max(0) as u64));
-        let off_left = Expr::Bin {
+        let off_low = Expr::Bin {
             op: BinOp::Sub,
             l: Box::new(self.lower_expr(lsb, env)),
             r: Box::new(lo_e.clone()),
         };
-        let off_right = Expr::Bin {
+        let off_high = Expr::Bin {
             op: BinOp::Sub,
             l: Box::new(self.lower_expr(msb, env)),
             r: Box::new(lo_e),
@@ -269,29 +271,44 @@ impl<'a> Lower<'a> {
             l: Box::new(e),
             r: Box::new(Expr::Lit(Value::from_u64(32, k))),
         };
+        let (msb_e, lsb_e) = if f_asc == Some(false) {
+            (
+                Expr::Bin {
+                    op: BinOp::Add,
+                    l: Box::new(scaled(off_high, few)),
+                    r: Box::new(Expr::Lit(Value::from_u64(32, few - 1))),
+                },
+                scaled(off_low, few),
+            )
+        } else {
+            (
+                Expr::Bin {
+                    op: BinOp::Sub,
+                    l: Box::new(Expr::Bin {
+                        op: BinOp::Sub,
+                        l: Box::new(Expr::Lit(Value::from_u64(32, fw))),
+                        r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
+                    }),
+                    r: Box::new(scaled(off_low, few)),
+                },
+                Expr::Bin {
+                    op: BinOp::Sub,
+                    l: Box::new(Expr::Lit(Value::from_u64(32, fw))),
+                    r: Box::new(scaled(
+                        Expr::Bin {
+                            op: BinOp::Add,
+                            l: Box::new(off_high),
+                            r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
+                        },
+                        few,
+                    )),
+                },
+            )
+        };
         Some(Expr::Sel {
             e: Box::new(base_e.clone()),
-            msb: Box::new(Expr::Bin {
-                op: BinOp::Sub,
-                l: Box::new(Expr::Bin {
-                    op: BinOp::Sub,
-                    l: Box::new(w_e),
-                    r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
-                }),
-                r: Box::new(scaled(off_left, few)),
-            }),
-            lsb: Box::new(Expr::Bin {
-                op: BinOp::Sub,
-                l: Box::new(Expr::Lit(Value::from_u64(32, fw))),
-                r: Box::new(scaled(
-                    Expr::Bin {
-                        op: BinOp::Add,
-                        l: Box::new(off_right),
-                        r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
-                    },
-                    few,
-                )),
-            }),
+            msb: Box::new(msb_e),
+            lsb: Box::new(lsb_e),
         })
     }
 

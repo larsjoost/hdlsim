@@ -107,7 +107,14 @@ pub enum TypeInfo {
     },
     /// Record type: fields as (name, width, signed) in declaration order.
     /// Lowered as one flat vector; the first declared field is the MSB.
-    Record { fields: Vec<(String, usize, bool)> },
+    /// `field_asc` carries the field's array direction when the field is
+    /// constrained at the record declaration (ascending = `Some(true)`,
+    /// descending = `Some(false)`, unconstrained/unknown = `None`) — element
+    /// and slice reads of a field need it to map indices to bits.
+    Record {
+        fields: Vec<(String, usize, bool)>,
+        field_asc: Vec<Option<bool>>,
+    },
     /// Protected type (VHDL-2008): objects are 64-bit handles into the
     /// simulator's object store (same model as SV classes); state lives in
     /// the object word, methods are `t::m` functions.

@@ -55,7 +55,7 @@ impl<'a> Lower<'a> {
     /// Field layout of a record type name: (field name, lsb offset, width)
     /// per field, in declaration order (first field = MSB of the flat vector).
     pub(super) fn record_fields_of_type(&self, type_name: &str) -> Vec<(String, usize, usize)> {
-        let Some(TypeInfo::Record { fields }) = self.types.get(type_name) else {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(type_name) else {
             return Vec::new();
         };
         let total: usize = fields.iter().map(|f| f.1).sum();

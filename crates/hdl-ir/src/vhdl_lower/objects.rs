@@ -111,7 +111,7 @@ impl<'a> Lower<'a> {
         val: Value,
         tn: &str,
     ) {
-        let Some(TypeInfo::Record { fields }) = self.types.get(tn) else {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
             return;
         };
         let width = fields.iter().map(|f| f.1).sum::<usize>().max(1);
@@ -440,7 +440,7 @@ impl<'a> Lower<'a> {
         let mut cur = tn.to_string();
         let mut base_lsb = 0usize;
         for (si, seg) in segs.iter().enumerate() {
-            let TypeInfo::Record { fields } = self.types.get(&cur)? else {
+            let TypeInfo::Record { fields, .. } = self.types.get(&cur)? else {
                 return None;
             };
             // Protected type (registered as an empty record): any member
@@ -485,7 +485,7 @@ impl<'a> Lower<'a> {
     }
 
     pub(super) fn collect_real_ranges(&self, tn: &str, base: usize, out: &mut Vec<(u32, u32)>) {
-        let Some(TypeInfo::Record { fields }) = self.types.get(tn) else {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
             return;
         };
         let total: usize = fields.iter().map(|f| f.1).sum();

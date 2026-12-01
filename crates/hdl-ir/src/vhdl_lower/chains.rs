@@ -238,7 +238,7 @@ impl<'a> Lower<'a> {
         cur_ty: String,
         f: &String,
     ) -> Option<(Expr, String, Option<ChainDims>)> {
-        let Some(TypeInfo::Record { fields }) = self.types.get(&cur_ty) else {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(&cur_ty) else {
             return None;
         };
         let total: usize = fields.iter().map(|fd| fd.1).sum();
@@ -334,7 +334,7 @@ impl<'a> Lower<'a> {
         let is_mem = self.mems.get(&sid).copied().is_some();
         if !is_mem && args.len() == 1 {
             let elem_rec_w = root_ty.as_ref().and_then(|en| match self.types.get(en) {
-                Some(TypeInfo::Record { fields }) => {
+                Some(TypeInfo::Record { fields, .. }) => {
                     Some(fields.iter().map(|f| f.1).sum::<usize>().max(1))
                 }
                 _ => None,
