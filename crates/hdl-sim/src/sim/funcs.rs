@@ -239,19 +239,23 @@ impl Simulator {
         shapes: &[ShapeBind],
         caller: Option<&mut Vec<Value>>,
     ) {
-        let f = self.flat.functions[fi].clone();
-        // Procedure bodies are per-call clones — their node addresses churn,
-        // so type-flag memoization must stay off here even when a function
-        // body called us (see sim/type_flags.rs).
+        // The body executes from the lifetime-stable `fn_bodies` copy (one
+        // `Rc` bump per call, no deep clone), so its node addresses are valid
+        // memo keys and the stable-tree/expr-memo gates stay as the caller
+        // set them — unlike the old per-call `FlatFunc` clone, whose addresses
+        // churned and forced them off (see sim/type_flags.rs).
         // Same recursion guard as `run_func` (shared `fn_depth`, so function
         // ↔ procedure call chains count together). Procedure calls from a
         // process count toward the same runaway-call budget.
+        let name = self.flat.functions[fi].name.clone();
+        let modes = self.flat.functions[fi].modes.clone();
+        let body = std::sync::Arc::clone(&self.fn_bodies[fi]);
         let d = self.fn_depth.get() + 1;
         if d > self.max_func_depth {
-            self.fn_recursion.borrow_mut().get_or_insert(f.name.clone());
+            self.fn_recursion.borrow_mut().get_or_insert(name);
             return;
         }
-        self.count_runaway_call(&f.name);
+        self.count_runaway_call(&name);
         if self.fn_runaway_hit.get() {
             return; // unwind (see run_func)
         }
@@ -259,20 +263,16 @@ impl Simulator {
         self.fn_stack.borrow_mut().push(fi);
         let mut lvals = self.proc_frame(fi, args, shapes, caller.as_deref());
         let saved_fn = self.cur_fn.replace(Some(fi));
-        let saved_memo = self.expr_memo.replace(false);
-        let saved_stable = self.stable_trees.replace(false);
         let mut runner = ProcRunner {
             sim: self,
             locals: &mut lvals,
             returned: false,
         };
-        runner.exec(&f.body);
-        self.expr_memo.set(saved_memo);
-        self.stable_trees.set(saved_stable);
+        runner.exec(&body);
         self.cur_fn.set(saved_fn);
         self.fn_depth.set(d - 1);
         self.fn_stack.borrow_mut().pop();
-        self.copy_back_formals(&f.modes, args, &lvals, caller); // §4.3 inout/out copy-back
+        self.copy_back_formals(&modes, args, &lvals, caller); // §4.3 inout/out copy-back
     }
 
     /// Build a procedure callee frame: return slot, bound actuals (never

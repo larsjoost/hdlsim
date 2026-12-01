@@ -140,7 +140,7 @@ impl Simulator {
             Expr::Signed(e) => self.eval_tree(e, locals),
             Expr::Sel { e, msb, lsb } => self.eval_sel(e, msb, lsb, locals),
             Expr::Idx { e, i } => self.eval_idx(e, i, locals),
-            Expr::Call { name, args, shapes } => self.eval_call(name, args, shapes, locals),
+            Expr::Call { name, args, shapes } => self.eval_call(e, name, args, shapes, locals),
         }
     }
 

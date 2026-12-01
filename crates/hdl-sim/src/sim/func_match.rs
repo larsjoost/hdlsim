@@ -160,7 +160,7 @@ impl Simulator {
     /// unconstrained/unknown and fits anything. A Sig id resolves in the
     /// caller's locals first (function slots), then global signals; an id
     /// in neither must not panic — it counts as width-unknown.
-    fn func_arg_width(&self, a: &Expr, locals: Option<&Vec<Value>>) -> usize {
+    pub(super) fn func_arg_width(&self, a: &Expr, locals: Option<&Vec<Value>>) -> usize {
         match a {
             Expr::Sig(s)
                 if locals.is_none_or(|l| (*s as usize) >= l.len())

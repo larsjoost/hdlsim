@@ -35,6 +35,16 @@ impl Simulator {
             );
             self.proc_roots.push(root);
         }
+        // Function/procedure bodies: one stable heap copy each, so procedure
+        // calls execute the body by reference (cheap `Rc` clone) instead of
+        // deep-cloning the `FlatFunc` per call — and node addresses stay
+        // valid as memo keys for the simulator's whole lifetime.
+        self.fn_bodies = self
+            .flat
+            .functions
+            .iter()
+            .map(|f| std::sync::Arc::clone(&f.body))
+            .collect();
     }
 }
 

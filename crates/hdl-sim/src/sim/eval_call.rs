@@ -16,11 +16,35 @@ use hdl_ir::elab::FlatSigId;
 use hdl_ir::value::{is_xz, Value, V0, V1, VDASH, VU, VX, VZ};
 use hdl_ir::{Expr, ShapeBind};
 
+/// Memo key for call-site overload resolution (`eval_call`): the call node's
+/// address (stable trees only — cloned trees churn and never memoize), the
+/// frame-length tag, the currently executing function (the pass-through
+/// self-call guard in `func_match` depends on it), and the actual widths the
+/// width-first picker sees. All of these determine `func_match_shaped`'s
+/// result, so a hit is exactly what a fresh resolution would return.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct CallKey {
+    pub site: usize,
+    pub tag: u32,
+    pub cur_fn: Option<usize>,
+    pub nargs: u8,
+    pub widths: [u32; CALL_KEY_MAX_ARGS],
+}
+
+/// Args beyond this skip the memo (key would not fit) — calls that wide are
+/// rare enough that re-resolving them costs nothing measurable.
+const CALL_KEY_MAX_ARGS: usize = 8;
+/// Memo size cap, mirroring the bytecode cache's `CODE_CAP`.
+const CALL_TARGET_CAP: usize = 4096;
+
 impl Simulator {
     /// Evaluate a call expression: system functions first, then SV class
     /// constructs, then user functions. An unknown name reads X.
+    /// `site` is the `Expr::Call` node (null when the call does not come from
+    /// an expression node, e.g. a syscall statement).
     pub(super) fn eval_call(
         &self,
+        site: *const Expr,
         name: &str,
         args: &[Expr],
         shapes: &[ShapeBind],
@@ -32,10 +56,51 @@ impl Simulator {
         if let Some(v) = self.eval_class_call(name, args, locals) {
             return v;
         }
-        if let Some(fi) = self.func_match_shaped(name, args, shapes, locals) {
-            return self.run_func(fi, args, shapes, locals);
+        // User-function resolution is a pure function of the key fields, so
+        // memoize it per call site: the per-call lowercase allocation, hash
+        // probe, and per-candidate width scan then run once per site instead
+        // of once per evaluation. Skipped while tracing (the trace lives in
+        // the resolution path) and for unstable trees.
+        let memo = self.stable_trees.get()
+            && !self.trace_dispatch
+            && !self.trace_picked
+            && args.len() <= CALL_KEY_MAX_ARGS
+            && !site.is_null();
+        let key = if memo {
+            let tag = locals.map_or(0, |l| l.len() as u32 + 1);
+            let mut widths = [0u32; CALL_KEY_MAX_ARGS];
+            for (i, a) in args.iter().enumerate() {
+                widths[i] = self.func_arg_width(a, locals) as u32;
+            }
+            Some(CallKey {
+                site: site as usize,
+                tag,
+                cur_fn: self.cur_fn.get(),
+                nargs: args.len() as u8,
+                widths,
+            })
+        } else {
+            None
+        };
+        if let Some(k) = key {
+            if let Some(hit) = self.call_target.borrow().get(&k) {
+                return match hit {
+                    Some(fi) => self.run_func(*fi, args, shapes, locals),
+                    None => Value::x(32),
+                };
+            }
         }
-        Value::x(32)
+        let resolved = self.func_match_shaped(name, args, shapes, locals);
+        if let Some(k) = key {
+            let mut map = self.call_target.borrow_mut();
+            if map.len() < CALL_TARGET_CAP {
+                map.insert(k, resolved);
+            }
+        }
+        match resolved {
+            Some(fi) => self.run_func(fi, args, shapes, locals),
+            None => Value::x(32),
+        }
     }
 
     /// The system-function head of `eval_call`: `Some(value)` when `name`
