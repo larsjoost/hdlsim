@@ -32,7 +32,7 @@ impl Simulator {
         if let Some(v) = self.eval_class_call(name, args, locals) {
             return v;
         }
-        if let Some(fi) = self.func_match(name, args, locals) {
+        if let Some(fi) = self.func_match_shaped(name, args, shapes, locals) {
             return self.run_func(fi, args, shapes, locals);
         }
         Value::x(32)

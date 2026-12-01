@@ -248,6 +248,12 @@ impl<'a> Lower<'a> {
         type_mark: Option<&SyntaxNode>,
         constraint: Option<&SyntaxNode>,
     ) {
+        // Slot ids are reused across subprogram bodies: an untyped
+        // re-registration must clear a previously lowered same-numbered
+        // slot's type mark, or dispatch hints would mislabel this object.
+        if type_mark.is_none() {
+            self.sig_type.remove(&id);
+        }
         if let Some(c) = constraint {
             if let Some(asc) = self.constraint_ascending(c) {
                 // The low bound must fold on its own — a dynamic high bound
@@ -270,6 +276,9 @@ impl<'a> Lower<'a> {
                 .unwrap_or("")
                 .to_ascii_lowercase();
             self.sig_class.insert(id, self.obj_class_of_type(&tn));
+            // The declared type mark rides on call-site shape binds so
+            // dispatch can reject type-illegal same-width overloads.
+            self.sig_type.insert(id, tn.clone());
             if let Some(ew) = self.array_elem_width(&tn) {
                 // Overwrite even for 1-bit elements: slot ids are reused
                 // across subprogram bodies, and a stale multi-bit element

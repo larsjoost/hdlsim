@@ -249,11 +249,19 @@ pub struct FormalShape {
 /// direction as expressions evaluated in the caller's context. Keyed by
 /// formal position, not carried in `args`, so overload candidates that need
 /// no shape ignore it and every arity/width dispatch check stays untouched.
+///
+/// `ty` is the actual's declared (lowercased) type mark, empty when unknown.
+/// A bind exists only for formals that are unconstrained in some candidate,
+/// and the mark lets dispatch separate same-width overloads whose formals
+/// differ only by type (`conv_integer(unsigned)` vs
+/// `conv_integer(std_ulogic_vector)`, both w1): VHDL has no implicit
+/// conversion between them, so only the type-matching candidate is legal.
 #[derive(Clone, Debug, Serialize)]
 pub struct ShapeBind {
     pub formal: usize,
     pub lo: Expr,
     pub asc: Expr,
+    pub ty: String,
 }
 
 #[derive(Clone, Debug, Serialize)]

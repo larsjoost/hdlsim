@@ -188,6 +188,7 @@ impl<'a> Lower<'a> {
             sig_class: HashMap::new(),
             arith_visible: false,
             sig_rec: HashMap::new(),
+            sig_type: HashMap::new(),
             pkg_sig_types: HashMap::new(),
             pkg_sig_widths: HashMap::new(),
             sig_elem_rec: HashMap::new(),

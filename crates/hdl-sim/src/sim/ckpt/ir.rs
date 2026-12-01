@@ -23,6 +23,7 @@ pub(super) fn w_call(w: &mut W, name: &str, args: &[Expr], shapes: &[ShapeBind])
         w.u32(b.formal as u32);
         w_expr(w, &b.lo);
         w_expr(w, &b.asc);
+        w.str(&b.ty);
     }
 }
 
@@ -190,6 +191,7 @@ pub(super) fn r_call(r: &mut R) -> Result<(String, Vec<Expr>, Vec<ShapeBind>), S
             formal,
             lo: r_expr(r)?,
             asc: r_expr(r)?,
+            ty: r.str()?,
         });
     }
     Ok((name, args, shapes))

@@ -290,6 +290,9 @@ impl<'a> Lower<'a> {
 
     /// Other type conversions are bit-identical.
     fn type_convert_call(&self, fname: &str, args: &[Expr]) -> Option<Expr> {
+        if args.len() != 1 {
+            return None;
+        }
         if matches!(
             fname,
             "std_logic_vector"
@@ -301,8 +304,13 @@ impl<'a> Lower<'a> {
                 | "boolean"
                 | "string"
                 | "char"
-        ) && args.len() == 1
-        {
+        ) {
+            return Some(args[0].clone());
+        }
+        // A user type or subtype used as a conversion (`exponent_t(w(1 to
+        // 8))`): bit-identical like the built-in vector conversions. A
+        // subprogram sharing the type's name stays a call.
+        if self.types.contains_key(fname) && !self.funcs.contains_key(fname) {
             return Some(args[0].clone());
         }
         None

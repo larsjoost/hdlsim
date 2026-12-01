@@ -439,6 +439,7 @@ impl Simulator {
                     formal: b.formal,
                     lo: self.concretize_target(&b.lo),
                     asc: self.concretize_target(&b.asc),
+                    ty: b.ty.clone(),
                 })
                 .collect(),
         }
