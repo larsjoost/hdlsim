@@ -45,7 +45,6 @@ pub(super) fn build_primary(
 /// wholesale (it owns the top), foreign partitions' owned signals, and the
 /// terminal flags (OR-merged; first failure span wins).
 fn merge_part_result(primary: &mut Simulator, plan: &Plan, p: usize, res: PartResult) {
-    let n_sig = primary.vals.len();
     if p == 0 {
         // Lockstep: every partition ends at the same timestamp.
         primary.time = res.time;
@@ -53,9 +52,8 @@ fn merge_part_result(primary: &mut Simulator, plan: &Plan, p: usize, res: PartRe
         primary.prev = res.prev;
         primary.mems = res.mems;
     } else {
-        let owns = &plan.parts[p].owns_sig;
-        for s in 0..n_sig {
-            if owns[s] {
+        for (s, owned) in plan.parts[p].owns_sig.iter().enumerate() {
+            if *owned {
                 primary.vals[s] = res.vals[s].clone();
                 primary.prev[s] = res.prev[s].clone();
                 if !res.mems[s].is_empty() {

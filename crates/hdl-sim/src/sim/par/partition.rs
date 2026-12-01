@@ -31,7 +31,10 @@ pub(super) struct Plan {
 
 /// Partition `flat` into at most `k` partitions; `None` = run serially.
 pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
-    if k < 2 || has_nondet_calls(flat) {
+    if k < 2 {
+        return None;
+    }
+    if has_nondet_calls(flat) {
         return None;
     }
     let n_sig = flat.signals.len();
@@ -41,12 +44,6 @@ pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
     let (k, comp_part) = deal_clusters(&mut uf, n_proc, n_assign, k);
     let owner = assign_ownership(flat, &comp_part, n_proc, n_sig);
     let readers = compute_readers(flat, &comp_part, n_proc, &owner, n_sig);
-    // Memory shared across partitions cannot be exchanged per delta.
-    for (s, sig) in flat.signals.iter().enumerate() {
-        if sig.mem.is_some() && !readers[s].is_empty() {
-            return None;
-        }
-    }
     // An NBA-written (`<=`, VHDL signal assign) boundary signal read by a
     // foreign *continuous* assign is not safe to exchange per delta round:
     // the reader's re-evaluation timing within the timestamp depends on

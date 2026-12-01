@@ -241,7 +241,10 @@ impl Simulator {
             _ => {
                 // A recursion-guard latch set while the last processes
                 // ran must be reported here: the loop-top check would
-                // never run again once the event queue is empty.
+                // never run again once the event queue is empty. The
+                // slot-spill latch is warning-only: report without
+                // changing the flow.
+                self.report_slot_spill();
                 let latched = self.report_fn_recursion() || self.report_fn_runaway();
                 if latched {
                     return Step::Done;
@@ -267,6 +270,7 @@ impl Simulator {
         if self.report_fn_recursion() {
             return true;
         }
+        self.report_slot_spill();
         self.report_fn_runaway()
     }
 

@@ -1,5 +1,5 @@
-//! Array-of-vector element indexing, function-slot shape capture, and
-//! real-typed port kinds regress:
+//! Array-of-vector element indexing, function-slot shape capture,
+//! real-typed port kinds, and unconstrained-formal shape regress:
 //!
 //! - `sig(k)` on a 1-D array of multi-bit elements selects the whole
 //!   element (not one bit of element 0), and a concat with a slice of it
@@ -9,6 +9,10 @@
 //!   post-install capture wrote slot widths over real objects.
 //! - A real-typed port keeps `SigKind::Real`, so an expression actual
 //!   bridged through the hidden port signal does not quantize the f64.
+//! - A shape-bound (unconstrained) formal's frame value keeps the
+//!   actual's width, so `'length` inside the function reports the
+//!   actual's element count (padded formals made `data'length` read the
+//!   declared slot width and drove dynamic slices out of range).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -72,6 +76,27 @@ fn array_of_vector_element_read_selects_whole_element() {
 #[test]
 fn real_in_port_expression_actual_keeps_f64() {
     let (out, stdout, stderr) = run_fixture("tb_real_port_actual", "vhdl_real_port_actual_tb.vhd");
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PROBE PASS"),
+        "expected PROBE PASS in output\n{}{}",
+        stdout,
+        stderr
+    );
+}
+
+#[test]
+fn unconstrained_formal_length_reports_actual_width() {
+    let (out, stdout, stderr) = run_fixture(
+        "tb_unconstrained_formal_len",
+        "vhdl_unconstrained_formal_len_tb.vhd",
+    );
     assert!(
         out.status.success(),
         "expected exit 0, got {:?}\n{}{}",

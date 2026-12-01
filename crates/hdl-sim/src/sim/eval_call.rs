@@ -82,13 +82,15 @@ impl Simulator {
         } else {
             None
         };
-        if let Some(k) = key {
-            if let Some(hit) = self.call_target.borrow().get(&k) {
-                return match hit {
-                    Some(fi) => self.run_func(*fi, args, shapes, locals),
-                    None => Value::x(32),
-                };
-            }
+        // Copy the memo entry out before dispatching: the borrow must not
+        // live across `run_func` — a nested uncached call inside the callee
+        // needs `borrow_mut` and would panic ("RefCell already borrowed").
+        let hit = key.and_then(|k| self.call_target.borrow().get(&k).copied());
+        if let Some(hit) = hit {
+            return match hit {
+                Some(fi) => self.run_func(fi, args, shapes, locals),
+                None => Value::x(32),
+            };
         }
         let resolved = self.func_match_shaped(name, args, shapes, locals);
         if let Some(k) = key {

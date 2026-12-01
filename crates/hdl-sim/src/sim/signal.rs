@@ -84,17 +84,30 @@ impl Simulator {
         }
         // Parallel mode: an owned boundary signal's new value is published
         // to the reading partitions at the next lockstep exchange.
+        self.publish_boundary(sig);
+        true
+    }
+
+    /// Publish a signal's current value to the reading partitions at the
+    /// next lockstep exchange. A memory-backed signal publishes its whole
+    /// concatenated image (`mem_flat`): element writes bypass `vals`, so
+    /// the words are the value's home and the mirror may be stale.
+    pub(super) fn publish_boundary(&mut self, sig: FlatSigId) {
         let publish = self
             .part
             .as_ref()
             .is_some_and(|p| p.owns_boundary.get(sig as usize).copied().unwrap_or(false));
-        if publish {
-            let nba = self.in_nba.get();
-            let epoch = self.delta_epoch;
-            self.boundary_out
-                .push((sig, self.vals[sig as usize].clone(), nba, epoch));
+        if !publish {
+            return;
         }
-        true
+        let nba = self.in_nba.get();
+        let epoch = self.delta_epoch;
+        let v = if self.is_mem[sig as usize] {
+            self.mem_flat(sig as usize)
+        } else {
+            self.vals[sig as usize].clone()
+        };
+        self.boundary_out.push((sig, v, nba, epoch));
     }
 
     /// Apply a boundary value received from another partition at a lockstep
@@ -109,9 +122,36 @@ impl Simulator {
         let old_bit = self.vals[i].bit(0);
         let new_bit = v.bit(0);
         self.prev[i] = std::mem::replace(&mut self.vals[i], v);
+        if self.is_mem[i] {
+            self.apply_mem_image(i);
+        }
         self.dirty_sigs.push(sig);
         self.sig_evt[i] = self.delta_epoch;
         self.schedule_sensitive(sig, old_bit, new_bit);
+    }
+
+    /// Distribute an exchanged whole-memory image into this partition's
+    /// words (element reads and writes live in `mems`, not `vals`):
+    /// materialize the declared depth on first arrival, then split the flat
+    /// image element-0-MSB exactly like `mem_distribute`. No events and no
+    /// re-publish — the owning partition owns the change reports.
+    fn apply_mem_image(&mut self, i: usize) {
+        let w = self.flat.signals[i].width.max(1);
+        if self.mems[i].is_empty() {
+            let depth = self.flat.signals[i].mem.unwrap_or(0);
+            if depth == 0 {
+                return;
+            }
+            self.mems[i].resize(depth, Value::x(w));
+        }
+        let n = self.mems[i].len();
+        let total = w * n;
+        let flat = super::fit_width(self.vals[i].clone(), total);
+        for k in 0..n {
+            let el = flat.slice(total - 1 - k * w, total - (k + 1) * w);
+            let old = std::mem::replace(&mut self.mems[i][k], el);
+            self.wake_mem_watchers(i, k, old);
+        }
     }
 
     /// Whole-value view of a memory-backed signal: words concatenated

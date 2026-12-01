@@ -68,15 +68,28 @@ impl Simulator {
     /// the same rule as `--watch`. Empty when nothing matches.
     pub(super) fn resolve_signal_pattern(&self, name: &str) -> Vec<(FlatSigId, String)> {
         let key = name.to_ascii_lowercase();
+        // An unqualified name that exactly matches a signal's full
+        // hierarchical name is that signal — `--watch done_i` must arm the
+        // top-level done_i, not fan out to every instance's internal
+        // done_i one level down. Suffix matching stays the fallback for
+        // qualified patterns (`dut.q`) with no exact hit.
+        let exact: Vec<(FlatSigId, String)> = self
+            .flat
+            .signals
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.name.to_ascii_lowercase() == key)
+            .map(|(i, s)| (i as FlatSigId, s.name.clone()))
+            .collect();
+        if !exact.is_empty() {
+            return exact;
+        }
         let suffix = format!(".{key}");
         self.flat
             .signals
             .iter()
             .enumerate()
-            .filter(|(_, s)| {
-                let n = s.name.to_ascii_lowercase();
-                n == key || n.ends_with(&suffix)
-            })
+            .filter(|(_, s)| s.name.to_ascii_lowercase().ends_with(&suffix))
             .map(|(i, s)| (i as FlatSigId, s.name.clone()))
             .collect()
     }

@@ -251,3 +251,28 @@ fn watch_unmatchable_suggests_listing() {
         "{stderr}"
     );
 }
+
+/// An unqualified name that exactly matches a top-level signal arms that
+/// signal only — the instance's internal signal of the same name one level
+/// down must not be picked up by the suffix fallback.
+#[test]
+fn watch_exact_name_wins_over_lower_level_same_name() {
+    let out = hdlsim()
+        .args([
+            "run",
+            "--top",
+            "watch_shadow_tb",
+            "--watch",
+            "done",
+            "--max-time",
+            "40ns",
+        ])
+        .arg(fixture("watch_shadow_tb.vhd"))
+        .output()
+        .expect("runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run failed:\n{stderr}");
+    assert!(stderr.contains("watch: 1 signal(s)"), "{stderr}");
+    assert!(stderr.contains("[done]"), "{stderr}");
+    assert!(!stderr.contains("shadow_probe"), "{stderr}");
+}
