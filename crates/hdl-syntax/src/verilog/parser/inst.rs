@@ -136,6 +136,13 @@ impl super::Parser<'_> {
             }
             self.expect_punct(')', "to close the strength list");
         }
+        // Optional rise/fall delay shared by all instances: `and #5 g(o, a);`.
+        if self.at_punct('#') {
+            self.builder.start_node(SyntaxKind::Delay);
+            self.bump();
+            self.parse_delay_value("to close the gate delay");
+            self.builder.finish_node();
+        }
         loop {
             // Optional instance name and range: `nand g1 [3:0] (n, a, b);`
             if self.peek().kind == TokenKind::Ident {

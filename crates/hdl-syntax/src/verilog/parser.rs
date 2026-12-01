@@ -1,21 +1,20 @@
 //! Verilog recursive-descent parser: tokens → CST via [`TreeBuilder`].
 //!
-//! One function per grammar production (IEEE 1364-2005 subset). The parser is
-//! lossless and never panics: on unexpected input it records a diagnostic,
-//! skips the token, and continues — the tree always covers the whole file.
-//!
-//! Covered: modules (ANSI and non-ANSI ports), net/reg/logic/integer/real/time
-//! and the SystemVerilog scalar types, parameters, continuous assign (with
-//! `#delay` and drive strengths), always/always_comb/always_ff/always_latch
-//! (with @ sensitivity, posedge/negedge, `@*`, `iff`), initial, final,
-//! functions/tasks, generate blocks, module/gate/UDP instantiations,
-//! user-defined primitives (`primitive/endprimitive`), defparam, events,
-//! typedef/enum/struct/union, if/else, case/casez/casex (incl. `unique`/
-//! `priority` and `inside`), blocking/non-blocking assignments, `#delay`
-//! (incl. SV time literals), `@`/wait event controls, while/repeat/forever/
-//! do-while/foreach (multi-index), fork/join, disable, SV assertions, system
-//! task calls, concatenation/replication, part-selects, casts, and the full
-//! expression operator set via precedence climbing (incl. `matches`).
+//! One function per grammar production (IEEE 1364-2005 subset). Lossless and
+//! never panics: on unexpected input it records a diagnostic, skips the token,
+//! and continues — the tree always covers the whole file.
+//! Covered: modules (ANSI/non-ANSI ports), nets with drive strengths and
+//! `#delay` (`wire (pull1) #5 w;`), reg/logic/integer/real/time and the SV
+//! scalar types, parameters, continuous assign (with `#delay`/strengths),
+//! always/initial (`@`, posedge/negedge, `@*`, `iff`), functions/tasks,
+//! generate blocks, module instantiations (incl. ranges `m g[3:0](...)`),
+//! gate/UDP instantiations (with strength, `#delay`, ranges), user-defined
+//! primitives, defparam, events, typedef/enum/struct/union, if/else,
+//! case/casez/casex (`unique`/`priority`/`inside`), assignments, `#delay`
+//! (incl. SV time literals), event controls, loops (incl. multi-index
+//! foreach), fork/join, disable, SV assertions, system task calls, concat/
+//! replication, part-selects, casts, and the full operator set (incl.
+//! `matches`).
 
 use crate::cst::{SyntaxNode, TreeBuilder};
 use crate::diagnostic::Diagnostic;
@@ -94,9 +93,7 @@ pub fn parse_with_preproc(
     let mut macros = HashMap::new();
     let mut diags = Vec::new();
     let text = super::preproc::preprocess(file, src, incdirs, &mut macros, &mut diags);
-    // Register the preprocessed text under the same id is impossible; the caller
-    // is expected to have registered the preprocessed text already. We lex the
-    // expanded text against a temporary view:
+    // The caller registered the preprocessed text; we lex the expanded view:
     let expanded = SourceFile::new(src.name(), text);
     let (tokens, mut lex_diags) = super::lexer::lex(file, &expanded);
     let mut p = Parser {
@@ -142,8 +139,7 @@ const MULTI_OPS: &[&str] = &[
     "~^", "^~",
 ];
 
-/// Keywords that open a data declaration in a module body, function/task
-/// body, or statement position — one table for all three dispatch sites.
+/// Keywords that open a data declaration in any dispatch site.
 pub(super) const DECL_KEYWORDS: &[&str] = &[
     "wire", "reg", "logic", "integer", "real", "time", "genvar", "tri", "tri0", "tri1", "trireg",
     "wand", "wor", "supply0", "supply1", "bit", "byte", "shortint", "int", "longint", "string",
@@ -157,8 +153,6 @@ const GATE_KEYWORDS: &[&str] = &[
 ];
 
 impl<'a> Parser<'a> {
-    // ---- token navigation -------------------------------------------------
-
     fn skip_trivia_from(&self, mut i: usize) -> usize {
         while i < self.tokens.len()
             && matches!(
@@ -172,7 +166,6 @@ impl<'a> Parser<'a> {
     }
 
     fn peek(&self) -> &Token {
-        // Clamp: at end of input this yields the trailing Eof token, never a panic.
         let i = self.skip_trivia_from(self.pos);
         &self.tokens[i.min(self.tokens.len() - 1)]
     }
@@ -217,7 +210,6 @@ impl<'a> Parser<'a> {
         if texts.len() < 2 {
             return None;
         }
-        // Longest match first.
         for len in (2..=texts.len()).rev() {
             let t: String = texts[..len].concat();
             if MULTI_OPS.contains(&t.as_str()) {
@@ -232,9 +224,8 @@ impl<'a> Parser<'a> {
         t.kind == TokenKind::Ident && self.peek_text() == kw
     }
 
-    /// SV time-unit identifier directly after the number (`1ns`, `1 ns`):
-    /// `N unit` is never valid Verilog otherwise, so absorbing the unit into
-    /// the Literal node cannot misparse a legal program (SV LRM 5.7.1).
+    /// SV time-unit identifier right after the number (`1ns`) — absorbed into
+    /// the Literal node; `N unit` is never valid Verilog otherwise (LRM 5.7.1).
     fn at_time_unit(&self) -> bool {
         self.peek2().kind == TokenKind::Ident && TIME_UNITS.contains(&self.peek2_text().as_str())
     }
@@ -244,9 +235,7 @@ impl<'a> Parser<'a> {
         t.kind == TokenKind::Punct && t.span.len() == 1 && self.peek_text() == c.to_string()
     }
 
-    /// Consume the current real token, emitting any skipped trivia first.
-    /// Consume pending trivia into the currently open node, so a `Name` node
-    /// started right after does not absorb a preceding comment into its text.
+    /// Consume the current token, emitting pending trivia into the open node first.
     fn eat_pending_trivia(&mut self) {
         while self.pos < self.tokens.len() {
             let t = &self.tokens[self.pos];
@@ -281,7 +270,6 @@ impl<'a> Parser<'a> {
             }
         }
         if self.pos >= self.tokens.len() {
-            // Past the trailing Eof: hand it out again without advancing.
             return self.tokens[self.tokens.len() - 1].clone();
         }
         let t = self.tokens[self.pos].clone();
@@ -338,8 +326,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    // ---- grammar: source text ----------------------------------------------
-
     fn parse_source_text(&mut self) {
         self.builder.start_node(SyntaxKind::Root);
         while self.peek().kind != TokenKind::Eof {
@@ -359,8 +345,7 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        // Consume trailing trivia (and the zero-length Eof) so the root span
-        // covers the whole file and text reconstruction is lossless.
+        // Consume trailing trivia/Eof so the root span covers the whole file.
         while self.pos < self.tokens.len() {
             self.bump();
         }
@@ -385,8 +370,7 @@ impl<'a> Parser<'a> {
             }
             self.timescale = Some(parts.trim().to_string());
         } else {
-            // A macro invocation: skip a balanced `(...)` argument list first
-            // (it may span lines), then the rest of the line.
+            // A macro invocation: skip a balanced `(...)` arg list, then the line.
             if self.at_punct('(') {
                 let mut depth = 0;
                 while self.peek().kind != TokenKind::Eof {
@@ -413,8 +397,6 @@ impl<'a> Parser<'a> {
             }
         }
     }
-
-    // ---- grammar: modules ---------------------------------------------------
 
     fn parse_module(&mut self) {
         self.builder.start_node(SyntaxKind::Module);
@@ -787,9 +769,9 @@ impl<'a> Parser<'a> {
         self.builder.finish_node();
     }
 
-    /// True when the upcoming tokens are `Ident [, Ident]*` followed by `(` or
-    /// `#` — i.e. a module instantiation `mod [#(...)] inst (...)`, as opposed
-    /// to a declaration `type_t name;` whose name list ends at `;`/`,`/`=`.
+    /// True when the upcoming tokens are `Ident [range]? (, Ident [range]?)*`
+    /// followed by `(` or `#` — a module instantiation `mod [#(...)] inst
+    /// [range] (...)` — as opposed to a declaration `type_t name;`.
     fn instantiation_ahead(&self) -> bool {
         let mut i = self.skip_trivia_from(self.pos);
         if i >= self.tokens.len() || self.tokens[i].kind != TokenKind::Ident {
@@ -800,26 +782,41 @@ impl<'a> Parser<'a> {
             if i < self.tokens.len() && self.tokens[i].kind == TokenKind::Ident {
                 i = self.skip_trivia_from(i + 1);
             }
-            if i < self.tokens.len()
-                && self.tokens[i].kind == TokenKind::Punct
-                && &self.src.text()
-                    [self.tokens[i].span.start as usize..self.tokens[i].span.end as usize]
-                    == ","
-            {
+            if self.punct_at(i).as_deref() == Some("[") {
+                // Instance range `g[3:0]` — skip to the matching `]`.
+                let mut depth = 0i32;
+                while i < self.tokens.len() {
+                    match self.punct_at(i).as_deref() {
+                        Some("[") => depth += 1,
+                        Some("]") => {
+                            depth -= 1;
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                i = self.skip_trivia_from(i);
+            }
+            if self.punct_at(i).as_deref() == Some(",") {
                 i = self.skip_trivia_from(i + 1);
                 continue;
             }
             break;
         }
-        if i >= self.tokens.len() {
-            return false;
+        matches!(self.punct_at(i).as_deref(), Some("(") | Some("#"))
+    }
+
+    /// The punct text at token `i` (skipping nothing), if it is a punct.
+    fn punct_at(&self, i: usize) -> Option<String> {
+        if i >= self.tokens.len() || self.tokens[i].kind != TokenKind::Punct {
+            return None;
         }
         let t = &self.tokens[i];
-        t.kind == TokenKind::Punct
-            && matches!(
-                &self.src.text()[t.span.start as usize..t.span.end as usize],
-                "(" | "#"
-            )
+        Some(self.src.text()[t.span.start as usize..t.span.end as usize].to_string())
     }
 
     fn peek2_text(&self) -> String {

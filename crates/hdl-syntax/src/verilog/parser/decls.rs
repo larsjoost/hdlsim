@@ -62,6 +62,43 @@ impl super::Parser<'_> {
         self.builder.finish_node();
     }
 
+    /// `trireg` charge strength: `trireg (small|medium|large) name;`.
+    fn parse_trireg_charge(&mut self) {
+        if self.at_punct('(')
+            && self.peek2().kind == TokenKind::Ident
+            && matches!(self.peek2_text().as_str(), "small" | "medium" | "large")
+        {
+            self.bump();
+            self.bump();
+            self.expect_punct(')', "to close the charge strength");
+        }
+    }
+
+    /// Net drive strength: `wire (strong1, pull0) w;` (raw tokens; the
+    /// lowerer scans them between the type keyword and the ranges).
+    fn parse_strength_list(&mut self) {
+        if self.at_punct('(') && self.peek2().kind == TokenKind::Ident && self.is_strength(1) {
+            self.bump();
+            loop {
+                self.bump(); // strength name
+                if !self.eat_punct(',') {
+                    break;
+                }
+            }
+            self.expect_punct(')', "to close the strength list");
+        }
+    }
+
+    /// Net delay: `wire #5 w;` / `wire #(1,2,3) w;`.
+    fn parse_net_delay(&mut self) {
+        if self.at_punct('#') {
+            self.builder.start_node(SyntaxKind::Delay);
+            self.bump();
+            self.parse_delay_value("to close the net delay");
+            self.builder.finish_node();
+        }
+    }
+
     /// `wire [7:0] a = 0, b;` etc. SV modifiers (`var`/`const`/`rand`/`randc`,
     /// `vectored`/`scalared`) may precede the type keyword.
     pub(super) fn parse_decl(&mut self) {
@@ -79,18 +116,12 @@ impl super::Parser<'_> {
         while self.at_kw("signed") || self.at_kw("unsigned") {
             self.bump();
         }
-        // `trireg` charge strength: `trireg (small|medium|large) name;`.
-        if self.at_punct('(')
-            && self.peek2().kind == TokenKind::Ident
-            && matches!(self.peek2_text().as_str(), "small" | "medium" | "large")
-        {
-            self.bump();
-            self.bump();
-            self.expect_punct(')', "to close the charge strength");
-        }
+        self.parse_trireg_charge();
+        self.parse_strength_list();
         while self.at_punct('[') {
             self.parse_optional_range(); // multi-dimensional: `logic [A][B] x;`
         }
+        self.parse_net_delay();
         loop {
             if self.peek().kind == TokenKind::Ident {
                 self.bump_name_node();
