@@ -31,6 +31,12 @@ use hdl_ir::value::Value;
 use hdl_ir::SigId;
 use std::sync::Mutex;
 
+/// Lock a mutex, recovering from poisoning (a panicked holder still leaves
+/// the data usable).
+fn mlock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// The shared per-round channels: spin barrier plus each partition's
 /// outbox/inbox slots.
 struct Io<'a> {
@@ -187,10 +193,7 @@ fn worker_main(ctx: &Ctx, p: usize, cfg: super::PartCfg, shared: &Shared) {
         ctx.max_time_fs,
     );
     part_loop(p, &mut sim, &buf, ctx.max_time_fs, &shared.io());
-    shared.results[p]
-        .lock()
-        .unwrap()
-        .replace(take_result(&mut sim));
+    mlock(&shared.results[p]).replace(take_result(&mut sim));
 }
 
 /// Partition 0 runs on the main thread, interleaved with the driver decision.
@@ -219,10 +222,7 @@ fn run_primary(
         observers,
         state,
     );
-    shared.results[0]
-        .lock()
-        .unwrap()
-        .replace(take_result(&mut sim));
+    mlock(&shared.results[0]).replace(take_result(&mut sim));
 }
 
 /// Build and configure one partition simulator with its buffering observer.
@@ -278,7 +278,7 @@ fn part_loop(
     let mut delta_count = 0u64;
     loop {
         let step = step_to_quiescence(sim, max_time_fs, &mut delta_count);
-        *io.outbox[p].lock().unwrap() = Some(Msg {
+        *mlock(&io.outbox[p]) = Some(Msg {
             step,
             time: sim.time(),
             boundary: sim.take_boundary_out(),
@@ -286,7 +286,7 @@ fn part_loop(
         });
         io.bar.wait(); // B1: driver reads outboxes
         io.bar.wait(); // B2: driver wrote inboxes
-        if !apply_inbox(sim, io.inbox[p].lock().unwrap().take(), &mut delta_count) {
+        if !apply_inbox(sim, mlock(&io.inbox[p]).take(), &mut delta_count) {
             break;
         }
     }
@@ -308,7 +308,7 @@ fn primary_loop(
     let mut delta_count = 0u64;
     loop {
         let step = step_to_quiescence(sim, max_time_fs, &mut delta_count);
-        *io.outbox[0].lock().unwrap() = Some(Msg {
+        *mlock(&io.outbox[0]) = Some(Msg {
             step,
             time: sim.time(),
             boundary: sim.take_boundary_out(),
@@ -316,11 +316,11 @@ fn primary_loop(
         });
         io.bar.wait(); // B1: everyone posted
         let msgs: Vec<Msg> = (0..k)
-            .map(|p| io.outbox[p].lock().unwrap().take().expect("outbox posted"))
+            .map(|p| mlock(&io.outbox[p]).take().expect("outbox posted"))
             .collect();
         let decision = decide(plan, &msgs, observers, io.inbox, state);
         io.bar.wait(); // B2: inboxes written
-        let mine = io.inbox[0].lock().unwrap().take();
+        let mine = mlock(&io.inbox[0]).take();
         if !apply_inbox(sim, mine, &mut delta_count) {
             break;
         }
@@ -423,17 +423,19 @@ fn route_boundary(plan: &Plan, msgs: &[Msg], state: &mut DriverState) -> Vec<Vec
             deliveries[r].push((s, v.clone()));
         }
     };
-    // Deliver everything whose scheduled round has arrived.
+    // Deliver everything whose scheduled round has arrived, in publish
+    // order (a signal written several times in one round must reach its
+    // readers last-write-wins, exactly like serial delta order).
     let r = state.round;
-    let mut i = 0;
-    while i < state.pending.len() {
-        if state.pending[i].2 <= r {
-            let (s, v, _) = state.pending.swap_remove(i);
+    let mut future = Vec::new();
+    for (s, v, dr) in std::mem::take(&mut state.pending) {
+        if dr <= r {
             route(s, &v, &mut deliveries);
         } else {
-            i += 1;
+            future.push((s, v, dr));
         }
     }
+    state.pending = future;
     // Schedule this round's writes.
     for m in msgs {
         let e_first = m.boundary.iter().map(|b| b.3).min();
@@ -489,12 +491,12 @@ fn write_inboxes(
     match decision {
         Decision::Advance(t) => {
             for slot in inbox.iter() {
-                *slot.lock().unwrap() = Some(InMsg::Advance(*t));
+                *mlock(slot) = Some(InMsg::Advance(*t));
             }
         }
         Decision::Deliver => {
             for (slot, d) in inbox.iter().zip(deliveries.iter_mut()) {
-                *slot.lock().unwrap() = Some(InMsg::Deliver(std::mem::take(d)));
+                *mlock(slot) = Some(InMsg::Deliver(std::mem::take(d)));
             }
         }
         Decision::Halt => halt_all(inbox),
@@ -514,7 +516,7 @@ fn write_inboxes(
 
 fn halt_all(inbox: &[Mutex<Option<InMsg>>]) {
     for slot in inbox.iter() {
-        *slot.lock().unwrap() = Some(InMsg::Halt);
+        *mlock(slot) = Some(InMsg::Halt);
     }
 }
 
