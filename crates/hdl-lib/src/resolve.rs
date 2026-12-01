@@ -112,6 +112,28 @@ impl LibraryManager {
             Some((b, a)) => (b.to_string(), Some(a.to_string())),
             None => (lname.clone(), None),
         };
+        // Library-qualified selected name `lib.unit` (`--top math.unit_tests`,
+        // LRM 13.2): resolve the unit inside `lib` first. The module lands on
+        // the design under its plain name — what the module-name checks below
+        // and the elaborator's top lookup match — so the rest of the staged
+        // lookup keys on the unit part. `lib.unit/arch` selects the
+        // architecture the same way as an unqualified top.
+        let base = match base.split_once('.') {
+            Some((lib, unit)) if !lib.is_empty() && !unit.is_empty() => {
+                let (unit_name, unit_module) = match &want_arch {
+                    Some(a) => (unit.to_string(), format!("{unit}/{a}")),
+                    None => (unit.to_string(), unit.to_string()),
+                };
+                if self.resolve_in_library(design, &unit_module, &unit_name, lib)? {
+                    return Ok(true);
+                }
+                // The library is unknown or lacks the unit: fall back to the
+                // plain unit name (same fallback as `use lib.unit`), which
+                // reports everything that was searched.
+                unit_module
+            }
+            _ => base,
+        };
         // Staged lookup: cheap file-stem index (no parsing) → in-memory
         // built-ins → full parse scan of directory providers → project search.
         self.ensure_stem_index();

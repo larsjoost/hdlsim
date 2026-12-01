@@ -213,11 +213,18 @@ pub fn elaborate_with_opts(
     top_generics: &[(String, String)],
 ) -> Result<Flat, ElabError> {
     // The top itself may live in a library: resolve it before elaborating.
-    if !design.modules.iter().any(|m| m.name == top) {
+    // `--top lib.unit` (LRM 13.2 selected name) resolves inside `lib`; the
+    // module lands on the design under its plain name, so the library prefix
+    // takes no part in the module lookups below (`lib.unit/arch` likewise).
+    let top_module = match top.split_once('.') {
+        Some((lib, unit)) if !lib.is_empty() && !unit.is_empty() => unit,
+        _ => top,
+    };
+    if !design.modules.iter().any(|m| m.name == top_module) {
         resolver.resolve(design, top).map_err(ElabError::Message)?;
     }
     // -g overrides re-lower the top as a generic-map variant (elab/generics.rs).
-    let top = generics::apply_top_generics(design, top, resolver, top_generics)?;
+    let top = generics::apply_top_generics(design, top_module, resolver, top_generics)?;
     let mut tried: Vec<String> = Vec::new();
     loop {
         resolve_positional_params(design)?;
