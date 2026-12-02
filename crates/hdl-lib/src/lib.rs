@@ -26,6 +26,7 @@ pub mod bundle;
 pub mod cache;
 mod compile;
 mod config;
+mod deps;
 pub mod doctor;
 mod indexing;
 pub mod providers;
@@ -129,6 +130,13 @@ pub struct LibraryManager {
     search_index: Option<HashMap<String, Vec<(PathBuf, bool)>>>,
     /// Units already reported as found-by-search (warn once per unit).
     search_warned: HashSet<String>,
+    /// Files currently being compiled, innermost last: context-clause
+    /// resolution attributes each on-demand compile to the requesting file
+    /// (see `deps.rs`).
+    resolve_stack: Vec<PathBuf>,
+    /// Direct file-to-file dependency edges recorded during resolution:
+    /// the requesting file → each file compiled to provide a unit it named.
+    file_deps: HashMap<PathBuf, HashSet<PathBuf>>,
     /// Cross-file Verilog library state: SV packages and their `pkg::`-qualified
     /// constants/functions from all Verilog files compiled so far.
     verilog_scope: verilog_lower::VerilogScope,
@@ -167,6 +175,8 @@ impl LibraryManager {
             search_roots: Vec::new(),
             search_index: None,
             search_warned: HashSet::new(),
+            resolve_stack: Vec::new(),
+            file_deps: HashMap::new(),
             verilog_scope: verilog_lower::VerilogScope::default(),
         }
     }

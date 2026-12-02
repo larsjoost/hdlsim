@@ -180,6 +180,8 @@ hdlsim fmt -w file.vhd                   # rewrite in place
 hdlsim lint file.v ...                   # lint (exit 1 on any finding); --fix applies safe fixes
 hdlsim do run.do --top tb file.v         # mini-Tcl do-file: run/restart/vcd dumpfile/examine/seed/checkpoint/restore/back
 hdlsim deps --top tb -L work=rtl tb.v    # list all files the top depends on (transitive)
+hdlsim deps tb.v                         # file name only: the single module is the top, like run
+hdlsim deps --top tb tb.v --format json  # JSON: every file with its direct deps (tree-ready)
 hdlsim assist "why does tb.v fail"       # local prompt-to-task router (prints $ command; --yes runs it)
 hdlsim explain E0301                     # explain a diagnostic/lint code (no arg lists all)
 hdlsim gen tb --top counter counter.v    # generate a testbench skeleton from the top's ports
