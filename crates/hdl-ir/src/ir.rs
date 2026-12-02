@@ -241,6 +241,12 @@ pub struct FormalShape {
     /// (`to`) actual / 0 for descending (`downto`).
     pub lo: SigId,
     pub asc: SigId,
+    /// Per-dimension hidden slots (lo, size), one entry per index
+    /// dimension of the formal's array type (dim 0's lo reuses [`Self::lo`]).
+    /// Multi-dimensional element addressing folds flat
+    /// `((i0-lo0)*n1 + (i1-lo1))*…` through these; a 1-D formal has
+    /// exactly one entry and adds no slots beyond lo/asc/n0.
+    pub dims: Vec<(SigId, SigId)>,
     /// Binding used when a call node carries no [`ShapeBind`] for this
     /// formal (the call was lowered against an interface-only stub, or the
     /// actual's shape is not statically known): the kernel convention the
@@ -266,6 +272,11 @@ pub struct ShapeBind {
     pub formal: usize,
     pub lo: Expr,
     pub asc: Expr,
+    /// Per-dimension (low bound, size) of the actual, in the caller's
+    /// context — the multi-dimensional fold's constants come from here
+    /// (the actual's recorded dims), while `lo`/`asc` keep serving the
+    /// 1-D element/slice addressing.
+    pub dims: Vec<(Expr, Expr)>,
     pub ty: String,
 }
 

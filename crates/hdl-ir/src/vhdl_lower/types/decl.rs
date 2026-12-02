@@ -4,6 +4,7 @@
 //! baseline.
 
 use super::*;
+use crate::vhdl_lower::attrs::constraint_ranges;
 
 impl<'a> Lower<'a> {
     /// Lower one `type` declaration by form. Arm order matters: record is
@@ -419,6 +420,27 @@ impl<'a> Lower<'a> {
     }
 
     /// Array type `type t is array (range) of elem;`.
+    /// An array type declaration's index dims: unconstrained (`natural
+    /// range <>`) reports no dims, since the object's constraint or the
+    /// folded value sizes it — `constraint_dims` would report a (0, 1)
+    /// unknown-sentinel dim, which materialized constants would take as a
+    /// real 1-element constraint. The declaration's index-range count is
+    /// kept as `decl_ndims` — subprogram formals of the type allocate one
+    /// hidden (lo, n) slot pair per dimension.
+    fn array_index_dims(&mut self, range: Option<&SyntaxNode>) -> (bool, usize, Vec<(i64, usize)>) {
+        let unconstrained = range.map(|r| self.text(r).contains("<>")).unwrap_or(true);
+        let ndims = range
+            .map(|r| constraint_ranges(r).len())
+            .filter(|&n| n > 0)
+            .unwrap_or(1);
+        let dims = if unconstrained {
+            Vec::new()
+        } else {
+            range.map(|r| self.constraint_dims(r)).unwrap_or_default()
+        };
+        (unconstrained, ndims, dims)
+    }
+
     fn lower_array_type(&mut self, d: &SyntaxNode, kids: &[SyntaxNode], name: &str) -> bool {
         if !kids
             .iter()
@@ -436,16 +458,9 @@ impl<'a> Lower<'a> {
                 .find(|k| k.kind() == SyntaxKind::Range)
         });
         // An unconstrained index (`array (natural range <>) of ...`) has
-        // no dims: the object's constraint or the folded value sizes it.
-        // `constraint_dims` would report a (0, 1) unknown-sentinel dim,
-        // which materialized constants would take as a real 1-element
-        // constraint.
-        let unconstrained = range.map(|r| self.text(r).contains("<>")).unwrap_or(true);
-        let dims = if unconstrained {
-            Vec::new()
-        } else {
-            range.map(|r| self.constraint_dims(r)).unwrap_or_default()
-        };
+        // no dims: the object's constraint or the folded value sizes it
+        // (see `array_index_dims`).
+        let (_, decl_ndims, dims) = self.array_index_dims(range);
         let depth = if dims.is_empty() {
             range.map(|r| self.constraint_width(r)).unwrap_or(1).max(1)
         } else {
@@ -464,12 +479,18 @@ impl<'a> Lower<'a> {
         } else {
             None
         };
+        let ndims = if dims.is_empty() {
+            decl_ndims
+        } else {
+            dims.len()
+        };
         self.types.insert(
             name.to_string(),
             TypeInfo::Array {
                 elem: ew,
                 depth,
                 dims,
+                ndims,
                 elem_name,
                 asc,
             },

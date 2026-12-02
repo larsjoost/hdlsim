@@ -174,7 +174,7 @@ impl<'a> Lower<'a> {
     fn lower_package_items(&mut self, p: &SyntaxNode, items: &mut PkgItems) {
         for d in real_children(p) {
             match d.kind() {
-                SyntaxKind::ConstantDecl => self.lower_constant_decl(&d),
+                SyntaxKind::ConstantDecl => self.lower_constant_decl(None, &d),
                 SyntaxKind::TypeDecl => self.lower_type_decl(&d),
                 SyntaxKind::SubtypeDecl => self.lower_subtype_decl(&d),
                 SyntaxKind::ViewDecl => self.lower_view_decl(&d),

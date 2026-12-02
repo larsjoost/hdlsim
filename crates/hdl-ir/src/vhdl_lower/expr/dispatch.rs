@@ -65,7 +65,50 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.alias_call(&fname, &args, arg_nodes) {
             return ex;
         }
+        if let Some(ex) = self.math_real_call(&fname, &args) {
+            return ex;
+        }
         self.plain_call(fname, args, arg_nodes, named)
+    }
+
+    /// Bodiless `ieee.math_real` transcendentals (`sqrt`, `log`, `arctan`,
+    /// …): the embedded spec declares them without bodies — the comment at
+    /// the spec says their calls lower to the simulator's real-math
+    /// builtins, which is this route. A design function with a body
+    /// (direct or through a merged package) shadows the builtin and keeps
+    /// the plain call; so does any other arity.
+    fn math_real_call(&self, fname: &str, args: &[Expr]) -> Option<Expr> {
+        if self.design_fn_has_body(fname) {
+            return None;
+        }
+        let arity = match fname {
+            "arctan" => 1..=2,
+            "sqrt" | "log" | "log2" | "log10" | "exp" | "sin" | "cos" | "tan" | "arcsin"
+            | "arccos" | "floor" | "ceil" => 1..=1,
+            _ => return None,
+        };
+        if !arity.contains(&args.len()) {
+            return None;
+        }
+        Some(Expr::Call {
+            name: format!("$mathreal::{fname}"),
+            args: args.to_vec(),
+            shapes: Vec::new(),
+        })
+    }
+
+    /// Whether a design subprogram with a body (not a bodiless forward
+    /// stub) is visible under `fname`, in this file's direct map or any
+    /// merged package. Package-only functions register in `funcs_ce` (see
+    /// the field docs in `env.rs`).
+    fn design_fn_has_body(&self, fname: &str) -> bool {
+        let key = fname.to_ascii_lowercase();
+        let has_body = |cands: &Vec<FuncIr>| cands.iter().any(|f| !crate::ir::is_bodiless(&f.body));
+        self.funcs.get(&key).is_some_and(has_body)
+            || self
+                .funcs_ce
+                .get(&key)
+                .is_some_and(|c| c.iter().any(|f| !crate::ir::is_bodiless(&f.body)))
     }
 
     /// Signal indexing under the dispatch's first guard: multi-
@@ -99,18 +142,51 @@ impl<'a> Lower<'a> {
     }
 
     /// Multi-dimensional index fold: ((i-lo0)*n1 + (j-lo1))*… over the
-    /// recorded per-dimension (low, size) pairs.
+    /// recorded per-dimension (low, size) pairs. A shape-bound subprogram
+    /// formal has no recorded dims — its shape arrives with the call — so
+    /// the fold reads the callee's hidden per-dimension (lo, size) slots
+    /// bound by `fill_hidden` at runtime.
     fn flat_index_call(&self, base: SigId, args: &[Expr]) -> Option<Expr> {
+        if args.is_empty() {
+            return None;
+        }
+        if let Some(bd) = self.formal_dims.get(&base) {
+            if bd.len() == args.len() {
+                let pairs: Vec<(Expr, Expr)> = bd
+                    .iter()
+                    .map(|&(lo, n)| (Expr::Sig(lo), Expr::Sig(n)))
+                    .collect();
+                return Some(self.fold_flat_index(base, args, &pairs));
+            }
+        }
         let dims = self.sig_dims.get(&base).cloned()?;
         if dims.len() != args.len() {
             return None;
         }
+        let pairs: Vec<(Expr, Expr)> = dims
+            .iter()
+            .map(|&(lo, n)| {
+                (
+                    Expr::Lit(Value::from_u64(32, lo.max(0) as u64)),
+                    Expr::Lit(Value::from_u64(32, (n).max(1) as u64)),
+                )
+            })
+            .collect();
+        Some(self.fold_flat_index(base, args, &pairs))
+    }
+
+    /// The fold body shared by the static (literal) and shape-bound
+    /// (hidden-slot) dimension sources: each step multiplies the
+    /// accumulated flat index by this dimension's size and adds the
+    /// rebased argument, then one raw `Idx` reads/writes that flat
+    /// position.
+    fn fold_flat_index(&self, base: SigId, args: &[Expr], pairs: &[(Expr, Expr)]) -> Expr {
         let mut flat: Option<Expr> = None;
-        for (arg, (lo, n)) in args.iter().zip(dims.iter()) {
+        for (arg, (lo, n)) in args.iter().zip(pairs.iter()) {
             let a = Expr::Bin {
                 op: BinOp::Sub,
                 l: Box::new(arg.clone()),
-                r: Box::new(Expr::Lit(Value::from_u64(32, *lo as u64))),
+                r: Box::new(lo.clone()),
             };
             flat = Some(match flat {
                 None => a,
@@ -119,18 +195,18 @@ impl<'a> Lower<'a> {
                     l: Box::new(Expr::Bin {
                         op: BinOp::Mul,
                         l: Box::new(f),
-                        r: Box::new(Expr::Lit(Value::from_u64(32, *n as u64))),
+                        r: Box::new(n.clone()),
                     }),
                     r: Box::new(a),
                 },
             });
         }
-        Some(Expr::Idx {
+        Expr::Idx {
             e: Box::new(Expr::Sig(base)),
             i: Box::new(flat.expect(
                 "dims.len() == args.len() and args is non-empty, so the fold assigned flat",
             )),
-        })
+        }
     }
 
     /// Shift/rotate function forms from std_logic_arith & co.

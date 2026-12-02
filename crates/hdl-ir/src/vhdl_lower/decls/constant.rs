@@ -18,7 +18,14 @@ struct ConstDeclParse {
 }
 
 impl<'a> Lower<'a> {
-    pub(in crate::vhdl_lower) fn lower_constant_decl(&mut self, d: &SyntaxNode) {
+    /// `module` is `Some` only from the architecture declarative pass —
+    /// the one context where runtime-slot constants are sound (generics
+    /// restored per instance, ids stabilized by `rebuild_arch_names`).
+    pub(in crate::vhdl_lower) fn lower_constant_decl(
+        &mut self,
+        module: Option<&mut ModuleIr>,
+        d: &SyntaxNode,
+    ) {
         let Some(p) = self.parse_const_decl(d) else {
             return;
         };
@@ -29,7 +36,7 @@ impl<'a> Lower<'a> {
             .unwrap_or(32);
         // No initializer (`constant c : t;` — value assigned in the package
         // body): bind the name to X so uses resolve.
-        let Some(init) = p.init else {
+        let Some(init) = p.init.clone() else {
             for n in &p.names {
                 Rc::make_mut(&mut self.consts)
                     .insert(n.to_ascii_lowercase(), Value::x(width.max(1)));
@@ -54,8 +61,86 @@ impl<'a> Lower<'a> {
         self.bind_const_type_marks(type_mark, &p.names);
         match self.ce_env(&ex, &env) {
             Some(v) => self.const_bind_folded(&v, &p.names, type_mark, &init, d),
-            None => self.const_bind_unfolded(&ex, &p.names, &init, d, width),
+            None => {
+                let bound = match module {
+                    Some(module) => self.const_bind_runtime(module, &ex, &p, d),
+                    None => false,
+                };
+                if !bound {
+                    self.const_bind_unfolded(&ex, &p.names, &init, d, width);
+                }
+            }
         }
+    }
+
+    /// Defer-to-runtime binding of an unfoldable constant whose
+    /// initializer contains a design-function call (LRM 1076 §4.3.2 —
+    /// elaboration evaluates it): a plain-named module signal (the
+    /// runtime slot, registered like a signal declaration) plus a t=0
+    /// assignment the kernel evaluates at simulation start. Uses resolve
+    /// through the signal namespace, so element/field reads behave like
+    /// any array/record object. Returns false — keeping the X binding —
+    /// when the initializer holds no callable body.
+    fn const_bind_runtime(
+        &mut self,
+        module: &mut ModuleIr,
+        ex: &Expr,
+        p: &ConstDeclParse,
+        d: &SyntaxNode,
+    ) -> bool {
+        if !self.refs_design_call(ex) {
+            return false;
+        }
+        // A call chain the kernel would misexecute — suspension bodies
+        // (wait inside an inline-run body: the constant would change value
+        // mid-simulation), recursion (the depth guard truncates to a
+        // silent wrong value) or a failing report/assert (the initializer
+        // would fail elaboration; the runtime slot would merely replay the
+        // failure at t=0) — cannot back a runtime slot: keep the X
+        // binding, and the W0401 warning for pure calls.
+        if self.refs_misexecuted_calls(ex) {
+            return false;
+        }
+        // An initializer hanging on an unbound formal generic is constant
+        // per instance: the bare module has no value to slot, and the
+        // bare-context fold failure must stay silent (const_bind_unfolded
+        // records the per-instance property).
+        if p.init
+            .as_ref()
+            .is_some_and(|init| self.refs_unset_generic(init))
+        {
+            return false;
+        }
+        let span = d.span();
+        for n in &p.names {
+            // All-or-nothing: a taken name keeps the whole declaration on
+            // the X path (a partial binding would split its uses).
+            if self.names.contains_key(n) || self.names.keys().any(|k| k.eq_ignore_ascii_case(n)) {
+                return false;
+            }
+        }
+        for n in &p.names {
+            match self.register_runtime_const_slot(
+                module,
+                n,
+                p.type_mark.as_ref(),
+                p.constraint.as_ref(),
+                span,
+            ) {
+                Some(id) => {
+                    self.pending_runtime_const_inits.push((id, ex.clone()));
+                    // The dump is the elaboration-time view: the slot's real
+                    // width is known even though its value is not, so the
+                    // placeholder carries the slot width, not 1.
+                    let w = module.signals[id as usize].width.max(1);
+                    self.dump_const(n, "constant", d.span(), "runtime", &Value::x(w));
+                }
+                // Unreachable after the taken-name pre-check above (same
+                // test); bailing keeps the X binding for any remainder.
+                None => return false,
+            }
+        }
+        true
     }
 
     /// Parse a constant declaration header: names, type mark, type-part

@@ -75,6 +75,11 @@ fn remap_shapes(shapes: &[ShapeBind], map: &[FlatSigId]) -> Vec<ShapeBind> {
             formal: b.formal,
             lo: remap_expr(&b.lo, map),
             asc: remap_expr(&b.asc, map),
+            dims: b
+                .dims
+                .iter()
+                .map(|(lo, n)| (remap_expr(lo, map), remap_expr(n, map)))
+                .collect(),
             ty: b.ty.clone(),
         })
         .collect()

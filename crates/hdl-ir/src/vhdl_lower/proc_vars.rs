@@ -54,7 +54,7 @@ impl<'a> Lower<'a> {
         };
         let init_v = init
             .as_ref()
-            .and_then(|e| self.lower_const_object_init(e, type_mark, width));
+            .and_then(|e| self.lower_const_object_init(e, width));
         for n in &names {
             let id = module.signals.len() as SigId;
             // Key the elab real-range map by the flat signal name, never the
@@ -78,18 +78,13 @@ impl<'a> Lower<'a> {
     }
 
     /// Lower a constant object's initializer (`:= expr`) and const-eval it,
-    /// with the string-target aggregate context armed: a string target's
-    /// `(others => ' ')` replicate must cover the whole object, and without
-    /// the target context it baked a fixed 32-bit count (see
-    /// `agg_target_w`).
-    fn lower_const_object_init(
-        &mut self,
-        e: &SyntaxNode,
-        type_mark: Option<&SyntaxNode>,
-        width: usize,
-    ) -> Option<Value> {
+    /// with the target aggregate context armed: an `(others => x)`
+    /// replicate must cover the whole object (`count = width / element
+    /// width` — see `agg_target_w`; widened from string-typed targets to
+    /// every aggregate for the same reason as `signal_init`).
+    fn lower_const_object_init(&mut self, e: &SyntaxNode, width: usize) -> Option<Value> {
         let saved_w = self.agg_target_w;
-        if e.kind() == SyntaxKind::Aggregate && type_mark.is_some_and(|tm| self.string_typed(tm)) {
+        if e.kind() == SyntaxKind::Aggregate {
             self.agg_target_w = Some(width);
         }
         let ex = self.lower_expr(e, &self.consts.clone());

@@ -504,7 +504,7 @@ impl<'a> Lower<'a> {
 
 /// The index constraint's ranges (or the node itself when it is a bare
 /// range), shared by `constraint_dims` and `constraint_dirs`.
-fn constraint_ranges(c: &SyntaxNode) -> Vec<SyntaxNode> {
+pub(super) fn constraint_ranges(c: &SyntaxNode) -> Vec<SyntaxNode> {
     let subs: Vec<SyntaxNode> = real_children(c)
         .into_iter()
         .filter(|k| k.kind() == SyntaxKind::Range)

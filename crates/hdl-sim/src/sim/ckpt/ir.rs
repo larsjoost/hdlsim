@@ -23,6 +23,11 @@ pub(super) fn w_call(w: &mut W, name: &str, args: &[Expr], shapes: &[ShapeBind])
         w.u32(b.formal as u32);
         w_expr(w, &b.lo);
         w_expr(w, &b.asc);
+        w.u32(b.dims.len() as u32);
+        for (lo, n) in &b.dims {
+            w_expr(w, lo);
+            w_expr(w, n);
+        }
         w.str(&b.ty);
     }
 }
@@ -187,10 +192,18 @@ pub(super) fn r_call(r: &mut R) -> Result<(String, Vec<Expr>, Vec<ShapeBind>), S
     let mut shapes = Vec::with_capacity(ns);
     for _ in 0..ns {
         let formal = r.u32()? as usize;
+        let lo = r_expr(r)?;
+        let asc = r_expr(r)?;
+        let nd = r.u32()? as usize;
+        let mut dims = Vec::with_capacity(nd);
+        for _ in 0..nd {
+            dims.push((r_expr(r)?, r_expr(r)?));
+        }
         shapes.push(ShapeBind {
             formal,
-            lo: r_expr(r)?,
-            asc: r_expr(r)?,
+            lo,
+            asc,
+            dims,
             ty: r.str()?,
         });
     }

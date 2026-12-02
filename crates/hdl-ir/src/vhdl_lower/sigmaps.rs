@@ -102,6 +102,10 @@ pub enum TypeInfo {
         elem: usize,
         depth: usize,
         dims: Vec<(i64, usize)>,
+        /// Number of index dimensions: `dims.len()` when constrained, the
+        /// declaration's comma-separated index-range count when
+        /// unconstrained (an unconstrained type records no dims).
+        ndims: usize,
         elem_name: Option<String>,
         asc: Option<bool>,
     },

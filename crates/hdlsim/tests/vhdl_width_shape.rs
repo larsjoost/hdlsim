@@ -111,3 +111,21 @@ fn unconstrained_formal_length_reports_actual_width() {
         stderr
     );
 }
+
+#[test]
+fn multidim_formal_writes_and_copyback_keep_element_order() {
+    let (out, stdout, stderr) = run_fixture("tb_multidim_formal", "vhdl_multidim_formal_tb.vhd");
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PROBE PASS rows=2,4"),
+        "expected both rows intact in output\n{}{}",
+        stdout,
+        stderr
+    );
+}

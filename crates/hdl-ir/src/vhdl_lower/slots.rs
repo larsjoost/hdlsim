@@ -42,6 +42,7 @@ pub(super) struct FnSlotScope {
     saved_shapes: SlotShapeSave,
     saved_formals: std::collections::HashSet<SigId>,
     saved_formal_dyn: HashMap<SigId, (SigId, SigId)>,
+    saved_formal_dims: HashMap<SigId, Vec<(SigId, SigId)>>,
 }
 
 impl FnSlotScope {
@@ -49,6 +50,7 @@ impl FnSlotScope {
         self.saved_shapes.restore(lx);
         lx.fn_formals = self.saved_formals;
         lx.formal_dyn = self.saved_formal_dyn;
+        lx.formal_dims = self.saved_formal_dims;
         lx.fn_open_slot_lens.pop();
     }
 }
@@ -198,6 +200,71 @@ impl<'a> Lower<'a> {
     /// formals address (1, ascending) — the kernel's string convention —
     /// everything else (0, descending), which is the raw bit addressing
     /// the lowerer emitted before shape binding existed.
+    /// The shared shape slots for one shape-bound formal: `$(lo)` and
+    /// `$(asc)`, 32-bit runtime bounds bound at the call site.
+    fn alloc_shape_slots(slots: &mut Vec<(String, usize)>, n: &str) -> (SigId, SigId) {
+        let lo = slots.len() as SigId;
+        slots.push((format!("${n}_lo"), 32));
+        let asc = slots.len() as SigId;
+        slots.push((format!("${n}_asc"), 32));
+        (lo, asc)
+    }
+
+    /// Dimension count of an array-typed formal's type mark: declared dims
+    /// for a constrained type, the recorded rank for an unconstrained one.
+    fn formal_type_ndims(&self, tmark: Option<&SyntaxNode>) -> usize {
+        tmark
+            .and_then(|tm| {
+                let tn = self
+                    .kw(tm)
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                match self.types.get(&tn) {
+                    Some(TypeInfo::Array { ndims, dims, .. }) => {
+                        Some(if dims.is_empty() { *ndims } else { dims.len() })
+                    }
+                    _ => None,
+                }
+            })
+            .unwrap_or(1)
+    }
+
+    /// The (lo, size) slot pairs for one shape-bound formal: dim 0's lo
+    /// reuses the shared shape slot; every other dimension gets its own
+    /// pair. A 1-D formal allocates only the size slot (element addressing
+    /// needs no fold).
+    fn alloc_dim_slots(
+        slots: &mut Vec<(String, usize)>,
+        n: &str,
+        lo: SigId,
+        ndims: usize,
+    ) -> Vec<(SigId, SigId)> {
+        let mut dims = Vec::with_capacity(ndims);
+        dims.push((lo, slots.len() as SigId));
+        slots.push((format!("${n}_n0"), 32));
+        for d in 1..ndims {
+            let lod = slots.len() as SigId;
+            slots.push((format!("${n}_lo{d}"), 32));
+            let nd = slots.len() as SigId;
+            slots.push((format!("${n}_n{d}"), 32));
+            dims.push((lod, nd));
+        }
+        dims
+    }
+
+    fn push_hidden_sig(hidden_sigs: &mut Vec<SignalIr>, nm: String) {
+        hidden_sigs.push(SignalIr {
+            name: nm,
+            width: 32,
+            kind: SigKind::Wire,
+            init: None,
+            mem: None,
+            signed: false,
+        });
+    }
+
     fn alloc_hidden_shape_slots(
         &mut self,
         slots: &mut Vec<(String, usize)>,
@@ -224,10 +291,11 @@ impl<'a> Lower<'a> {
             } else {
                 (0, false)
             };
-            let lo = slots.len() as SigId;
-            slots.push((format!("${n}_lo"), 32));
-            let asc = slots.len() as SigId;
-            slots.push((format!("${n}_asc"), 32));
+            let (lo, asc) = Self::alloc_shape_slots(slots, n);
+            // Per-dimension (lo, size) slots for the multi-dimensional
+            // flat fold — see `alloc_dim_slots`.
+            let ndims = self.formal_type_ndims(tmark.as_ref());
+            let dims = Self::alloc_dim_slots(slots, n, lo, ndims);
             // `formal` is the 0-based argument position (the id `formal` is
             // the slot id, slot 0 being the return value): binds key by it
             // and the call sites index their argument lists with it.
@@ -235,19 +303,26 @@ impl<'a> Lower<'a> {
                 formal: formal as usize - 1,
                 lo,
                 asc,
+                dims,
                 fb_lo,
                 fb_asc,
             });
             self.formal_dyn.insert(formal, (lo, asc));
+            self.formal_dims
+                .insert(formal, hidden.last().expect("just pushed").dims.clone());
             for (nm, _) in [(format!("${n}_lo"), lo), (format!("${n}_asc"), asc)] {
-                hidden_sigs.push(SignalIr {
-                    name: nm,
-                    width: 32,
-                    kind: SigKind::Wire,
-                    init: None,
-                    mem: None,
-                    signed: false,
-                });
+                Self::push_hidden_sig(&mut hidden_sigs, nm);
+            }
+            // Every dim slot id needs its frame-local entry too (one
+            // SignalIr per SigId); dim 0's lo is the shared slot above.
+            for (d, (lod, nd)) in hidden.last().expect("just pushed").dims.iter().enumerate() {
+                let mut pair = vec![(format!("${n}_n{d}"), *nd)];
+                if d > 0 {
+                    pair.insert(0, (format!("${n}_lo{d}"), *lod));
+                }
+                for (nm, _) in pair {
+                    Self::push_hidden_sig(&mut hidden_sigs, nm);
+                }
             }
         }
         (hidden, hidden_sigs)
@@ -285,6 +360,7 @@ impl<'a> Lower<'a> {
         let saved_formals = std::mem::take(&mut self.fn_formals);
         self.fn_formals = (1..slots.len()).map(|i| i as SigId).collect();
         let saved_formal_dyn = std::mem::take(&mut self.formal_dyn);
+        let saved_formal_dims = std::mem::take(&mut self.formal_dims);
         // Capture the pre-call shape/record state and clear the shape
         // entries under this subprogram's slot ids — a stale entry would
         // mis-address this one's slices and fold its attributes from another
@@ -337,6 +413,7 @@ impl<'a> Lower<'a> {
             saved_shapes,
             saved_formals,
             saved_formal_dyn,
+            saved_formal_dims,
         };
         FnSpace {
             slots,

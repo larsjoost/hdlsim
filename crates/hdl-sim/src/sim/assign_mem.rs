@@ -10,9 +10,38 @@
 use super::Simulator;
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::elab::FlatSigId;
-use hdl_ir::{SigId, Value};
+use hdl_ir::value::{Value, VX};
+use hdl_ir::SigId;
 
 impl Simulator {
+    /// Element-order conversion between a subprogram frame's flat image and
+    /// a memory-backed signal's canonical whole value. The frame's image is
+    /// LSB-end (element k at bits [k*ew, (k+1)*ew) — how the frame's
+    /// element splice/read address it); the signal's whole value is MSB-end
+    /// (element k at bits [total-(k+1)*ew, total-k*ew) — `mem_flat`'s word
+    /// order, and the order `mem_distribute` expects). The permutation is
+    /// an involution, so one function serves copy-in and copy-back; each
+    /// element's internal bit order is preserved.
+    pub(super) fn mem_elem_reverse(v: &Value, ew: usize) -> Value {
+        let total = v.width();
+        if ew == 0 || total == 0 || total % ew != 0 {
+            return v.clone();
+        }
+        let n = total / ew;
+        if n <= 1 {
+            return v.clone();
+        }
+        let mut bits = vec![VX; total];
+        for i in 0..n {
+            for j in 0..ew {
+                // Element reorder only: out element i = in element (n-1-i),
+                // bits within each element keep their order.
+                bits[i * ew + j] = v.bit(total - (i + 1) * ew + j);
+            }
+        }
+        Value::from_bits(bits)
+    }
+
     /// Whole-array assign onto a memory-backed signal: distribute the flat
     /// value across the words (element 0 takes the most significant part),
     /// then mirror the flat value into `vals` so watch/wave output and

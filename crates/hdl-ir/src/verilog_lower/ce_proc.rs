@@ -78,7 +78,7 @@ pub(super) fn ce_call_procedure(
 fn build_proc_frame(
     f: &FuncIr,
     args: &[Expr],
-    binds: &[(usize, Value, Value)],
+    binds: &[CeBind],
     env: &HashMap<String, Value>,
     funcs: &HashMap<String, Vec<FuncIr>>,
     extras: &HashMap<String, Vec<Rc<FuncIr>>>,
@@ -108,6 +108,10 @@ fn build_proc_frame(
     Some(lvals)
 }
 
+/// One shape bind folded to values: (formal position, low, ascending,
+/// per-dimension (low, size) pairs) — the const-eval image of `ShapeBind`.
+pub(super) type CeBind = (usize, Value, Value, Vec<(Value, Value)>);
+
 /// Fold a call's shape binds down to values, keeping only the picked
 /// candidate's shape-bound formals — a bind for a position the callee does
 /// not address dynamically is dead. `None` = a needed bind did not fold.
@@ -118,7 +122,7 @@ pub(super) fn eval_hidden_binds(
     funcs: &HashMap<String, Vec<FuncIr>>,
     extras: &HashMap<String, Vec<Rc<FuncIr>>>,
     mut slots: Option<&mut Vec<Value>>,
-) -> Option<Vec<(usize, Value, Value)>> {
+) -> Option<Vec<CeBind>> {
     let mut binds = Vec::new();
     for b in shapes {
         if !hidden.iter().any(|h| h.formal == b.formal) {
@@ -126,7 +130,13 @@ pub(super) fn eval_hidden_binds(
         }
         let lo = ce_impl(&b.lo, env, funcs, extras, slots.as_deref_mut())?;
         let asc = ce_impl(&b.asc, env, funcs, extras, slots.as_deref_mut())?;
-        binds.push((b.formal, lo, asc));
+        let mut dims = Vec::new();
+        for (dlo, dn) in &b.dims {
+            let dlo = ce_impl(dlo, env, funcs, extras, slots.as_deref_mut())?;
+            let dn = ce_impl(dn, env, funcs, extras, slots.as_deref_mut())?;
+            dims.push((dlo, dn));
+        }
+        binds.push((b.formal, lo, asc, dims));
     }
     Some(binds)
 }
@@ -136,14 +146,11 @@ pub(super) fn eval_hidden_binds(
 /// shape-bound formal with no bind takes its recorded fallback — the kernel
 /// convention its addressing falls back to. Positions are reserved as they
 /// are set when the frame does not already carry them.
-pub(super) fn fill_hidden_slots(
-    hidden: &[FormalShape],
-    binds: &[(usize, Value, Value)],
-    lvals: &mut Vec<Value>,
-) {
+pub(super) fn fill_hidden_slots(hidden: &[FormalShape], binds: &[CeBind], lvals: &mut Vec<Value>) {
     for h in hidden {
-        let (lo, asc) = match binds.iter().find(|(f, _, _)| *f == h.formal) {
-            Some((_, lo, asc)) => (lo.clone(), asc.clone()),
+        let bind = binds.iter().find(|(f, _, _, _)| *f == h.formal);
+        let (lo, asc) = match bind {
+            Some((_, lo, asc, _)) => (lo.clone(), asc.clone()),
             None => (
                 Value::from_u64(32, h.fb_lo.max(0) as u64),
                 Value::from_u64(32, h.fb_asc as u64),
@@ -157,6 +164,25 @@ pub(super) fn fill_hidden_slots(
             lvals.push(Value::x(32));
         }
         lvals[h.asc as usize] = asc.resize(32);
+        // Per-dimension (low, size) slots for the multi-dimensional fold;
+        // (0, 1) per dimension when the actual's shape was not known.
+        for (d, &(lod, nd)) in h.dims.iter().enumerate() {
+            let (lo, n) = match bind.and_then(|(_, _, _, dims)| dims.get(d)) {
+                Some((lo, n)) => (lo.clone(), n.clone()),
+                None => (
+                    Value::from_u64(32, h.fb_lo.max(0) as u64),
+                    Value::from_u64(32, 1),
+                ),
+            };
+            while lvals.len() <= lod as usize {
+                lvals.push(Value::x(32));
+            }
+            lvals[lod as usize] = lo.resize(32);
+            while lvals.len() <= nd as usize {
+                lvals.push(Value::x(32));
+            }
+            lvals[nd as usize] = n.resize(32);
+        }
     }
 }
 

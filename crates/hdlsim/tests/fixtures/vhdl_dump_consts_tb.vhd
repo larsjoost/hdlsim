@@ -1,8 +1,10 @@
 -- Fixture for the `--dump-consts` end-to-end tests: one known constant, a
 -- string constant, a generic with a default (overridden in one instance and
 -- defaulted in the other), an unset generic, a constant the constant
--- evaluator folds (real exponentiation), and one it cannot (a procedure
--- that fails elaboration: a failure-severity report aborts the fold).
+-- evaluator folds (real exponentiation), one it cannot (a spec-only
+-- function has no body to evaluate — the unfolded X binding), and one
+-- whose textio-backed initializer the evaluator cannot run: it binds to
+-- a runtime slot evaluated in the t=0 init process.
 library ieee;
 use ieee.std_logic_1164.all;
 
@@ -25,22 +27,36 @@ entity dmp_unit is
 end entity;
 
 architecture rtl of dmp_unit is
+  use std.textio.all;
+
   constant C_ROOT2 : real := 2.0 ** 0.5;
 
-  procedure refusing(variable n : out natural) is
-  begin
-    report "refusing: not a constant" severity failure;
-    n := 1;
-  end procedure;
+  function spec_only return natural;
 
-  function undependable return natural is
-    variable r : natural := 0;
+  constant C_UNFOLDABLE : natural := spec_only;
+
+  -- The constant evaluator has no file I/O: the initializer binds to a
+  -- runtime slot and the t=0 init process evaluates the call. The data
+  -- file is deliberately absent (the dump asserts the binding status,
+  -- not the simulated value), so the guard makes the read a no-op.
+  impure function first_recorded return natural is
+    file f      : text;
+    variable st : file_open_status;
+    variable l  : line;
+    variable v  : natural := 0;
   begin
-    refusing(r);
-    return r;
+    file_open(st, f, "vhdl_dump_consts_data.txt", read_mode);
+    if st = open_ok then
+      if not endfile(f) then
+        readline(f, l);
+        read(l, v);
+      end if;
+      file_close(f);
+    end if;
+    return v;
   end function;
 
-  constant C_UNFOLDABLE : natural := undependable;
+  constant C_RUNTIME : natural := first_recorded;
 begin
   o <= (others => '0');
 end architecture;

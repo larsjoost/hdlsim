@@ -102,7 +102,7 @@ impl<'a> Lower<'a> {
             match k.kind() {
                 SyntaxKind::GenericClause => self.lower_generic_clause(module, k),
                 SyntaxKind::PortClause => self.lower_port_clause(module, k),
-                SyntaxKind::ConstantDecl => self.lower_constant_decl(k),
+                SyntaxKind::ConstantDecl => self.lower_constant_decl(None, k),
                 // Entity-level signals/variables are real module signals: an
                 // architecture sees the entity's declarative region, so its
                 // record member selects resolve in every architecture.

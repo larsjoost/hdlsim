@@ -70,6 +70,25 @@ fn ce_builtin(
             (64 - n.leading_zeros()).max(1) as u64,
         )));
     }
+    // ieee.math_real transcendentals: `$mathreal::<op>(args)` — the
+    // simulator's real-math builtins (see the lowerer's `math_real_call`
+    // and `hdl_ir::math_real_call`). Integer operands convert numerically;
+    // a non-constant operand makes the call non-constant.
+    if let Some(op) = name.strip_prefix("$mathreal::") {
+        let xs: Vec<Option<f64>> = args
+            .iter()
+            .map(|a| {
+                ce_impl(a, env, funcs, extras, slots.as_deref_mut()).and_then(|v| {
+                    if v.real {
+                        v.to_f64()
+                    } else {
+                        v.to_u64().map(|n| n as f64)
+                    }
+                })
+            })
+            .collect();
+        return Some(crate::math_real::math_real_call(op, &xs).map(Value::from_f64));
+    }
     // `$const_idx(val, i, w)`: element `i` (MSB-first) of a flat array
     // value with element width `w` — array-constant indexing
     // (`C_VERSION(0)`, `const_arr(i).field`) and record-internal array
