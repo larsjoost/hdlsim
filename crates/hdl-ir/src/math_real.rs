@@ -30,7 +30,7 @@ pub fn math_real_call(op: &str, xs: &[Option<f64>]) -> Option<f64> {
         ("ceil", [Some(x)]) => x.ceil(),
         _ => return None,
     };
-    (!r.is_nan()).then_some(r)
+    r.is_finite().then_some(r)
 }
 
 #[cfg(test)]
