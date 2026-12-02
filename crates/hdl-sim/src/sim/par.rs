@@ -77,6 +77,29 @@ impl Simulator {
         })
     }
 
+    /// Whether this partition owns element `a` of memory-backed `sig`
+    /// (serial mode: always true). A whole-signal owner owns every element;
+    /// a split signal owns element `a` when its bit window lies inside one
+    /// of the partition's owned ranges. Mem layout: element 0 at the MSB
+    /// end (matching `mem_flat` / `Value::concat`), so element `a` covers
+    /// bits `[t-(a+1)*w, t-a*w-1]` of the `t`-bit flat image.
+    pub(crate) fn owns_mem_elem(&self, sig: FlatSigId, a: usize) -> bool {
+        let Some(p) = self.part.as_ref() else {
+            return true;
+        };
+        if p.owns_sig.get(sig as usize).copied().unwrap_or(true) {
+            return true;
+        }
+        let s = &self.flat.signals[sig as usize];
+        let w = s.width.max(1) as u64;
+        let t = w * s.mem.unwrap_or(0) as u64;
+        let (elo, ehi) = (t - (a as u64 + 1) * w, t - (a as u64 + 1) * w + w - 1);
+        p.split_by_sig.get(&{ sig }).is_some_and(|rs| {
+            rs.iter()
+                .any(|&(m, l)| (l as u64) <= elo && (m as u64) >= ehi)
+        })
+    }
+
     /// Drain the boundary-write outbox (parallel driver's lockstep point).
     /// The optional range is `Some((msb, lsb))` for element-granular
     /// publishes of split (per-element owned) signals.

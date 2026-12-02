@@ -44,6 +44,44 @@ fn watch_prints_each_change_with_time_value_and_driver() {
     assert!(stderr.contains("watch t=10ns"), "{stderr}");
 }
 
+/// Element writes on a memory-backed (array-of-vector) signal: they bypass
+/// `set_sig`, so the whole-signal watch hook must not be the only reporter.
+/// The line is `name(k) old->new`, and the `--watch-deltas` snapshot reads
+/// the whole-value view (element 0 at the MSB end, like `Value::concat`).
+#[test]
+fn watch_prints_mem_element_writes_and_snapshot_reads_whole_value() {
+    let out = hdlsim()
+        .args([
+            "run",
+            "--top",
+            "watch_mem_tb",
+            "--watch",
+            "done_i",
+            "--watch-deltas",
+        ])
+        .arg(fixture("watch_mem_tb.vhd"))
+        .output()
+        .expect("runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run failed:\n{stderr}");
+    assert!(stderr.contains("watch: 1 signal(s)"), "{stderr}");
+    // The two element writes print with their element index.
+    assert!(stderr.contains("done_i(1) 0b0->0b1"), "{stderr}");
+    assert!(stderr.contains("done_i(0) 0b0->0b1"), "{stderr}");
+    // Snapshot at t=10ns: element 1 set, elements 0/2 clear (MSB-first
+    // packing → 0b010); at t=20ns element 0 is set too (0b110).
+    let snap = stderr
+        .lines()
+        .find(|l| l.starts_with("watch-snap t=10ns"))
+        .expect("t=10ns snapshot line");
+    assert!(snap.contains("done_i=0b010"), "{snap}");
+    let snap = stderr
+        .lines()
+        .find(|l| l.starts_with("watch-snap t=20ns"))
+        .expect("t=20ns snapshot line");
+    assert!(snap.contains("done_i=0b110"), "{snap}");
+}
+
 /// A name that matches nothing is a hard error before the run starts —
 /// the CLI flag must not fail silently the way an environment variable
 /// would.
