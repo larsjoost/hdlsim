@@ -215,6 +215,7 @@ impl<'a> Lower<'a> {
             uncon_ports: std::collections::HashSet::new(),
             fn_formals: std::collections::HashSet::new(),
             formal_dyn: HashMap::new(),
+            formal_dims: HashMap::new(),
             aliases: HashMap::new(),
             alias_rec: HashMap::new(),
             suppress_err: 0,

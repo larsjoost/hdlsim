@@ -196,7 +196,7 @@ impl<'a> Lower<'a> {
             Stmt::Return(e) => self.expr_misexecutes(e, w),
             Stmt::Deassign { lhs } => self.expr_misexecutes(lhs, w),
             Stmt::Spanned { inner, .. } => self.stmt_misexecutes(inner, w),
-            Stmt::Break | Stmt::Continue | Stmt::Null => false,
+            Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::Null => false,
         }
     }
 }

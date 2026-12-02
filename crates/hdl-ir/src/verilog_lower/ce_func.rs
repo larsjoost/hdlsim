@@ -34,7 +34,7 @@ pub(crate) enum CeFlow {
 pub(crate) fn const_eval_func(
     f: &FuncIr,
     argv: &[Value],
-    binds: &[(usize, Value, Value)],
+    binds: &[super::ce_proc::CeBind],
     env: &HashMap<String, Value>,
     funcs: &HashMap<String, Vec<FuncIr>>,
     extras: &HashMap<String, Vec<Rc<FuncIr>>>,

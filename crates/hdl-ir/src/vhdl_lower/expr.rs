@@ -116,15 +116,41 @@ impl<'a> Lower<'a> {
             let Some((lo, asc)) = self.actual_shape(a, node) else {
                 continue;
             };
+            let dims = self.actual_dims(a, node);
             let ty = self.actual_type_mark(a);
             binds.push(ShapeBind {
                 formal: p,
                 lo,
                 asc,
+                dims,
                 ty,
             });
         }
         binds
+    }
+
+    /// The actual's per-dimension (low, size) for the callee's
+    /// multi-dimensional fold, in the caller's context: a signal actual's
+    /// recorded `sig_dims`; a folded constant's `obj_dims`. Empty when the
+    /// shape is not statically known — the callee falls back to its
+    /// recorded convention per dimension.
+    fn actual_dims(&self, a: &Expr, node: Option<&SyntaxNode>) -> Vec<(Expr, Expr)> {
+        let dims = match a {
+            Expr::Sig(s) => self.sig_dims.get(s).cloned(),
+            _ => {
+                let key = self.obj_name(node);
+                self.obj_dims.get(&key).cloned()
+            }
+        };
+        dims.unwrap_or_default()
+            .into_iter()
+            .map(|(lo, n)| {
+                (
+                    Expr::Lit(Value::from_u64(32, lo.max(0) as u64)),
+                    Expr::Lit(Value::from_u64(32, n.max(1) as u64)),
+                )
+            })
+            .collect()
     }
 
     /// The actual's declared type mark for dispatch hints: the root

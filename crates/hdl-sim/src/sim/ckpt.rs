@@ -13,7 +13,10 @@ use hdl_ir::elab::Flat;
 use hdl_ir::{Edge, EdgeKind, Expr, ShapeBind};
 
 const MAGIC: &[u8; 8] = b"HDLCKPT1";
-const FORMAT_VERSION: u32 = 9;
+/// Bumped for every wire-layout change to the serialized `Expr`/IR shape
+/// (10: `ShapeBind.dims` + `FormalShape.dims` — multi-dimensional
+/// subprogram-formal shape binding).
+const FORMAT_VERSION: u32 = 10;
 
 mod codec;
 mod ir;
@@ -300,6 +303,7 @@ mod tests {
                     formal: 0,
                     lo: sig(6),
                     asc: sig(7),
+                    dims: Vec::new(),
                     ty: String::new(),
                 }],
             },

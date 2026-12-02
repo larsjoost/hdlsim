@@ -178,6 +178,12 @@ pub(super) struct Lower<'a> {
     /// §5.2.1); taken and restored with the slot scope — ids alias across
     /// subprograms.
     pub(super) formal_dyn: HashMap<SigId, (SigId, SigId)>,
+    /// Shape-bound (unconstrained array) formal slot id → its hidden
+    /// per-dimension (lo, size) slot ids, one entry per index dimension.
+    /// The body's multi-dimensional element addressing folds flat through
+    /// them (see `flat_index_call`); taken and restored with the slot
+    /// scope — ids alias across subprograms.
+    pub(super) formal_dims: HashMap<SigId, Vec<(SigId, SigId)>>,
     /// `alias name is <expr>;` — name → lowered expression (slice/index
     /// aliases can't be a plain SigId). Whole-signal aliases are additionally
     /// inserted into `names`.

@@ -143,22 +143,12 @@ impl<'a> Lower<'a> {
                 let rk = real_children(range.expect("matched on range's kind, so range is Some"));
                 // `for i in s'range loop` — the range is a Range node
                 // holding an Attr child; resolve the bounds from the
-                // signal's dims.
-                if let Some(at) = rk.iter().find(|k| k.kind() == SyntaxKind::Attr) {
-                    let ak = real_children(at);
-                    let attr = ak
-                        .iter()
-                        .rfind(|k| k.kind() == SyntaxKind::Ident)
-                        .map(|k| self.kw(k))
-                        .unwrap_or_default();
-                    if attr == "range" || attr == "reverse_range" {
-                        if let Some(b) = ak.iter().find(|k| k.kind() == SyntaxKind::Name) {
-                            if let Some(bounds) =
-                                self.for_range_attr_bounds(&self.text(b), attr == "reverse_range")
-                            {
-                                return bounds;
-                            }
-                        }
+                // signal's dims. `s'range(d)` wraps the Attr in a Call
+                // carrying the 1-based dimension index.
+                if let Some(b) = rk.iter().find_map(|k| self.range_attr_callee(k)) {
+                    let (name, reverse, dim) = b;
+                    if let Some(bounds) = self.for_range_attr_bounds(&name, reverse, dim) {
+                        return bounds;
                     }
                 }
                 self.for_discrete_range(&rk)
@@ -206,19 +196,52 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// Shape-bound formal's per-dimension bounds (`name'range(d)`, 1-based
+    /// `d`): the callee's hidden (lo, size) slots, oriented per `reverse`.
+    fn formal_dim_bounds(&self, bn: &str, reverse: bool, dim: usize) -> Option<(Expr, Expr, bool)> {
+        let id = self.object_id(bn)?;
+        let dims = self.formal_dims.get(&id)?;
+        let (lo, n) = dims.get(dim - 1)?;
+        let lo_e = Expr::Sig(*lo);
+        let hi_e = Expr::Bin {
+            op: BinOp::Sub,
+            l: Box::new(Expr::Bin {
+                op: BinOp::Add,
+                l: Box::new(lo_e.clone()),
+                r: Box::new(Expr::Sig(*n)),
+            }),
+            r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
+        };
+        Some(if reverse {
+            (hi_e, lo_e, true)
+        } else {
+            (lo_e, hi_e, false)
+        })
+    }
+
     /// Bounds of `name'range` / `name'reverse_range` inside a discrete
-    /// range: flat-slot runtime bounds, else the object's/type's dims,
-    /// else the memory depth of a materialized array constant. `None`
-    /// falls through to the discrete-range expression form.
+    /// range (optionally dimension-suffixed, `name'range(2)`, 1-based):
+    /// a shape-bound formal's hidden per-dim slots, else flat-slot runtime
+    /// bounds, else the object's/type's dims, else the memory depth of a
+    /// materialized array constant. `None` falls through to the
+    /// discrete-range expression form.
     pub(super) fn for_range_attr_bounds(
         &self,
         bn: &str,
         reverse: bool,
+        dim: usize,
     ) -> Option<(Expr, Expr, bool)> {
+        if dim > 0 {
+            if let Some(bounds) = self.formal_dim_bounds(bn, reverse, dim) {
+                return Some(bounds);
+            }
+        }
         // Flat slot (function formal, unsized signal): runtime bounds
         // from the bound value's width.
-        if let Some((lo, hi)) = self.object_id(bn).and_then(|id| self.flat_slot_range(id)) {
-            return Some((lo, hi, false));
+        if dim == 0 {
+            if let Some((lo, hi)) = self.object_id(bn).and_then(|id| self.flat_slot_range(id)) {
+                return Some((lo, hi, false));
+            }
         }
         let dims = self
             .object_id(bn)
@@ -232,7 +255,8 @@ impl<'a> Lower<'a> {
                     }
                 })
             });
-        if let Some(&(lo, n)) = dims.as_ref().and_then(|d| d.first()) {
+        let dim_idx = if dim == 0 { 0 } else { dim - 1 };
+        if let Some(&(lo, n)) = dims.as_ref().and_then(|d| d.get(dim_idx)) {
             let hi = lo + n as i64 - 1;
             let (a, b, dt) = if reverse {
                 (hi, lo, true)
@@ -278,6 +302,52 @@ impl<'a> Lower<'a> {
         // Flat slot (function formal, unsized signal): the element count
         // comes from the bound value at runtime / const-eval (`SigAttr`).
         self.flat_slot_range(id).map(|(lo, hi)| (lo, hi, false))
+    }
+
+    /// The `s'range` / `s'reverse_range` callee of a for-loop range, with a
+    /// dimension suffix when the Attr is wrapped in a Call (`s'range(2)`,
+    /// 1-based; the bare form is dim 0 = the first dimension). Returns
+    /// (base name, reverse, dim). Non-range callees return `None`.
+    fn range_attr_callee(&self, k: &SyntaxNode) -> Option<(String, bool, usize)> {
+        let (name_node, attr_node, dim_node) = match k.kind() {
+            SyntaxKind::Attr => {
+                let ak = real_children(k);
+                let name = ak.iter().find(|c| c.kind() == SyntaxKind::Name).cloned();
+                let attr = ak.iter().rfind(|c| c.kind() == SyntaxKind::Ident).cloned();
+                (name, attr, None)
+            }
+            SyntaxKind::Call => {
+                let ck = real_children(k);
+                let at = ck.iter().position(|c| c.kind() == SyntaxKind::Attr)?;
+                let ak = real_children(&ck[at]);
+                let name = ak.iter().find(|c| c.kind() == SyntaxKind::Name).cloned();
+                let attr = ak.iter().rfind(|c| c.kind() == SyntaxKind::Ident).cloned();
+                // The dimension suffix is the first expression child after
+                // the Attr (the Attr itself is an expression node —
+                // starting the scan at it would return the Attr).
+                let dim = ck
+                    .iter()
+                    .skip(at + 1)
+                    .find(|c| is_expr_node(c.kind()))
+                    .cloned();
+                (name, attr, dim)
+            }
+            _ => return None,
+        };
+        let attr = self.kw(&attr_node?);
+        let reverse = if attr == "reverse_range" {
+            true
+        } else if attr == "range" {
+            false
+        } else {
+            return None;
+        };
+        let name = self.text(&name_node?);
+        let dim = match dim_node {
+            None => 0,
+            Some(d) => self.text(&d).trim().parse::<usize>().ok()?.max(1),
+        };
+        Some((name, reverse, dim))
     }
 
     pub(super) fn make_for(

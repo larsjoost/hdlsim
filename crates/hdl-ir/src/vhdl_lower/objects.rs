@@ -163,6 +163,7 @@ impl<'a> Lower<'a> {
                 origin: "constant initializers".to_string(),
                 gen_scope: String::new(),
                 initial: true,
+                label: String::new(),
             },
         );
     }
