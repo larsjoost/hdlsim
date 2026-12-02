@@ -37,6 +37,18 @@ fn mlock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// One delivered boundary write: the signal, the optional element range
+/// (`Some((msb, lsb))` for split signals), and the value.
+type BoundaryVal = (SigId, Option<(u32, u32)>, Value);
+
+/// One published boundary write as it crosses the wire: the delivery value
+/// plus the NBA flag and the writer's delta epoch.
+pub(in crate::sim) type BoundaryPub = (SigId, Option<(u32, u32)>, Value, bool, u64);
+
+/// A boundary write awaiting its delivery round: the delivery value plus
+/// the round it is scheduled for.
+type BoundaryPending = (SigId, Option<(u32, u32)>, Value, u64);
+
 /// The shared per-round channels: spin barrier plus each partition's
 /// outbox/inbox slots.
 struct Io<'a> {
@@ -48,8 +60,10 @@ struct Io<'a> {
 /// What the driver tells a partition after a round (its inbox).
 #[derive(Clone)]
 enum InMsg {
-    /// Apply these boundary values, then run another round.
-    Deliver(Vec<(SigId, Value)>),
+    /// Apply these boundary values, then run another round. The optional
+    /// range splices element-granular updates into split (per-element
+    /// owned) signals.
+    Deliver(Vec<BoundaryVal>),
     /// The timestamp quiesced globally: advance to this time.
     Advance(u64),
     /// A partition is done: stop.
@@ -60,9 +74,11 @@ enum InMsg {
 struct Msg {
     step: Step,
     time: u64,
-    /// `(sig, value, nba, epoch)` — NBA writes are delivered later rounds,
-    /// ordered by the writer's delta epoch within the publishing round.
-    boundary: Vec<(SigId, Value, bool, u64)>,
+    /// `(sig, range, value, nba, epoch)` — `range` is `Some((msb, lsb))`
+    /// for element-granular publishes of split signals. NBA writes are
+    /// delivered later rounds, ordered by the writer's delta epoch within
+    /// the publishing round.
+    boundary: Vec<BoundaryPub>,
     events: Vec<SimEvent>,
 }
 
@@ -355,8 +371,8 @@ fn step_to_quiescence(sim: &mut Simulator, max_time_fs: u64, delta_count: &mut u
 fn apply_inbox(sim: &mut Simulator, msg: Option<InMsg>, delta_count: &mut u64) -> bool {
     match msg {
         Some(InMsg::Deliver(items)) => {
-            for (s, v) in items {
-                sim.apply_boundary(s, v);
+            for (s, range, v) in items {
+                sim.apply_boundary(s, range, v);
             }
             true
         }
@@ -378,8 +394,9 @@ pub(super) struct DriverState {
     failures: u64,
     first_failure_span: Option<hdl_syntax::source::Span>,
     global_stop: bool,
-    /// Boundary writes awaiting their delivery round: `(sig, value, round)`.
-    pending: Vec<(SigId, Value, u64)>,
+    /// Boundary writes awaiting their delivery round: `(sig, range, value,
+    /// round)`.
+    pending: Vec<BoundaryPending>,
     /// Current lockstep round number.
     round: u64,
 }
@@ -416,36 +433,37 @@ fn decide(
 /// cross-partition reader woken by an earlier write still sees the pre-NBA
 /// value — matching serial delta semantics (`q <= q+1` must not be visible
 /// to a process woken by the same clock edge).
-fn route_boundary(plan: &Plan, msgs: &[Msg], state: &mut DriverState) -> Vec<Vec<(SigId, Value)>> {
-    let mut deliveries: Vec<Vec<(SigId, Value)>> = vec![Vec::new(); plan.parts.len()];
-    let route = |s: SigId, v: &Value, deliveries: &mut Vec<Vec<(SigId, Value)>>| {
-        for &r in &plan.readers[s as usize] {
-            deliveries[r].push((s, v.clone()));
-        }
-    };
+fn route_boundary(plan: &Plan, msgs: &[Msg], state: &mut DriverState) -> Vec<Vec<BoundaryVal>> {
+    let mut deliveries: Vec<Vec<BoundaryVal>> = vec![Vec::new(); plan.parts.len()];
+    let route =
+        |s: SigId, range: Option<(u32, u32)>, v: &Value, deliveries: &mut Vec<Vec<BoundaryVal>>| {
+            for &r in &plan.readers[s as usize] {
+                deliveries[r].push((s, range, v.clone()));
+            }
+        };
     // Deliver everything whose scheduled round has arrived, in publish
     // order (a signal written several times in one round must reach its
     // readers last-write-wins, exactly like serial delta order).
     let r = state.round;
     let mut future = Vec::new();
-    for (s, v, dr) in std::mem::take(&mut state.pending) {
+    for (s, range, v, dr) in std::mem::take(&mut state.pending) {
         if dr <= r {
-            route(s, &v, &mut deliveries);
+            route(s, range, &v, &mut deliveries);
         } else {
-            future.push((s, v, dr));
+            future.push((s, range, v, dr));
         }
     }
     state.pending = future;
     // Schedule this round's writes.
     for m in msgs {
-        let e_first = m.boundary.iter().map(|b| b.3).min();
-        for (s, v, nba, e) in &m.boundary {
+        let e_first = m.boundary.iter().map(|b| b.4).min();
+        for (s, range, v, nba, e) in &m.boundary {
             let dr = if *nba {
                 r + 1 + e.saturating_sub(e_first.unwrap_or(*e))
             } else {
                 r + 1
             };
-            state.pending.push((*s, v.clone(), dr));
+            state.pending.push((*s, *range, v.clone(), dr));
         }
     }
     deliveries
@@ -483,7 +501,7 @@ fn classify(msgs: &[Msg], any_boundary: bool) -> Decision {
 fn write_inboxes(
     decision: &Decision,
     msgs: &[Msg],
-    mut deliveries: Vec<Vec<(SigId, Value)>>,
+    mut deliveries: Vec<Vec<BoundaryVal>>,
     inbox: &[Mutex<Option<InMsg>>],
     observers: &mut [Box<dyn Observer>],
     state: &mut DriverState,

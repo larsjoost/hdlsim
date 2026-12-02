@@ -26,16 +26,18 @@
 //! safe under lockstep and do not block.
 
 pub(crate) mod driver;
+
+use self::driver::BoundaryPub;
 pub(crate) mod partition;
 pub(crate) mod primary;
 mod spinbar;
+pub(crate) mod split;
 
 use crate::events::Observer;
 use crate::sim::Simulator;
 use hdl_ir::elab::Flat;
 use hdl_ir::elab::FlatSigId;
-use hdl_ir::value::Value;
-use hdl_ir::SigId;
+use std::collections::HashMap;
 
 impl Simulator {
     /// Detach all observers (used to move them onto the parallel driver,
@@ -69,13 +71,16 @@ impl Simulator {
     /// hooks and change events fire only in the owner, so a boundary
     /// signal's change is reported exactly once globally.
     pub(crate) fn owns_sig(&self, sig: FlatSigId) -> bool {
-        self.part
-            .as_ref()
-            .is_none_or(|p| p.owns_sig.get(sig as usize).copied().unwrap_or(true))
+        self.part.as_ref().is_none_or(|p| {
+            p.owns_sig.get(sig as usize).copied().unwrap_or(true)
+                || p.owns_split.get(sig as usize).copied().unwrap_or(false)
+        })
     }
 
     /// Drain the boundary-write outbox (parallel driver's lockstep point).
-    pub(crate) fn take_boundary_out(&mut self) -> Vec<(SigId, Value, bool, u64)> {
+    /// The optional range is `Some((msb, lsb))` for element-granular
+    /// publishes of split (per-element owned) signals.
+    pub(crate) fn take_boundary_out(&mut self) -> Vec<BoundaryPub> {
         std::mem::take(&mut self.boundary_out)
     }
 
@@ -109,6 +114,13 @@ pub struct PartCfg {
     pub owns_sig: Vec<bool>,
     /// Owned signals that other partitions read — published at each exchange.
     pub owns_boundary: Vec<bool>,
+    /// Split signals (per-element owned) this partition partly owns:
+    /// `sig` → its owned contiguous bit ranges, MSB-first.
+    pub split_by_sig: HashMap<u32, Vec<(u32, u32)>>,
+    /// Whether this partition owns any element of a split signal. Split
+    /// signals have no whole-signal owner, so watch hooks arm in every
+    /// partition that owns an element (element writes fire them locally).
+    pub owns_split: Vec<bool>,
 }
 
 /// Run `flat` on up to `jobs` partitions in lockstep and return the primary

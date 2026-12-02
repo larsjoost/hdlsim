@@ -93,35 +93,71 @@ impl Simulator {
     /// concatenated image (`mem_flat`): element writes bypass `vals`, so
     /// the words are the value's home and the mirror may be stale.
     pub(super) fn publish_boundary(&mut self, sig: FlatSigId) {
-        let publish = self
-            .part
-            .as_ref()
-            .is_some_and(|p| p.owns_boundary.get(sig as usize).copied().unwrap_or(false));
-        if !publish {
+        let Some(p) = self.part.as_ref() else {
             return;
-        }
+        };
         let nba = self.in_nba.get();
         let epoch = self.delta_epoch;
-        let v = if self.is_mem[sig as usize] {
-            self.mem_flat(sig as usize)
-        } else {
-            self.vals[sig as usize].clone()
-        };
-        self.boundary_out.push((sig, v, nba, epoch));
+        if p.owns_boundary.get(sig as usize).copied().unwrap_or(false) {
+            let v = if self.is_mem[sig as usize] {
+                self.mem_flat(sig as usize)
+            } else {
+                self.vals[sig as usize].clone()
+            };
+            self.boundary_out.push((sig, None, v, nba, epoch));
+            return;
+        }
+        // Split signal: publish only the element ranges this partition
+        // owns; foreign elements are not this partition's to report. A
+        // mem-backed split signal's element writes live in the words, so
+        // publish from the whole-image view (`mem_flat`), not the stale
+        // `vals`.
+        if let Some(ranges) = p.split_by_sig.get(&{ sig }) {
+            let img = if self.is_mem[sig as usize] {
+                self.mem_flat(sig as usize)
+            } else {
+                self.vals[sig as usize].clone()
+            };
+            for &(msb, lsb) in ranges {
+                let v = img.slice(msb as usize, lsb as usize);
+                self.boundary_out
+                    .push((sig, Some((msb, lsb)), v, nba, epoch));
+            }
+        }
     }
 
     /// Apply a boundary value received from another partition at a lockstep
     /// exchange: update local state and wake local waiters, but emit no
     /// events and do not re-publish — the owning partition already reported
     /// the change (and owns the watch hooks for it).
-    pub(super) fn apply_boundary(&mut self, sig: FlatSigId, v: Value) {
+    pub(super) fn apply_boundary(&mut self, sig: FlatSigId, range: Option<(u32, u32)>, v: Value) {
         let i = sig as usize;
-        if self.vals[i] == v {
+        // The splice base must be this partition's current truth: element
+        // writes to a mem-backed signal live in the words (`vals` is stale
+        // there — including a partition's own just-written elements), so
+        // rebuild the image before splicing a received range into it.
+        // Plain signals keep `vals` (always fresh) and the value-equal
+        // early-out.
+        let (new, force) = match range {
+            None => (v, false),
+            Some((msb, lsb)) => {
+                let base = if self.is_mem[i] {
+                    self.mem_flat(i)
+                } else {
+                    self.vals[i].clone()
+                };
+                (
+                    base.with_slice(msb as usize, lsb as usize, &v),
+                    self.is_mem[i],
+                )
+            }
+        };
+        if !force && self.vals[i] == new {
             return;
         }
         let old_bit = self.vals[i].bit(0);
-        let new_bit = v.bit(0);
-        self.prev[i] = std::mem::replace(&mut self.vals[i], v);
+        let new_bit = new.bit(0);
+        self.prev[i] = std::mem::replace(&mut self.vals[i], new);
         if self.is_mem[i] {
             self.apply_mem_image(i);
         }

@@ -5,6 +5,7 @@
 
 use super::driver::{DriverState, PartResult};
 use super::partition::Plan;
+use super::split::flat_shape;
 use crate::events::Observer;
 use crate::sim::Simulator;
 use hdl_ir::elab::Flat;
@@ -25,7 +26,7 @@ pub(super) fn build_primary(
             .into_inner()
             .unwrap_or_else(|e| e.into_inner())
             .expect("partition reported");
-        merge_part_result(&mut primary, plan, p, res);
+        merge_part_result(&mut primary, flat, plan, p, res);
     }
     let (failures, first_failure_span, global_stop) = state.merge_summary();
     primary.failures += failures;
@@ -44,7 +45,7 @@ pub(super) fn build_primary(
 /// Merge one partition's result slot into the primary: partition 0's arrays
 /// wholesale (it owns the top), foreign partitions' owned signals, and the
 /// terminal flags (OR-merged; first failure span wins).
-fn merge_part_result(primary: &mut Simulator, plan: &Plan, p: usize, res: PartResult) {
+fn merge_part_result(primary: &mut Simulator, flat: &Flat, plan: &Plan, p: usize, res: PartResult) {
     if p == 0 {
         // Lockstep: every partition ends at the same timestamp.
         primary.time = res.time;
@@ -58,6 +59,32 @@ fn merge_part_result(primary: &mut Simulator, plan: &Plan, p: usize, res: PartRe
                 primary.prev[s] = res.prev[s].clone();
                 if !res.mems[s].is_empty() {
                     primary.mems[s] = res.mems[s].clone();
+                }
+            }
+        }
+        // Split signals: splice each owned element range into the image,
+        // and its mem words for mem-backed splits (element writes live in
+        // the words — `vals` is stale there).
+        for (&s, ranges) in &plan.parts[p].split_by_sig {
+            let su = s as usize;
+            let (w_elem, t) = flat_shape(flat, s);
+            let img = res.vals[su].clone();
+            for &(msb, lsb) in ranges {
+                let part = img.slice(msb as usize, lsb as usize);
+                primary.vals[su] = primary.vals[su].with_slice(msb as usize, lsb as usize, &part);
+                primary.prev[su] = primary.prev[su].with_slice(
+                    msb as usize,
+                    lsb as usize,
+                    &res.prev[su].slice(msb as usize, lsb as usize),
+                );
+                if w_elem == 0 {
+                    continue;
+                }
+                // Element k sits at bits [t-1-k*w, t-(k+1)*w].
+                let k = ((t - 1 - msb) / w_elem) as usize;
+                if !res.mems[su].is_empty() && primary.mems[su].len() > k && res.mems[su].len() > k
+                {
+                    primary.mems[su][k] = res.mems[su][k].clone();
                 }
             }
         }
