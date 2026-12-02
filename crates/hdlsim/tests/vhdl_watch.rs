@@ -65,9 +65,11 @@ fn watch_prints_mem_element_writes_and_snapshot_reads_whole_value() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "run failed:\n{stderr}");
     assert!(stderr.contains("watch: 1 signal(s)"), "{stderr}");
-    // The two element writes print with their element index.
-    assert!(stderr.contains("done_i(1) 0b0->0b1"), "{stderr}");
-    assert!(stderr.contains("done_i(0) 0b0->0b1"), "{stderr}");
+    // The two element writes print the WHOLE array around the changed
+    // element (element index kept as attribution): 3 one-bit elements,
+    // element 0 most significant.
+    assert!(stderr.contains("done_i(1) 0b000->0b010"), "{stderr}");
+    assert!(stderr.contains("done_i(0) 0b010->0b110"), "{stderr}");
     // Snapshot at t=10ns: element 1 set, elements 0/2 clear (MSB-first
     // packing → 0b010); at t=20ns element 0 is set too (0b110).
     let snap = stderr
