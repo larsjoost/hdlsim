@@ -70,6 +70,9 @@ impl Simulator {
             })
             .collect();
         for pid in start_now {
+            if self.proc_watch.any {
+                self.note_wake(pid, "initial".to_string());
+            }
             self.activate(pid);
         }
         self.eval_assigns_fixpoint();
@@ -444,7 +447,12 @@ impl Simulator {
         let mut evs = self.time_events.remove(&t).unwrap_or_default();
         for ev in evs.drain(..) {
             match ev {
-                Ev::Resume(pid) => self.activate(pid),
+                Ev::Resume(pid) => {
+                    if self.proc_watch.any {
+                        self.note_wake(pid, "time".to_string());
+                    }
+                    self.activate(pid);
+                }
                 Ev::WaitTimeout(pid, gen) => self.wait_timeout(pid, gen),
                 Ev::Nba(sig, v, drv) => self.nba.push((sig, v, drv)),
                 Ev::NbaExpr(lhs, v, drv) => self.nba_exprs.push((lhs, v, drv)),

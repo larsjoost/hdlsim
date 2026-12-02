@@ -207,8 +207,8 @@ impl<'a> ProcRunner<'a> {
                     .sys_call(name, args, shapes, Some(&mut *self.locals));
                 Control::Done
             }
-            Stmt::Break => Control::Break,
-            Stmt::Continue => Control::Continue,
+            Stmt::Break { depth } => Control::Break((*depth).max(1)),
+            Stmt::Continue { depth } => Control::Continue((*depth).max(1)),
             Stmt::ProcContAssign { lhs, rhs } => self.exec_proc_cont_assign(lhs, rhs),
             Stmt::Deassign { lhs } => self.exec_proc_deassign(lhs),
             Stmt::AssignDelayed { lhs, rhs, delay } => self.exec_assign_delayed(lhs, rhs, delay),
@@ -323,8 +323,10 @@ impl<'a> ProcRunner<'a> {
                 break;
             }
             match self.exec(body) {
-                Control::Break => break,
-                Control::Continue => {}
+                Control::Break(d) if d > 1 => return Control::Break(d - 1),
+                Control::Break(_) => break,
+                Control::Continue(d) if d > 1 => return Control::Continue(d - 1),
+                Control::Continue(_) => {}
                 Control::Done if self.returned => {
                     return Control::Done;
                 }
@@ -353,8 +355,10 @@ impl<'a> ProcRunner<'a> {
             .unwrap_or(0);
         for _ in 0..n {
             match self.exec(body) {
-                Control::Break => break,
-                Control::Done | Control::Continue if self.returned => {
+                Control::Break(d) if d > 1 => return Control::Break(d - 1),
+                Control::Break(_) => break,
+                Control::Continue(d) if d > 1 => return Control::Continue(d - 1),
+                Control::Done | Control::Continue(_) if self.returned => {
                     return Control::Done;
                 }
                 _ => {}

@@ -15,6 +15,9 @@ impl Simulator {
     /// a dot-suffix, `dut.q` matches `tb.dut.q`). Resolved immediately so
     /// a typo fails before the run instead of silently watching nothing —
     /// zero matches for a name is an error, multiple matches are intended.
+    /// A name that matches no signal resolves against the process list
+    /// (`<scope>.p<N>`, see [`Self::process_entries`]); a name matching
+    /// both prefers the signal.
     pub fn set_watch(
         &mut self,
         spec: &str,
@@ -22,37 +25,82 @@ impl Simulator {
         snapshots: bool,
         max_lines: u64,
     ) -> Result<(), String> {
-        let mut unmatched: Vec<String> = Vec::new();
-        self.watch.clear();
-        for cand in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-            let hits = self.resolve_signal_pattern(cand);
-            if hits.is_empty() {
-                unmatched.push(cand.to_string());
-            }
-            self.watch.extend(hits);
-        }
+        let (procs, unmatched) = self.resolve_watch_names(spec);
         if !unmatched.is_empty() {
             self.watch.clear();
-            let mut msg = format!("--watch: no signal matched {}", unmatched.join(", "));
-            for cand in &unmatched {
-                let s = self.watch_suggestions(cand);
+            return Err(self.unmatched_watch_msg(&unmatched));
+        }
+        self.arm_watch(procs, x_only, snapshots, max_lines);
+        Ok(())
+    }
+
+    /// Resolve each comma-separated name: signals first, then processes;
+    /// anything else lands in the unmatched list.
+    fn resolve_watch_names(&mut self, spec: &str) -> (Vec<(u32, String)>, Vec<String>) {
+        self.watch.clear();
+        let mut procs: Vec<(u32, String)> = Vec::new();
+        let mut unmatched: Vec<String> = Vec::new();
+        for cand in spec.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let hits = self.resolve_signal_pattern(cand);
+            if !hits.is_empty() {
+                self.watch.extend(hits);
+            } else {
+                let phits = self.resolve_process_pattern(cand);
+                if !phits.is_empty() {
+                    procs.extend(phits);
+                } else {
+                    unmatched.push(cand.to_string());
+                }
+            }
+        }
+        (procs, unmatched)
+    }
+
+    /// The "--watch: no signal or process matched ..." error with the
+    /// did-you-mean suggestions from both namespaces.
+    fn unmatched_watch_msg(&self, unmatched: &[String]) -> String {
+        let mut msg = format!(
+            "--watch: no signal or process matched {}",
+            unmatched.join(", ")
+        );
+        for cand in unmatched {
+            for s in [self.watch_suggestions(cand), self.proc_suggestions(cand)] {
                 if !s.is_empty() {
                     msg.push('\n');
                     msg.push_str(&s);
                 }
             }
-            return Err(msg);
         }
+        msg
+    }
+
+    /// Commit the resolved watch state (only when every name matched): arm
+    /// the process mask, the signal list, and the display options.
+    fn arm_watch(
+        &mut self,
+        procs: Vec<(u32, String)>,
+        x_only: bool,
+        snapshots: bool,
+        max_lines: u64,
+    ) {
+        self.proc_watch.mask = vec![false; self.flat.procs.len()];
+        for (pid, _) in &procs {
+            self.proc_watch.mask[*pid as usize] = true;
+        }
+        self.proc_watch.procs = procs;
+        self.proc_watch.any = !self.proc_watch.procs.is_empty();
         self.watch_x_only = x_only;
         self.watch_snapshots = snapshots;
         self.watch_max_lines = max_lines.max(1);
         if !self.probe_silent {
             eprintln!(
-                "watch: {} signal(s) [{}] — x-only={} snapshots={} cap={}",
+                "watch: {} signal(s), {} process(es) [{}] — x-only={} snapshots={} cap={}",
                 self.watch.len(),
+                self.proc_watch.procs.len(),
                 self.watch
                     .iter()
                     .map(|(_, n)| n.as_str())
+                    .chain(self.proc_watch.procs.iter().map(|(_, n)| n.as_str()))
                     .collect::<Vec<_>>()
                     .join(", "),
                 self.watch_x_only,
@@ -60,7 +108,6 @@ impl Simulator {
                 self.watch_max_lines
             );
         }
-        Ok(())
     }
 
     /// Resolve one name pattern against the flat signal list: exact match or
@@ -196,7 +243,7 @@ impl Simulator {
     /// Line-budget gate shared by change lines and snapshots: false once
     /// the cap is hit (after printing the one-time notice on the line that
     /// exhausts the budget). Keeps a runaway design from flooding the log.
-    fn watch_take_line(&mut self) -> bool {
+    pub(super) fn watch_take_line(&mut self) -> bool {
         if self.watch_lines >= self.watch_max_lines {
             return false;
         }
@@ -211,35 +258,59 @@ impl Simulator {
     }
 
     /// One `watch:` line for a changed watched signal. Called from
-    /// `set_sig` only when the watch list is non-empty, before the
+    /// `set_sig` only when the watch lists are non-empty, before the
     /// observer emit, so the line keeps the causal order with other
     /// stderr diagnostics. In x-only mode only transitions into
     /// metavarues print — the fastest path to "where did the first X
     /// come from, and who wrote it".
+    ///
+    /// Two attribution modes: the signal-watch line (the change's own
+    /// target is watched) and the process-attribution line — the writer
+    /// is a watched process but the target signal is not, so the line is
+    /// prefixed `proc <name>` and covers the process's variable writes
+    /// (hidden `__pN_var_*` signals) as well. In parallel mode the
+    /// signal-watch line prints only in the owning partition; the
+    /// process-attribution line always prints where the write happens
+    /// (the writer is local).
     pub(super) fn watch_change(&mut self, sig: FlatSigId, old: &Value, new: &Value) {
-        if !self.owns_sig(sig) {
-            return; // parallel mode: the owning partition reports the change
-        }
-        if !self.watching(sig) {
+        let sig_watched = self.watching(sig);
+        let proc_watched = self.cur_proc_watched();
+        if !sig_watched && !proc_watched {
             return;
         }
-        if self.watch_x_only && !new.has_meta() {
+        if sig_watched && !self.owns_sig(sig) {
+            return; // parallel mode: the owning partition reports the change
+        }
+        if sig_watched && self.watch_x_only && !new.has_meta() {
             return;
         }
         if !self.watch_take_line() {
             return;
         }
-        let name = self
-            .watch
-            .iter()
-            .find(|(id, _)| *id == sig)
-            .map(|(_, n)| n.as_str())
-            .unwrap_or_default();
+        let proc_prefix = if sig_watched || !proc_watched {
+            String::new()
+        } else {
+            let pid = self
+                .cur_proc
+                .expect("cur_proc_watched implies a running process");
+            format!("proc {} ", self.watched_proc_name(pid))
+        };
+        let name = if sig_watched {
+            self.watch
+                .iter()
+                .find(|(id, _)| *id == sig)
+                .map(|(_, n)| n.as_str())
+                .unwrap_or_default()
+                .to_string()
+        } else {
+            self.flat.signals[sig as usize].name.clone()
+        };
         let driver = self.driver_suffix();
         eprintln!(
-            "watch t={} d{} {} {}->{}{}",
+            "watch t={} d{} {}{} {}->{}{}",
             fmt_time(self.time),
             self.delta_no,
+            proc_prefix,
             name,
             old.fmt_value(),
             new.fmt_value(),
@@ -262,6 +333,8 @@ impl Simulator {
     /// element-write paths (word and slice writes bypass `set_sig`, so
     /// whole-signal `watch_change` never sees them); only the element owner
     /// reports, so a split signal's change prints exactly once globally.
+    /// Process-attribution works as in [`Self::watch_change`]: a watched
+    /// writer prints the line even when the array itself is not watched.
     pub(super) fn watch_change_elem(
         &mut self,
         sig: FlatSigId,
@@ -270,35 +343,58 @@ impl Simulator {
         old_flat: &Value,
         new_flat: &Value,
     ) {
-        if !self.watching(sig) {
+        let sig_watched = self.watching(sig);
+        let proc_watched = self.cur_proc_watched();
+        if !sig_watched && !proc_watched {
             return;
         }
-        if !self.owns_mem_elem(sig, a) {
+        if sig_watched && !self.owns_mem_elem(sig, a) {
             return;
         }
-        if self.watch_x_only && !new_elem_meta {
+        if sig_watched && self.watch_x_only && !new_elem_meta {
             return;
         }
         if !self.watch_take_line() {
             return;
         }
-        let name = self
-            .watch
-            .iter()
-            .find(|(id, _)| *id == sig)
-            .map(|(_, n)| n.as_str())
-            .unwrap_or_default();
+        let proc_prefix = if sig_watched || !proc_watched {
+            String::new()
+        } else {
+            let pid = self
+                .cur_proc
+                .expect("cur_proc_watched implies a running process");
+            format!("proc {} ", self.watched_proc_name(pid))
+        };
+        let name = if sig_watched {
+            self.watch
+                .iter()
+                .find(|(id, _)| *id == sig)
+                .map(|(_, n)| n.as_str())
+                .unwrap_or_default()
+                .to_string()
+        } else {
+            self.flat.signals[sig as usize].name.clone()
+        };
         let driver = self.driver_suffix();
         eprintln!(
-            "watch t={} d{} {}({}) {}->{}{}",
+            "watch t={} d{} {}{}({}) {}->{}{}",
             fmt_time(self.time),
             self.delta_no,
+            proc_prefix,
             name,
             a,
             old_flat.fmt_value(),
             new_flat.fmt_value(),
             driver
         );
+    }
+
+    /// Whether a mem element write should build whole-array images for a
+    /// watch line: the array is watched, or the writing process is
+    /// (attribution mode). The mem-write call sites gate the image build
+    /// on this.
+    pub(super) fn watch_elem_report(&self, sig: FlatSigId) -> bool {
+        self.watching(sig) || self.cur_proc_watched()
     }
 
     /// `--watch-deltas`: settled values of all watched signals at each

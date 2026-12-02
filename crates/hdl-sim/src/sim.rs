@@ -44,6 +44,7 @@ use par::driver::BoundaryPub;
 mod probe;
 mod proc_copyback;
 mod proc_exec;
+mod proc_watch;
 mod progress;
 pub use self::progress::set_progress_interval;
 mod pump;
@@ -52,6 +53,7 @@ mod rng;
 mod runners;
 mod sens;
 mod signal;
+mod span_index;
 mod stmt_arena;
 mod stmt_exec;
 mod systask;
@@ -174,11 +176,11 @@ enum Control {
     Suspend(u64),
     /// Park the process until one of the listed signal edges occurs.
     Wait,
-    /// `break;`: pop frames up to and including the innermost loop marker.
-    Break,
-    /// `continue;`: pop frames above the innermost loop marker and run its
-    /// step / next iteration.
-    Continue,
+    /// `break;`/`exit`: pop through the Nth enclosing loop marker
+    /// (1 = innermost; `EXIT lbl` counts from the exit site).
+    Break(u32),
+    /// `continue;`/`next`: pop the N-1 markers above the Nth loop.
+    Continue(u32),
 }
 
 /// The simulation kernel state. A flat record of the scheduler, signal
@@ -415,11 +417,9 @@ pub struct Simulator {
     /// Most recently dispatched process — the between-events fallback for
     /// `where_am_i` (nothing is executing at the check point itself).
     last_proc: Option<u32>,
-    /// Live fixpoint progress, shown by the heartbeat/`where_am_i` while the
-    /// concurrent-assign sweep runs (cur_proc holds the u32::MAX sentinel):
-    /// sweep number within the current fixpoint, and how many assigns
-    /// changed in the previous sweep. A shrinking count = converging
-    /// settling; a constant nonzero count = oscillating combinational loop.
+    /// Live fixpoint progress for the heartbeat/`where_am_i` during the
+    /// concurrent-assign sweep (cur_proc holds the u32::MAX sentinel):
+    /// sweep number, and assigns changed in the previous sweep.
     fix_sweep: u64,
     fix_changed: u64,
     /// Continuous-assign worklist (see `sim/depend.rs`): dependents per
@@ -431,8 +431,7 @@ pub struct Simulator {
     assign_eager: Vec<usize>,
     assign_index_built: bool,
     /// Per-function dependence summaries (purity + global reads, see
-    /// `sim/depend.rs`), computed with the assign index; classifies
-    /// `Expr::Call` during worklist extraction.
+    /// `sim/depend.rs`); classifies `Expr::Call` during worklist extraction.
     func_deps: Vec<depend::FuncDep>,
     /// Signals changed since the last fixpoint entry (`set_sig` pushes):
     /// the next wavefront's seed.
@@ -457,10 +456,13 @@ pub struct Simulator {
     fn_bodies: Vec<std::sync::Arc<Stmt>>,
     /// Call-site overload-resolution memo (`sim/eval_call.rs`); stable trees only.
     call_target: std::cell::RefCell<std::collections::HashMap<eval_call::CallKey, Option<usize>>>,
-    /// Watched signals (`--watch`): (sig id, display name), resolved when
-    /// `set_watch` arms it. Empty by default — the check in `set_sig` is
-    /// one branch when nothing is watched.
+    /// Watched signals (`--watch`): (sig id, display name); see `observe.rs`.
     watch: Vec<(u32, String)>,
+    /// Watched processes (`--watch` names matching no signal) and their
+    /// recorded wake reasons; see `observe.rs`.
+    proc_watch: proc_watch::ProcWatch,
+    /// `file:line` snapshot for kernel-side watch lines (`sim/span_index.rs`).
+    span_index: Option<span_index::SpanIndex>,
     /// Watch modes: only metavarue transitions (`--watch-x`), a value
     /// snapshot per timestamp (`--watch-deltas`), and the total line
     /// cap (`--watch-max`) with the running count.
@@ -468,18 +470,16 @@ pub struct Simulator {
     watch_snapshots: bool,
     watch_max_lines: u64,
     watch_lines: u64,
-    /// `--when` rules (`--when 'sig=value@T'`): echo a line when the signal
-    /// changes, filtered by exact value and time window — see `probe.rs`.
-    /// Empty by default — the hot-path check in `set_sig` is a bare
-    /// `is_empty()`.
+    /// `--when` rules (`--when 'sig=value@T'`): echo a line on change,
+    /// filtered by value and time window — see `probe.rs`. Empty by
+    /// default (hot-path check: bare `is_empty()`).
     when_rules: Vec<probe::WhenRule>,
     /// `--examine` rules: one settled-value print per rule at its time point
     /// (or the end-of-run value), deduped via `printed`.
     examine_rules: Vec<probe::ExamineRule>,
-    /// `--trace-assign` rules: every evaluation of the continuous
-    /// assignments driving the named signals is logged with the values its
-    /// RHS read — see `probe.rs`. Empty by default — the hot-path check in
-    /// the fixpoint sweep is a bare `is_empty()`.
+    /// `--trace-assign` rules: log every continuous-assign evaluation
+    /// driving the named signals with the values its RHS read — see
+    /// `probe.rs`. Empty by default (hot-path check: bare `is_empty()`).
     trace_assigns: Vec<probe::TraceAssign>,
     /// Silence the "N rule(s) armed" lines when arming probes (parallel
     /// partitions arm silently; only partition 0 reports). Default false.
@@ -499,12 +499,11 @@ pub struct Simulator {
     /// `run_func` bodies): the only contexts whose node addresses are stable
     /// enough to memoize type flags against. See `sim/type_flags.rs`.
     expr_memo: std::cell::Cell<bool>,
-    /// Whether the expression currently being evaluated belongs to a
+    /// True when the expression being evaluated belongs to a
     /// Simulator-lifetime-stable tree (flat/arena-owned) — the gate for the
-    /// bytecode compile cache (`expr_code`). True everywhere except the
-    /// per-call clone contexts (procedure bodies, PCA registrations, edge
-    /// `iff` clones, widened RHS rewrites), which set it false like
-    /// `expr_memo`. See `sim/bytecode.rs`.
+    /// bytecode compile cache (`expr_code`); the per-call clone contexts
+    /// (procedure bodies, PCA registrations, edge `iff` clones, widened RHS
+    /// rewrites) set it false like `expr_memo`. See `sim/bytecode.rs`.
     stable_trees: std::cell::Cell<bool>,
     /// Compiled-expression cache: (tree root, frame-length tag) → bytecode.
     /// See `sim/bytecode.rs`.

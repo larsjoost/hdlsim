@@ -48,9 +48,9 @@ impl Simulator {
         self.dirty_sigs.push(sig);
         // Stamp the change's delta epoch — edge tests read it (see field docs).
         self.sig_evt[sig as usize] = self.delta_epoch;
-        if !self.watch.is_empty() || !self.when_rules.is_empty() {
+        if !self.watch.is_empty() || !self.when_rules.is_empty() || self.proc_watch.any {
             let new = self.vals[sig as usize].clone();
-            if !self.watch.is_empty() {
+            if !self.watch.is_empty() || self.proc_watch.any {
                 self.watch_change(sig, &old, &new);
             }
             if !self.when_rules.is_empty() {

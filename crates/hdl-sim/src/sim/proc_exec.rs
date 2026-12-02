@@ -80,6 +80,9 @@ impl Simulator {
                 self.flat.procs[pid as usize].origin
             ));
         }
+        if self.proc_watch.any {
+            self.note_wake(pid, "timeout".to_string());
+        }
         self.proc_rt[pid as usize].frames.pop();
         self.unpark(pid);
         self.activate(pid);
@@ -91,6 +94,9 @@ impl Simulator {
         self.fn_steps.set(0); // per-activation statement budget (see FnRunner::exec)
         self.last_proc = Some(pid);
         self.cur_proc = Some(pid);
+        if self.proc_watch.any && self.proc_watch.mask[pid as usize] {
+            self.watch_proc_activate(pid);
+        }
         {
             // An activation starting with empty frames re-enters the
             // process body at its root — an id push, not a body clone
@@ -106,7 +112,7 @@ impl Simulator {
         // control outcome ends this process's activation, so this is a
         // plain match, not a retry loop.
         match self.exec_frames(pid) {
-            Control::Done | Control::Break | Control::Continue => self.end_activation(pid),
+            Control::Done | Control::Break(_) | Control::Continue(_) => self.end_activation(pid),
             Control::Suspend(at) => self.push_time_event(at, Ev::Resume(pid)),
             Control::Wait => {} // parked (see self.parked) until an edge
         }
@@ -202,12 +208,12 @@ impl Simulator {
             }
             Control::Suspend(at) => Some(Control::Suspend(at)),
             Control::Wait => Some(Control::Wait),
-            Control::Break => {
-                self.pop_to_loop_marker(pid);
+            Control::Break(depth) => {
+                self.pop_to_loop_marker(pid, depth);
                 None
             }
-            Control::Continue => {
-                self.rewind_to_loop_body(pid);
+            Control::Continue(depth) => {
+                self.rewind_to_loop_body(pid, depth);
                 None
             }
         }
@@ -307,30 +313,46 @@ impl Simulator {
     }
 
     /// `break;`: pop frames up to and including the innermost loop marker.
-    fn pop_to_loop_marker(&mut self, pid: u32) {
+    /// `break depth`: pop frames through `depth` loop markers (1 = the
+    /// innermost). Fewer enclosing loops than requested (kernel IR
+    /// inconsistency) empties the frame stack — the process restarts its
+    /// body, as the old no-enclosing-loop fallback did.
+    fn pop_to_loop_marker(&mut self, pid: u32, depth: u32) {
         let rt = &mut self.proc_rt[pid as usize];
+        let mut left = depth.max(1);
         while let Some(f) = rt.frames.last() {
             let is_loop = matches!(f, Frame::ForIter { .. } | Frame::RepeatIter { .. });
             rt.frames.pop();
             if is_loop {
-                break;
+                left -= 1;
+                if left == 0 {
+                    break;
+                }
             }
         }
     }
 
-    /// `continue;`: pop frames above the innermost loop marker and run its
-    /// step / next iteration.
-    fn rewind_to_loop_body(&mut self, pid: u32) {
+    /// `continue depth`: pop frames above the `depth`-th enclosing loop
+    /// marker and run its step / next iteration.
+    fn rewind_to_loop_body(&mut self, pid: u32, depth: u32) {
         let rt = &mut self.proc_rt[pid as usize];
+        let mut left = depth.max(1);
         let mut i = rt.frames.len();
         while i > 0 {
             i -= 1;
-            match &mut rt.frames[i] {
-                Frame::ForIter { after_body, .. } | Frame::RepeatIter { after_body, .. } => {
-                    *after_body = true;
+            if matches!(
+                rt.frames[i],
+                Frame::ForIter { .. } | Frame::RepeatIter { .. }
+            ) {
+                left -= 1;
+                if left == 0 {
+                    if let Frame::ForIter { after_body, .. }
+                    | Frame::RepeatIter { after_body, .. } = &mut rt.frames[i]
+                    {
+                        *after_body = true;
+                    }
                     break;
                 }
-                _ => {}
             }
         }
         rt.frames.truncate(i + 1);

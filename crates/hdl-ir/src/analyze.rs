@@ -111,7 +111,7 @@ fn walk_stmt(s: &Stmt, driven: &mut HashSet<SigId>, reads: &mut HashSet<SigId>) 
             walk_stmt(body, driven, reads);
         }
         Stmt::ExprStmt(e) => read(e, reads),
-        Stmt::Break | Stmt::Continue | Stmt::Null => {}
+        Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::Null => {}
         Stmt::Spanned { inner, .. } => walk_stmt(inner, driven, reads),
     }
 }
@@ -349,6 +349,7 @@ mod tests {
             ],
             assigns: vec![],
             processes: vec![ProcessIr {
+                label: String::new(),
                 kind: ProcKind::Always,
                 sens: Sens::List(vec![Edge {
                     sig: 0,

@@ -59,7 +59,11 @@ pub(super) fn stmt_writes(s: &Stmt, out: &mut Vec<FlatSigId>) {
             stmt_writes(body, out);
         }
         Stmt::Repeat { body, .. } => stmt_writes(body, out),
-        Stmt::SysCall { .. } | Stmt::Break | Stmt::Continue | Stmt::ExprStmt(_) | Stmt::Null => {}
+        Stmt::SysCall { .. }
+        | Stmt::Break { .. }
+        | Stmt::Continue { .. }
+        | Stmt::ExprStmt(_)
+        | Stmt::Null => {}
         Stmt::Return(_) => {}
     }
 }
@@ -85,6 +89,6 @@ pub(super) fn stmt_has_sva(s: &Stmt) -> bool {
         } => stmt_has_sva(init) || stmt_has_sva(step) || stmt_has_sva(body),
         Stmt::Repeat { body, .. } => stmt_has_sva(body),
         Stmt::SysCall { name, .. } => name == "sva_assert" || name == "assert",
-        Stmt::Break | Stmt::Continue | Stmt::ExprStmt(_) | Stmt::Null => false,
+        Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::ExprStmt(_) | Stmt::Null => false,
     }
 }

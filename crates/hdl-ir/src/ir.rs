@@ -170,6 +170,11 @@ pub struct ProcessIr {
     pub kind: ProcKind,
     pub sens: Sens,
     pub body: Stmt,
+    /// VHDL source label (`lbl : process ...`) or empty for unlabeled
+    /// processes and all Verilog processes. The elaborator's process names
+    /// prefer it (`<scope>.<label>` over `<scope>.p<N>`), so probes can
+    /// address the process as written in the source.
+    pub label: String,
     /// Human-readable origin for debug/wave display, e.g. "always @(posedge clk)".
     pub origin: String,
     /// Instance-path suffix of the enclosing generate blocks (`lane_gen(0)`,
@@ -414,10 +419,19 @@ pub enum Stmt {
     Deassign {
         lhs: Expr,
     },
-    /// `break;` — exit the innermost loop.
-    Break,
-    /// `continue;` — jump to the innermost loop's step/next iteration.
-    Continue,
+    /// `break;` — exit the innermost loop (depth 1). VHDL `EXIT lbl;` from
+    /// inside nested loops carries the enclosing-loop distance: 2 exits the
+    /// immediately enclosing loop, 3 the one above it, … (the lowerer counts
+    /// from the exit site; 1 is always the innermost).
+    Break {
+        depth: u32,
+    },
+    /// `continue;` — jump to the innermost loop's step/next iteration
+    /// (depth 1); VHDL `NEXT lbl;` first exits the `depth - 1` loops above
+    /// the named one.
+    Continue {
+        depth: u32,
+    },
     Null,
     /// Source-span wrapper attached by the lowerers to every statement — used
     /// for line/branch coverage, never changes semantics.

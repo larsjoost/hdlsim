@@ -148,6 +148,10 @@ pub(super) struct Lower<'a> {
     /// reference to an outer parameter/local (`buf.all` inside a nested
     /// function) resolves instead of erroring.
     pub(super) names_stack: Vec<HashMap<String, SigId>>,
+    /// Enclosing loop labels while lowering a statement sequence
+    /// (`L1 : LOOP …`), innermost last — `EXIT L1` counts the loops to
+    /// unwind from this stack. `None` for unlabeled loops.
+    pub(super) loop_labels: Vec<Option<String>>,
     /// Counter for auto-naming instances (the parser drops statement labels,
     /// so `InstIr.name` is always empty; elab needs unique prefixes).
     pub(super) inst_count: usize,

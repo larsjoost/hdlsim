@@ -415,6 +415,7 @@ impl<'a> Lower<'a> {
             kind: ProcKind::Always,
             sens,
             body,
+            label: String::new(),
             origin: format!("udp {name}"),
             gen_scope: self.gen_path.join("."),
             initial: false,

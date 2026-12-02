@@ -71,6 +71,9 @@ pub struct FlatProc {
     pub kind: ProcKind,
     pub sens: Sens,
     pub body: Stmt,
+    /// VHDL source label, empty for unlabeled processes and Verilog
+    /// (`ProcessIr::label`; probe names prefer it).
+    pub label: String,
     pub origin: String,
     /// Instance path of the enclosing scope (dotted instance labels,
     /// top-relative, exactly the signal-name prefix; empty at the top).

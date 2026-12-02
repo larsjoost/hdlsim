@@ -89,6 +89,9 @@ pub(super) struct PartResult {
     pub(super) prev: Vec<Value>,
     pub(super) mems: Vec<Vec<Value>>,
     pub(super) finished: bool,
+    /// `std.env.finish(status)` latched by this partition's systask (the
+    /// calling partition is rarely the primary).
+    pub(super) finish_status: Option<i32>,
     pub(super) stopped: bool,
     pub(super) error_stopped: bool,
     pub(super) interrupt_info: Option<(String, i32)>,
@@ -273,6 +276,7 @@ fn take_result(sim: &mut Simulator) -> PartResult {
         prev: std::mem::take(&mut sim.prev),
         mems: std::mem::take(&mut sim.mems),
         finished: sim.finished,
+        finish_status: sim.finish_status,
         stopped: sim.stopped,
         error_stopped: sim.error_stopped,
         interrupt_info: sim.interrupt_info.clone(),

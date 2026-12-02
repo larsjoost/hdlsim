@@ -16,8 +16,9 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Ctrl {
     Done,
-    Break,
-    Continue,
+    /// Loop exit depth (1 = innermost), mirroring `Stmt::Break`/`Continue`.
+    Break(u32),
+    Continue(u32),
 }
 
 /// A symbolic value: bit literals + signedness.
@@ -124,8 +125,8 @@ impl<'e, 'a> Exec<'e, 'a> {
                 body,
             } => self.exec_for(init, cond, step, body),
             Stmt::Repeat { count, body } => self.exec_repeat(count, body),
-            Stmt::Break => Ok(Ctrl::Break),
-            Stmt::Continue => Ok(Ctrl::Continue),
+            Stmt::Break { depth } => Ok(Ctrl::Break(*depth)),
+            Stmt::Continue { depth } => Ok(Ctrl::Continue(*depth)),
             Stmt::ExprStmt(e) => {
                 let _ = self.eval(e)?;
                 Ok(Ctrl::Done)
@@ -241,9 +242,11 @@ impl<'e, 'a> Exec<'e, 'a> {
             if !const_truthy(&cb) {
                 break;
             }
-            let ctrl = self.exec_stmt(body)?;
-            if ctrl == Ctrl::Break {
-                break;
+            match self.exec_stmt(body)? {
+                Ctrl::Break(d) if d > 1 => return Ok(Ctrl::Break(d - 1)),
+                Ctrl::Break(_) => break,
+                Ctrl::Continue(_) => {}
+                Ctrl::Done => {}
             }
             self.exec_stmt(step)?;
             iter += 1;
@@ -259,9 +262,10 @@ impl<'e, 'a> Exec<'e, 'a> {
             return Err("prove: repeat with non-constant count is not supported".to_string());
         };
         for _ in 0..n.min(100_000) {
-            let ctrl = self.exec_stmt(body)?;
-            if ctrl == Ctrl::Break {
-                break;
+            match self.exec_stmt(body)? {
+                Ctrl::Break(d) if d > 1 => return Ok(Ctrl::Break(d - 1)),
+                Ctrl::Break(_) => break,
+                Ctrl::Continue(_) | Ctrl::Done => {}
             }
         }
         Ok(Ctrl::Done)

@@ -112,6 +112,20 @@ pub(super) struct RunArgs {
         default_missing_value = ""
     )]
     pub(super) list_signals: Option<String>,
+    /// List processes (hierarchical `<scope>.p<N>` plus their source
+    /// origin) after elaboration and exit, no simulation — use it to find
+    /// the exact name for `--watch <name>` (a name matching no signal
+    /// watches the process). Optional `=PATTERN` (case-insensitive
+    /// substring) filters, e.g. `--list-processes=stripper`; bare
+    /// `--list-processes` lists all.
+    #[arg(
+        long,
+        value_name = "PATTERN",
+        require_equals = true,
+        num_args = 0..=1,
+        default_missing_value = ""
+    )]
+    pub(super) list_processes: Option<String>,
     /// Save the simulator state here when the run stops (resume with --restore).
     #[arg(long)]
     pub(super) checkpoint: Option<PathBuf>,
@@ -162,6 +176,9 @@ impl Command for Run {
             return Ok(1);
         };
         if let Some(code) = list_signals_exit(&sim, a.list_signals.as_ref()) {
+            return Ok(code);
+        }
+        if let Some(code) = list_processes_exit(&sim, a.list_processes.as_ref()) {
             return Ok(code);
         }
         configure_sim(&mut sim, &opts, a.seed, mgr.db());
@@ -228,6 +245,33 @@ fn list_signals_exit(sim: &Simulator, pattern: Option<&String>) -> Option<i32> {
     Some(0)
 }
 
+/// `--list-processes`: a query, not a run — print the (optionally filtered)
+/// process names and their source origins, then exit before any
+/// simulation. The names come from the same list `--watch` matches
+/// processes against, so a copied name always watches. The name is the
+/// first column (grep-able); the origin follows after two spaces.
+fn list_processes_exit(sim: &Simulator, pattern: Option<&String>) -> Option<i32> {
+    let pattern = pattern?;
+    let mut entries = sim.process_names();
+    if !pattern.is_empty() {
+        let p = pattern.to_ascii_lowercase();
+        entries.retain(|(n, _)| n.to_ascii_lowercase().contains(&p));
+    }
+    for (n, origin) in &entries {
+        println!("{n}  {origin}");
+    }
+    if pattern.is_empty() {
+        eprintln!("hdlsim: {} process(es)", entries.len());
+    } else {
+        eprintln!(
+            "hdlsim: {} process(es) matching '{}'",
+            entries.len(),
+            pattern
+        );
+    }
+    Some(0)
+}
+
 /// Kernel-side traces and guard overrides (`apply_global_args` armed the
 /// process-global knobs; these are Simulator fields, so they follow the
 /// (possibly restored) instance), the seed, `--progress` ticks, and the
@@ -239,6 +283,10 @@ fn configure_sim(
     db: &hdl_syntax::source::SourceDb,
 ) {
     let ro = crate::commands::run_options();
+    // Snapshot the file table for the kernel-side watch lines (process
+    // activations' statement `file:line`); see `sim/span_index.rs`. Cheap
+    // (line-start offsets only), so every partition and restore gets it.
+    sim.install_span_index(db);
     sim.set_trace(
         ro.trace_scheduler,
         ro.trace_dispatch,

@@ -131,8 +131,8 @@ pub fn remap_stmt(s: &Stmt, map: &[FlatSigId]) -> Stmt {
             body,
         } => remap_for(init, cond, step, body, map),
         Stmt::Repeat { count, body } => remap_repeat(count, body, map),
-        Stmt::Break => Stmt::Break,
-        Stmt::Continue => Stmt::Continue,
+        Stmt::Break { depth } => Stmt::Break { depth: *depth },
+        Stmt::Continue { depth } => Stmt::Continue { depth: *depth },
         Stmt::ExprStmt(e) => Stmt::ExprStmt(remap_expr(e, map)),
         Stmt::Null => Stmt::Null,
     }

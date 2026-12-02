@@ -207,6 +207,7 @@ impl<'a> Lower<'a> {
             rec_field_ty: HashMap::new(),
             phys_units: HashMap::new(),
             names_stack: Vec::new(),
+            loop_labels: Vec::new(),
             extra_signals: Vec::new(),
             extra_base: 0,
             inst_count: 0,

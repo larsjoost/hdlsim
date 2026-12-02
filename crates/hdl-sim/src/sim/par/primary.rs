@@ -90,6 +90,9 @@ fn merge_part_result(primary: &mut Simulator, flat: &Flat, plan: &Plan, p: usize
         }
     }
     primary.finished |= res.finished;
+    // Any partition may latch the tb's chosen exit status; the primary's
+    // own (if it got one) wins.
+    primary.finish_status = primary.finish_status.or(res.finish_status);
     primary.stopped |= res.stopped;
     primary.error_stopped |= res.error_stopped;
     if primary.interrupt_info.is_none() {

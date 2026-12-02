@@ -225,6 +225,7 @@ mod tests {
                 signals: vec![],
                 assigns: vec![],
                 processes: vec![ProcessIr {
+                    label: String::new(),
                     kind: ProcKind::Always,
                     sens: Sens::All,
                     body,

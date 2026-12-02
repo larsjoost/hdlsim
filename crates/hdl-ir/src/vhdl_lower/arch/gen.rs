@@ -28,7 +28,7 @@ impl<'a> Lower<'a> {
     /// preceding sibling (`lane_gen : for i in …` — non-instantiation labels
     /// stay outside the statement node). Only a `label :` immediately before
     /// the statement counts; anything else is not a label.
-    fn stmt_label(&self, s: &SyntaxNode) -> Option<String> {
+    pub(crate) fn stmt_label(&self, s: &SyntaxNode) -> Option<String> {
         let parent = s.parent()?;
         let kids = real_children(parent);
         let pos = kids.iter().position(|k| k.span() == s.span())?;

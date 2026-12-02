@@ -68,7 +68,7 @@ fn walk(s: &Stmt, lines: &mut HashSet<Span>, branches: &mut HashSet<Span>) {
             walk(body, lines, branches);
         }
         Stmt::Repeat { body, .. } => walk(body, lines, branches),
-        Stmt::Break | Stmt::Continue => {}
+        Stmt::Break { .. } | Stmt::Continue { .. } => {}
         Stmt::Assign { .. }
         | Stmt::ProcContAssign { .. }
         | Stmt::Deassign { .. }
