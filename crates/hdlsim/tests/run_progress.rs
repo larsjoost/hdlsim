@@ -1,6 +1,6 @@
 //! End-to-end tests for `--progress` simulation ticks: with `--max-time`,
 //! one stderr line per decile of the budget the simulated time crosses
-//! (`hdlsim: sim t=200ns / 400ns (50%)`); without it, wall-clock
+//! (`hdlsim: sim t=200ns / 400ns (50%) (+100ns since last)`); without it, wall-clock
 //! rate-limited ticks. Format, exact line content, and ordering against
 //! the final summary are asserted — never wall time.
 
@@ -99,10 +99,10 @@ fn max_time_ticks_deciles_then_stops_at_the_budget() {
     assert_eq!(
         ticks(&merged),
         vec![
-            "hdlsim: sim t=100ns / 400ns (25%)",
-            "hdlsim: sim t=200ns / 400ns (50%)",
-            "hdlsim: sim t=300ns / 400ns (75%)",
-            "hdlsim: sim t=400ns / 400ns (100%)",
+            "hdlsim: sim t=100ns / 400ns (25%) (+100ns since last)",
+            "hdlsim: sim t=200ns / 400ns (50%) (+100ns since last)",
+            "hdlsim: sim t=300ns / 400ns (75%) (+100ns since last)",
+            "hdlsim: sim t=400ns / 400ns (100%) (+100ns since last)",
         ],
         "merged:\n{merged}"
     );
@@ -134,10 +134,10 @@ fn finish_before_the_budget_stops_the_ticks() {
     assert_eq!(
         ticks(&merged),
         vec![
-            "hdlsim: sim t=500ns / 5us (10%)",
-            "hdlsim: sim t=1us / 5us (20%)",
-            "hdlsim: sim t=1.5us / 5us (30%)",
-            "hdlsim: sim t=2us / 5us (40%)",
+            "hdlsim: sim t=500ns / 5us (10%) (+500ns since last)",
+            "hdlsim: sim t=1us / 5us (20%) (+500ns since last)",
+            "hdlsim: sim t=1.5us / 5us (30%) (+500ns since last)",
+            "hdlsim: sim t=2us / 5us (40%) (+500ns since last)",
         ],
         "merged:\n{merged}"
     );
@@ -202,10 +202,10 @@ fn checkpoint_leg(tb: &Path, ck: &Path) {
     assert_eq!(
         ticks(&m1),
         vec![
-            "hdlsim: sim t=100ns / 400ns (25%)",
-            "hdlsim: sim t=200ns / 400ns (50%)",
-            "hdlsim: sim t=300ns / 400ns (75%)",
-            "hdlsim: sim t=400ns / 400ns (100%)",
+            "hdlsim: sim t=100ns / 400ns (25%) (+100ns since last)",
+            "hdlsim: sim t=200ns / 400ns (50%) (+100ns since last)",
+            "hdlsim: sim t=300ns / 400ns (75%) (+100ns since last)",
+            "hdlsim: sim t=400ns / 400ns (100%) (+100ns since last)",
         ],
         "merged:\n{m1}"
     );
@@ -233,12 +233,12 @@ fn restore_leg(tb: &Path, ck: &Path) {
     assert_eq!(
         ticks(&m2),
         vec![
-            "hdlsim: sim t=500ns / 1us (50%)",
-            "hdlsim: sim t=600ns / 1us (60%)",
-            "hdlsim: sim t=700ns / 1us (70%)",
-            "hdlsim: sim t=800ns / 1us (80%)",
-            "hdlsim: sim t=900ns / 1us (90%)",
-            "hdlsim: sim t=1us / 1us (100%)",
+            "hdlsim: sim t=500ns / 1us (50%) (+100ns since last)",
+            "hdlsim: sim t=600ns / 1us (60%) (+100ns since last)",
+            "hdlsim: sim t=700ns / 1us (70%) (+100ns since last)",
+            "hdlsim: sim t=800ns / 1us (80%) (+100ns since last)",
+            "hdlsim: sim t=900ns / 1us (90%) (+100ns since last)",
+            "hdlsim: sim t=1us / 1us (100%) (+100ns since last)",
         ],
         "merged:\n{m2}"
     );

@@ -6,7 +6,8 @@
 //! looking hung. With `--max-time T`, one line is printed whenever simulated
 //! time crosses a decile of `T` — `hdlsim: sim t=1.2us / 5us (24%)` — driven
 //! by simulated time, so the line count is deterministic and testable.
-//! Without `--max-time`, plain `hdlsim: sim t=1.2us` lines are rate-limited
+//! Without `--max-time`, plain `hdlsim: sim t=1.2us (+3.4us since last)`
+//! lines are rate-limited
 //! by wall clock (the same >= 500 ms granularity the `--max-wall` check uses
 //! at the pump top) and only fire when simulated time actually moved: a run
 //! grinding inside one timestamp is the heartbeat's news, not a tick's.
@@ -51,8 +52,15 @@ pub(super) enum SimProgress {
     /// Requested, not yet resolved against a run budget.
     Armed,
     /// Decile ticks against a finite `--max-time`: `next_fs` is the next
-    /// decile of `total_fs` that simulated time must reach to tick.
-    Deciles { total_fs: u64, next_fs: u64 },
+    /// decile of `total_fs` that simulated time must reach to tick;
+    /// `last_fs` is the previous tick's time for the `(+… since last)`
+    /// delta — seeded with the run's start time, so a restored run reports
+    /// only the time it covered itself.
+    Deciles {
+        total_fs: u64,
+        next_fs: u64,
+        last_fs: Option<u64>,
+    },
     /// Wall-clock ticks (no `--max-time`): the last tick's instant and the
     /// simulated time it reported.
     Wall {
@@ -68,6 +76,7 @@ impl SimProgress {
         SimProgress::Deciles {
             total_fs,
             next_fs: decile.saturating_mul(now_fs / decile + 1),
+            last_fs: Some(now_fs),
         }
     }
 }
@@ -108,7 +117,12 @@ impl Simulator {
     /// advance that jumps several deciles reports where the sim is now
     /// (not each boundary), so the line count stays deterministic.
     pub(super) fn progress_tick(&mut self) {
-        let SimProgress::Deciles { total_fs, next_fs } = self.progress else {
+        let SimProgress::Deciles {
+            total_fs,
+            next_fs,
+            last_fs,
+        } = self.progress
+        else {
             return;
         };
         if self.time < next_fs {
@@ -116,13 +130,19 @@ impl Simulator {
         }
         let decile = (total_fs / 10).max(1);
         let next_fs = decile.saturating_mul(self.time / decile + 1);
-        self.progress = SimProgress::Deciles { total_fs, next_fs };
+        let step = self.time.saturating_sub(last_fs.unwrap_or_default());
+        self.progress = SimProgress::Deciles {
+            total_fs,
+            next_fs,
+            last_fs: Some(self.time),
+        };
         let pct = self.time as f64 / total_fs as f64 * 100.0;
         eprintln!(
-            "hdlsim: sim t={} / {} ({:.0}%)",
+            "hdlsim: sim t={} / {} ({:.0}%) (+{} since last)",
             fmt_time(self.time),
             fmt_time(total_fs),
-            pct
+            pct,
+            fmt_time(step)
         );
     }
 
@@ -145,7 +165,17 @@ impl Simulator {
         if !due {
             return;
         }
-        eprintln!("hdlsim: sim t={}", fmt_time(self.time));
+        // Delta since the previous tick (the run start for the first
+        // line) — the throughput trend a long run shows.
+        let step = match last {
+            Some((_, t_fs)) => self.time.saturating_sub(t_fs),
+            None => self.time,
+        };
+        eprintln!(
+            "hdlsim: sim t={} (+{} since last)",
+            fmt_time(self.time),
+            fmt_time(step)
+        );
         self.progress = SimProgress::Wall {
             last: Some((now, self.time)),
         };
