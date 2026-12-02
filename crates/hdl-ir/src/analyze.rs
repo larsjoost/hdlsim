@@ -349,6 +349,7 @@ mod tests {
             ],
             assigns: vec![],
             processes: vec![ProcessIr {
+                label: String::new(),
                 kind: ProcKind::Always,
                 sens: Sens::List(vec![Edge {
                     sig: 0,

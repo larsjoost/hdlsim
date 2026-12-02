@@ -125,7 +125,8 @@ impl Simulator {
             // must be captured before the element lands (only when the
             // watch covers this signal — `mem_flat` builds the image).
             let new_elem_meta = new.has_meta();
-            let old_flat = (changed && self.watching(sig as FlatSigId)).then(|| self.mem_flat(sig));
+            let old_flat =
+                (changed && self.watch_elem_report(sig as FlatSigId)).then(|| self.mem_flat(sig));
             self.mems[sig][a as usize] = new;
             // Word writes bypass `set_sig` (the flat mirror is stale until a
             // whole-array write): mark the memory dirty so assigns reading
@@ -140,7 +141,9 @@ impl Simulator {
             }
         } else if self.mem_grow_ok(sig, a as usize) {
             let old = Value::x(w);
-            let old_flat = self.watching(sig as FlatSigId).then(|| self.mem_flat(sig));
+            let old_flat = self
+                .watch_elem_report(sig as FlatSigId)
+                .then(|| self.mem_flat(sig));
             self.mems[sig].resize(a as usize + 1, Value::x(w));
             let new = v.resize(w);
             changed = old != new;
@@ -195,7 +198,8 @@ impl Simulator {
         // as the whole-word write above.
         let changed = old != cur;
         let new_elem_meta = cur.has_meta();
-        let old_flat = (changed && self.watching(sig as FlatSigId)).then(|| self.mem_flat(sig));
+        let old_flat =
+            (changed && self.watch_elem_report(sig as FlatSigId)).then(|| self.mem_flat(sig));
         self.mems[sig][a as usize] = cur;
         self.watch_mem_elem_write(sig, a, new_elem_meta, old_flat);
         // Word writes bypass `set_sig` — mark the memory dirty for the

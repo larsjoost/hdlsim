@@ -80,6 +80,9 @@ impl Simulator {
                 self.flat.procs[pid as usize].origin
             ));
         }
+        if self.proc_watch.any {
+            self.note_wake(pid, "timeout".to_string());
+        }
         self.proc_rt[pid as usize].frames.pop();
         self.unpark(pid);
         self.activate(pid);
@@ -91,6 +94,9 @@ impl Simulator {
         self.fn_steps.set(0); // per-activation statement budget (see FnRunner::exec)
         self.last_proc = Some(pid);
         self.cur_proc = Some(pid);
+        if self.proc_watch.any && self.proc_watch.mask[pid as usize] {
+            self.watch_proc_activate(pid);
+        }
         {
             // An activation starting with empty frames re-enters the
             // process body at its root — an id push, not a body clone

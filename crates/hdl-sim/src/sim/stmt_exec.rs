@@ -112,6 +112,9 @@ impl Simulator {
                 time_fs: self.time,
             });
         }
+        if self.proc_watch.any && self.proc_watch.mask[pid as usize] {
+            self.watch_proc_stmt(pid, span);
+        }
         self.cur_span = Some(span);
         self.exec_stmt(pid, inner, meta)
     }

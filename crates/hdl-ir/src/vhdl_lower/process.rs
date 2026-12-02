@@ -58,15 +58,16 @@ impl<'a> Lower<'a> {
             module.signals.push(sig);
         }
         // VHDL processes always loop: with a sensitivity list they re-run on
-        // each event (`always @(sens)`); without one they re-run from the top
-        // whenever they reach the end, suspending only at wait statements
-        // (empty sens list = bare `always`, re-queued immediately).
+        // each event; without one they re-run from the top, suspending only
+        // at waits (empty sens = bare `always`, re-queued immediately).
         let kind = ProcKind::Always;
         let origin = self.process_origin(p, idx);
+        let label = self.stmt_label(p).unwrap_or_default();
         ProcessIr {
             kind,
             sens,
             body,
+            label,
             origin,
             gen_scope: self.gen_path.join("."),
             // VHDL processes execute once at t=0 (LRM 11.3), unlike a
@@ -137,8 +138,7 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Name the process by source location in diagnostics — an AI reading
-    /// the transcript can jump straight to the source. (The parser drops
+    /// Name the process by source location in diagnostics. (The parser drops
     /// `label :` before building the node, so labels don't reach the CST.)
     fn process_origin(&self, p: &SyntaxNode, idx: usize) -> String {
         let sp = p.span();
@@ -247,6 +247,7 @@ impl<'a> Lower<'a> {
                     .collect(),
             ),
             body,
+            label: self.stmt_label(s).unwrap_or_default(),
             origin: format!("concurrent assert #{idx}"),
             gen_scope: self.gen_path.join("."),
             initial: true,
@@ -360,7 +361,7 @@ impl<'a> Lower<'a> {
         let has_delay = elems.iter().any(|e| e.delay.is_some());
         if has_delay {
             let (stmts, rhs_sigs) = self.delayed_assign_stmts(&kids[lhs_pos], &lhs, &elems)?;
-            return Some(self.delayed_proc(stmts, &rhs_sigs, idx));
+            return Some(self.delayed_proc(stmts, &rhs_sigs, idx, s));
         }
         if has_cond {
             let rhs = self.cond_waveform_rhs(&kids[lhs_pos], &lhs, &elems)?;
@@ -521,7 +522,13 @@ impl<'a> Lower<'a> {
     /// ticking). The explicit Wait parks in `self.waiting`; no implicit
     /// sens re-park (which would miss the process's own writes). A waveform
     /// reading no signal schedules once, with no wake source.
-    fn delayed_proc(&self, stmts: Vec<Stmt>, rhs_sigs: &[SigId], idx: usize) -> ConcOut {
+    fn delayed_proc(
+        &self,
+        stmts: Vec<Stmt>,
+        rhs_sigs: &[SigId],
+        idx: usize,
+        s: &SyntaxNode,
+    ) -> ConcOut {
         let body = if stmts.len() == 1 {
             stmts.into_iter().next().expect("checked stmts.len() == 1")
         } else {
@@ -552,6 +559,7 @@ impl<'a> Lower<'a> {
             kind: ProcKind::Initial,
             sens: Sens::List(Vec::new()),
             body,
+            label: self.stmt_label(s).unwrap_or_default(),
             origin: format!("concurrent assign #{}", idx),
             gen_scope: self.gen_path.join("."),
             initial: false,

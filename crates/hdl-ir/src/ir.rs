@@ -170,6 +170,11 @@ pub struct ProcessIr {
     pub kind: ProcKind,
     pub sens: Sens,
     pub body: Stmt,
+    /// VHDL source label (`lbl : process ...`) or empty for unlabeled
+    /// processes and all Verilog processes. The elaborator's process names
+    /// prefer it (`<scope>.<label>` over `<scope>.p<N>`), so probes can
+    /// address the process as written in the source.
+    pub label: String,
     /// Human-readable origin for debug/wave display, e.g. "always @(posedge clk)".
     pub origin: String,
     /// Instance-path suffix of the enclosing generate blocks (`lane_gen(0)`,

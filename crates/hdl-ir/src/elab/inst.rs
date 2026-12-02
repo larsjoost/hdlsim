@@ -219,6 +219,7 @@ impl Flat {
                 kind: p.kind,
                 sens,
                 body,
+                label: p.label.clone(),
                 origin: p.origin.clone(),
                 scope: Self::proc_scope(prefix, &p.gen_scope),
                 initial: p.initial,

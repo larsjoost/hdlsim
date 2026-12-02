@@ -151,6 +151,15 @@ impl Simulator {
                     self.flat.procs[pid as usize].origin, self.flat.signals[sig as usize].name
                 ));
             }
+            if self.proc_watch.any {
+                let b = |v: u8| match v {
+                    V0 => "'0'",
+                    V1 => "'1'",
+                    _ => "'x'",
+                };
+                let name = self.flat.signals[sig as usize].name.clone();
+                self.note_wake(pid, format!("signal {name} {}->{}", b(old_bit), b(new_bit)));
+            }
             self.wake_proc(pid);
         }
         self.wake_scratch = to_wake;

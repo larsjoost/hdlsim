@@ -44,6 +44,7 @@ use par::driver::BoundaryPub;
 mod probe;
 mod proc_copyback;
 mod proc_exec;
+mod proc_watch;
 mod progress;
 pub use self::progress::set_progress_interval;
 mod pump;
@@ -52,6 +53,7 @@ mod rng;
 mod runners;
 mod sens;
 mod signal;
+mod span_index;
 mod stmt_arena;
 mod stmt_exec;
 mod systask;
@@ -456,6 +458,11 @@ pub struct Simulator {
     call_target: std::cell::RefCell<std::collections::HashMap<eval_call::CallKey, Option<usize>>>,
     /// Watched signals (`--watch`): (sig id, display name); see `observe.rs`.
     watch: Vec<(u32, String)>,
+    /// Watched processes (`--watch` names matching no signal) and their
+    /// recorded wake reasons; see `observe.rs`.
+    proc_watch: proc_watch::ProcWatch,
+    /// `file:line` snapshot for kernel-side watch lines (`sim/span_index.rs`).
+    span_index: Option<span_index::SpanIndex>,
     /// Watch modes: only metavarue transitions (`--watch-x`), a value
     /// snapshot per timestamp (`--watch-deltas`), and the total line
     /// cap (`--watch-max`) with the running count.

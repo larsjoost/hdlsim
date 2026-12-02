@@ -489,6 +489,7 @@ mod tests {
             };
         }
         FlatProc {
+            label: String::new(),
             kind: ProcKind::Always,
             sens: Sens::List(Vec::new()),
             body: Stmt::Assign {

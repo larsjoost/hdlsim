@@ -304,6 +304,7 @@ impl<'a> Lower<'a> {
                     args: vec![Expr::Sig(id)],
                     shapes: Vec::new(),
                 },
+                label: String::new(),
                 origin: format!("init protected object {n}"),
                 gen_scope: self.gen_path.join("."),
                 initial: false,

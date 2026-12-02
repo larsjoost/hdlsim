@@ -59,6 +59,7 @@ impl<'a> Lower<'a> {
             kind,
             sens,
             body,
+            label: String::new(),
             origin,
             gen_scope: self.gen_path.join("."),
             initial: false,

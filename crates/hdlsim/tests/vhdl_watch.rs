@@ -100,7 +100,7 @@ fn watch_rejects_unmatched_names_with_a_clear_error() {
         "typo in --watch must fail the run, got success:\n{stderr}"
     );
     assert!(
-        stderr.contains("--watch: no signal matched no_such_signal"),
+        stderr.contains("--watch: no signal or process matched no_such_signal"),
         "{stderr}"
     );
     // The run must not have started: no watch lines were printed.
@@ -250,7 +250,7 @@ fn watch_typo_suggests_similar_name() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "typo'd name must fail:\n{stderr}");
     assert!(
-        stderr.contains("--watch: no signal matched cmt"),
+        stderr.contains("--watch: no signal or process matched cmt"),
         "{stderr}"
     );
     assert!(stderr.contains("did you mean 'dut.cnt'"), "{stderr}");
