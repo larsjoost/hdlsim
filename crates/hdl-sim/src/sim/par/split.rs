@@ -289,22 +289,3 @@ pub(super) fn compute_elem_owners(
     let _ = n_sig;
     out
 }
-
-pub(super) fn writer_map(flat: &Flat, n_proc: usize) -> HashMap<SigId, Vec<usize>> {
-    let mut writers: HashMap<SigId, Vec<usize>> = HashMap::new();
-    for (pid, p) in flat.procs.iter().enumerate() {
-        let mut d = Vec::new();
-        p.body.collect_driven(&mut d);
-        for s in d {
-            writers.entry(s).or_default().push(pid);
-        }
-    }
-    for (ai, a) in flat.assigns.iter().enumerate() {
-        let mut d = Vec::new();
-        a.lhs.collect_driven(&mut d);
-        for s in d {
-            writers.entry(s).or_default().push(n_proc + ai);
-        }
-    }
-    writers
-}

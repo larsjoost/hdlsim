@@ -25,7 +25,7 @@
 //! same-timestamp read/write order would then differ from serial FIFO.
 
 use super::split::{
-    compute_elem_owners, disjoint_covering, drive_by_signal, unit_drive_ranges, writer_map, Drive,
+    compute_elem_owners, disjoint_covering, drive_by_signal, unit_drive_ranges, Drive,
 };
 use super::PartCfg;
 use hdl_ir::elab::Flat;
@@ -56,14 +56,14 @@ pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
     let mut uf = cluster_units(flat, n_proc, n_assign, &drive, &by_sig);
     let (k, comp_part) = deal_clusters(&mut uf, n_proc, n_assign, k);
     let splits = compute_elem_owners(flat, &drive, &by_sig, &comp_part, n_sig);
-    let owner = assign_ownership(flat, &comp_part, n_proc, n_sig, &splits);
-    let readers = compute_readers(flat, &comp_part, n_proc, &owner, n_sig);
+    let owner = assign_ownership(flat, &comp_part, n_proc, n_sig, &splits, &by_sig);
+    let (readers, assign_reads) = compute_readers(flat, &comp_part, n_proc, &owner, n_sig);
     // An NBA-written (`<=`, VHDL signal assign) boundary signal read by a
     // foreign *continuous* assign is not safe to exchange per delta round:
     // the reader's re-evaluation timing within the timestamp depends on
     // delivery rounds, which lockstep cannot match to serial delta order.
     // Such designs run serially.
-    if nba_boundary_comb_read(flat, n_proc, &comp_part, &owner, &readers) {
+    if nba_boundary_comb_read(flat, &comp_part, &owner, &readers, &assign_reads) {
         return None;
     }
     // A proc that can be woken by a cross-partition boundary event and also
@@ -180,10 +180,10 @@ fn assign_ownership(
     n_proc: usize,
     n_sig: usize,
     splits: &HashMap<SigId, Vec<usize>>,
+    by_sig: &HashMap<SigId, Vec<usize>>,
 ) -> Vec<usize> {
-    let writers = writer_map(flat, n_proc);
     let mut owner = vec![usize::MAX; n_sig];
-    for (&s, ws) in &writers {
+    for (&s, ws) in by_sig {
         if splits.contains_key(&s) {
             continue; // split signal: no whole-signal owner (per-element)
         }
@@ -197,15 +197,18 @@ fn assign_ownership(
     owner
 }
 
-/// Step 5: per-signal reader partitions (other than the owner).
+/// Step 5: per-signal reader partitions (other than the owner), plus the
+/// inverted reads map (`sig` → assigns reading it) reused by the NBA gate
+/// so it never re-walks assign expressions per NBA signal.
 fn compute_readers(
     flat: &Flat,
     comp_part: &[usize],
     n_proc: usize,
     owner: &[usize],
     n_sig: usize,
-) -> Vec<Vec<usize>> {
+) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
     let mut readers: Vec<Vec<usize>> = vec![Vec::new(); n_sig];
+    let mut assign_reads: Vec<Vec<usize>> = vec![Vec::new(); n_sig];
     let add_reads = |sigs: &[SigId], unit_part: usize, readers: &mut Vec<Vec<usize>>| {
         for &s in sigs {
             if !readers[s as usize].contains(&unit_part) && owner[s as usize] != unit_part {
@@ -227,13 +230,20 @@ fn compute_readers(
         add_reads(&sigs, comp_part[pid], &mut readers);
     }
     for (ai, a) in flat.assigns.iter().enumerate() {
-        let mut sigs = Vec::new();
-        a.rhs.collect_sigs(&mut sigs);
-        a.lhs.collect_sigs(&mut sigs);
-        a.lhs.collect_lvalue_reads(&mut sigs);
-        add_reads(&sigs, comp_part[n_proc + ai], &mut readers);
+        // Two read sets, both exact: the NBA gate reads RHS sigs plus LHS
+        // lvalue sub-reads; the reader-partition set additionally includes
+        // the LHS's own signals.
+        let mut gate = Vec::new();
+        a.rhs.collect_sigs(&mut gate);
+        a.lhs.collect_lvalue_reads(&mut gate);
+        let mut rs = gate.clone();
+        a.lhs.collect_sigs(&mut rs);
+        for s in gate {
+            assign_reads[s as usize].push(n_proc + ai);
+        }
+        add_reads(&rs, comp_part[n_proc + ai], &mut readers);
     }
-    readers
+    (readers, assign_reads)
 }
 
 /// Step 7: per-partition ownership masks plus boundary flags.
@@ -306,10 +316,10 @@ fn build_parts(
 /// assignment) in one partition is read by a continuous assign in another.
 fn nba_boundary_comb_read(
     flat: &Flat,
-    n_proc: usize,
     comp_part: &[usize],
     owner: &[usize],
     readers: &[Vec<usize>],
+    assign_reads: &[Vec<usize>],
 ) -> bool {
     let mut nba_written = Vec::new();
     for p in &flat.procs {
@@ -317,15 +327,15 @@ fn nba_boundary_comb_read(
     }
     for &s in &nba_written {
         let op = owner[s as usize];
-        // Foreign continuous-assign readers: assigns are units n_proc...
-        for (ai, a) in flat.assigns.iter().enumerate() {
-            if comp_part[n_proc + ai] == op {
+        // Foreign continuous-assign readers: the caller's `assign_reads`
+        // maps each signal to the assigns reading it, so no assign
+        // expression is walked here (this gate used to re-walk every
+        // assign per NBA signal — quadratic on large designs).
+        for &ai in &assign_reads[s as usize] {
+            if comp_part[ai] == op {
                 continue;
             }
-            let mut sigs = Vec::new();
-            a.rhs.collect_sigs(&mut sigs);
-            a.lhs.collect_lvalue_reads(&mut sigs);
-            if sigs.contains(&s) && readers[s as usize].contains(&comp_part[n_proc + ai]) {
+            if readers[s as usize].contains(&comp_part[ai]) {
                 return true;
             }
         }
