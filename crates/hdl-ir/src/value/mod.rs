@@ -19,6 +19,8 @@
 //! - arithmetic/bitwise results propagate X/Z: if any operand bit is not 0/1,
 //!   the corresponding result bit is X (except `===`/`!==`, which compare X/Z).
 
+mod copy;
+
 use serde::Serialize;
 mod fmt;
 mod ops;
@@ -461,37 +463,6 @@ impl Value {
             let c = nib(bw, i);
             c == VDASH || nib(aw, i) == c
         })
-    }
-
-    /// Concatenate: `parts[0]` is the most significant part (Verilog `{a, b}`).
-    pub fn concat(parts: &[Value]) -> Value {
-        let total: usize = parts.iter().map(|p| p.width()).sum();
-        if total == 0 {
-            return Value::x(1);
-        }
-        let mut packed = Value::storage(total);
-        let ws = packed.words_mut();
-        let mut off = 0;
-        for p in parts.iter().rev() {
-            let pws = p.words();
-            for k in 0..p.width() {
-                set_nib(ws, off + k, nib(pws, k));
-            }
-            off += p.width();
-        }
-        Value {
-            width: total as u32,
-            real: false,
-            packed,
-        }
-    }
-
-    /// Slice `bits[lsb..=msb]` (inclusive, Verilog `[msb:lsb]`).
-    pub fn slice(&self, msb: usize, lsb: usize) -> Value {
-        let msb = msb.min(self.width().saturating_sub(1));
-        let lsb = lsb.min(msb);
-        let ws = self.words();
-        Value::pack(msb - lsb + 1, |i| nib(ws, lsb + i))
     }
 
     /// Copy of `self` with bits `[lsb..=msb]` replaced by `part` (zero-padded
