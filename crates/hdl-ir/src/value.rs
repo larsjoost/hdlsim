@@ -493,6 +493,24 @@ impl Value {
         let ws = self.words();
         Value::pack(msb - lsb + 1, |i| nib(ws, lsb + i))
     }
+
+    /// Copy of `self` with bits `[lsb..=msb]` replaced by `part` (zero-padded
+    /// or truncated to the range width). Used by the parallel boundary
+    /// exchange to splice one partition's owned element range into a split
+    /// signal's image without touching the foreign elements around it.
+    pub fn with_slice(&self, msb: usize, lsb: usize, part: &Value) -> Value {
+        let msb = msb.min(self.width().saturating_sub(1));
+        let lsb = lsb.min(msb);
+        let ws = self.words();
+        let ps = part.words();
+        Value::pack(self.width(), |i| {
+            if (lsb..=msb).contains(&i) {
+                nib(ps, i - lsb)
+            } else {
+                nib(ws, i)
+            }
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]

@@ -39,6 +39,8 @@ mod introspect;
 mod memfile;
 mod observe;
 pub mod par;
+
+use par::driver::BoundaryPub;
 mod probe;
 mod proc_copyback;
 mod proc_exec;
@@ -227,7 +229,7 @@ pub struct Simulator {
     /// with the continuous assigns in every fixpoint.
     proc_assigns: Vec<(FlatSigId, Expr, Expr)>,
     /// Parallel to `proc_assigns`: each PCA's classified dependence set
-    /// (`None` = eager — re-evaluates every wavefront). See `sim/depend.rs`.
+    /// (`None` = eager). See `sim/depend.rs`.
     proc_assign_deps: Vec<Option<Vec<SigId>>>,
     /// Partition configuration when running under the lockstep parallel
     /// driver (`sim/par.rs`): which procs/assigns this instance owns and
@@ -235,13 +237,11 @@ pub struct Simulator {
     /// = serial mode, the default.
     part: Option<Box<par::PartCfg>>,
     /// Boundary-signal writes made since the last lockstep exchange
-    /// (collected in `set_sig`, drained by the parallel driver). The flag is
-    /// true for writes applied from the NBA region, plus the writer's
-    /// `delta_epoch`: NBA writes are delivered to readers one or more rounds
-    /// later (ordered by epoch within the round) so a cross-partition reader
-    /// woken in the same round sees the pre-NBA value, matching serial delta
-    /// semantics.
-    boundary_out: Vec<(SigId, Value, bool, u64)>,
+    /// (collected in `set_sig`, drained by the parallel driver): value,
+    /// optional split range, NBA flag, and the writer's `delta_epoch` —
+    /// NBA writes reach readers one or more rounds later, matching serial
+    /// delta semantics. See `par::BoundaryPub`.
+    boundary_out: Vec<BoundaryPub>,
     /// True while applying the NBA region (tags boundary publishes).
     in_nba: std::cell::Cell<bool>,
     /// Number of partitions the last parallel run used (0 = serial).

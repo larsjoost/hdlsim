@@ -8,6 +8,14 @@
 //! ownership must be unique); readers do not merge, they become boundary
 //! readers. Finally clusters are dealt to K partitions greedily by weight.
 //!
+//! Exception: when every writer of a signal drives a provably-disjoint
+//! constant bit range that together covers the whole signal (the classic
+//! testbench pattern `done_i(k) <= ...` — one port copyback per element),
+//! the writers stay in their instance clusters and the signal gets
+//! *per-element* ownership: each partition owns its elements' bits,
+//! publishes only those ranges, and readers receive spliced updates
+//! (`split_by_sig` / `owns_split`). Any overlap, gap, or dynamic index
+//! falls back to whole-signal ownership (merge the writers).
 //! Returns `None` (serial fallback) for designs that cannot be partitioned
 //! safely: `$random`-style calls (shared RNG would diverge per partition),
 //! class-object handles, a memory read across a partition boundary
@@ -16,6 +24,9 @@
 //! cross-partition event while also reading a cross-partition signal — the
 //! same-timestamp read/write order would then differ from serial FIFO.
 
+use super::split::{
+    compute_elem_owners, disjoint_covering, drive_by_signal, unit_drive_ranges, writer_map, Drive,
+};
 use super::PartCfg;
 use hdl_ir::elab::Flat;
 use hdl_ir::SigId;
@@ -40,9 +51,12 @@ pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
     let n_sig = flat.signals.len();
     let n_proc = flat.procs.len();
     let n_assign = flat.assigns.len();
-    let mut uf = cluster_units(flat, n_proc, n_assign);
+    let drive = unit_drive_ranges(flat, n_proc, n_assign);
+    let by_sig = drive_by_signal(&drive);
+    let mut uf = cluster_units(flat, n_proc, n_assign, &drive, &by_sig);
     let (k, comp_part) = deal_clusters(&mut uf, n_proc, n_assign, k);
-    let owner = assign_ownership(flat, &comp_part, n_proc, n_sig);
+    let splits = compute_elem_owners(flat, &drive, &by_sig, &comp_part, n_sig);
+    let owner = assign_ownership(flat, &comp_part, n_proc, n_sig, &splits);
     let readers = compute_readers(flat, &comp_part, n_proc, &owner, n_sig);
     // An NBA-written (`<=`, VHDL signal assign) boundary signal read by a
     // foreign *continuous* assign is not safe to exchange per delta round:
@@ -60,13 +74,30 @@ pub(super) fn partition(flat: &Flat, k: usize) -> Option<Plan> {
     if racy_boundary_wake_read(flat, &comp_part, &owner) {
         return None;
     }
-    let parts = build_parts(k, n_proc, n_assign, n_sig, &comp_part, &owner, &readers);
+    let parts = build_parts(
+        PartSizes {
+            k,
+            n_proc,
+            n_assign,
+            n_sig,
+        },
+        &comp_part,
+        &owner,
+        &readers,
+        &splits,
+    );
     Some(Plan { parts, readers })
 }
 
 /// Steps 1-2: union-find clusters of units (procs then assigns) by top-level
 /// instance, then merge clusters that write the same signal.
-fn cluster_units(flat: &Flat, n_proc: usize, n_assign: usize) -> UnionFind {
+fn cluster_units(
+    flat: &Flat,
+    n_proc: usize,
+    n_assign: usize,
+    drive: &[Drive],
+    by_sig: &HashMap<SigId, Vec<usize>>,
+) -> UnionFind {
     let mut uf = UnionFind::new(n_proc + n_assign);
     let mut by_root: HashMap<&str, Vec<usize>> = HashMap::new();
     for (pid, p) in flat.procs.iter().enumerate() {
@@ -92,10 +123,15 @@ fn cluster_units(flat: &Flat, n_proc: usize, n_assign: usize) -> UnionFind {
             uf.union(units[0], u);
         }
     }
-    let writers = writer_map(flat, n_proc);
-    for ws in writers.values() {
-        for &w in &ws[1..] {
-            uf.union(ws[0], w);
+    // Writers of one signal share a cluster — unless every writer drives a
+    // provably-disjoint constant element range covering the whole signal
+    // (per-element ownership; the writers stay in their instance clusters).
+    for (&s, units) in by_sig {
+        if units.len() >= 2 && disjoint_covering(flat, s, units, drive) {
+            continue;
+        }
+        for &u in &units[1..] {
+            uf.union(units[0], u);
         }
     }
     uf
@@ -103,25 +139,6 @@ fn cluster_units(flat: &Flat, n_proc: usize, n_assign: usize) -> UnionFind {
 
 /// The signal \u2192 writing units map used both for the writer-merge and for
 /// ownership.
-fn writer_map(flat: &Flat, n_proc: usize) -> HashMap<SigId, Vec<usize>> {
-    let mut writers: HashMap<SigId, Vec<usize>> = HashMap::new();
-    for (pid, p) in flat.procs.iter().enumerate() {
-        let mut d = Vec::new();
-        p.body.collect_driven(&mut d);
-        for s in d {
-            writers.entry(s).or_default().push(pid);
-        }
-    }
-    for (ai, a) in flat.assigns.iter().enumerate() {
-        let mut d = Vec::new();
-        a.lhs.collect_driven(&mut d);
-        for s in d {
-            writers.entry(s).or_default().push(n_proc + ai);
-        }
-    }
-    writers
-}
-
 /// Step 3: deal clusters to K partitions, greedily balancing weight.
 fn deal_clusters(
     uf: &mut UnionFind,
@@ -157,14 +174,23 @@ fn deal_clusters(
 
 /// Step 4: signal ownership \u2014 the partition of any writer (writers share
 /// one cluster); undriven signals default to their scope root's partition.
-fn assign_ownership(flat: &Flat, comp_part: &[usize], n_proc: usize, n_sig: usize) -> Vec<usize> {
+fn assign_ownership(
+    flat: &Flat,
+    comp_part: &[usize],
+    n_proc: usize,
+    n_sig: usize,
+    splits: &HashMap<SigId, Vec<usize>>,
+) -> Vec<usize> {
     let writers = writer_map(flat, n_proc);
     let mut owner = vec![usize::MAX; n_sig];
     for (&s, ws) in &writers {
+        if splits.contains_key(&s) {
+            continue; // split signal: no whole-signal owner (per-element)
+        }
         owner[s as usize] = comp_part[ws[0]];
     }
     for (s, slot) in owner.iter_mut().enumerate() {
-        if *slot == usize::MAX {
+        if *slot == usize::MAX && !splits.contains_key(&(s as SigId)) {
             *slot = root_part_of_sig(flat, comp_part, n_proc, s as SigId);
         }
     }
@@ -211,31 +237,66 @@ fn compute_readers(
 }
 
 /// Step 7: per-partition ownership masks plus boundary flags.
-fn build_parts(
+struct PartSizes {
     k: usize,
     n_proc: usize,
     n_assign: usize,
     n_sig: usize,
+}
+
+fn build_parts(
+    sz: PartSizes,
     comp_part: &[usize],
     owner: &[usize],
     readers: &[Vec<usize>],
+    splits: &HashMap<SigId, Vec<usize>>,
 ) -> Vec<PartCfg> {
-    (0..k)
+    (0..sz.k)
         .map(|p| {
-            let mut owns_boundary = vec![false; n_sig];
+            let mut owns_boundary = vec![false; sz.n_sig];
+            let mut owns_split = vec![false; sz.n_sig];
+            let mut split_by_sig: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
             for (s, flag) in owns_boundary.iter_mut().enumerate() {
                 if owner[s] == p && readers[s].iter().any(|&r| r != p) {
                     *flag = true;
                 }
             }
+            // Per-element owned signals: this partition's contiguous bit
+            // runs (MSB-first), published at each exchange.
+            for (&s, bits) in splits {
+                let mut runs = Vec::new();
+                let mut b = 0;
+                while b < bits.len() {
+                    if bits[b] == p {
+                        let start = b;
+                        while b < bits.len() && bits[b] == p {
+                            b += 1;
+                        }
+                        runs.push(((b - 1) as u32, start as u32));
+                    } else {
+                        b += 1;
+                    }
+                }
+                if !runs.is_empty() {
+                    owns_split[s as usize] = true;
+                    split_by_sig.insert(s, runs);
+                    // Note: NOT owns_boundary — that flag routes
+                    // publish_boundary to the whole-image branch, which
+                    // would clobber foreign elements. A split signal
+                    // always publishes per-range (the branch below); the
+                    // publish call itself fires on every write path.
+                }
+            }
             PartCfg {
                 index: p,
-                owns_proc: (0..n_proc).map(|pid| comp_part[pid] == p).collect(),
-                owns_assign: (0..n_assign)
-                    .map(|ai| comp_part[n_proc + ai] == p)
+                owns_proc: (0..sz.n_proc).map(|pid| comp_part[pid] == p).collect(),
+                owns_assign: (0..sz.n_assign)
+                    .map(|ai| comp_part[sz.n_proc + ai] == p)
                     .collect(),
                 owns_sig: owner.iter().map(|&o| o == p).collect(),
                 owns_boundary,
+                split_by_sig,
+                owns_split,
             }
         })
         .collect()
