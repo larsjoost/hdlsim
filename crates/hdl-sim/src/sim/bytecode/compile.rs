@@ -171,7 +171,15 @@ impl Simulator {
                     return false;
                 }
                 match &**e {
-                    Expr::Sig(s) if self.is_mem[*s as usize] => p.ops.push(Op::IdxMem(*s)),
+                    Expr::Sig(s) => {
+                        if self.is_mem.get(*s as usize).copied().unwrap_or(false) {
+                            p.ops.push(Op::IdxMem(*s))
+                        } else if !self.emit_expr(e, locals_len, p) {
+                            return false;
+                        } else {
+                            p.ops.push(Op::IdxBit);
+                        }
+                    }
                     _ => {
                         if !self.emit_expr(e, locals_len, p) {
                             return false;
