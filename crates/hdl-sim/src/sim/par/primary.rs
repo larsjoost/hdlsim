@@ -98,7 +98,11 @@ fn merge_part_result(primary: &mut Simulator, flat: &Flat, plan: &Plan, p: usize
     if primary.interrupt_info.is_none() {
         primary.interrupt_info = res.interrupt_info;
     }
-    primary.failures += res.failures;
+    // Failure tallying happens once, in the event pump (state.merge_summary
+    // above): the wire event stream carries every TestFailed, so adding
+    // res.failures here counted each foreign failure twice (734 vs 367 on
+    // the fpga_main math wrapper). res.first_failure_span stays as a
+    // fallback for a stream that missed the tail.
     if primary.first_failure_span.is_none() {
         primary.first_failure_span = res.first_failure_span;
     }

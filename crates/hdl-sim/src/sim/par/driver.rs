@@ -95,7 +95,6 @@ pub(super) struct PartResult {
     pub(super) stopped: bool,
     pub(super) error_stopped: bool,
     pub(super) interrupt_info: Option<(String, i32)>,
-    pub(super) failures: u64,
     pub(super) first_failure_span: Option<hdl_syntax::source::Span>,
 }
 
@@ -280,7 +279,6 @@ fn take_result(sim: &mut Simulator) -> PartResult {
         stopped: sim.stopped,
         error_stopped: sim.error_stopped,
         interrupt_info: sim.interrupt_info.clone(),
-        failures: sim.failures,
         first_failure_span: sim.first_failure_span,
     }
 }
