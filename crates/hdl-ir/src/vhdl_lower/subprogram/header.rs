@@ -128,13 +128,15 @@ impl<'a> Lower<'a> {
         // Type mark is the first Name after `:` — a mode keyword
         // (`inout`, `out`, …) or a `view V of` prefix may sit between.
         let tmark = colon.and_then(|c| self.iface_type_mark(&pk[c + 1..]).cloned());
-        let constraint = tmark
-            .as_ref()
-            .and_then(|tm| {
-                pk.iter()
-                    .position(|k| std::ptr::eq(k, tm))
-                    .and_then(|i| pk.get(i + 1))
-            })
+        // The constraint is the node right after the type mark. Locate it
+        // through the un-cloned borrow: `std::ptr::eq` compares SyntaxNode
+        // struct addresses, and a cloned local would never match a slice
+        // element (which silently dropped every index constraint, making
+        // constrained formals look shape-bound).
+        let constraint = colon
+            .and_then(|c| self.iface_type_mark(&pk[c + 1..]))
+            .and_then(|tm| pk.iter().position(|k| std::ptr::eq(k, tm)))
+            .and_then(|i| pk.get(i + 1))
             .filter(|k| k.kind() == SyntaxKind::Range)
             .cloned();
         (names, tmark, constraint, mode)

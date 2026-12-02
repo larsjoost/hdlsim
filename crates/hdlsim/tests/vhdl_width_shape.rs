@@ -113,6 +113,25 @@ fn unconstrained_formal_length_reports_actual_width() {
 }
 
 #[test]
+fn constrained_formal_of_array_type_keeps_static_element_order() {
+    let (out, stdout, stderr) =
+        run_fixture("tb_constrained_formal", "vhdl_constrained_formal_tb.vhd");
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("last=0"),
+        "expected constrained-formal element order intact (last=0)\n{}{}",
+        stdout,
+        stderr
+    );
+}
+
+#[test]
 fn multidim_formal_writes_and_copyback_keep_element_order() {
     let (out, stdout, stderr) = run_fixture("tb_multidim_formal", "vhdl_multidim_formal_tb.vhd");
     assert!(
