@@ -303,3 +303,43 @@ fn parse_cache_hits_across_managers() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn file_deps_tracks_instance_and_context_clause_edges() {
+    let dir = std::env::temp_dir().join(format!("hdlsim_filedeps_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("my_pkg.vhd"),
+        "package my_pkg is\n  constant W : natural := 8;\nend package;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("dut.vhd"),
+        "library ieee;\nuse ieee.std_logic_1164.all;\nuse work.my_pkg.all;\n\
+         entity dut is port (q : out std_logic_vector(W-1 downto 0)); end entity;\n\
+         architecture rtl of dut is begin q <= (others => '0'); end architecture;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("tb.vhd"),
+        "entity tb is end entity;\n\
+         architecture sim of tb is begin dut : entity work.dut port map (open); end architecture;\n",
+    )
+    .unwrap();
+    let mut mgr = LibraryManager::new();
+    mgr.add_library_dir("work", &dir);
+    let mut design = Design::default();
+    // Only the tb file is given; dut and my_pkg resolve on demand.
+    mgr.compile_files(&mut design, &[dir.join("tb.vhd")]);
+    hdl_ir::elab::elaborate_with(&mut design, "tb", &mut mgr).unwrap();
+    let deps = mgr.file_deps(&design);
+    let tb = std::fs::canonicalize(dir.join("tb.vhd")).unwrap();
+    let dut = std::fs::canonicalize(dir.join("dut.vhd")).unwrap();
+    let pkg = std::fs::canonicalize(dir.join("my_pkg.vhd")).unwrap();
+    // tb -> dut is an instance edge; dut -> my_pkg a context-clause edge.
+    assert!(deps[&tb].contains(&dut), "{:?}", deps);
+    assert!(deps[&dut].contains(&pkg), "{:?}", deps);
+    assert!(deps[&pkg].is_empty(), "{:?}", deps);
+    let _ = std::fs::remove_dir_all(&dir);
+}

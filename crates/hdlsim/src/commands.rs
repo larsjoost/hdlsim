@@ -442,7 +442,9 @@ mod tests {
             dispatch(&["deps".to_string(), "--help".to_string()]).unwrap(),
             0
         );
-        assert_eq!(dispatch(&["deps".to_string()]).unwrap(), 2);
+        // No files and no --top is a usage error: `dispatch` returns Err, which
+        // main maps to exit code 2 (same as `run` with no inputs).
+        assert!(dispatch(&["deps".to_string()]).is_err());
         assert_eq!(
             dispatch(&["doctor".to_string(), "extra".to_string()]).unwrap(),
             2

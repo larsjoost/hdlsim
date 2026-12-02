@@ -211,10 +211,15 @@ impl LibraryManager {
                 ),
             ));
         }
+        let requester = self.current_resolve_file();
         for path in &paths {
             let text = std::fs::read_to_string(path)
                 .map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
             self.compile_text(design, path, &text)?;
+            if let Some(req) = &requester {
+                let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                self.record_file_dep(req.clone(), canon);
+            }
         }
         self.retry_pending_architectures(design, false);
         Ok(Some(self.unit_available(design, base, want_arch)))
@@ -272,17 +277,39 @@ impl LibraryManager {
         // Already compiled (possibly as another duplicate candidate): skip
         // without re-reading the file.
         let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        if self.compiled.contains(&canon) {
-            return Ok(design
+        // Attribute the edge to the file whose resolution asked for this unit.
+        let requester = self.current_resolve_file();
+        let found = if self.compiled.contains(&canon) {
+            design
                 .modules
                 .iter()
                 .any(|m| m.name.eq_ignore_ascii_case(name))
-                || design.packages.contains_key(lname));
+                || design.packages.contains_key(lname)
+        } else {
+            self.try_one_compile(design, name, lname, pi, &path)?
+        };
+        if found {
+            if let Some(req) = requester {
+                self.record_file_dep(req, canon);
+            }
         }
+        Ok(found)
+    }
+
+    /// The compile-and-register half of `try_one`: read the candidate through
+    /// its provider, compile it, and stamp the provenance maps.
+    fn try_one_compile(
+        &mut self,
+        design: &mut Design,
+        name: &str,
+        lname: &str,
+        pi: usize,
+        path: &std::path::Path,
+    ) -> Result<bool, String> {
         let text = self
             .all_providers()
             .nth(pi)
-            .and_then(|p| p.read(lname, &path));
+            .and_then(|p| p.read(lname, path));
         let Some(text) = text else {
             return Ok(false);
         };
@@ -295,7 +322,7 @@ impl LibraryManager {
             .map(|p| p.name().to_string())
             .unwrap_or_else(|| "work".to_string());
         let first_new_module = design.modules.len();
-        self.compile_text(design, &path, &text)?;
+        self.compile_text(design, path, &text)?;
         // Record which design module this provider compiled for each entity
         // it declares (library-keyed; the directory-keyed twin is recorded in
         // compile_one for every compile path), and stamp this file's pending
@@ -304,9 +331,9 @@ impl LibraryManager {
         for (i, m) in design.modules.iter().enumerate().skip(first_new_module) {
             self.entity_module_of
                 .insert((lib.to_ascii_lowercase(), m.name.to_ascii_lowercase()), i);
-            self.module_source.insert(i, path.clone());
+            self.module_source.insert(i, path.to_path_buf());
         }
-        self.stamp_pending_libs(&path, &lib);
+        self.stamp_pending_libs(path, &lib);
         self.retry_pending_architectures(design, false);
         Ok(design
             .modules

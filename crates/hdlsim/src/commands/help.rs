@@ -375,7 +375,8 @@ const LONG_HELP: &[(&str, &str)] = &[
         "List every file the top unit needs, in compile order — the list you\n\
          would pass to a compile step or a build script:\n\
          \n\
-         \x20   hdlsim deps --top tb [files]",
+         \x20   hdlsim deps [--top tb] [files]\n\
+         \x20   hdlsim deps --top tb tb.v --format json   per-file direct deps (tree-ready)",
     ),
     (
         "assist",

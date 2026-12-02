@@ -29,7 +29,8 @@ impl LibraryManager {
     }
 
     /// Compile source text already in memory (e.g. from an embedded provider).
-    pub fn compile_text(
+    /// The resolve-stack wrapper lives in `deps.rs` (`compile_text`).
+    pub(crate) fn compile_text_inner(
         &mut self,
         design: &mut Design,
         path: &Path,
@@ -304,6 +305,7 @@ pub fn compile_one(
             design,
             cache,
             cache_hits,
+            module_source,
             verilog_scope,
         ),
         Language::Vhdl => compile_vhdl(
@@ -338,6 +340,7 @@ fn compile_verilog(
     design: &mut Design,
     cache: Option<&cache::Cache>,
     cache_hits: &mut u64,
+    module_source: &mut HashMap<usize, PathBuf>,
     verilog_scope: &mut verilog_lower::VerilogScope,
 ) -> Result<(), String> {
     let raw_id = db
@@ -381,7 +384,10 @@ fn compile_verilog(
         verilog_scope,
     );
     diags.extend(lower_diags);
+    let mbase = design.modules.len();
     design.modules.extend(modules);
+    // Stamp each new module with its source file, like the VHDL path does.
+    crate::deps::stamp_module_source(module_source, mbase, design.modules.len() - mbase, path);
     Ok(())
 }
 
@@ -490,9 +496,7 @@ fn stamp_vhdl_provenance(
         }
     }
     let mbase = design.modules.len();
-    for i in 0..lowered.modules.len() {
-        module_source.insert(mbase + i, path.to_path_buf());
-    }
+    crate::deps::stamp_module_source(module_source, mbase, lowered.modules.len(), path);
 }
 
 /// Register what one VHDL file lowered on the design: modules, pending
