@@ -35,3 +35,30 @@ fn next_skips_iteration_and_exit_ends_only_the_loop() {
     assert!(all.contains("JUMPS odd=5 even=5 stop=4 tail=1"), "{all}");
     assert!(!all.contains("warning"), "{all}");
 }
+
+/// A labeled `exit L1` from inside a NESTED loop must unwind both loops
+/// (LRM 1076 §10.11: the label names the outer loop). A regression lowered
+/// it to a plain break, which left only the inner loop — the outer loop
+/// kept iterating forever. `exit L1` after a finished inner loop must
+/// still work, and unlabeled exits stay innermost.
+#[test]
+fn labeled_exit_from_nested_loop_leaves_both_loops() {
+    let out = hdlsim()
+        .args(["run", "--top", "loop_exit_label_tb"])
+        .arg(fixture("loop_exit_label_tb.vhd"))
+        .output()
+        .expect("runs");
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "run failed:\n{all}");
+    // both: exit L1 from the inner loop of iteration 2 unwinds the outer
+    // loop too -> i stops at 2; after: the labeled exit with a finished
+    // inner loop fires from the outer level -> i stops at 1;
+    // plain: the unlabeled inner exit ends only the inner loop, so the
+    // outer loop runs to completion -> 10 increments.
+    assert!(all.contains("EXITLBL both=2 after=1 plain=10"), "{all}");
+    assert!(!all.contains("warning"), "{all}");
+}

@@ -414,10 +414,19 @@ pub enum Stmt {
     Deassign {
         lhs: Expr,
     },
-    /// `break;` — exit the innermost loop.
-    Break,
-    /// `continue;` — jump to the innermost loop's step/next iteration.
-    Continue,
+    /// `break;` — exit the innermost loop (depth 1). VHDL `EXIT lbl;` from
+    /// inside nested loops carries the enclosing-loop distance: 2 exits the
+    /// immediately enclosing loop, 3 the one above it, … (the lowerer counts
+    /// from the exit site; 1 is always the innermost).
+    Break {
+        depth: u32,
+    },
+    /// `continue;` — jump to the innermost loop's step/next iteration
+    /// (depth 1); VHDL `NEXT lbl;` first exits the `depth - 1` loops above
+    /// the named one.
+    Continue {
+        depth: u32,
+    },
     Null,
     /// Source-span wrapper attached by the lowerers to every statement — used
     /// for line/branch coverage, never changes semantics.

@@ -58,8 +58,8 @@ impl Simulator {
             } => self.stmt_wait_until(pid, cond, sens, timeout),
             Stmt::For { cond, .. } => self.stmt_for(pid, cond, meta),
             Stmt::Repeat { count, .. } => self.stmt_repeat(pid, count, meta),
-            Stmt::Break => Control::Break,
-            Stmt::Continue => Control::Continue,
+            Stmt::Break { depth } => Control::Break((*depth).max(1)),
+            Stmt::Continue { depth } => Control::Continue((*depth).max(1)),
             Stmt::ExprStmt(e) => {
                 self.eval_expr(e, None);
                 Control::Done

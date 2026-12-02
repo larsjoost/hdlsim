@@ -13,7 +13,7 @@ use hdl_ir::elab::Flat;
 use hdl_ir::{Edge, EdgeKind, Expr, ShapeBind};
 
 const MAGIC: &[u8; 8] = b"HDLCKPT1";
-const FORMAT_VERSION: u32 = 8;
+const FORMAT_VERSION: u32 = 9;
 
 mod codec;
 mod ir;

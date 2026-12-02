@@ -183,7 +183,7 @@ fn stmt_scan(s: &Stmt, calls: &mut Vec<String>, driven: &mut Vec<SigId>, impure:
         Stmt::ExprStmt(e) => expr_calls(e, calls),
         Stmt::Return(e) => expr_calls(e, calls),
         Stmt::Wait { .. } | Stmt::WaitUntil { .. } => *impure = true,
-        Stmt::Break | Stmt::Continue | Stmt::Null => {}
+        Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::Null => {}
     }
 }
 

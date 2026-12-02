@@ -116,7 +116,11 @@ impl<'a> Lower<'a> {
         // meant before — an outer object of the same name must not see
         // the loop's writes, and a later loop must get its own slot.
         let outer = self.names.insert(var.to_string(), var_id);
+        // The loop's own label scopes `exit`/`next` statements in the body.
+        let label = self.stmt_label(s).map(|l| l.to_ascii_lowercase());
+        self.loop_labels.push(label);
         let body = self.lower_seq_block(s);
+        self.loop_labels.pop();
         match outer {
             Some(id) => {
                 self.names.insert(var, id);
@@ -326,7 +330,11 @@ impl<'a> Lower<'a> {
             .find(|k| is_expr_node(k.kind()))
             .map(|k| self.lower_expr(k, &self.consts.clone()))
             .unwrap_or_else(|| Expr::Lit(Value::from_u64(1, 1)));
+        // The loop's own label scopes `exit`/`next` statements in the body.
+        let label = self.stmt_label(s).map(|l| l.to_ascii_lowercase());
+        self.loop_labels.push(label);
         let body = self.lower_seq_block(s);
+        self.loop_labels.pop();
         Stmt::For {
             init: Box::new(Stmt::Null),
             cond,

@@ -21,8 +21,8 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Lower one sequential statement, wrapped in a `Stmt::Spanned` with its
-    /// source span (drives line/branch coverage).
+    /// Lower one sequential statement, wrapped in `Stmt::Spanned` (drives
+    /// line/branch coverage).
     pub(super) fn lower_seq_stmt(&mut self, s: &SyntaxNode) -> Stmt {
         let span = s.span();
         let inner = self.lower_seq_stmt_impl(s);
@@ -32,9 +32,9 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// If `l` is a bare state-variable name of the protected body currently
-    /// being lowered (and not shadowed by a local/param), return
-    /// (type, field, lsb, width) so the assignment becomes a `$setf` write.
+    /// If `l` is a bare state-variable name of the protected body being
+    /// lowered (not shadowed), return (type, field, lsb, width) so the
+    /// assignment becomes a `$setf` write.
     pub(super) fn prot_field_lhs(&self, l: &SyntaxNode) -> Option<(String, String, usize, usize)> {
         if l.kind() != SyntaxKind::Name {
             return None;
@@ -50,9 +50,8 @@ impl<'a> Lower<'a> {
         Some((t.clone(), key, *lsb, *w))
     }
 
-    /// Assignment target rooted at a protected-type state variable but not a
-    /// whole field (`st.ptr := …`, `st.idxs(st.idx) := …` with `st` a state
-    /// field): cannot use `$setf` — the statement is dropped (placeholder).
+    /// Target rooted at a protected state variable but not a whole field
+    /// (`st.ptr := …`): cannot use `$setf` — dropped (placeholder).
     pub(super) fn prot_nested_lhs(&self, l: &SyntaxNode) -> bool {
         let text = match l.kind() {
             SyntaxKind::Name => self.kw(l),
@@ -76,9 +75,8 @@ impl<'a> Lower<'a> {
         pt.fields.iter().any(|(n, _, _, _)| *n == base)
     }
 
-    /// Conditional expression tail shared by signal and variable assignment
-    /// (`x := a when c else b;`): lower the conditional waveform over the
-    /// `when`-clause tail and wrap it in the assignment.
+    /// Conditional waveform tail shared by signal and variable assignment
+    /// (`x := a when c else b;`).
     fn lower_cond_assign(
         &mut self,
         tail: &[SyntaxNode],
@@ -93,10 +91,9 @@ impl<'a> Lower<'a> {
             })
     }
 
-    /// Plain scalar assignment tail shared by signal (`<=`, delta-delayed)
-    /// and variable (`:=`, blocking) statements: a protected-type field LHS
-    /// lowers to a `$setf` field write, a nested protected LHS is skipped
-    /// (unsupported), anything else is a plain assignment.
+    /// Scalar assignment tail shared by signal (`<=`) and variable (`:=`):
+    /// protected field LHS -> `$setf`, nested protected LHS -> skip,
+    /// otherwise a plain assignment.
     fn finish_scalar_assign(&mut self, l: &SyntaxNode, r: &SyntaxNode, nba: bool) -> Stmt {
         if let Some((t, f, lsb, w)) = self.prot_field_lhs(l) {
             let rv = self.lower_rhs(l, r, &self.consts.clone());
@@ -123,9 +120,8 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Lower a sequential signal assignment `s <= ...;`: a waveform with
-    /// per-element delays, a conditional waveform, or a plain delta-delayed
-    /// assignment. A parenthesized target list is not lowered.
+    /// Lower `s <= ...;`: delayed waveform, conditional waveform, or plain
+    /// delta-delayed assignment. A parenthesized target list is not lowered.
     fn lower_seq_assign(&mut self, s: &SyntaxNode) -> Stmt {
         let kids = real_children(s);
         // `(a, b) := f(...);` — parenthesized target list: not
@@ -167,11 +163,9 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Lower the waveform form of a signal assignment, `s <= v [after t]
-    /// [, v2 [after t2] ...] [when c] ...`: each element is a transaction
-    /// scheduled at now + its own delay (VHDL waveform delays are relative
-    /// to the statement execution, not cumulative) — the process is not
-    /// suspended.
+    /// Lower `s <= v [after t], ... [when c] ...`: each element schedules a
+    /// transaction at now + its own delay (delays are relative to the
+    /// statement, not cumulative); the process is not suspended.
     fn lower_waveform_assign(
         &mut self,
         kids: &[SyntaxNode],
@@ -189,9 +183,8 @@ impl<'a> Lower<'a> {
                 let lhs_e = self.lower_expr(l, &self.consts.clone());
                 let mut stmts = Vec::new();
                 for e in &elems {
-                    // The delay may be a runtime expression (e.g.
-                    // OSVVM `after iDelayVal`): evaluated when the
-                    // statement executes.
+                    // The delay may be a runtime expression (evaluated at
+                    // statement execution).
                     let delay = e
                         .delay
                         .as_ref()
@@ -228,8 +221,7 @@ impl<'a> Lower<'a> {
         Stmt::Null
     }
 
-    /// Lower a sequential variable assignment `v := ...;`: blocking (nba =
-    /// false), either as a conditional expression or a plain assignment.
+    /// Lower `v := ...;` (blocking): conditional expression or plain.
     fn lower_var_assign(&mut self, s: &SyntaxNode) -> Stmt {
         let kids = real_children(s);
         let lhs = kids.iter().find(|k| {
@@ -280,8 +272,8 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Lower a sequential block statement: its body statements as a block
-    /// (block-local declarations are not simulated).
+    /// Lower a block statement: its body as a block (local decls are not
+    /// simulated).
     fn lower_block_stmt(&mut self, s: &SyntaxNode) -> Stmt {
         let stmts: Vec<Stmt> = real_children(s)
             .iter()
@@ -298,12 +290,42 @@ impl<'a> Lower<'a> {
     /// §10.11/§10.12. Both take an optional `when cond;`.
     fn lower_exit_stmt(&mut self, s: &SyntaxNode) -> Stmt {
         let kids = real_children(s);
-        let is_next = kids
-            .iter()
-            .find(|k| k.kind() == SyntaxKind::Ident)
+        let mut idents = kids.iter().filter(|k| k.kind() == SyntaxKind::Ident);
+        let is_next = idents
+            .next()
             .map(|k| self.kw(k).eq_ignore_ascii_case("next"))
             .unwrap_or(false);
-        let jump = if is_next { Stmt::Continue } else { Stmt::Break };
+        // The loop label is the first identifier that is not a keyword of
+        // the statement (`exit`/`next`/`when`); the stack stores lowercase.
+        let label = idents.find_map(|k| match self.kw(k).as_str() {
+            "exit" | "next" | "when" => None,
+            other => Some(other.to_string()),
+        });
+        // Loops to unwind: 1 is the innermost; a labeled jump counts from
+        // the exit site up to the named loop (illegal label: diagnose,
+        // keep innermost).
+        let depth = match label.as_deref() {
+            None => 1,
+            Some(l) => match self
+                .loop_labels
+                .iter()
+                .rposition(|e| e.as_deref() == Some(l))
+            {
+                Some(i) => (self.loop_labels.len() - i) as u32,
+                None => {
+                    self.err(
+                        s.span(),
+                        format!("exit/next label '{l}' does not name an enclosing loop"),
+                    );
+                    1
+                }
+            },
+        };
+        let jump = if is_next {
+            Stmt::Continue { depth }
+        } else {
+            Stmt::Break { depth }
+        };
         let cond = kids
             .iter()
             .find(|k| is_expr_node(k.kind()))

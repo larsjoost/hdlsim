@@ -98,8 +98,8 @@ pub(crate) fn ce_stmt(
         }
         Stmt::Assign { lhs, rhs, .. } => ce_assign(lhs, rhs, slots, env, funcs, extras, flow),
         Stmt::Return(e) => ce_return(e, slots, env, funcs, extras, flow),
-        Stmt::Break => *flow = CeFlow::LoopBreak,
-        Stmt::Continue => *flow = CeFlow::LoopNext,
+        Stmt::Break { .. } => *flow = CeFlow::LoopBreak,
+        Stmt::Continue { .. } => *flow = CeFlow::LoopNext,
         Stmt::For {
             init,
             cond,

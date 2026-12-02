@@ -109,7 +109,7 @@ impl Stmt {
                 count.collect_sigs(out);
                 body.collect_sigs(out);
             }
-            Stmt::Break | Stmt::Continue => {}
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
             Stmt::ExprStmt(e) => e.collect_sigs(out),
             Stmt::Null => {}
         }
@@ -542,8 +542,8 @@ impl Stmt {
             Stmt::SysCall { .. }
             | Stmt::Return(_)
             | Stmt::ExprStmt(_)
-            | Stmt::Break
-            | Stmt::Continue
+            | Stmt::Break { .. }
+            | Stmt::Continue { .. }
             | Stmt::Null => {}
         }
     }
