@@ -65,7 +65,13 @@ impl<'a> Lower<'a> {
         let val = kids.iter().rev().find(|k| is_expr_node(k.kind()));
         match val {
             Some(v) => {
+                // The inner element lowers WITHOUT the array target's width:
+                // a nested aggregate (`(others => (others => '0'))`) has its
+                // own element subtype, and inheriting the outer total would
+                // size its replicate by the outer width.
+                let saved_inner_w = self.agg_target_w.take();
                 let inner = self.lower_expr(v, env);
+                self.agg_target_w = saved_inner_w;
                 let iw = match &inner {
                     Expr::Lit(v) => v.width().max(1),
                     _ => 1,

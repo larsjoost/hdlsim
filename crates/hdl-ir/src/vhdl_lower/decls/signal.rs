@@ -39,18 +39,19 @@ impl<'a> Lower<'a> {
             Some(tm) => self.resolve_type(tm, constraint.as_ref(), span),
             None => (1, false, None, false),
         };
+        // Aggregate inits need the flattened total (replicate count =
+        // total / element width); the shape keeps the row width.
+        let total_width = width;
         let width = self.mem_row_width(type_mark.as_ref(), width);
         let kind = if real { SigKind::Real } else { SigKind::Wire };
-        let init = self
-            .signal_init(init, type_mark.as_ref(), width)
-            .or_else(|| {
-                // No explicit initializer: LRM 1076 §14.4.2 — the object takes
-                // its subtype's left value. Booleans store as 1-bit values
-                // (V0 = FALSE), so their left value is 0; other scalars keep
-                // the X default ('U' for std_ulogic, its left value, rendered
-                // as x; integer's left value is a separate consideration).
-                self.lrm_default_init(type_mark.as_ref(), width, mem)
-            });
+        let init = self.signal_init(init, total_width).or_else(|| {
+            // No explicit initializer: LRM 1076 §14.4.2 — the object takes
+            // its subtype's left value. Booleans store as 1-bit values
+            // (V0 = FALSE), so their left value is 0; other scalars keep
+            // the X default ('U' for std_ulogic, its left value, rendered
+            // as x; integer's left value is a separate consideration).
+            self.lrm_default_init(type_mark.as_ref(), width, mem)
+        });
         let shape = SigShape {
             width,
             signed,
@@ -66,9 +67,11 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Lower the `:=` initializer: a string-typed aggregate is lowered with
-    /// the target's width so an `(others => ' ')` replicate covers the whole
-    /// object (see `agg_target_w`), then const-folded.
+    /// Lower the `:=` initializer: an aggregate is lowered with the
+    /// target's width so an `(others => x)` replicate covers the whole
+    /// object (`count = width / element width` — see `agg_target_w`;
+    /// widening this from string-typed targets fixed array-of-vector
+    /// inits like `(others => C_UNKNOWN)`), then const-folded.
     /// The declarative parts of one signal declaration: names, type mark,
     /// range constraint, and the `:=` initializer node.
     fn split_signal_decl(
@@ -110,17 +113,10 @@ impl<'a> Lower<'a> {
         (names, type_mark, constraint, init)
     }
 
-    fn signal_init(
-        &mut self,
-        init: Option<SyntaxNode>,
-        type_mark: Option<&SyntaxNode>,
-        width: usize,
-    ) -> Option<Value> {
+    fn signal_init(&mut self, init: Option<SyntaxNode>, width: usize) -> Option<Value> {
         init.and_then(|e| {
             let saved_w = self.agg_target_w;
-            if e.kind() == SyntaxKind::Aggregate
-                && type_mark.is_some_and(|tm| self.string_typed(tm))
-            {
+            if e.kind() == SyntaxKind::Aggregate {
                 self.agg_target_w = Some(width);
             }
             let ex = self.lower_expr(&e, &self.consts.clone());
