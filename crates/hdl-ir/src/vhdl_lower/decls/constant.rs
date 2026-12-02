@@ -91,6 +91,26 @@ impl<'a> Lower<'a> {
         if !self.refs_design_call(ex) {
             return false;
         }
+        // A call chain the kernel would misexecute — suspension bodies
+        // (wait inside an inline-run body: the constant would change value
+        // mid-simulation), recursion (the depth guard truncates to a
+        // silent wrong value) or a failing report/assert (the initializer
+        // would fail elaboration; the runtime slot would merely replay the
+        // failure at t=0) — cannot back a runtime slot: keep the X
+        // binding, and the W0401 warning for pure calls.
+        if self.refs_misexecuted_calls(ex) {
+            return false;
+        }
+        // An initializer hanging on an unbound formal generic is constant
+        // per instance: the bare module has no value to slot, and the
+        // bare-context fold failure must stay silent (const_bind_unfolded
+        // records the per-instance property).
+        if p.init
+            .as_ref()
+            .is_some_and(|init| self.refs_unset_generic(init))
+        {
+            return false;
+        }
         let span = d.span();
         for n in &p.names {
             // All-or-nothing: a taken name keeps the whole declaration on
@@ -109,7 +129,11 @@ impl<'a> Lower<'a> {
             ) {
                 Some(id) => {
                     self.pending_runtime_const_inits.push((id, ex.clone()));
-                    self.dump_const(n, "constant", d.span(), "runtime", &Value::x(1));
+                    // The dump is the elaboration-time view: the slot's real
+                    // width is known even though its value is not, so the
+                    // placeholder carries the slot width, not 1.
+                    let w = module.signals[id as usize].width.max(1);
+                    self.dump_const(n, "constant", d.span(), "runtime", &Value::x(w));
                 }
                 // Unreachable after the taken-name pre-check above (same
                 // test); bailing keeps the X binding for any remainder.

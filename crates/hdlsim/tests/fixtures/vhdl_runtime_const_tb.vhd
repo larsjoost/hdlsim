@@ -1,7 +1,9 @@
 -- Runtime-slot constants: an architecture-level constant whose
 -- initializer is a design-function call evaluates in a t=0 init process
 -- (the lowerer's const-eval cannot run subprogram bodies). Element and
--- whole-object reads must see the computed value.
+-- whole-object reads must see the computed value. build_lut folds (the
+-- evaluator runs loop bodies); big_count exceeds the evaluator's loop
+-- guard and binds to a runtime slot — both must be correct at runtime.
 library std;
 use std.env.all;
 
@@ -21,6 +23,20 @@ architecture sim of tb_runtime_const is
   end function;
 
   constant lut_c : vec_t(0 to 4) := build_lut(5);
+
+  -- Beyond the constant evaluator's iteration guard: the initializer
+  -- binds to a runtime slot and the t=0 init process evaluates the call.
+  function big_count return natural is
+    variable acc : natural := 0;
+  begin
+    for i in 1 to 200_000 loop
+      acc := acc + 1;
+    end loop;
+    return acc;
+  end function;
+
+  constant big_c : natural := big_count;
+
   signal j   : integer := 2;
   signal got : integer := 0;
   signal sum : integer := 0;
@@ -35,9 +51,10 @@ begin
     end loop;
     sum <= acc;
     wait for 1 ns;
-    assert (got = 7 and sum = 35)
+    assert (got = 7 and sum = 35 and big_c = 200_000)
       report "runtime-slot const mismatch: got=" & integer'image(got) &
-             " sum=" & integer'image(sum)
+             " sum=" & integer'image(sum) &
+             " big_c=" & integer'image(big_c)
       severity failure;
     report "RTCONST PASS";
     finish(0);

@@ -78,15 +78,16 @@ fn assert_constant_records(lines: &[&str]) {
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("C_ANSWER") && l.contains("vhdl_dump_consts_tb.vhd:10")),
+            .any(|l| l.contains("C_ANSWER") && l.contains("vhdl_dump_consts_tb.vhd:12")),
         "{lines:?}"
     );
 }
 
 /// Generics (override and default, unset) and folded/unfolded architecture
-/// constants: real `**` folds like every other real operator; a procedure
-/// that fails elaboration aborts the fold so the initializer stays unfolded
-/// (a *successful* procedure call folds — see vhdl_proc_ce_tb).
+/// constants: real `**` folds like every other real operator; a spec-only
+/// function folds to the bodiless stub's X; a textio call defers to a
+/// runtime slot (a *successful* pure procedure call folds — see
+/// vhdl_proc_ce_tb).
 fn assert_generic_and_fold_records(lines: &[&str]) {
     // Generic override and default, one record per variant re-lowering.
     assert!(
@@ -116,10 +117,21 @@ fn assert_generic_and_fold_records(lines: &[&str]) {
             && l.contains("1.4142135623730951")),
         "{lines:?}"
     );
+    // A spec-only function has no body: the constant evaluator folds the
+    // call to X (the bodiless stub's value) — never an ok status.
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("dmp_unit/rtl.C_UNFOLDABLE") && l.contains("status=unfolded")),
+            .any(|l| l.contains("dmp_unit/rtl.C_UNFOLDABLE") && l.contains("status=x")),
+        "{lines:?}"
+    );
+    // A textio-backed function initializer exceeds the constant evaluator
+    // (no file I/O): the constant binds to a runtime slot, evaluated by
+    // the t=0 init process. A loop body still folds — see C_ROOT2.
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("dmp_unit/rtl.C_RUNTIME") && l.contains("status=runtime")),
         "{lines:?}"
     );
 }
@@ -150,7 +162,7 @@ fn dump_consts_json() {
             && l.contains("\"kind\":\"constant\"")
             && l.contains("\"status\":\"ok\"")
             && l.contains("\"value\":\"0x2a\"")
-            && l.contains("\"line\":10")),
+            && l.contains("\"line\":12")),
         "{lines:?}"
     );
 }
