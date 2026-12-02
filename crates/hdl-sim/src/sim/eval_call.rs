@@ -157,8 +157,35 @@ impl Simulator {
                 let vals: Vec<Value> = args.iter().map(|a| self.eval_expr(a, locals)).collect();
                 resolve_net(name, &vals)
             }
+            // ieee.math_real transcendentals: `$mathreal::<op>(args)` —
+            // the simulator's real-math builtins (see the lowerer's
+            // `math_real_call` and `hdl_ir::math_real_call`).
+            name if name.starts_with("$mathreal::") => {
+                self.eval_math_real(&name["$mathreal::".len()..], args, locals)
+            }
             _ => return None,
         })
+    }
+
+    /// `$mathreal::<op>(args)`: ieee.math_real transcendentals (bodiless
+    /// in the embedded spec) — evaluated natively so expressions fold
+    /// like a real simulator. Integer operands convert numerically; an
+    /// unknown operand or an out-of-domain result reads X.
+    fn eval_math_real(&self, op: &str, args: &[Expr], locals: Option<&Vec<Value>>) -> Value {
+        let xs: Vec<Option<f64>> = args
+            .iter()
+            .map(|a| {
+                let v = self.eval_expr(a, locals);
+                if v.real {
+                    v.to_f64()
+                } else {
+                    v.to_u64().map(|n| n as f64)
+                }
+            })
+            .collect();
+        hdl_ir::math_real_call(op, &xs)
+            .map(Value::from_f64)
+            .unwrap_or_else(|| Value::x(32))
     }
 
     /// `$const_idx(val, i, w)`: element `i` (MSB-first) of a flat constant

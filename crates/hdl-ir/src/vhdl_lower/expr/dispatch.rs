@@ -65,7 +65,50 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.alias_call(&fname, &args, arg_nodes) {
             return ex;
         }
+        if let Some(ex) = self.math_real_call(&fname, &args) {
+            return ex;
+        }
         self.plain_call(fname, args, arg_nodes, named)
+    }
+
+    /// Bodiless `ieee.math_real` transcendentals (`sqrt`, `log`, `arctan`,
+    /// …): the embedded spec declares them without bodies — the comment at
+    /// the spec says their calls lower to the simulator's real-math
+    /// builtins, which is this route. A design function with a body
+    /// (direct or through a merged package) shadows the builtin and keeps
+    /// the plain call; so does any other arity.
+    fn math_real_call(&self, fname: &str, args: &[Expr]) -> Option<Expr> {
+        if self.design_fn_has_body(fname) {
+            return None;
+        }
+        let arity = match fname {
+            "arctan" => 1..=2,
+            "sqrt" | "log" | "log2" | "log10" | "exp" | "sin" | "cos" | "tan" | "arcsin"
+            | "arccos" | "floor" | "ceil" => 1..=1,
+            _ => return None,
+        };
+        if !arity.contains(&args.len()) {
+            return None;
+        }
+        Some(Expr::Call {
+            name: format!("$mathreal::{fname}"),
+            args: args.to_vec(),
+            shapes: Vec::new(),
+        })
+    }
+
+    /// Whether a design subprogram with a body (not a bodiless forward
+    /// stub) is visible under `fname`, in this file's direct map or any
+    /// merged package. Package-only functions register in `funcs_ce` (see
+    /// the field docs in `env.rs`).
+    fn design_fn_has_body(&self, fname: &str) -> bool {
+        let key = fname.to_ascii_lowercase();
+        let has_body = |cands: &Vec<FuncIr>| cands.iter().any(|f| !crate::ir::is_bodiless(&f.body));
+        self.funcs.get(&key).is_some_and(has_body)
+            || self
+                .funcs_ce
+                .get(&key)
+                .is_some_and(|c| c.iter().any(|f| !crate::ir::is_bodiless(&f.body)))
     }
 
     /// Signal indexing under the dispatch's first guard: multi-

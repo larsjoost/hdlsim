@@ -27,11 +27,13 @@ pub mod doc;
 pub mod elab;
 pub mod gen;
 pub mod ir;
+pub mod math_real;
 pub mod value;
 pub mod verilog_lower;
 pub mod vhdl_lower;
 
 pub use ir::*;
+pub use math_real::math_real_call;
 pub use value::{BinOp, UnOp, Value};
 
 /// Format a femtosecond simulation time readably with an auto-scaled unit:
