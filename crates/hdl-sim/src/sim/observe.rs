@@ -220,7 +220,7 @@ impl Simulator {
         if !self.owns_sig(sig) {
             return; // parallel mode: the owning partition reports the change
         }
-        if !self.watch.iter().any(|(id, _)| *id == sig) {
+        if !self.watching(sig) {
             return;
         }
         if self.watch_x_only && !new.has_meta() {
@@ -247,19 +247,36 @@ impl Simulator {
         );
     }
 
-    /// One `watch:` line for a changed memory element, printed as
-    /// `name(a) old->new`. Called from the mem element-write paths (word and
-    /// slice writes bypass `set_sig`, so whole-signal `watch_change` never
-    /// sees them); only the element owner reports, so a split signal's
-    /// change prints exactly once globally.
-    pub(super) fn watch_change_elem(&mut self, sig: FlatSigId, a: usize, old: &Value, new: &Value) {
-        if !self.watch.iter().any(|(id, _)| *id == sig) {
+    /// Whether the watch list covers `sig` — the cheap gate before a caller
+    /// captures whole-value images for a watch print.
+    pub(super) fn watching(&self, sig: FlatSigId) -> bool {
+        self.watch.iter().any(|(id, _)| *id == sig)
+    }
+
+    /// One `watch:` line for a changed memory element. The whole array is
+    /// the useful view — the event is one bit, but the reader wants every
+    /// element's state around it — so `old_flat`/`new_flat` are the whole
+    /// array images before/after the write, while `new_elem_meta` keeps the
+    /// element granularity for the x-only filter. The changed index stays
+    /// in the line (`name(a)`) as attribution. Called from the mem
+    /// element-write paths (word and slice writes bypass `set_sig`, so
+    /// whole-signal `watch_change` never sees them); only the element owner
+    /// reports, so a split signal's change prints exactly once globally.
+    pub(super) fn watch_change_elem(
+        &mut self,
+        sig: FlatSigId,
+        a: usize,
+        new_elem_meta: bool,
+        old_flat: &Value,
+        new_flat: &Value,
+    ) {
+        if !self.watching(sig) {
             return;
         }
         if !self.owns_mem_elem(sig, a) {
             return;
         }
-        if self.watch_x_only && !new.has_meta() {
+        if self.watch_x_only && !new_elem_meta {
             return;
         }
         if !self.watch_take_line() {
@@ -278,8 +295,8 @@ impl Simulator {
             self.delta_no,
             name,
             a,
-            old.fmt_value(),
-            new.fmt_value(),
+            old_flat.fmt_value(),
+            new_flat.fmt_value(),
             driver
         );
     }

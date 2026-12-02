@@ -9,10 +9,9 @@
 //!   statements are moved out of frames with `mem::replace`), resumed by a
 //!   time event.
 //!
-//! Invariants:
-//! - No allocation in the steady-state event loop beyond queue pushes.
-//! - Deterministic: fixed RNG seed, FIFO active queue, BTreeMap time queue.
-//! - Never panics on design content; runtime errors are Message events.
+//! Invariants: no allocation in the steady-state event loop beyond queue
+//! pushes; deterministic (fixed RNG seed, FIFO active queue, BTreeMap time
+//! queue); never panics on design content — runtime errors are Message events.
 
 use crate::events::{Observer, SimEvent};
 use hdl_ir::elab::{Flat, FlatSigId};
@@ -22,6 +21,7 @@ use std::rc::Rc;
 use hdl_syntax::source::Span;
 
 mod assign;
+mod assign_mem;
 mod build;
 mod bytecode;
 mod ckpt;
