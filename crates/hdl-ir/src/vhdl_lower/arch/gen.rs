@@ -373,7 +373,7 @@ impl<'a> Lower<'a> {
                 dt,
             ));
         }
-        self.for_range_attr_bounds(&bn, reverse)
+        self.for_range_attr_bounds(&bn, reverse, 0)
     }
 }
 
