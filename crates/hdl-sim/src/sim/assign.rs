@@ -219,6 +219,9 @@ impl Simulator {
             let old = self.mems[sig][a as usize].clone();
             let new = v.resize(w);
             changed = old != new;
+            if changed {
+                self.watch_change_elem(sig as FlatSigId, a as usize, &old, &new);
+            }
             self.mems[sig][a as usize] = new;
             // Word writes bypass `set_sig` (the flat mirror is stale until a
             // whole-array write): mark the memory dirty so assigns reading
@@ -235,6 +238,9 @@ impl Simulator {
             self.mems[sig].resize(a as usize + 1, Value::x(w));
             let new = v.resize(w);
             changed = old != new;
+            if changed {
+                self.watch_change_elem(sig as FlatSigId, a as usize, &old, &new);
+            }
             self.mems[sig][a as usize] = new;
             self.dirty_sigs.push(sig as SigId);
             self.wake_mem_watchers(sig, a as usize, old);
@@ -352,6 +358,9 @@ impl Simulator {
         // Report the change for the same fixpoint reason
         // as the whole-word write above.
         let changed = old != cur;
+        if changed {
+            self.watch_change_elem(sig as FlatSigId, a as usize, &old, &cur);
+        }
         self.mems[sig][a as usize] = cur;
         // Word writes bypass `set_sig` — mark the memory dirty for the
         // assign worklist (see sim/depend.rs).

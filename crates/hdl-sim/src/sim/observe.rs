@@ -247,6 +247,43 @@ impl Simulator {
         );
     }
 
+    /// One `watch:` line for a changed memory element, printed as
+    /// `name(a) old->new`. Called from the mem element-write paths (word and
+    /// slice writes bypass `set_sig`, so whole-signal `watch_change` never
+    /// sees them); only the element owner reports, so a split signal's
+    /// change prints exactly once globally.
+    pub(super) fn watch_change_elem(&mut self, sig: FlatSigId, a: usize, old: &Value, new: &Value) {
+        if !self.watch.iter().any(|(id, _)| *id == sig) {
+            return;
+        }
+        if !self.owns_mem_elem(sig, a) {
+            return;
+        }
+        if self.watch_x_only && !new.has_meta() {
+            return;
+        }
+        if !self.watch_take_line() {
+            return;
+        }
+        let name = self
+            .watch
+            .iter()
+            .find(|(id, _)| *id == sig)
+            .map(|(_, n)| n.as_str())
+            .unwrap_or_default();
+        let driver = self.driver_suffix();
+        eprintln!(
+            "watch t={} d{} {}({}) {}->{}{}",
+            fmt_time(self.time),
+            self.delta_no,
+            name,
+            a,
+            old.fmt_value(),
+            new.fmt_value(),
+            driver
+        );
+    }
+
     /// `--watch-deltas`: settled values of all watched signals at each
     /// timestamp — pump calls this at the settle point, once per timestamp,
     /// after the drain/NBA/fixpoint work has quiesced. Unchanged signals
@@ -259,7 +296,16 @@ impl Simulator {
             .watch
             .iter()
             .filter(|(id, _)| self.owns_sig(*id))
-            .map(|(id, name)| format!("{}={}", name, self.vals[*id as usize].fmt_value()))
+            .map(|(id, name)| {
+                // Element writes live in `mems`, not `vals` — a mem-backed
+                // signal's flat mirror is stale until a whole-array write.
+                let v = if self.is_mem[*id as usize] {
+                    self.mem_flat(*id as usize)
+                } else {
+                    self.vals[*id as usize].clone()
+                };
+                format!("{}={}", name, v.fmt_value())
+            })
             .collect();
         eprintln!(
             "watch-snap t={} d{} {}",
