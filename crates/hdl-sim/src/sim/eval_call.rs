@@ -9,11 +9,12 @@
 
 use std::collections::HashMap;
 
+use super::resolve_net::resolve_net;
 use super::value_util::{pack_str_value, string_of, unpack_str_value, vhdl_radix_string};
 use super::Simulator;
 use crate::rand;
 use hdl_ir::elab::FlatSigId;
-use hdl_ir::value::{is_xz, Value, V0, V1, VDASH, VU, VX, VZ};
+use hdl_ir::value::{Value, V0, V1, VDASH, VU, VZ};
 use hdl_ir::{Expr, ShapeBind};
 
 /// Memo key for call-site overload resolution (`eval_call`): the call node's
@@ -93,16 +94,66 @@ impl Simulator {
             };
         }
         let resolved = self.func_match_shaped(name, args, shapes, locals);
+        // A bodiless math_real stub winning overload resolution reads X:
+        // a same-named bodied design function (e.g. an integer `log2` in
+        // another package) suppresses the lowerer's `$mathreal::` rewrite,
+        // and the stub's exact-width real formal then beats the numeric
+        // overload. `is_bodiless`'s contract — built-in names fall through
+        // to the kernel implementation — applies here: evaluate natively
+        // and skip the target memo (its entries are function targets).
+        let stub_native = resolved.is_some_and(|fi| self.math_stub_native(fi, name, args.len()));
         if let Some(k) = key {
-            let mut map = self.call_target.borrow_mut();
-            if map.len() < CALL_TARGET_CAP {
-                map.insert(k, resolved);
+            if !stub_native {
+                let mut map = self.call_target.borrow_mut();
+                if map.len() < CALL_TARGET_CAP {
+                    map.insert(k, resolved);
+                }
             }
         }
         match resolved {
-            Some(fi) => self.run_func(fi, args, shapes, locals),
+            Some(fi) if !stub_native => self.run_func(fi, args, shapes, locals),
+            Some(_) => self.eval_math_stub_native(name, args, locals),
             None => Value::x(32),
         }
+    }
+
+    /// Whether `fi` — resolved for a call to `name` — is a bodiless
+    /// interface-only stub of a kernel-implemented math_real function, in
+    /// which case the call evaluates natively (see `eval_call`).
+    fn math_stub_native(&self, fi: usize, name: &str, nargs: usize) -> bool {
+        if !hdl_ir::is_bodiless(&self.flat.functions[fi].body) {
+            return false;
+        }
+        let arity = match name.to_ascii_lowercase().as_str() {
+            "arctan" => 1..=2,
+            "sqrt" | "log" | "log2" | "log10" | "exp" | "sin" | "cos" | "tan" | "arcsin"
+            | "arccos" | "floor" | "ceil" => 1..=1,
+            _ => return false,
+        };
+        arity.contains(&nargs)
+    }
+
+    /// Native evaluation of a bodiless math_real stub call: the same
+    /// operand conversion as real binops (`operand_f64_flagged`), the
+    /// same op table as the lowerer's `$mathreal::` rewrite.
+    fn eval_math_stub_native(
+        &self,
+        name: &str,
+        args: &[Expr],
+        locals: Option<&Vec<Value>>,
+    ) -> Value {
+        let op = name.to_ascii_lowercase();
+        let xs: Vec<Option<f64>> = args
+            .iter()
+            .map(|a| {
+                let v = self.eval_expr(a, locals);
+                let real = self.expr_real(a, locals);
+                self.operand_f64_flagged(&v, real)
+            })
+            .collect();
+        hdl_ir::math_real_call(&op, &xs)
+            .map(Value::from_f64)
+            .unwrap_or_else(|| Value::x(32))
     }
 
     /// The system-function head of `eval_call`: `Some(value)` when `name`
@@ -432,126 +483,5 @@ impl Simulator {
             return out;
         }
         Value::x(32)
-    }
-}
-
-/// Resolve one bit of a Verilog resolved net from its driver values
-/// (`$resolve_wand`/`$resolve_wor`/`$resolve_tri`). `vals` = driver values
-/// followed by the pull/idle value as the last argument; z driver bits do
-/// not participate, an x-ish driver bit yields x unless a stronger 0/1
-/// dominates (wand: 0 wins, wor: 1 wins), and with no participating driver
-/// the idle bit applies. `tri` yields x on driver conflict.
-fn resolve_net(name: &str, vals: &[Value]) -> Value {
-    let (drivers, idle) = match vals.split_last() {
-        Some((d, rest)) => (rest, d.clone()),
-        None => (&[][..], Value::from_bit(VZ)),
-    };
-    // The idle value is the last argument and carries the net's declared
-    // width (the lowerer builds it so), so the result width matches the
-    // target exactly — a Call result is not resized by the assign path.
-    let w = idle.width().max(1);
-    let idle = idle.resize(w);
-    let drivers: Vec<Value> = drivers.iter().map(|d| d.resize(w)).collect();
-    let mut bits = vec![VZ; w];
-    for (i, bit) in bits.iter_mut().enumerate() {
-        let ds: Vec<u8> = drivers
-            .iter()
-            .map(|d| d.bit(i))
-            .filter(|b| *b != VZ)
-            .collect();
-        *bit = resolve_bit(name, &ds, idle.bit(i));
-    }
-    Value::from_bits(bits)
-}
-
-/// Resolve one net bit from the participating (non-z) driver bits and the
-/// pull/idle bit: wand lets 0 dominate, wor lets 1, tri yields x on conflict.
-fn resolve_bit(name: &str, ds: &[u8], idle_bit: u8) -> u8 {
-    let xish = ds.iter().any(|b| is_xz(*b));
-    match name {
-        "$resolve_wand" => {
-            if ds.contains(&V0) {
-                V0
-            } else if xish {
-                VX
-            } else if ds.contains(&V1) {
-                V1
-            } else {
-                idle_bit
-            }
-        }
-        "$resolve_wor" => {
-            if ds.contains(&V1) {
-                V1
-            } else if xish {
-                VX
-            } else if ds.contains(&V0) {
-                V0
-            } else {
-                idle_bit
-            }
-        }
-        _ => {
-            if ds.is_empty() {
-                idle_bit
-            } else if ds.iter().all(|b| *b == ds[0]) {
-                ds[0]
-            } else {
-                VX
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::resolve_net;
-    use hdl_ir::value::{Value, V0, V1, VX, VZ};
-
-    /// resolve_net with driver bit-vectors plus the idle bit-vector (last arg).
-    fn rn(name: &str, drivers: &[&[u8]], idle: &[u8]) -> Vec<u8> {
-        let mut vals: Vec<Value> = drivers
-            .iter()
-            .map(|d| Value::from_bits(d.to_vec()))
-            .collect();
-        vals.push(Value::from_bits(idle.to_vec()));
-        resolve_net(name, &vals).bits()
-    }
-
-    #[test]
-    fn resolve_wand_table() {
-        // wand: 0 dominates, then x, then 1, else the idle bit.
-        assert_eq!(rn("$resolve_wand", &[&[V1], &[V0], &[VZ]], &[VZ]), vec![V0]);
-        assert_eq!(rn("$resolve_wand", &[&[V1], &[VX], &[VZ]], &[VZ]), vec![VX]);
-        assert_eq!(rn("$resolve_wand", &[&[V1], &[VZ]], &[VZ]), vec![V1]);
-        assert_eq!(rn("$resolve_wand", &[&[VZ], &[VZ]], &[VZ]), vec![VZ]);
-        // Pull/idle value applies only when no driver participates.
-        assert_eq!(rn("$resolve_wand", &[&[VZ]], &[V1]), vec![V1]);
-    }
-
-    #[test]
-    fn resolve_wor_table() {
-        // wor: 1 dominates, then x, then 0, else the idle bit.
-        assert_eq!(rn("$resolve_wor", &[&[V1], &[V0], &[VZ]], &[VZ]), vec![V1]);
-        assert_eq!(rn("$resolve_wor", &[&[V0], &[VX], &[VZ]], &[VZ]), vec![VX]);
-        assert_eq!(rn("$resolve_wor", &[&[V0], &[VZ]], &[VZ]), vec![V0]);
-        assert_eq!(rn("$resolve_wor", &[&[VZ]], &[V0]), vec![V0]);
-    }
-
-    #[test]
-    fn resolve_tri_conflict_and_idle() {
-        // Conflict between two drivers -> x; agreement -> the value.
-        assert_eq!(
-            rn("$resolve_tri", &[&[V1, V0], &[V0, V1]], &[VZ, VZ]),
-            vec![VX, VX]
-        );
-        assert_eq!(
-            rn("$resolve_tri", &[&[V1, V0], &[V1, V0]], &[VZ, VZ]),
-            vec![V1, V0]
-        );
-        // No participating driver -> idle (last arg), here pulled to 1.
-        assert_eq!(rn("$resolve_tri", &[&[VZ, VZ]], &[V1, V1]), vec![V1, V1]);
-        // Drivers resize to the idle (target) width: low bits are kept.
-        assert_eq!(rn("$resolve_tri", &[&[V1, V0, V0, V0]], &[VZ]), vec![V1]);
     }
 }

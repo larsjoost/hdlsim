@@ -147,9 +147,17 @@ impl Simulator {
     /// Bit-select `e[msb:lsb]` with runtime bounds.
     fn eval_sel(&self, e: &Expr, msb: &Expr, lsb: &Expr, locals: Option<&Vec<Value>>) -> Value {
         let v = self.eval_tree(e, locals);
-        let msb = self.eval_tree(msb, locals).to_u64().unwrap_or(0) as usize;
-        let lsb = self.eval_tree(lsb, locals).to_u64().unwrap_or(0) as usize;
-        v.slice(msb, lsb)
+        let m = self.eval_tree(msb, locals).to_u64().unwrap_or(0) as usize;
+        let l = self.eval_tree(lsb, locals).to_u64().unwrap_or(0) as usize;
+        let mut out = v.slice(m, l);
+        // A real-typed record field keeps its IEEE-754 marker at the value
+        // level: `Value::slice` clears it, and an unmarked f64 bit pattern
+        // flowing into a function frame (or any typed consumer) reads as
+        // its raw integer pattern instead of the real value.
+        if self.sel_real_len(e, msb, lsb, locals.map(|lv| lv.len())) {
+            out.real = true;
+        }
+        out
     }
 
     /// `sig'length` / `sig'high` / `sig'low` — attribute reads on signals
@@ -259,12 +267,19 @@ impl Simulator {
     /// The signed-operand path of `eval_bin`: sign-extend both sides to the
     /// common width, then compare as i128 or run two's-complement arithmetic.
     pub(super) fn eval_bin_signed(&self, op: BinOp, lv: &Value, rv: &Value) -> Value {
-        // Shifts/rotates: the amount must not widen the result.
+        // Shifts/rotates: the amount must not widen the result. `*` widens
+        // to the sum of the operand widths (numeric_std), so the operands
+        // must be sign-extended to that width — the two's-complement
+        // identity only holds mod 2ⁿ, and a product kept mod 2ⁿ⁺ᵐ with
+        // operands extended only to max(n, m) would leak the extension's
+        // high terms into the widened result.
         let w = if matches!(
             op,
             BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
         ) {
             lv.width().max(1)
+        } else if op == BinOp::Mul {
+            lv.width().saturating_add(rv.width()).max(1)
         } else {
             lv.width().max(rv.width()).max(1)
         };

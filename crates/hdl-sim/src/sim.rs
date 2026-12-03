@@ -39,6 +39,7 @@ mod introspect;
 mod memfile;
 mod observe;
 pub mod par;
+mod resolve_net;
 
 use par::driver::BoundaryPub;
 mod probe;

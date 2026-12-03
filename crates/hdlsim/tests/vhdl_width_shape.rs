@@ -167,3 +167,22 @@ fn mem_row_actual_picks_exact_width_overload() {
         stderr
     );
 }
+
+#[test]
+fn nested_field_index_walks_record_path() {
+    let (out, stdout, stderr) =
+        run_fixture("tb_nested_field_index", "vhdl_nested_field_index_tb.vhd");
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PROBE PASS nested field index"),
+        "expected r.re.mant(0)/r.re.exp(0) to read through the nested field path\n{}{}",
+        stdout,
+        stderr
+    );
+}

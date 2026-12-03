@@ -50,6 +50,9 @@ pub(super) enum Op {
     Resize(usize, bool),
     /// Pop lsb, msb, v, push v.slice(msb, lsb).
     Sel,
+    /// [`Op::Sel`] on a real-typed record field: the slice keeps the
+    /// IEEE-754 marker (compile-time `sel_real_len` decided).
+    SelReal,
     /// Pop address, push the memory word `sig[addr]`.
     IdxMem(u32),
     /// Pop v, pop address, push v.bit(addr) (address unknown → X).

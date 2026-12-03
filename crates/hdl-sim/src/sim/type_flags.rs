@@ -203,7 +203,13 @@ impl Simulator {
     /// Record-field select on a real-typed field (`r.re`): decode the
     /// slice as IEEE-754 instead of an integer bit pattern. Constant
     /// bounds only — the lowerer emits literals for record fields.
-    fn sel_real_len(&self, e: &Expr, msb: &Expr, lsb: &Expr, locals_len: Option<usize>) -> bool {
+    pub(super) fn sel_real_len(
+        &self,
+        e: &Expr,
+        msb: &Expr,
+        lsb: &Expr,
+        locals_len: Option<usize>,
+    ) -> bool {
         let (Expr::Sig(s), Some(m), Some(l)) = (e, self.const_bound(msb), self.const_bound(lsb))
         else {
             return false;

@@ -17,7 +17,7 @@ impl Simulator {
 
     /// [`Self::operand_f64`] with the operand's real flag supplied (the
     /// bytecode path bakes it at compile time, so no expr walk is needed).
-    fn operand_f64_flagged(&self, v: &Value, real: bool) -> Option<f64> {
+    pub(super) fn operand_f64_flagged(&self, v: &Value, real: bool) -> Option<f64> {
         if real || v.real {
             v.to_f64()
         } else {

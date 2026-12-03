@@ -59,7 +59,9 @@ impl Simulator {
                 self.run_push(code, op, stack, locals)
             }
             Op::Bin(..) | Op::Un(..) => self.run_arith(op, stack),
-            Op::Concat(_) | Op::Replicate | Op::Resize(..) | Op::Sel => self.run_shape(op, stack),
+            Op::Concat(_) | Op::Replicate | Op::Resize(..) | Op::Sel | Op::SelReal => {
+                self.run_shape(op, stack)
+            }
             Op::IdxMem(_) | Op::IdxBit | Op::Stream(_) => self.run_index(op, stack),
             Op::Edge(..) | Op::Prev(_) | Op::ToInt(_) | Op::ToString(..) => {
                 self.run_probe(op, stack)
@@ -159,6 +161,16 @@ impl Simulator {
                 let m = msb.to_u64().unwrap_or(0) as usize;
                 let l = lsb.to_u64().unwrap_or(0) as usize;
                 stack.push(v.slice(m, l));
+            }
+            Op::SelReal => {
+                let lsb = stack.pop().unwrap_or_else(|| Value::x(1));
+                let msb = stack.pop().unwrap_or_else(|| Value::x(1));
+                let v = stack.pop().unwrap_or_else(|| Value::x(1));
+                let m = msb.to_u64().unwrap_or(0) as usize;
+                let l = lsb.to_u64().unwrap_or(0) as usize;
+                let mut r = v.slice(m, l);
+                r.real = true;
+                stack.push(r);
             }
             _ => {}
         }

@@ -215,13 +215,19 @@ impl Simulator {
             // slot width (32 for unconstrained formals) made a 12-bit
             // actual read as 32 and sent `data(0 to data'length - 1)`
             // writes outside the target field.
-            lvals.push(
-                if v.width() == 0 || f.hidden.iter().any(|h| h.formal == i) {
-                    v
-                } else {
-                    v.resize(w.max(v.width()))
-                },
-            );
+            let mut pv = if v.width() == 0 || f.hidden.iter().any(|h| h.formal == i) {
+                v
+            } else {
+                v.resize(w.max(v.width()))
+            };
+            // A `real` formal's actual is an f64 bit pattern: mark it real
+            // so the body's arithmetic reads the number, not the pattern as
+            // an integer (Value::slice clears the marker and frame slots
+            // carry no type registry — only `formal_types` identifies it).
+            if f.formal_types.get(i).map(|t| t == "real").unwrap_or(false) && pv.width() == 64 {
+                pv.real = true;
+            }
+            lvals.push(pv);
         }
         // Omitted trailing actuals take the formals' recorded interface
         // defaults (`w : natural := 8`); anything after the formals (locals)
