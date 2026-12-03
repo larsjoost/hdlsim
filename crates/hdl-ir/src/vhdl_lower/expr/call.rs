@@ -190,7 +190,7 @@ impl<'a> Lower<'a> {
         // call fallback here would call a function named after the
         // field (→ X at runtime) and drop the select entirely.
         if args.len() == 1 {
-            if let Some(ex) = self.dotted_field_index(base, fname, &args[0]) {
+            if let Some(ex) = self.dotted_field_index(name, &args[0]) {
                 return Some(ex);
             }
         }
@@ -206,29 +206,48 @@ impl<'a> Lower<'a> {
         None
     }
 
-    /// `rec.field(i)` on a record-typed signal: index into the field's
-    /// slice of the flat record vector (first field = MSB). `None` falls
-    /// through to the method-call fallback.
-    fn dotted_field_index(&self, base: &str, fname: &str, k: &Expr) -> Option<Expr> {
+    /// `rec.f1.f2(i)` on a record-typed signal: walk the dotted field
+    /// path, narrowing each segment to its field's slice of the flat
+    /// record vector (first field = MSB), then index the final field's
+    /// span. `None` falls through to the method-call fallback.
+    fn dotted_field_index(&self, path: &str, k: &Expr) -> Option<Expr> {
+        let mut segs = path.split('.');
+        let base = segs.next()?;
         let id = self.sig_id(base)?;
-        let tn = self.sig_rec.get(&id).cloned()?;
-        let Some(TypeInfo::Record { fields, .. }) = self.types.get(&tn) else {
+        let mut cur = Expr::Sig(id);
+        let mut tn = self.sig_rec.get(&id).cloned()?;
+        let path_segs: Vec<&str> = segs.collect();
+        if path_segs.is_empty() {
             return None;
-        };
-        let fl = fname.to_ascii_lowercase();
-        let total: usize = fields.iter().map(|f| f.1).sum();
-        let mut run = 0usize;
-        for (idx, (fn_, w, _)) in fields.iter().enumerate() {
-            let lsb = total - run - w;
-            run += w;
-            if fn_.to_ascii_lowercase() == fl {
-                let sel = Expr::Sel {
-                    e: Box::new(Expr::Sig(id)),
-                    msb: Box::new(Expr::Lit(Value::from_u64(32, (lsb + w - 1) as u64))),
-                    lsb: Box::new(Expr::Lit(Value::from_u64(32, lsb as u64))),
-                };
-                return self.field_elem_expr(sel, &tn, idx, fname, *w, k);
+        }
+        let last = path_segs.len() - 1;
+        for (pos, seg) in path_segs.iter().enumerate() {
+            let fl = seg.to_ascii_lowercase();
+            let Some(TypeInfo::Record { fields, .. }) = self.types.get(&tn) else {
+                return None;
+            };
+            let total: usize = fields.iter().map(|f| f.1).sum();
+            let mut run = 0usize;
+            let mut hit: Option<(usize, usize, usize)> = None;
+            for (idx, (fn_, w, _)) in fields.iter().enumerate() {
+                let lsb = total - run - w;
+                run += w;
+                if fn_.to_ascii_lowercase() == fl {
+                    hit = Some((idx, lsb, *w));
+                    break;
+                }
             }
+            let (idx, lsb, w) = hit?;
+            let sel = Expr::Sel {
+                e: Box::new(cur),
+                msb: Box::new(Expr::Lit(Value::from_u64(32, (lsb + w - 1) as u64))),
+                lsb: Box::new(Expr::Lit(Value::from_u64(32, lsb as u64))),
+            };
+            if pos == last {
+                return self.field_elem_expr(sel, &tn, idx, &fl, w, k);
+            }
+            cur = sel;
+            tn = self.rec_field_ty.get(&(tn.clone(), fl.clone()))?.clone();
         }
         None
     }
