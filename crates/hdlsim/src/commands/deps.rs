@@ -3,11 +3,18 @@
 //! missing units on demand from the libraries), then prints the compiled
 //! file set. `--format json` instead prints every file mapped to its direct
 //! dependencies, so a hierarchical dependency tree can be generated.
+//!
+//! A design unit no library provides does not fail the run: the closure is
+//! completed as far as resolution reaches, each missing unit is reported as
+//! a `warning[W0601]` (and as a `missing` list under `--format json`), and
+//! the exit code stays 0 — the file list is the design's sources, minus the
+//! units that do not exist.
 
 use super::{build_manager, parse_with, remap_into_bundle, Command, CommonArgs};
 use clap::{Parser, ValueEnum};
 use hdl_ir::elab;
 use hdl_ir::Design;
+use hdl_syntax::diagnostic::Diagnostic;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -73,12 +80,7 @@ impl Command for Deps {
             None => super::pick_default_top(&design)?,
         };
         // Elaborating the top pulls in every transitively referenced unit.
-        let res = elab::elaborate_with(&mut design, &top, &mut mgr);
-        let mut failed = false;
-        if let Err(e) = res {
-            eprintln!("hdlsim deps: elaboration error: {}", e);
-            failed = true;
-        }
+        let (missing, mut failed) = elaborate_closure(&mut design, &top, &mut mgr);
         if mgr.diags().has_errors() {
             super::emit_diags(mgr.diags(), mgr.db());
             failed = true;
@@ -92,17 +94,66 @@ impl Command for Deps {
                     println!("{}", f.display());
                 }
             }
-            DepsFormat::Json => print_json(&top, &mgr, &design)?,
+            DepsFormat::Json => print_json(&top, &mgr, &design, &missing)?,
         }
         Ok(0)
     }
 }
 
-/// `--format json`: `{"top": ..., "files": {path: [direct deps...]}}` — every
-/// compiled file appears (empty list when it has no outgoing edges), so the
-/// consumer can walk the hierarchy from the top's file. BTreeMap keys keep
-/// the output deterministic.
-fn print_json(top: &str, mgr: &hdl_lib::LibraryManager, design: &Design) -> anyhow::Result<()> {
+/// Elaborate `top` and collect the design's missing units. Elaboration pulls
+/// the closure on demand; when it fails, [`elab::unresolved_instance_targets`]
+/// completes the closure as far as resolution reaches. Units that remain
+/// unresolvable are reported as `warning[W0601]` diagnostics (emitted here)
+/// and returned — that class of failure does NOT fail the run. Any other
+/// elaboration failure (and an error scan that finds nothing missing) does:
+/// the bool is true then.
+fn elaborate_closure(
+    design: &mut Design,
+    top: &str,
+    mgr: &mut hdl_lib::LibraryManager,
+) -> (Vec<elab::MissingUnit>, bool) {
+    let res = elab::elaborate_with(design, top, mgr);
+    let mut missing: Vec<elab::MissingUnit> = Vec::new();
+    if let Err(e) = res {
+        eprintln!("hdlsim deps: elaboration error: {}", e);
+        missing = elab::unresolved_instance_targets(design, mgr);
+        if missing.is_empty() {
+            return (missing, true);
+        }
+        for u in &missing {
+            let detail = u.detail.clone().unwrap_or_else(|| {
+                "no library provided this unit; add -L name=path or generate the missing IP \
+                 output products"
+                    .to_string()
+            });
+            mgr.diags_mut().push(
+                Diagnostic::warning(
+                    "W0601",
+                    None,
+                    format!(
+                        "design unit '{}' not found (referenced by {})",
+                        u.name, u.referenced_by
+                    ),
+                )
+                .with_help(detail),
+            );
+        }
+        super::emit_diags(mgr.diags(), mgr.db());
+    }
+    (missing, false)
+}
+
+/// `--format json`: `{"top": ..., "files": {path: [direct deps...]}, "missing":
+/// [{"unit": ..., "referenced_by": ...}]}` — every compiled file appears (empty
+/// list when it has no outgoing edges), so the consumer can walk the hierarchy
+/// from the top's file. `missing` lists the design units no library provides
+/// (empty when all resolved). BTreeMap keys keep the output deterministic.
+fn print_json(
+    top: &str,
+    mgr: &hdl_lib::LibraryManager,
+    design: &Design,
+    missing: &[elab::MissingUnit],
+) -> anyhow::Result<()> {
     let files: BTreeMap<String, Vec<String>> = mgr
         .file_deps(design)
         .into_iter()
@@ -113,7 +164,16 @@ fn print_json(top: &str, mgr: &hdl_lib::LibraryManager, design: &Design) -> anyh
             )
         })
         .collect();
-    let out = serde_json::json!({ "top": top, "files": files });
+    let missing: Vec<serde_json::Value> = missing
+        .iter()
+        .map(|u| {
+            serde_json::json!({
+                "unit": u.name,
+                "referenced_by": u.referenced_by,
+            })
+        })
+        .collect();
+    let out = serde_json::json!({ "top": top, "files": files, "missing": missing });
     println!("{}", serde_json::to_string_pretty(&out)?);
     Ok(())
 }

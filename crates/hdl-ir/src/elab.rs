@@ -23,10 +23,12 @@ mod generics;
 mod inst;
 mod params;
 mod remap;
+mod resolve_targets;
 
 use funcs::{dedup_functions, register_pkg_func_bodies};
 use params::{bind_param_variants, resolve_positional_params};
 pub use remap::{remap_expr, remap_stmt};
+pub use resolve_targets::{unresolved_instance_targets, MissingUnit};
 
 /// Field-level serializer for `FlatFunc::body` (`Arc<Stmt>`): serde needs the
 /// `rc` feature for `Arc<T>`, which this crate does not enable — serialize
