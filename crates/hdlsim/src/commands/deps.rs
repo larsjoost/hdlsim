@@ -16,7 +16,7 @@ use hdl_ir::elab;
 use hdl_ir::Design;
 use hdl_syntax::diagnostic::Diagnostic;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Output format of `hdlsim deps`.
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -143,27 +143,87 @@ fn elaborate_closure(
     (missing, false)
 }
 
-/// `--format json`: `{"top": ..., "files": {path: [direct deps...]}, "missing":
-/// [{"unit": ..., "referenced_by": ...}]}` — every compiled file appears (empty
-/// list when it has no outgoing edges), so the consumer can walk the hierarchy
-/// from the top's file. `missing` lists the design units no library provides
-/// (empty when all resolved). BTreeMap keys keep the output deterministic.
+/// Classifies one node of the deps graph: a real source file, or a builtin
+/// library unit (compiled from sources embedded in the binary — the library
+/// manager reports those as pseudo-paths `<builtin <lib>>/<unit>.vhd`, which
+/// are not parseable as files).
+enum NodeRef {
+    File(PathBuf),
+    Builtin { library: String, unit: String },
+}
+
+fn classify_node(path: &Path) -> NodeRef {
+    let s = path.display().to_string();
+    if let Some(rest) = s.strip_prefix("<builtin ") {
+        if let Some((library, file)) = rest.split_once('>') {
+            // The separator after `>` is part of the pseudo-path; the file
+            // stem is the unit name.
+            if let Some(unit) = file.trim_start_matches('/').strip_suffix(".vhd") {
+                return NodeRef::Builtin {
+                    library: library.to_string(),
+                    unit: unit.to_string(),
+                };
+            }
+        }
+    }
+    NodeRef::File(path.to_path_buf())
+}
+
+/// One dep-array entry: an object with exactly one key declaring its own
+/// kind — `"file"` (a real filesystem path) or `"builtin"` (a
+/// `{library, unit}` unit compiled from sources embedded in the binary). No
+/// string ever carries two meanings: a path is always a path, a builtin is
+/// always a structured object.
+fn dep_entry(path: &Path) -> serde_json::Value {
+    match classify_node(path) {
+        NodeRef::File(p) => serde_json::json!({ "file": p.display().to_string() }),
+        NodeRef::Builtin { library, unit } => {
+            serde_json::json!({ "builtin": { "library": library, "unit": unit } })
+        }
+    }
+}
+
+/// `--format json`: `{"top": ..., "files": {path: [dep entries...]},
+/// "builtin_units": [{library, unit, deps}], "missing":
+/// [{"unit": ..., "referenced_by": ...}]}` — `files` keys are real paths
+/// only, and every dep entry (in a `files` value or a `builtin_units`
+/// record) is a tagged object: `{"file": path}` or
+/// `{"builtin": {library, unit}}`. Builtin units (`std`/`ieee` sources
+/// embedded in the binary) are not files: they are described under
+/// `builtin_units` (sorted by library, then unit) and referenced from any
+/// deps array by their tagged object. `missing` lists the design units no
+/// library provides (empty when all resolved). BTreeMap keys keep the
+/// output deterministic.
 fn print_json(
     top: &str,
     mgr: &hdl_lib::LibraryManager,
     design: &Design,
     missing: &[elab::MissingUnit],
 ) -> anyhow::Result<()> {
-    let files: BTreeMap<String, Vec<String>> = mgr
-        .file_deps(design)
-        .into_iter()
-        .map(|(f, deps)| {
+    let mut files: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+    let mut builtin_units: Vec<serde_json::Value> = Vec::new();
+    for (file, deps) in mgr.file_deps(design) {
+        let dep_entries: Vec<serde_json::Value> = deps.iter().map(|d| dep_entry(d)).collect();
+        match classify_node(&file) {
+            NodeRef::File(p) => {
+                files.insert(p.display().to_string(), dep_entries);
+            }
+            NodeRef::Builtin { library, unit } => builtin_units.push(serde_json::json!({
+                "library": library,
+                "unit": unit,
+                "deps": dep_entries,
+            })),
+        }
+    }
+    builtin_units.sort_by(|a, b| {
+        fn key(v: &serde_json::Value) -> (&str, &str) {
             (
-                f.display().to_string(),
-                deps.iter().map(|d| d.display().to_string()).collect(),
+                v["library"].as_str().unwrap_or_default(),
+                v["unit"].as_str().unwrap_or_default(),
             )
-        })
-        .collect();
+        }
+        key(a).cmp(&key(b))
+    });
     let missing: Vec<serde_json::Value> = missing
         .iter()
         .map(|u| {
@@ -173,7 +233,12 @@ fn print_json(
             })
         })
         .collect();
-    let out = serde_json::json!({ "top": top, "files": files, "missing": missing });
+    let out = serde_json::json!({
+        "top": top,
+        "files": files,
+        "builtin_units": builtin_units,
+        "missing": missing,
+    });
     println!("{}", serde_json::to_string_pretty(&out)?);
     Ok(())
 }
