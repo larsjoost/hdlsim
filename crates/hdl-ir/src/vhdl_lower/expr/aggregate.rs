@@ -6,6 +6,7 @@
 //! (initializers) through same-visibility wrappers on `expr.rs`.
 
 use super::*;
+use crate::vhdl_lower::sigmaps::{enum_char_pos, enum_char_pos_disabled};
 
 /// Classified array-aggregate elements: named index choices (choice value,
 /// value-node index), positional value indexes, and the `others` value index.
@@ -180,6 +181,17 @@ impl<'a> Lower<'a> {
         fw: usize,
         env: &HashMap<String, Value>,
     ) -> Expr {
+        // Enum-typed elements fold char literals to their declaration-order
+        // position BEFORE the aggregate-only guard — a char literal is not
+        // an Aggregate node, and the generic lowering turns it into a
+        // std_logic metabit or 8-bit ASCII (not the enum position).
+        if let Some(tn) = fty {
+            if let Some(TypeInfo::Enum(lits)) = self.types.get(tn).cloned() {
+                if let Some(v) = self.typed_enum_element(vnode, &lits, fw, tn, env) {
+                    return v;
+                }
+            }
+        }
         if vnode.kind() != SyntaxKind::Aggregate {
             return self.lower_expr(vnode, env);
         }
@@ -205,6 +217,48 @@ impl<'a> Lower<'a> {
             }
             _ => self.lower_expr(vnode, env),
         }
+    }
+
+    /// Lower an enum-typed aggregate slot: a char literal folds to its
+    /// declaration-order position (the generic lowering treats `'0'/'1'`
+    /// as 1-bit std_logic and any other char as 8-bit ASCII — wrong for
+    /// every other enum); a nested row aggregate (a 2-D table's rows
+    /// typed by the scalar enum OF-type) lowers as a typed aggregate of
+    /// the enum, its length from the row's own positional shape. The
+    /// std_logic alphabet, bit, and `character` keep their metabit/ASCII
+    /// lowering. `None` keeps the generic path.
+    fn typed_enum_element(
+        &mut self,
+        vnode: &SyntaxNode,
+        lits: &[String],
+        elem: usize,
+        tn: &str,
+        env: &HashMap<String, Value>,
+    ) -> Option<Expr> {
+        if enum_char_pos_disabled(lits) {
+            return None;
+        }
+        let t = self.text(vnode);
+        if t.len() == 3 && t.starts_with('\'') && t.ends_with('\'') {
+            let pos = enum_char_pos(lits, &t)?;
+            return Some(Expr::Lit(Value::from_u64(elem.max(1), pos as u64)));
+        }
+        if vnode.kind() != SyntaxKind::Aggregate {
+            return None;
+        }
+        let kids = real_children(vnode);
+        let scan = self.array_agg_scan(&kids, env)?;
+        let named_len = scan
+            .named
+            .iter()
+            .map(|(iv, _)| *iv as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let n = scan.positional.len().max(named_len);
+        if n == 0 {
+            return None;
+        }
+        self.array_aggregate_specs(vnode, n, 0, elem, Some(tn.to_string()), env)
     }
 
     pub(super) fn array_aggregate_specs(

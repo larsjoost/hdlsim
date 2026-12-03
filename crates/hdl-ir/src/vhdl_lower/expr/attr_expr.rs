@@ -6,6 +6,7 @@
 //! function at its standards baseline.
 
 use super::*;
+use crate::vhdl_lower::sigmaps::enum_char_pos;
 
 impl<'a> Lower<'a> {
     /// Qualified expression `type_mark'(expr)` — a type conversion:
@@ -467,6 +468,11 @@ impl<'a> Lower<'a> {
         if !resolvable {
             return None;
         }
+        if attr_name == "pos" {
+            if let Some(pos) = self.enum_pos_fold(ak, arg) {
+                return Some(pos);
+            }
+        }
         let inner = Expr::Call {
             name: format!("${attr_name}"),
             args: vec![self.lower_expr(arg, env)],
@@ -484,6 +490,32 @@ impl<'a> Lower<'a> {
             }
         }
         Some(inner)
+    }
+
+    /// `enum'pos('c')` folds to the literal's declaration-order position —
+    /// the generic lowering turns the char into a std_logic metabit or 8-bit
+    /// ASCII, which is not the enum's position (`std_ulogic'pos('0')` would
+    /// print 0, the bit value). `None` keeps the generic `$pos` path.
+    fn enum_pos_fold(&self, ak: &[SyntaxNode], arg: &SyntaxNode) -> Option<Expr> {
+        let charlit = arg.kind() == SyntaxKind::CharLiteral || {
+            let t = self.text(arg);
+            t.len() == 3 && t.starts_with('\'') && t.ends_with('\'')
+        };
+        if !charlit {
+            return None;
+        }
+        let pn = ak.iter().rfind(|k| k.kind() == SyntaxKind::Name)?;
+        let tn = self
+            .kw(pn)
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let Some(TypeInfo::Enum(lits)) = self.types.get(&tn).cloned() else {
+            return None;
+        };
+        let pos = enum_char_pos(&lits, &self.text(arg))?;
+        Some(Expr::Lit(Value::from_u64(32, pos as u64)))
     }
 }
 

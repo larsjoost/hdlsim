@@ -4,6 +4,7 @@
 //! of `decls.rs` to keep every function at its standards baseline.
 
 use super::*;
+use crate::vhdl_lower::sigmaps::{enum_char_pos, enum_char_pos_disabled};
 
 /// Parsed header of a `constant name(s) : mark [range] := init;`
 /// declaration: the declared names, the type mark, the type-part
@@ -52,6 +53,15 @@ impl<'a> Lower<'a> {
         let saved_str = self.str_ctx;
         self.str_ctx = want_str;
         let ex = match type_mark {
+            Some(tm)
+                if init.kind() == SyntaxKind::CharLiteral || {
+                    let t = self.text(&init);
+                    t.len() == 3 && t.starts_with('\'') && t.ends_with('\'')
+                } =>
+            {
+                self.const_enum_char(&init, tm, d.span())
+                    .unwrap_or_else(|| self.lower_expr(&init, &env))
+            }
             Some(tm) if init.kind() == SyntaxKind::Aggregate => {
                 self.const_agg_expr(&init, tm, p.constraint.as_ref(), &env, d.span())
             }
@@ -237,10 +247,10 @@ impl<'a> Lower<'a> {
         &mut self,
         init: &SyntaxNode,
         tm: &SyntaxNode,
-        elem: usize,
+        _elem: usize,
         constraint: Option<&SyntaxNode>,
         env: &Rc<HashMap<String, Value>>,
-        span: Span,
+        _span: Span,
     ) -> Expr {
         let tn = self.text(tm).to_ascii_lowercase();
         let (n, lo) = match constraint {
@@ -250,8 +260,8 @@ impl<'a> Lower<'a> {
                 (Some(n), lo)
             }
             None => {
-                let w = self.resolve_type(tm, None, span).0;
-                self.array_agg_len(w, elem)
+                let w = self.resolve_type(tm, None, _span).0;
+                self.array_agg_len(w, _elem)
             }
         };
         match n {
@@ -260,6 +270,24 @@ impl<'a> Lower<'a> {
                 .unwrap_or_else(|| self.lower_expr(init, env)),
             _ => self.lower_expr(init, env),
         }
+    }
+
+    /// Scalar enumeration-typed constant with a char-literal initializer:
+    /// fold to the literal's declaration-order position (`constant s :
+    /// vital_state_symbol_type := 'S';` — the generic lowering stores
+    /// 8-bit ASCII, not the enum position). The std_logic alphabet, bit,
+    /// and `character` keep the generic path, as does any other shape.
+    fn const_enum_char(&mut self, init: &SyntaxNode, tm: &SyntaxNode, span: Span) -> Option<Expr> {
+        let tn = self.text(tm).rsplit('.').next()?.to_ascii_lowercase();
+        let Some(TypeInfo::Enum(lits)) = self.types.get(&tn) else {
+            return None;
+        };
+        if enum_char_pos_disabled(lits) {
+            return None;
+        }
+        let pos = enum_char_pos(lits, &self.text(init))?;
+        let (w, _, _, _) = self.resolve_type(tm, None, span);
+        Some(Expr::Lit(Value::from_u64(w.max(1), pos as u64)))
     }
 
     /// Builtin 1-D vectors (std_ulogic_vector, bit_vector, string,
