@@ -148,3 +148,22 @@ fn multidim_formal_writes_and_copyback_keep_element_order() {
         stderr
     );
 }
+
+#[test]
+fn mem_row_actual_picks_exact_width_overload() {
+    let (out, stdout, stderr) =
+        run_fixture("tb_mem_elem_overload", "vhdl_mem_elem_overload_tb.vhd");
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PROBE PASS row overload"),
+        "expected the row_t overload to take the mem element actual\n{}{}",
+        stdout,
+        stderr
+    );
+}
