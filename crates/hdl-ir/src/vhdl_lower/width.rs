@@ -237,97 +237,106 @@ impl<'a> Lower<'a> {
     }
 
     /// Record an object's index-constraint direction (`sig_asc`), element
-    /// width (`sig_elem`), and std_logic_arith comparison class (`sig_class`)
-    /// from its type mark and constraint, so index/slice addressing can remap
-    /// ascending ranges, scale multi-bit elements (`string` characters), and
-    /// mixed comparisons can wrap the integer operand. All are lower-side
-    /// aids only.
+    /// width (`sig_elem`), and comparison class (`sig_class`) from its type
+    /// mark and constraint, so index/slice addressing can remap ascending
+    /// ranges, scale multi-bit elements (`string` characters), and wrap the
+    /// integer operand in mixed comparisons. All are lower-side aids only.
     pub(super) fn record_obj_shape(
         &mut self,
         id: SigId,
         type_mark: Option<&SyntaxNode>,
         constraint: Option<&SyntaxNode>,
     ) {
-        // Slot ids are reused across subprogram bodies: an untyped
-        // re-registration must clear a previously lowered same-numbered
-        // slot's type mark, or dispatch hints would mislabel this object.
+        // Slot ids are reused across subprogram bodies: clear the stale mark.
         if type_mark.is_none() {
             self.sig_type.remove(&id);
         }
         if let Some(c) = constraint {
             if let Some(asc) = self.constraint_ascending(c) {
-                // The low bound must fold on its own — a dynamic high bound
-                // (`string(1 to size)`) defeats a whole-constraint fold, and
-                // `constraint_dims` folds bounds with an empty env, missing
-                // formal-dependent ones. Fold the direction's low bound
-                // directly; fall back to the whole-constraint dims, then 0.
+                // Fold the low bound directly (a dynamic high bound defeats
+                // a whole-constraint fold).
                 let lo = self
                     .range_bound_low(c, asc)
                     .or_else(|| self.constraint_dims(c).first().map(|&(l, _)| l))
                     .unwrap_or(0);
                 self.sig_asc.insert(id, (lo, asc));
             }
+            self.record_constraint_dims(id, type_mark, c);
         }
         if let Some(tm) = type_mark {
-            let tn = self
-                .kw(tm)
-                .rsplit('.')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            self.sig_class.insert(id, self.obj_class_of_type(&tn));
-            // The declared type mark rides on call-site shape binds so
-            // dispatch can reject type-illegal same-width overloads.
-            self.sig_type.insert(id, tn.clone());
-            if let Some(ew) = self.array_elem_width(&tn) {
-                // Overwrite even for 1-bit elements: slot ids are reused
-                // across subprogram bodies, and a stale multi-bit element
-                // width (`string` characters) from a previously lowered
-                // function's same-numbered slot would scale this object's
-                // slice remaps. An explicit 1 equals the consumers' default.
-                self.sig_elem.insert(id, ew);
+            self.record_type_mark_shape(id, tm);
+        }
+    }
+
+    /// Bare lowercased last segment of a type mark (`ieee.pkg.t` → `t`).
+    fn type_mark_name(&self, tm: &SyntaxNode) -> String {
+        let k = self.kw(tm);
+        k.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
+    }
+
+    /// Type-mark half of [`Self::record_obj_shape`]: class, declared mark,
+    /// element width, and type-derived index direction.
+    fn record_type_mark_shape(&mut self, id: SigId, tm: &SyntaxNode) {
+        let tn = self.type_mark_name(tm);
+        self.sig_class.insert(id, self.obj_class_of_type(&tn));
+        // The declared type mark rides on call-site shape binds (dispatch).
+        self.sig_type.insert(id, tn.clone());
+        if let Some(ew) = self.array_elem_width(&tn) {
+            // Overwrite even for 1-bit elements (slot ids are reused across
+            // subprogram bodies, so a stale multi-bit width mis-scales).
+            self.sig_elem.insert(id, ew);
+        }
+        // A concrete 1-D array-of-multi-bit-element type: the type's own
+        // range is the object's index range.
+        if let Some(TypeInfo::Array {
+            elem,
+            dims,
+            asc: Some(asc),
+            ..
+        }) = self.types.get(&tn)
+        {
+            if *elem > 1 && dims.len() == 1 && !self.sig_asc.contains_key(&id) {
+                self.sig_asc.insert(id, (dims[0].0, *asc));
             }
-            // A concrete 1-D array-of-multi-bit-element type without an
-            // object constraint (`variable r : table_t;`): the type's own
-            // range is the object's index range — record its (low, asc) so
-            // element/slice remaps land at the type's layout (ascending
-            // element 0 at the most significant bits, like `$const_idx`).
-            // 1-bit elements keep the plain bit-index addressing.
-            if let Some(TypeInfo::Array {
-                elem,
-                dims,
-                asc: Some(asc),
-                ..
-            }) = self.types.get(&tn)
-            {
-                if *elem > 1 && dims.len() == 1 && !self.sig_asc.contains_key(&id) {
-                    self.sig_asc.insert(id, (dims[0].0, *asc));
-                }
+        }
+        // A vector-subtype type mark: the subtype's own range/direction.
+        if !self.sig_asc.contains_key(&id) {
+            if let Some(&asc) = self.type_asc.get(&tn) {
+                let lo = self
+                    .type_dims
+                    .get(&tn)
+                    .and_then(|d| d.first())
+                    .map(|&(l, _)| l)
+                    .unwrap_or(0);
+                self.sig_asc.insert(id, (lo, asc));
             }
-            // A vector-subtype type mark (`signal p : mant_t;` over
-            // `subtype mant_t is unsigned(0 to 3)`): the subtype's own
-            // range and direction are the object's — without the
-            // direction the default (0, descending) reads element 0
-            // from the wrong end.
-            if !self.sig_asc.contains_key(&id) {
-                if let Some(&asc) = self.type_asc.get(&tn) {
-                    let lo = self
-                        .type_dims
-                        .get(&tn)
-                        .and_then(|d| d.first())
-                        .map(|&(l, _)| l)
-                        .unwrap_or(0);
-                    self.sig_asc.insert(id, (lo, asc));
-                }
-            }
-            if tn == "string" && !self.sig_asc.contains_key(&id) {
-                // Predefined `string` is positive-range ascending, and an
-                // unconstrained formal takes the actual's range — (1 to n)
-                // for the literal and constrained-object actuals this kernel
-                // produces. Without a recorded low bound the slice remap
-                // defaults to (0, descending) and reads a 1-based actual one
-                // element off (`arg(1 to 4)` yielding chars 2..5).
-                self.sig_asc.insert(id, (1, true));
+        }
+        // Predefined `string` is positive-range ascending (1 to n).
+        if tn == "string" && !self.sig_asc.contains_key(&id) {
+            self.sig_asc.insert(id, (1, true));
+        }
+    }
+
+    /// Record the element dims (`sig_dims`) of an object with a concrete
+    /// inline index constraint on a vector/unconstrained-array base, so
+    /// `'length`/`'low`/`'high` use element (not bit) bounds. The type check
+    /// runs first (record-element constraints name fields); dynamic ones
+    /// stay runtime-sized (`sig_dynw`).
+    fn record_constraint_dims(
+        &mut self,
+        id: SigId,
+        type_mark: Option<&SyntaxNode>,
+        c: &SyntaxNode,
+    ) {
+        let uncon_base = type_mark.is_some_and(|tm| {
+            let info = self.types.get(&self.type_mark_name(tm));
+            matches!(info, Some(TypeInfo::Vector { .. }))
+                || matches!(info, Some(TypeInfo::Array { dims, .. }) if dims.is_empty())
+        });
+        if uncon_base && !self.text(c).contains("<>") && self.constraint_folds(c) {
+            let cd = self.constraint_dims(c);
+            if !cd.is_empty() {
+                self.sig_dims.insert(id, cd);
             }
         }
     }

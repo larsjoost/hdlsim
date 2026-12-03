@@ -157,6 +157,8 @@
   "vhdl-ghdl-libs/vital95/vital_primitives.vhd": "clean",
   "vhdl-ghdl-libs/vital95/vital_timing-body.vhd": "diags",
   "vhdl-ghdl-libs/vital95/vital_timing.vhd": "diags",
+  "vhdl-ieee-dummy/vital_primitives.vhd": "clean",
+  "vhdl-ieee-dummy/vital_timing.vhd": "clean",
   "vhdl-osvvm/avalonst/src/AvalonStreamComponentPkg.vhd": "clean",
   "vhdl-osvvm/avalonst/src/AvalonStreamContext.vhd": "clean",
   "vhdl-osvvm/avalonst/src/AvalonStreamOptionsPkg.vhd": "clean",
@@ -5597,5 +5599,6 @@
   "vhdl/unisim_MMCME2_BASE.vhd": "clean",
   "vhdl/unisim_OBUF.vhd": "clean",
   "vhdl/unisim_ODDR.vhd": "clean",
-  "vhdl/unisim_RAM32M.vhd": "clean"
+  "vhdl/unisim_RAM32M.vhd": "clean",
+  "vhdl/unisim_VPKG.vhd": "clean"
 }

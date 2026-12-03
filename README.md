@@ -339,7 +339,8 @@ hdlsim run --bundle repro.tar --top tb_my_test
 
 `crates/hdlsim/tests/corpus/` holds real-world third-party VHDL/Verilog fetched
 from the internet (see `corpus/README.md`), including Xilinx `unisim`-style
-code — every file must lex/parse cleanly and compile through the lowerer
+code (component models plus the `unisim_VPKG.vhd` package itself) — every file
+must lex/parse cleanly and compile through the lowerer
 (`cargo test -p hdlsim --test corpus`).
 
 `hdlsim.ini` (modelsim.ini style) maps logical libraries to directories:

@@ -53,3 +53,35 @@ fn strlen_constant_folding() {
     // No X-fallback warning for the folded initializers.
     assert!(!stderr.contains("W0401"), "{}", stderr);
 }
+
+#[test]
+fn string_object_dims_and_char_literals_in_string_context() {
+    let f = fixture("vhdl_strattr_tb.vhd");
+    let out = hdlsim()
+        .args([
+            "run",
+            "--top",
+            "strattr_tb",
+            "--max-time",
+            "1us",
+            "--max-wall",
+            "30s",
+        ])
+        .arg(&f)
+        .output()
+        .expect("runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PASS: string object dims and char literals"),
+        "{}",
+        stdout
+    );
+}
