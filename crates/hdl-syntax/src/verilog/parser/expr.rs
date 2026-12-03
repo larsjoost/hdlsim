@@ -228,6 +228,11 @@ impl super::Parser<'_> {
                 self.builder.finish_node();
                 continue;
             }
+            // `[*...]` is an SVA sequence repetition, not an index — leave it
+            // for the property parser (a `[*` index is never legal Verilog).
+            if self.at_punct('[') && self.peek2_text() == "*" {
+                break;
+            }
             if self.at_punct('[') {
                 self.parse_select(mark);
             } else if self.at_punct('(') {

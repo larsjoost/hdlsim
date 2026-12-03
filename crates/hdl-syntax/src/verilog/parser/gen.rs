@@ -60,6 +60,7 @@ impl super::Parser<'_> {
         if !self.eat_kw("end") {
             self.error_here("expected `end`");
         }
+        self.eat_end_label();
         self.builder.finish_node();
     }
 

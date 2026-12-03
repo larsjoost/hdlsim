@@ -29,11 +29,19 @@ impl super::Parser<'_> {
         }
         self.parse_property();
         self.expect_punct(')', "to close the property");
-        self.expect_punct(';', "to end the property declaration");
+        // Optional action block: `assert property (p) else $error(...);` —
+        // the else statement consumes its own `;`.
+        if self.eat_kw("else") {
+            self.parse_statement();
+        } else {
+            self.expect_punct(';', "to end the property declaration");
+        }
         self.builder.finish_node();
     }
 
-    /// Property expression: `expr`, `expr |-> expr`, or `expr |=> expr`.
+    /// Property expression: `expr`, `expr |-> expr`, or `expr |=> expr`,
+    /// with an optional cycle delay (`##N` / `##[N:M]`) before the consequent
+    /// and an optional repetition (`[*N]` / `[*N:M]` / `[*]`) after it.
     /// `|->` / `|=>` lex as the single-char puncts `|`, `-`/`=`, `>`, so the
     /// antecedent/consequent are parsed one precedence level above `|`.
     pub(super) fn parse_property(&mut self) {
@@ -52,9 +60,35 @@ impl super::Parser<'_> {
             self.bump(); // |
             self.bump(); // - or =
             self.bump(); // >
+                         // Cycle delay: `##N` or `##[N:M]` (N may be an expression).
+            if self.at_punct('#') && self.peek2_text() == "#" {
+                self.bump();
+                self.bump();
+                if self.eat_punct('[') {
+                    self.parse_expression();
+                    if self.eat_punct(':') {
+                        self.parse_expression();
+                    }
+                    self.expect_punct(']', "to close the cycle-delay range");
+                } else {
+                    self.parse_unary();
+                }
+            }
             let mark2 = self.builder.mark();
             self.parse_unary();
             self.parse_binops(mark2, 7);
+            // Sequence repetition: `[*N]`, `[*N:M]`, `[*]`, `[+]`.
+            if self.at_punct('[') && self.peek2_text() == "*" {
+                self.bump();
+                self.bump();
+                if !self.at_punct(']') {
+                    self.parse_expression();
+                    if self.eat_punct(':') {
+                        self.parse_expression();
+                    }
+                }
+                self.expect_punct(']', "to close the repetition range");
+            }
         } else {
             // Plain boolean property: allow the remaining top-level `|`.
             self.parse_binops(mark, 6);
