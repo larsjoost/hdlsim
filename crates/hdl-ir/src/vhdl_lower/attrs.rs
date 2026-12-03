@@ -557,6 +557,21 @@ impl<'a> Lower<'a> {
                 boolean: true,
             };
         }
+        // A character-literal enum's image is the literal spelling with
+        // its quotes (`std_ulogic'image('1')` is "'1'", LRM 1076 §14.1) —
+        // the `ToString` evaluator renders the bare character, so the
+        // quotes fold in as static string literals around it.
+        let pl = prefix.to_ascii_lowercase();
+        if matches!(pl.as_str(), "std_ulogic" | "std_logic" | "bit") {
+            return Expr::Concat(vec![
+                Expr::Lit(string_value("'")),
+                Expr::ToString {
+                    e: Box::new(e),
+                    boolean: false,
+                },
+                Expr::Lit(string_value("'")),
+            ]);
+        }
         // A signed-integer image renders two's complement
         // (`integer'image(-1)` is "-1"): mark the operand so the
         // evaluator sign-extends instead of printing raw bits.

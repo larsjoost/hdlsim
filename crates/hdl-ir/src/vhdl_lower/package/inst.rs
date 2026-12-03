@@ -234,6 +234,7 @@ fn inst_merge_parts(
         pkg.type_widths.extend(part.type_widths);
         pkg.type_dims.extend(part.type_dims);
         pkg.type_elem.extend(part.type_elem);
+        pkg.type_asc.extend(part.type_asc);
         pkg.sig_widths.extend(part.sig_widths);
         pkg.const_tys.extend(part.const_tys);
         pkg.const_dims.extend(part.const_dims);

@@ -306,7 +306,18 @@ impl<'a> Lower<'a> {
                         let multi_elem =
                             matches!(self.types.get(&fty), Some(TypeInfo::Array { .. }))
                                 || self.array_elem_width(&fty).is_some();
-                        let asc = constraint.and_then(|c| self.constraint_ascending(c));
+                        // Direction: an inline constraint wins; a subtype-
+                        // typed field falls back to the subtype's recorded
+                        // direction (`register_subtype_type` carries it —
+                        // in `TypeInfo::Array.asc` for array subtypes, in
+                        // `type_asc` for vector subtypes like `unsigned`).
+                        let asc = constraint
+                            .and_then(|c| self.constraint_ascending(c))
+                            .or_else(|| match self.types.get(&fty) {
+                                Some(TypeInfo::Array { asc, .. }) => *asc,
+                                _ => None,
+                            })
+                            .or_else(|| self.type_asc.get(&fty).copied());
                         for n in names {
                             self.rec_field_ty
                                 .insert((name.to_string(), n.clone()), fty.clone());
@@ -316,12 +327,28 @@ impl<'a> Lower<'a> {
                             // remap with the right low bound (an
                             // unconstrained array type has none, and a
                             // string subtype's range is lost when the
-                            // field resolves to the bare type).
-                            if let (true, Some(c)) = (multi_elem, constraint) {
-                                let lo = self.range_bound_low(c, asc.unwrap_or(true)).unwrap_or(0);
-                                let cnt = self.constraint_width(c).max(1);
-                                self.rec_field_dims
-                                    .insert((name.to_string(), n.clone()), vec![(lo, cnt)]);
+                            // field resolves to the bare type). A subtype
+                            // field without an inline constraint seeds
+                            // from the subtype's own dims.
+                            if multi_elem {
+                                let dims = match constraint {
+                                    Some(c) => {
+                                        let lo = self
+                                            .range_bound_low(c, asc.unwrap_or(true))
+                                            .unwrap_or(0);
+                                        let cnt = self.constraint_width(c).max(1);
+                                        Some(vec![(lo, cnt)])
+                                    }
+                                    None => match self.types.get(&fty) {
+                                        Some(TypeInfo::Array { dims, .. }) if !dims.is_empty() => {
+                                            Some(dims.clone())
+                                        }
+                                        _ => self.type_dims.get(&fty).cloned(),
+                                    },
+                                };
+                                if let Some(d) = dims {
+                                    self.rec_field_dims.insert((name.to_string(), n.clone()), d);
+                                }
                             }
                             fields.push((n, w, signed));
                             field_asc.push(asc);

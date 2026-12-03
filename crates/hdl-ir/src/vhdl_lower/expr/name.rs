@@ -213,7 +213,7 @@ impl<'a> Lower<'a> {
         let fields_path = &segs[1..];
         let id = self
             .sig_id(&base)
-            .or_else(|| self.names.get(&format!("__const_{}", base)).copied())
+            .or_else(|| self.names.get(&self.hidden_const_name(&base)).copied())
             .or_else(|| self.stack_name_id(&base));
         if let Some(id) = id {
             if let Some(tn) = self.sig_rec.get(&id).cloned() {

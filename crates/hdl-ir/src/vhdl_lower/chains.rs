@@ -191,7 +191,7 @@ impl<'a> Lower<'a> {
             }
         } else if let Some((v, ty)) = const_root {
             ChainRoot::walk(Expr::Lit(v), ty)
-        } else if let Some(id) = self.names.get(&format!("__const_{}", root_lc)).copied() {
+        } else if let Some(id) = self.names.get(&self.hidden_const_name(&root_lc)).copied() {
             return self.sig_slot_root(id).map(|r| (r, segs));
         } else if let Some(a) = self.aliases.get(&root_lc).cloned() {
             let ty = self.alias_rec.get(&root_lc).cloned()?;

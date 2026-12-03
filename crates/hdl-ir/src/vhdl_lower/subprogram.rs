@@ -244,11 +244,19 @@ impl<'a> Lower<'a> {
             });
         let mut init_ex = init_node.as_ref().map(|node| {
             let saved_w = self.agg_target_w;
-            if node.kind() == SyntaxKind::Aggregate && tmark.is_some_and(|tm| self.string_typed(tm))
-            {
-                self.agg_target_w = Some(w);
+            let saved_str = self.str_ctx;
+            // A string-typed local's initializer lowers alphabet literals as
+            // text (`VARIABLE s : string(1 TO 2) := "--"` is 16 bits of
+            // ASCII, not 2 std_logic bits).
+            let is_str = tmark.is_some_and(|tm| self.string_typed(tm));
+            if is_str {
+                self.str_ctx = true;
+                if node.kind() == SyntaxKind::Aggregate {
+                    self.agg_target_w = Some(w);
+                }
             }
             let ex = self.lower_expr(node, &self.consts.clone());
+            self.str_ctx = saved_str;
             self.agg_target_w = saved_w;
             ex
         });

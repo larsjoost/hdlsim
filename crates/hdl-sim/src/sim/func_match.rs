@@ -168,6 +168,24 @@ impl Simulator {
             {
                 0
             }
+            // An index over a mem-backed signal reads one row (`Idx` on a
+            // memory yields the word, not a bit). The general
+            // `expr_width`'s 1-wide fallback is the bit-read assumption
+            // for plain vectors; here it would bind an
+            // unconstrained-formal overload (formal width 1 is a
+            // wildcard) over an exact-width one — `f_i(2) / 2` reached
+            // the `signed` divide instead of the `decimal_t` divide.
+            // `SignalIr::width` is the row width for a mem-backed signal
+            // (total = width × mem depth).
+            Expr::Idx { e, .. } => match e.as_ref() {
+                Expr::Sig(s)
+                    if locals.is_none_or(|l| (*s as usize) >= l.len())
+                        && (*s as usize) < self.flat.signals.len() =>
+                {
+                    self.flat.signals[*s as usize].width.max(1)
+                }
+                _ => self.expr_width(a, locals),
+            },
             _ => self.expr_width(a, locals),
         }
     }

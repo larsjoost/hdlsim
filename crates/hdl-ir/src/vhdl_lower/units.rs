@@ -129,6 +129,12 @@ pub struct PackageIr {
     /// (`dims_from_init`) divides by the right element width in files
     /// that `use` the package.
     pub type_elem: Vec<(String, usize)>,
+    /// Vector-subtype directions `(name, ascending)` — `subtype t is
+    /// unsigned(0 to 3)` records true. Crosses files with
+    /// [`PackageIr::type_dims`] so element/slice addressing of a subtype-
+    /// typed signal or record field maps indices to the right end in
+    /// files that `use` the package.
+    pub type_asc: Vec<(String, bool)>,
     /// Array-typed constant dims `(name, [(low, size), …])` from the
     /// constant's decl constraint — lets `'length(d)`/`'high(d)` on an
     /// imported multidimensional constant fold in files that `use` the

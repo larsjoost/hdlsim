@@ -229,18 +229,40 @@ impl<'a> Lower<'a> {
         // target's whole bit width (`(others => ' ')` filled only 4 of 5
         // characters with the baked 32-bit fallback — see `agg_target_w`).
         let saved_w = self.agg_target_w;
-        if rhs.kind() == SyntaxKind::Aggregate {
-            if let Some(id) = self.sig_id(&self.text(lhs)) {
-                if self.sig_elem.get(&id) == Some(&8) {
-                    if let Some(w) = self.sig_width.get(&id) {
-                        self.agg_target_w = Some(*w);
-                    }
+        let saved_str = self.str_ctx;
+        if let Some(id) = self.assign_target_sig(lhs) {
+            if rhs.kind() == SyntaxKind::Aggregate && self.sig_elem.get(&id) == Some(&8) {
+                if let Some(w) = self.sig_width.get(&id) {
+                    self.agg_target_w = Some(*w);
                 }
+            }
+            // A string-typed target makes the RHS's alphabet literals text:
+            // `r(1) := 'X'` and `s := "--"` lower chars as 8-bit ASCII, not
+            // 1-bit std_logic values (element writes corrupt without it).
+            let tn = self.sig_type.get(&id).cloned().unwrap_or_default();
+            if tn == "string" || self.type_elem.get(&tn) == Some(&8) {
+                self.str_ctx = true;
             }
         }
         let ex = self.lower_expr(rhs, env);
+        self.str_ctx = saved_str;
         self.agg_target_w = saved_w;
         ex
+    }
+
+    /// The signal behind an assignment target's root name: element and
+    /// record-field targets (`r(1)`, `rec.f`) resolve through the root
+    /// object (`r`, `rec`).
+    fn assign_target_sig(&self, lhs: &SyntaxNode) -> Option<SigId> {
+        let n = self.text(lhs);
+        let base = n
+            .split('(')
+            .next()
+            .unwrap_or("")
+            .split('.')
+            .next()
+            .unwrap_or("");
+        self.sig_id(base)
     }
 
     /// The signal id behind an assignment target whose type is an array
