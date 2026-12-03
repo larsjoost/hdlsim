@@ -39,6 +39,7 @@ struct SubtypeExports {
     type_widths: Vec<(String, usize)>,
     type_elem: Vec<(String, usize)>,
     type_dims: DimList,
+    type_asc: Vec<(String, bool)>,
 }
 
 /// Typed-constant tables of the package's constants (record-typed constant
@@ -102,6 +103,7 @@ impl<'a> Lower<'a> {
             type_widths,
             type_elem,
             type_dims,
+            type_asc,
         } = self.pkg_subtype_tables(&types);
         let ConstExports {
             const_tys,
@@ -123,6 +125,7 @@ impl<'a> Lower<'a> {
             type_widths,
             type_dims,
             type_elem,
+            type_asc,
             const_dims,
             decl: Some(p.clone()),
             src: Some(root.clone()),
@@ -389,10 +392,16 @@ impl<'a> Lower<'a> {
                     .map(|d| (n.clone(), d))
             })
             .collect();
+        let type_asc = types
+            .iter()
+            .filter(|(_, t)| matches!(t, TypeInfo::Vector { .. }))
+            .filter_map(|(n, _)| self.type_asc.get(n.as_str()).map(|a| (n.clone(), *a)))
+            .collect();
         SubtypeExports {
             type_widths,
             type_elem,
             type_dims,
+            type_asc,
         }
     }
 

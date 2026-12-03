@@ -224,5 +224,10 @@ impl<'a> Lower<'a> {
                 self.type_dims.entry(n.clone()).or_insert_with(|| d.clone());
             }
         }
+        for (n, a) in &p.type_asc {
+            if item.is_none_or(|i| i == n) {
+                self.type_asc.entry(n.clone()).or_insert(*a);
+            }
+        }
     }
 }

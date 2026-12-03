@@ -76,7 +76,10 @@ impl<'a> Lower<'a> {
             .map(|k| self.text(k).to_ascii_lowercase())
             .collect();
         for n in names {
-            let hidden = format!("__const_{}", n);
+            // gen_path-aware: each generate iteration materializes its own
+            // slot (a shared `__const_<n>` would freeze iteration 0's value
+            // for the rest) — see `hidden_const_name`.
+            let hidden = self.hidden_const_name(&n);
             if self.names.contains_key(&hidden) {
                 continue;
             }

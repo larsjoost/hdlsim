@@ -304,6 +304,22 @@ impl<'a> Lower<'a> {
                     self.sig_asc.insert(id, (dims[0].0, *asc));
                 }
             }
+            // A vector-subtype type mark (`signal p : mant_t;` over
+            // `subtype mant_t is unsigned(0 to 3)`): the subtype's own
+            // range and direction are the object's — without the
+            // direction the default (0, descending) reads element 0
+            // from the wrong end.
+            if !self.sig_asc.contains_key(&id) {
+                if let Some(&asc) = self.type_asc.get(&tn) {
+                    let lo = self
+                        .type_dims
+                        .get(&tn)
+                        .and_then(|d| d.first())
+                        .map(|&(l, _)| l)
+                        .unwrap_or(0);
+                    self.sig_asc.insert(id, (lo, asc));
+                }
+            }
             if tn == "string" && !self.sig_asc.contains_key(&id) {
                 // Predefined `string` is positive-range ascending, and an
                 // unconstrained formal takes the actual's range — (1 to n)

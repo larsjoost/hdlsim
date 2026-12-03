@@ -299,13 +299,26 @@ impl<'a> Lower<'a> {
                 // aggregates, and `'length` see the subtype's range,
                 // not the unconstrained base's. A box `<>` constraint
                 // adds nothing — keep the base dims.
-                if let TypeInfo::Array { depth, dims, .. } = &mut ti {
+                if let TypeInfo::Array {
+                    depth, dims, asc, ..
+                } = &mut ti
+                {
                     if let Some(c) = constraint {
                         if !self.text(c).contains("<>") {
                             let cd = self.constraint_dims(c);
                             if !cd.is_empty() {
                                 *depth = cd.iter().map(|(_, s)| (*s).max(1)).product();
                                 *dims = cd;
+                            }
+                            // The subtype's own range also fixes the
+                            // element order (the base type's is None —
+                            // `array (natural range <>)`); record fields
+                            // typed by the subtype index elements through
+                            // it (`r.mantissa(0)` on a `(0 to 23)`
+                            // subtype reads the first element, not the
+                            // last).
+                            if let Some(a) = self.constraint_ascending(c) {
+                                *asc = Some(a);
                             }
                         }
                     }
@@ -339,6 +352,15 @@ impl<'a> Lower<'a> {
                 // moves into `types`.
                 if let Some(e) = self.array_elem_width(base_name) {
                     self.type_elem.insert(name.clone(), e);
+                }
+                // Direction of the constrained range: element/slice
+                // addressing of subtype-typed signals and record fields
+                // must map indices to the right end (an ascending
+                // subtype's element 0 is the most significant bits).
+                if let Some(c) = constraint {
+                    if let Some(asc) = self.constraint_ascending(c) {
+                        self.type_asc.insert(name.clone(), asc);
+                    }
                 }
                 self.types.insert(name.clone(), TypeInfo::Vector { signed });
             }

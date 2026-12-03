@@ -53,6 +53,13 @@ pub(super) struct Lower<'a> {
     /// subtypes, so aggregates and `'range`/`'length` see the subtype's
     /// bounds (Array subtypes carry theirs in `TypeInfo::Array.dims`).
     pub(super) type_dims: HashMap<String, Vec<(i64, usize)>>,
+    /// Direction per vector-subtype name (`subtype t is unsigned(0 to 3)`
+    /// → true). `unsigned`/`signed` are Vector type marks, so the subtype's
+    /// direction has no `TypeInfo::Array.asc` to ride on — without it a
+    /// signal (or record field) of the subtype addresses elements as if
+    /// descending and reads element 0 from the wrong end. Exported via
+    /// [`PackageIr::type_asc`] for cross-file folds.
+    pub(super) type_asc: HashMap<String, bool>,
     /// Signal/variable name → signal id in the current module.
     pub(super) names: HashMap<String, SigId>,
     /// Signal id → memory depth (for `name'range` loops over arrays).

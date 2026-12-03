@@ -213,8 +213,13 @@ impl<'a> Lower<'a> {
             return;
         }
         let id = module.signals.len() as SigId;
+        // Inside a generate the module-signal name carries the gen_path
+        // prefix (same as instances): the elaborator joins flat signal
+        // names from it, and a bare name would make every iteration's
+        // block-local signal one shared signal.
+        let module_name = self.module_sig_name(n);
         module.signals.push(SignalIr {
-            name: n.to_string(),
+            name: module_name.clone(),
             width: s.width,
             kind: s.kind,
             init: s.init.clone(),
@@ -232,7 +237,7 @@ impl<'a> Lower<'a> {
                 self.sig_rec.insert(id, rn.clone());
                 module
                     .real_ranges
-                    .insert(n.to_string(), self.record_real_ranges(&rn));
+                    .insert(module_name, self.record_real_ranges(&rn));
             }
             // Array: remember the element record type for
             // `arr(i).field` selects (arrays of records), and the
