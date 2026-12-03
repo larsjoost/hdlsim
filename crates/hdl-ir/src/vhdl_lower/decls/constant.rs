@@ -240,17 +240,17 @@ impl<'a> Lower<'a> {
     }
 
     /// Array-typed aggregate: the decl constraint gives the element count
-    /// and low bound; without one the type's resolved width does (via
-    /// `array_agg_len`). `None` from `lower_array_aggregate` (unplaceable
-    /// choice) falls back to the generic expression lowering.
+    /// and low bound; without one the aggregate's own nesting does (see
+    /// [`Self::positional_agg_dims`]). `None` from `lower_array_aggregate`
+    /// (unplaceable choice) falls back to the generic expression lowering.
     fn const_array_agg(
         &mut self,
         init: &SyntaxNode,
         tm: &SyntaxNode,
-        _elem: usize,
+        elem: usize,
         constraint: Option<&SyntaxNode>,
         env: &Rc<HashMap<String, Value>>,
-        _span: Span,
+        span: Span,
     ) -> Expr {
         let tn = self.text(tm).to_ascii_lowercase();
         let (n, lo) = match constraint {
@@ -259,11 +259,33 @@ impl<'a> Lower<'a> {
                 let lo = self.range_low(c, env).unwrap_or(0);
                 (Some(n), lo)
             }
-            None => {
-                let w = self.resolve_type(tm, None, _span).0;
-                self.array_agg_len(w, _elem)
-            }
+            None => match self.positional_agg_dims(init, &tn) {
+                Some(dims) if !dims.is_empty() => (Some(dims[0].1), dims[0].0),
+                // Named-choice aggregates (enum choices, `others`) are not
+                // positional — the type's resolved width gives the element
+                // count, as before.
+                _ => {
+                    let w = self.resolve_type(tm, None, span).0;
+                    self.array_agg_len(w, elem)
+                }
+            },
         };
+        // Multi-dim positional aggregates (2-D+ table constants): rows
+        // lower as sub-aggregates — the 1-D slot path Resize-truncates
+        // each row to the cell width, keeping only the last cell per row.
+        let mdims: Option<Vec<(i64, usize)>> = match constraint {
+            Some(c) if !self.text(c).contains("<>") => {
+                let cd = self.constraint_dims(c);
+                (cd.len() >= 2).then_some(cd)
+            }
+            None => self.positional_agg_dims(init, &tn).filter(|d| d.len() >= 2),
+            _ => None,
+        };
+        if let Some(dims) = mdims {
+            if let Some(flat) = self.const_agg_flat_rows(init, &tn, &dims, env) {
+                return flat;
+            }
+        }
         match n {
             Some(n) if n > 0 => self
                 .lower_array_aggregate(init, &tn, n, lo, env)

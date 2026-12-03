@@ -219,6 +219,80 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// Shape (per-dimension (low, size), nesting order) of a positional
+    /// aggregate initializer against an UNCONSTRAINED array type, from
+    /// the aggregate's own nesting. The type-derived `array_agg_len` n is
+    /// wrong here: the resolved width of an enum array is its element
+    /// width (n collapses to 1) and of a 2-D type its cell width (n is
+    /// the cell count, not the row count) — the slots path then rejects
+    /// the aggregate (`j >= n`) and the generic fallback packs char
+    /// literals as metabits/ASCII. Only a clean positional aggregate
+    /// takes this shape; named/others keep the legacy `array_agg_len`
+    /// path. `None` falls back to it.
+    pub(crate) fn positional_agg_dims(
+        &mut self,
+        e: &SyntaxNode,
+        tn: &str,
+    ) -> Option<Vec<(i64, usize)>> {
+        let Some(TypeInfo::Array { ndims, .. }) = self.types.get(tn).cloned() else {
+            return None;
+        };
+        let scan = self.array_agg_scan(&real_children(e), &HashMap::new())?;
+        if !scan.named.is_empty() || scan.others.is_some() || scan.positional.is_empty() {
+            return None;
+        }
+        self.nested_agg_dims(e, ndims)
+    }
+
+    /// Positional multi-dimensional aggregate (2-D+ table constant):
+    /// lower each outer row recursively as a 1-D aggregate and concat
+    /// rows (row-major, first row at the MSB end — the `i0 * n1 + i1`
+    /// index math). The generic slot path Resize-truncates each row to
+    /// the CELL width (`Array.elem`), keeping only each row's last cell.
+    /// `dims` = per-dimension (low, size) in nesting order. `None` keeps
+    /// the generic path.
+    pub(crate) fn const_agg_flat_rows(
+        &mut self,
+        e: &SyntaxNode,
+        tn: &str,
+        dims: &[(i64, usize)],
+        env: &HashMap<String, Value>,
+    ) -> Option<Expr> {
+        let Some(TypeInfo::Array {
+            elem, elem_name, ..
+        }) = self.types.get(tn).cloned()
+        else {
+            return None;
+        };
+        self.const_agg_rows(e, elem.max(1), elem_name, dims, env)
+    }
+
+    fn const_agg_rows(
+        &mut self,
+        e: &SyntaxNode,
+        elem: usize,
+        elem_name: Option<String>,
+        dims: &[(i64, usize)],
+        env: &HashMap<String, Value>,
+    ) -> Option<Expr> {
+        let (lo, n) = dims[0];
+        let n = n.max(1);
+        if dims.len() == 1 {
+            return self.array_aggregate_specs(e, n, lo, elem, elem_name, env);
+        }
+        let kids = real_children(e);
+        let scan = self.array_agg_scan(&kids, env)?;
+        if !scan.named.is_empty() || scan.others.is_some() || scan.positional.len() != n {
+            return None;
+        }
+        let mut parts = Vec::with_capacity(n);
+        for &pi in scan.positional.iter() {
+            let row = kids[pi].clone();
+            parts.push(self.const_agg_rows(&row, elem, elem_name.clone(), &dims[1..], env)?);
+        }
+        Some(Expr::Concat(parts))
+    }
+
     /// Lower an enum-typed aggregate slot: a char literal folds to its
     /// declaration-order position (the generic lowering treats `'0'/'1'`
     /// as 1-bit std_logic and any other char as 8-bit ASCII — wrong for
