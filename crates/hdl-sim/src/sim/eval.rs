@@ -147,9 +147,17 @@ impl Simulator {
     /// Bit-select `e[msb:lsb]` with runtime bounds.
     fn eval_sel(&self, e: &Expr, msb: &Expr, lsb: &Expr, locals: Option<&Vec<Value>>) -> Value {
         let v = self.eval_tree(e, locals);
-        let msb = self.eval_tree(msb, locals).to_u64().unwrap_or(0) as usize;
-        let lsb = self.eval_tree(lsb, locals).to_u64().unwrap_or(0) as usize;
-        v.slice(msb, lsb)
+        let m = self.eval_tree(msb, locals).to_u64().unwrap_or(0) as usize;
+        let l = self.eval_tree(lsb, locals).to_u64().unwrap_or(0) as usize;
+        let mut out = v.slice(m, l);
+        // A real-typed record field keeps its IEEE-754 marker at the value
+        // level: `Value::slice` clears it, and an unmarked f64 bit pattern
+        // flowing into a function frame (or any typed consumer) reads as
+        // its raw integer pattern instead of the real value.
+        if self.sel_real_len(e, msb, lsb, locals.map(|lv| lv.len())) {
+            out.real = true;
+        }
+        out
     }
 
     /// `sig'length` / `sig'high` / `sig'low` — attribute reads on signals

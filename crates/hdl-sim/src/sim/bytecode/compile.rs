@@ -164,7 +164,14 @@ impl Simulator {
                 {
                     return false;
                 }
-                p.ops.push(Op::Sel);
+                // A real-typed record field keeps its IEEE-754 marker: the
+                // interpreted path marks the slice in `eval_sel`; the
+                // compiled path needs the flag baked as a distinct op.
+                if self.sel_real_len(e, msb, lsb, locals_len) {
+                    p.ops.push(Op::SelReal);
+                } else {
+                    p.ops.push(Op::Sel);
+                }
             }
             Expr::Idx { e, i } => {
                 if !self.emit_expr(i, locals_len, p) {

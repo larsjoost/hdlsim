@@ -36,6 +36,15 @@ pub(super) fn ce_call(
     let f = ce_pick(&cands, &argv)?;
     // Fill the omitted actuals from the recorded defaults.
     ce_fill_defaults(f, &mut argv);
+    // A `real` formal's actual is an f64 bit pattern: mark it real so the
+    // body's arithmetic reads the number, not the pattern as an integer
+    // (Value::slice clears the marker — same boundary rule as the
+    // simulator's func_frame).
+    for (i, v) in argv.iter_mut().enumerate() {
+        if f.args.get(i).map(|a| a.2 == "real").unwrap_or(false) && v.width() == 64 {
+            v.real = true;
+        }
+    }
     let depth = CE_DEPTH.with(|d| d.get());
     if depth >= CE_MAX_DEPTH {
         return None; // recursive const-eval: not constant
