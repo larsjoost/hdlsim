@@ -74,6 +74,14 @@ static IEEE_UNITS: &[(&str, &str)] = &[
         "ieee_std_context",
         include_str!("../../stdlib/ieee/std_context.vhd"),
     ),
+    (
+        "vital_timing",
+        include_str!("../../stdlib/ieee/vital_timing.vhd"),
+    ),
+    (
+        "vital_primitives",
+        include_str!("../../stdlib/ieee/vital_primitives.vhd"),
+    ),
 ];
 
 /// `ieee_proposed`: the pre-2008 name of the same packages
