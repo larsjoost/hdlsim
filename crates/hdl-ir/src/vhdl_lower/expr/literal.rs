@@ -140,12 +140,23 @@ impl<'a> Lower<'a> {
 
     /// Character literal: the std_logic alphabet keeps its 1-bit value
     /// ('0'/'1'/'z', the rest X); any other character is an 8-bit ASCII
-    /// `character` value. `None` when `t` is not a character literal.
+    /// `character` value. In a string-typed context (`str_ctx` — a string
+    /// target's RHS/initializer, a string-returning function's return) every
+    /// character literal is 8-bit ASCII text: `'H'` is character 0x48 there,
+    /// not the 1-bit std_logic weak-high X. `None` when `t` is not a
+    /// character literal.
     fn char_literal_value(&self, t: &str) -> Option<Expr> {
         if !(t.starts_with('\'') && t.ends_with('\'') && t.len() == 3) {
             return None;
         }
         let c = t.as_bytes()[1];
+        if self.str_ctx {
+            return Some(Expr::Lit(Value::from_bits(
+                (0..8)
+                    .map(|j| if (c >> j) & 1 == 1 { V1 } else { V0 })
+                    .collect(),
+            )));
+        }
         let b = match c.to_ascii_lowercase() {
             b'0' => V0,
             b'1' => V1,

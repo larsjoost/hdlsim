@@ -62,6 +62,7 @@ fn corpus_groups() -> Vec<(String, Vec<PathBuf>)> {
     for sub in [
         "verilog",
         "vhdl",
+        "vhdl-ieee-dummy",
         "vhdl-vunit",
         "vhdl-uvvm",
         "vhdl-pyunit",
@@ -259,20 +260,38 @@ fn compile_group(sub: &str, files: &[PathBuf]) -> LibraryManager {
     if let Some(c) = hdl_lib::cache::Cache::open(shared_cache_dir().clone()) {
         mgr.enable_cache(c);
     }
+    register_group_libraries(&mut mgr, sub, &dir);
+    let mut design = hdl_ir::Design::default();
+    mgr.compile_files(&mut design, files);
+    mgr
+}
+
+/// Register a group's directory under the logical library names its files
+/// declare in `library` clauses (see `compile_group`).
+fn register_group_libraries(mgr: &mut LibraryManager, sub: &str, dir: &Path) {
     match sub {
         "vhdl" => {
-            mgr.add_library_dir("neorv32", &dir);
-            mgr.add_library_dir("unisim", &dir);
-            mgr.add_library_dir("work", &dir);
+            mgr.add_library_dir("neorv32", dir);
+            mgr.add_library_dir("unisim", dir);
+            mgr.add_library_dir("work", dir);
+            // The Xilinx UNISIM VHDL sources reference `IEEE_dummy.VITAL_*`
+            // (Vivado maps IEEE_dummy onto its bundled VITAL packages); the
+            // corpus ships minimal stubs of those two packages.
+            mgr.add_library_dir("ieee_dummy", &corpus_dir().join("vhdl-ieee-dummy"));
+        }
+        // The IEEE_dummy VITAL stubs resolve each other within their own dir.
+        "vhdl-ieee-dummy" => {
+            mgr.add_library_dir("ieee_dummy", dir);
+            mgr.add_library_dir("work", dir);
         }
         // VUnit's own sources live in their own library so their `work.*`
         // references resolve within the group (not to same-named GHDL units).
         // Its test sources also reference `vunit_lib.*` (the logical name its
         // compile script uses) and `osvvm.*` (the OSVVM sources kept in `vhdl/`).
         "vhdl-vunit" => {
-            mgr.add_library_dir("vunit", &dir);
-            mgr.add_library_dir("vunit_lib", &dir);
-            mgr.add_library_dir("work", &dir);
+            mgr.add_library_dir("vunit", dir);
+            mgr.add_library_dir("vunit_lib", dir);
+            mgr.add_library_dir("work", dir);
             mgr.add_library_dir("osvvm", &corpus_dir().join("vhdl"));
         }
         // UVVM's sources reference each other both as `work.*` and as
@@ -280,16 +299,16 @@ fn compile_group(sub: &str, files: &[PathBuf]) -> LibraryManager {
         // three logical names onto the same tree), so register all of them
         // on the group's own directory.
         "vhdl-uvvm" => {
-            mgr.add_library_dir("uvvm_util", &dir);
-            mgr.add_library_dir("uvvm_assertions", &dir);
-            mgr.add_library_dir("uvvm_vvc_framework", &dir);
-            mgr.add_library_dir("work", &dir);
+            mgr.add_library_dir("uvvm_util", dir);
+            mgr.add_library_dir("uvvm_assertions", dir);
+            mgr.add_library_dir("uvvm_vvc_framework", dir);
+            mgr.add_library_dir("work", dir);
         }
         // GHDL's pyunit examples: the StopWatch example maps its `Utilities`
         // package onto the logical library name `lib_Utilities`.
         "vhdl-pyunit" => {
-            mgr.add_library_dir("work", &dir);
-            mgr.add_library_dir("lib_utilities", &dir);
+            mgr.add_library_dir("work", dir);
+            mgr.add_library_dir("lib_utilities", dir);
         }
         // GHDL's bundled vendor libraries (see ghdl_libs_groups): each
         // source-holding dir is registered as `work` and under the vendor's
@@ -302,18 +321,15 @@ fn compile_group(sub: &str, files: &[PathBuf]) -> LibraryManager {
                 .next()
                 .unwrap()
                 .to_string();
-            mgr.add_library_dir("work", &dir);
-            mgr.add_library_dir(&vendor, &dir);
+            mgr.add_library_dir("work", dir);
+            mgr.add_library_dir(&vendor, dir);
         }
         // OSVVM model tree (see register_osvvm_libraries).
-        _ if sub.starts_with("vhdl-osvvm/") => register_osvvm_libraries(&mut mgr, &dir),
+        _ if sub.starts_with("vhdl-osvvm/") => register_osvvm_libraries(mgr, dir),
         _ => {
-            mgr.add_library_dir("work", &dir);
+            mgr.add_library_dir("work", dir);
         }
     }
-    let mut design = hdl_ir::Design::default();
-    mgr.compile_files(&mut design, files);
-    mgr
 }
 
 /// OSVVM model tree: `work` is the group's own directory (per-testbench
