@@ -307,3 +307,31 @@ pub(super) struct Lower<'a> {
     /// transcript and in signal names.
     pub(super) gen_path: Vec<String>,
 }
+
+impl Lower<'_> {
+    /// Module-signal name for a declaration in the current lexical scope:
+    /// inside a generate the gen_path prefix keeps per-iteration module
+    /// signals distinct — the elaborator joins flat signal names from this,
+    /// and a bare name would make every iteration's block-local signal one
+    /// shared signal. The `names` bindings stay per-scope with the bare
+    /// source name, so body references still resolve naturally.
+    pub(super) fn module_sig_name(&self, n: &str) -> String {
+        if self.gen_path.is_empty() {
+            n.to_string()
+        } else {
+            format!("{}.{}", self.gen_path.join("."), n)
+        }
+    }
+
+    /// Hidden signal name for a record/array constant: gen_path-aware so
+    /// each generate iteration materializes its own slot — a shared
+    /// `__const_<n>` would freeze iteration 0's value for the rest. The
+    /// reference-side lookups construct this through the same helper.
+    pub(super) fn hidden_const_name(&self, n: &str) -> String {
+        if self.gen_path.is_empty() {
+            format!("__const_{}", n)
+        } else {
+            format!("__const_{}_{}", self.gen_path.join("."), n)
+        }
+    }
+}
