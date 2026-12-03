@@ -73,8 +73,9 @@ fn deps_file_name_only_and_missing_inputs() {
     assert!(dispatch(&["deps".to_string()]).is_err());
 }
 
-/// CLI: `--format json` prints the top plus every compiled file mapped to its
-/// direct dependencies (tb instantiates counter), so a tree can be built.
+/// CLI: `--format json` prints the top plus every compiled file mapped to
+/// its direct dependencies as tagged entries (`{"file": path}` /
+/// `{"builtin": {library, unit}}`), so a tree can be built.
 #[test]
 fn deps_json_format_lists_direct_dependencies() {
     let ex = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
@@ -108,13 +109,21 @@ fn deps_json_format_lists_direct_dependencies() {
     // The tb's direct deps contain the DUT; the DUT has no outgoing edges.
     // ("/counter.v" — with slash — so tb_counter.v does not match.)
     assert!(
-        entry("/tb_counter.v")
-            .iter()
-            .any(|d| d.as_str().unwrap().ends_with("/counter.v")),
+        entry("/tb_counter.v").iter().any(|d| d["file"]
+            .as_str()
+            .is_some_and(|f| f.ends_with("/counter.v"))),
         "{:?}",
         files
     );
     assert!(entry("/counter.v").is_empty(), "{:?}", files);
+    // Dep entries are tagged objects, never raw paths: file entries carry
+    // "file", and there is no string that could be mistaken for a path.
+    for deps in entry("/tb_counter.v") {
+        assert!(
+            deps.get("file").is_some() || deps.get("builtin").is_some(),
+            "untagged dep entry {deps}"
+        );
+    }
 }
 
 /// The missing-unit fixture: a tb that directly instantiates one entity that
@@ -215,6 +224,36 @@ fn deps_missing_units_cli_warns_and_exits_zero() {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid json");
     assert_eq!(v["missing"][0]["unit"], "deps_missing_dut");
     assert_eq!(v["missing"][0]["referenced_by"], "deps_missing_tb");
+    // Builtin units are structured records, never pseudo-path strings: no
+    // `<builtin ...>` appears anywhere, `builtin_units` describes the unit,
+    // and the tb's deps reference it by its tagged object.
+    let out_str = String::from_utf8_lossy(&out.stdout);
+    assert!(!out_str.contains("<builtin"), "{out_str}");
+    let builtins = v["builtin_units"].as_array().expect("builtin_units array");
+    let std_logic = builtins
+        .iter()
+        .find(|b| b["library"] == "ieee" && b["unit"] == "std_logic_1164")
+        .expect("builtin_units lists ieee:std_logic_1164");
+    assert!(std_logic["deps"].is_array(), "{std_logic}");
+    let files = v["files"].as_object().expect("files object");
+    let tb_deps = files
+        .values()
+        .find(|deps| {
+            deps.as_array().is_some_and(|arr| {
+                arr.iter().any(|d| {
+                    d.get("builtin")
+                        .is_some_and(|b| b["unit"] == "std_logic_1164")
+                })
+            })
+        })
+        .and_then(|d| d.as_array())
+        .expect("a file's deps reference the builtin");
+    assert!(
+        tb_deps.iter().any(|d| d["file"]
+            .as_str()
+            .is_some_and(|f| f.ends_with("deps_present_dut.vhd"))),
+        "{tb_deps:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
