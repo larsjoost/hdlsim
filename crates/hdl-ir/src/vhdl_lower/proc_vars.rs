@@ -52,9 +52,15 @@ impl<'a> Lower<'a> {
             Some(tm) => self.resolve_type(tm, constraint, span),
             None => (32, false, None, false),
         };
-        let init_v = init
-            .as_ref()
-            .and_then(|e| self.lower_const_object_init(e, width));
+        let init_v = init.as_ref().and_then(|e| {
+            // A string-typed variable's initializer lowers alphabet literals
+            // as text — see `lower_fn_local_init`.
+            let saved_str = self.str_ctx;
+            self.str_ctx = type_mark.as_ref().is_some_and(|tm| self.string_typed(tm));
+            let v = self.lower_const_object_init(e, width);
+            self.str_ctx = saved_str;
+            v
+        });
         for n in &names {
             let id = module.signals.len() as SigId;
             // Key the elab real-range map by the flat signal name, never the

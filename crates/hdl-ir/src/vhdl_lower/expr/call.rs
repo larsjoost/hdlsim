@@ -20,6 +20,23 @@ impl<'a> Lower<'a> {
             .iter()
             .position(|k| k.kind() == SyntaxKind::Attr)
             .filter(|&i| name_pos0.is_none_or(|np| i < np));
+        // A postfix index over a call result (`std_ulogic'image(x)(2)`) arrives
+        // as a nested Call with the callee call as an expression child and no
+        // Name/Attr callee: lower as element reads over the callee expression.
+        if name_pos0.is_none() && attr_pos.is_none() {
+            let exprs: Vec<&SyntaxNode> = kids.iter().filter(|k| is_expr_node(k.kind())).collect();
+            if exprs.len() >= 2 {
+                let mut cur = self.lower_expr(exprs[0], env);
+                for idx in &exprs[1..] {
+                    let i = self.lower_expr(idx, env);
+                    cur = Expr::Idx {
+                        e: Box::new(cur),
+                        i: Box::new(i),
+                    };
+                }
+                return cur;
+            }
+        }
         if let Some(ex) = self.lower_attr_callee(e, env, &kids, attr_pos) {
             return ex;
         }
