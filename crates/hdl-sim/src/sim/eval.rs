@@ -267,12 +267,19 @@ impl Simulator {
     /// The signed-operand path of `eval_bin`: sign-extend both sides to the
     /// common width, then compare as i128 or run two's-complement arithmetic.
     pub(super) fn eval_bin_signed(&self, op: BinOp, lv: &Value, rv: &Value) -> Value {
-        // Shifts/rotates: the amount must not widen the result.
+        // Shifts/rotates: the amount must not widen the result. `*` widens
+        // to the sum of the operand widths (numeric_std), so the operands
+        // must be sign-extended to that width — the two's-complement
+        // identity only holds mod 2ⁿ, and a product kept mod 2ⁿ⁺ᵐ with
+        // operands extended only to max(n, m) would leak the extension's
+        // high terms into the widened result.
         let w = if matches!(
             op,
             BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
         ) {
             lv.width().max(1)
+        } else if op == BinOp::Mul {
+            lv.width().saturating_add(rv.width()).max(1)
         } else {
             lv.width().max(rv.width()).max(1)
         };
