@@ -12,9 +12,8 @@
 //! primitives, defparam, events, typedef/enum/struct/union, if/else,
 //! case/casez/casex (`unique`/`priority`/`inside`), assignments, `#delay`
 //! (incl. SV time literals), event controls, loops (incl. multi-index
-//! foreach), fork/join, disable, SV assertions, system task calls, concat/
-//! replication, part-selects, casts, and the full operator set (incl.
-//! `matches`).
+//! foreach), fork/join, disable, SV assertions (incl. `##N`/`[*N]`/`else`),
+//! `(* ... *)` attributes, named `end : label` blocks, system task calls, concat/replication, part-selects, casts, and the full operator set (incl. `matches`).
 
 use crate::cst::{SyntaxNode, TreeBuilder};
 use crate::diagnostic::Diagnostic;
@@ -329,6 +328,7 @@ impl<'a> Parser<'a> {
     fn parse_source_text(&mut self) {
         self.builder.start_node(SyntaxKind::Root);
         while self.peek().kind != TokenKind::Eof {
+            self.eat_attributes();
             if self.peek().kind == TokenKind::Directive {
                 self.parse_directive();
             } else if self.at_kw("module") || self.at_kw("macromodule") {

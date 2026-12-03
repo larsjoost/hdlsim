@@ -80,6 +80,7 @@
   "verilog/xilinx_unisim_OSERDESE2.v": "clean",
   "verilog/xilinx_unisim_RAM32M.v": "clean",
   "verilog/xilinx_unisim_RAM64M.v": "clean",
+  "verilog/xpm_cdc.sv": "clean",
   "vhdl-ghdl-extra/vhpi_001load_lib_mydesign.vhd": "clean",
   "vhdl-ghdl-extra/vpi_issue2133_mydesign.vhd": "clean",
   "vhdl-ghdl-extra/vpi_issue2856_mwe.vhd": "clean",

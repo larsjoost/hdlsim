@@ -418,3 +418,22 @@ fn parses_gate_delay_net_delay_and_decl_strengths() {
     assert!(decl.contains("(Delay"), "{}", decl);
     assert!(decl.contains("(Range"), "{}", decl);
 }
+
+#[test]
+fn parses_attribute_block_before_top_level_module() {
+    // `(* ... *)` on a module declaration (xpm_cdc.sv style).
+    let sexp = ok("(* XPM_MODULE = \"TRUE\", XPM_CDC = \"SINGLE\" *)\nmodule m;\nendmodule\n");
+    assert!(sexp.contains("(Module"), "{}", sexp);
+}
+
+#[test]
+fn parses_named_end_label_on_procedural_block() {
+    // `initial begin : cfg ... end : cfg` — the trailing label is consumed.
+    ok("module m;\ninitial begin : cfg\n  reg x;\n  x = 0;\nend : cfg\nendmodule\n");
+}
+
+#[test]
+fn parses_named_end_label_on_generate_block() {
+    // `generate if (c) begin : a ... end : a else begin : b ... end : b endgenerate`.
+    ok("module m;\ngenerate\nif (1) begin : a\n  assign x = 1'b0;\nend : a\nelse begin : b\n  assign x = 1'b1;\nend : b\nendgenerate\nendmodule\n");
+}

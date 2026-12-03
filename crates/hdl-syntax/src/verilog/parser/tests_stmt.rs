@@ -359,3 +359,40 @@ fn parses_foreach_multi_index_header() {
     // Single-index form still parses.
     ok("module m; int a [0:3]; initial foreach (a[k]) a[k] = k; endmodule\n");
 }
+
+#[test]
+fn parses_sva_cycle_delay_repetition_and_else_action() {
+    // xpm_cdc.sv style: `assume property (@(posedge clk) a |-> ##1 b [*2]) else ...`
+    let src = "module m (input wire clk, input wire a, output reg b);\n\
+                   if (1) begin : chk\n\
+                   assume property (@(posedge clk) ! $stable(a) |-> ##1 $stable(a) [*2])\n\
+                   else\n                     $error(\"unstable\");\n\
+                   end : chk\n\
+                   assert property (@(posedge clk) a |=> b [*1:3]);\n\
+                   assume property (@(posedge clk) a |-> ##[1:2] b);\n\
+                   endmodule\n";
+    let (parsed, _db) = parse_str(src);
+    assert!(
+        parsed
+            .diags
+            .iter()
+            .all(|d| d.severity != crate::diagnostic::Severity::Error),
+        "{:?}",
+        parsed.diags
+    );
+    let kinds: Vec<SyntaxKind> = parsed.root.descendants().map(|n| n.kind()).collect();
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| **k == SyntaxKind::AssumeProperty)
+            .count(),
+        2
+    );
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|k| **k == SyntaxKind::AssertProperty)
+            .count(),
+        1
+    );
+}

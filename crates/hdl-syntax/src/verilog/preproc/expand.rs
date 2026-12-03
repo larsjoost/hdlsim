@@ -151,9 +151,13 @@ pub(crate) fn substitute_formals(body: &str, formals: &[String], actuals: &[Stri
         if !name.is_empty() {
             if let Some(pos) = formals.iter().position(|f| f == &name) {
                 out.push_str(actuals.get(pos).map(String::as_str).unwrap_or(""));
-                i += name.len();
-                continue;
+            } else {
+                // Copy the whole identifier: advancing one char would let a
+                // formal match the tail of a longer name (`d` inside `end`).
+                out.push_str(&name);
             }
+            i += name.len();
+            continue;
         }
         let ch_len = utf8_len(bytes[i]);
         out.push_str(&body[i..i + ch_len]);

@@ -175,7 +175,17 @@ impl super::Parser<'_> {
         if !self.eat_kw("end") {
             self.error_here("expected `end`");
         }
+        self.eat_end_label();
         self.builder.finish_node();
+    }
+
+    /// Optional `: name` label after `end` (named block close).
+    pub(super) fn eat_end_label(&mut self) {
+        if self.eat_punct(':') && self.peek().kind == TokenKind::Ident {
+            self.builder.start_node(SyntaxKind::Name);
+            self.bump();
+            self.builder.finish_node();
+        }
     }
 
     /// `if (cond) stmt [else stmt]`.
