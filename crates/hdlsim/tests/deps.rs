@@ -3,6 +3,7 @@
 //! the DUT file — for both Verilog and VHDL.
 
 use hdlsim::commands::dispatch;
+use std::path::PathBuf;
 
 /// One library compile (`mgr.compile_files`) of `dir/tb` plus its DUT, then
 /// elaborate: the compiled-file list must contain both the DUT and the tb.
@@ -114,4 +115,121 @@ fn deps_json_format_lists_direct_dependencies() {
         files
     );
     assert!(entry("/counter.v").is_empty(), "{:?}", files);
+}
+
+/// The missing-unit fixture: a tb that directly instantiates one entity that
+/// exists (`deps_present_dut`) and one that exists nowhere
+/// (`deps_missing_dut`). Direct entity instantiation — component
+/// instantiations lower as bound stubs and never resolve as missing.
+fn missing_unit_fixture(tag: &str) -> PathBuf {
+    // The tag keeps concurrent tests (threads share the process id) apart.
+    let dir =
+        std::env::temp_dir().join(format!("hdlsim_deps_missing_{tag}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("deps_missing_tb.vhd"),
+        "\
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity deps_missing_tb is
+end entity deps_missing_tb;
+
+architecture sim of deps_missing_tb is
+begin
+  u_dut : entity work.deps_present_dut;
+  u_bad : entity work.deps_missing_dut;
+end architecture sim;
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("deps_present_dut.vhd"),
+        "\
+library ieee;
+use ieee.std_logic_1164.all;
+
+entity deps_present_dut is
+end entity deps_present_dut;
+
+architecture rtl of deps_present_dut is
+begin
+end architecture rtl;
+",
+    )
+    .unwrap();
+    dir
+}
+
+/// Library level: the scan finds the missing unit (with the resolver's
+/// searched-libraries detail) and completes the rest of the closure — the
+/// present DUT compiles even though elaboration fails.
+#[test]
+fn deps_missing_units_scan_completes_closure() {
+    let dir = missing_unit_fixture("scan");
+    let mut mgr = hdl_lib::LibraryManager::new();
+    mgr.add_library_dir("work", &dir);
+    let mut design = hdl_ir::Design::default();
+    mgr.compile_files(&mut design, &[dir.join("deps_missing_tb.vhd")]);
+    assert!(hdl_ir::elab::elaborate_with(&mut design, "deps_missing_tb", &mut mgr).is_err());
+    let missing = hdl_ir::elab::unresolved_instance_targets(&mut design, &mut mgr);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].name.eq_ignore_ascii_case("deps_missing_dut"));
+    assert!(missing[0].detail.is_some(), "{missing:?}");
+    let files: Vec<String> = mgr
+        .compiled_files()
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect();
+    assert!(
+        files.iter().any(|f| f.ends_with("deps_present_dut.vhd")),
+        "{files:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// CLI: exit 0, `warning[W0601]` on stderr naming the missing unit, the
+/// resolvable file on stdout (text and as the JSON `missing` list).
+#[test]
+fn deps_missing_units_cli_warns_and_exits_zero() {
+    let dir = missing_unit_fixture("cli");
+    let base = |fmt: &str| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+        c.arg("--no-cache")
+            .args(["deps", "--top", "deps_missing_tb", "--format", fmt, "-L"])
+            .arg(format!("work={}", dir.display()))
+            .arg(dir.join("deps_missing_tb.vhd"));
+        c
+    };
+    let out = base("text").output().expect("hdlsim runs");
+    assert!(out.status.success(), "{:?}", out.stderr);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("warning[W0601]"), "{err}");
+    assert!(err.contains("deps_missing_dut"), "{err}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("deps_present_dut.vhd"), "{stdout}");
+    assert!(!stdout.contains("deps_missing_dut.vhd"), "{stdout}");
+
+    let out = base("json").output().expect("hdlsim runs");
+    assert!(out.status.success(), "{:?}", out.stderr);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid json");
+    assert_eq!(v["missing"][0]["unit"], "deps_missing_dut");
+    assert_eq!(v["missing"][0]["referenced_by"], "deps_missing_tb");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A design whose elaboration fails for a reason other than a missing unit
+/// (here: an unknown top) still fails `deps` — the missing-unit tolerance
+/// does not mask unrelated errors.
+#[test]
+fn deps_unknown_top_still_fails() {
+    let ex = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+        .arg("--no-cache")
+        .args(["deps", "--top", "no_such_top", "-L"])
+        .arg(format!("work={}/counter", ex))
+        .arg(format!("{}/counter/tb_counter.v", ex))
+        .output()
+        .expect("hdlsim runs");
+    assert_eq!(out.status.code(), Some(1), "{:?}", out.stderr);
 }
