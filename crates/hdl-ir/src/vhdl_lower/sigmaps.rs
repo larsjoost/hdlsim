@@ -125,6 +125,22 @@ pub enum TypeInfo {
     Handle,
 }
 
+/// Position of a character literal (`'S'`) in an enumeration's literal
+/// list: the literals are stored lowercased.
+pub(crate) fn enum_char_pos(lits: &[String], text: &str) -> Option<usize> {
+    let c = text.trim_matches('\'').to_ascii_lowercase();
+    lits.iter().position(|l| *l == c)
+}
+
+/// Enumerations whose char-literal elements must keep the metabit/ASCII
+/// lowering: `character` (256 literals — ASCII IS its position),
+/// std_ulogic/std_logic (the 9-value alphabet — the metabit path is the
+/// proven std_logic machinery), and bit ('0'→0, '1'→1 is already its
+/// position).
+pub(crate) fn enum_char_pos_disabled(lits: &[String]) -> bool {
+    lits.len() == 256 || lits == ["u", "x", "0", "1", "z", "w", "l", "h", "-"] || lits == ["0", "1"]
+}
+
 /// A protected type's layout: state variables as (name, width, lsb, signed)
 /// in declaration order (first declared = MSB of the object word), plus the
 /// method names declared in the protected header.

@@ -59,6 +59,7 @@ pub use context::{
     context_libraries, context_unit_libs, context_units, declared_unit_names,
     package_inst_target_units,
 };
+mod agg_shape;
 mod arch;
 mod attrs;
 mod call_refs;

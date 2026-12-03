@@ -172,9 +172,20 @@ impl Simulator {
                 let n = v.to_u64().unwrap_or(1);
                 Value::from_u64(32, (64 - n.leading_zeros()).max(1) as u64)
             }
-            // VHDL `type'val(x)` / `type'pos(x)` — numeric identity (width is
-            // applied by a Resize at the lower site).
-            "$val" | "$pos" if !args.is_empty() => self.eval_expr(&args[0], locals),
+            // VHDL `type'val(x)` / `type'pos(x)`. 'pos zero-extends to the
+            // 32-bit integer result — positions are non-negative, so a
+            // narrow enum's stored bits must not sign-extend
+            // (`VitalTableSymbolType'pos('S')` is 22, not -10). 'val keeps
+            // the argument's value; the lower site's Resize applies the
+            // prefix type's width.
+            "$pos" if !args.is_empty() => {
+                let v = self.eval_expr(&args[0], locals);
+                match v.to_u64() {
+                    Some(n) => Value::from_u64(32, n),
+                    None => Value::x(32),
+                }
+            }
+            "$val" if !args.is_empty() => self.eval_expr(&args[0], locals),
             "unsigned" | "signed" => self.eval_expr(&args[0], locals),
             // std.standard `now` — current simulation time in fs.
             "$now" => Value::from_u64(64, self.time),

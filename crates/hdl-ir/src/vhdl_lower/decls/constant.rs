@@ -4,6 +4,7 @@
 //! of `decls.rs` to keep every function at its standards baseline.
 
 use super::*;
+use crate::vhdl_lower::sigmaps::{enum_char_pos, enum_char_pos_disabled};
 
 /// Parsed header of a `constant name(s) : mark [range] := init;`
 /// declaration: the declared names, the type mark, the type-part
@@ -52,6 +53,15 @@ impl<'a> Lower<'a> {
         let saved_str = self.str_ctx;
         self.str_ctx = want_str;
         let ex = match type_mark {
+            Some(tm)
+                if init.kind() == SyntaxKind::CharLiteral || {
+                    let t = self.text(&init);
+                    t.len() == 3 && t.starts_with('\'') && t.ends_with('\'')
+                } =>
+            {
+                self.const_enum_char(&init, tm, d.span())
+                    .unwrap_or_else(|| self.lower_expr(&init, &env))
+            }
             Some(tm) if init.kind() == SyntaxKind::Aggregate => {
                 self.const_agg_expr(&init, tm, p.constraint.as_ref(), &env, d.span())
             }
@@ -230,9 +240,9 @@ impl<'a> Lower<'a> {
     }
 
     /// Array-typed aggregate: the decl constraint gives the element count
-    /// and low bound; without one the type's resolved width does (via
-    /// `array_agg_len`). `None` from `lower_array_aggregate` (unplaceable
-    /// choice) falls back to the generic expression lowering.
+    /// and low bound; without one the aggregate's own nesting does (see
+    /// [`Self::positional_agg_dims`]). `None` from `lower_array_aggregate`
+    /// (unplaceable choice) falls back to the generic expression lowering.
     fn const_array_agg(
         &mut self,
         init: &SyntaxNode,
@@ -249,17 +259,57 @@ impl<'a> Lower<'a> {
                 let lo = self.range_low(c, env).unwrap_or(0);
                 (Some(n), lo)
             }
-            None => {
-                let w = self.resolve_type(tm, None, span).0;
-                self.array_agg_len(w, elem)
-            }
+            None => match self.positional_agg_dims(init, &tn) {
+                Some(dims) if !dims.is_empty() => (Some(dims[0].1), dims[0].0),
+                // Named-choice aggregates (enum choices, `others`) are not
+                // positional — the type's resolved width gives the element
+                // count, as before.
+                _ => {
+                    let w = self.resolve_type(tm, None, span).0;
+                    self.array_agg_len(w, elem)
+                }
+            },
         };
+        // Multi-dim positional aggregates (2-D+ table constants): rows
+        // lower as sub-aggregates — the 1-D slot path Resize-truncates
+        // each row to the cell width, keeping only the last cell per row.
+        let mdims: Option<Vec<(i64, usize)>> = match constraint {
+            Some(c) if !self.text(c).contains("<>") => {
+                let cd = self.constraint_dims(c);
+                (cd.len() >= 2).then_some(cd)
+            }
+            None => self.positional_agg_dims(init, &tn).filter(|d| d.len() >= 2),
+            _ => None,
+        };
+        if let Some(dims) = mdims {
+            if let Some(flat) = self.const_agg_flat_rows(init, &tn, &dims, env) {
+                return flat;
+            }
+        }
         match n {
             Some(n) if n > 0 => self
                 .lower_array_aggregate(init, &tn, n, lo, env)
                 .unwrap_or_else(|| self.lower_expr(init, env)),
             _ => self.lower_expr(init, env),
         }
+    }
+
+    /// Scalar enumeration-typed constant with a char-literal initializer:
+    /// fold to the literal's declaration-order position (`constant s :
+    /// vital_state_symbol_type := 'S';` — the generic lowering stores
+    /// 8-bit ASCII, not the enum position). The std_logic alphabet, bit,
+    /// and `character` keep the generic path, as does any other shape.
+    fn const_enum_char(&mut self, init: &SyntaxNode, tm: &SyntaxNode, span: Span) -> Option<Expr> {
+        let tn = self.text(tm).rsplit('.').next()?.to_ascii_lowercase();
+        let Some(TypeInfo::Enum(lits)) = self.types.get(&tn) else {
+            return None;
+        };
+        if enum_char_pos_disabled(lits) {
+            return None;
+        }
+        let pos = enum_char_pos(lits, &self.text(init))?;
+        let (w, _, _, _) = self.resolve_type(tm, None, span);
+        Some(Expr::Lit(Value::from_u64(w.max(1), pos as u64)))
     }
 
     /// Builtin 1-D vectors (std_ulogic_vector, bit_vector, string,

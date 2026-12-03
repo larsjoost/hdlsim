@@ -293,6 +293,14 @@ impl<'a> Lower<'a> {
         is_real: bool,
     ) {
         match self.types.get(base_name).cloned() {
+            // An enumeration subtype keeps the base's literal list (LRM
+            // 1076 §5.3 — a subtype has its base's type, the range only
+            // narrows the legal values): positions stay base-aligned, so
+            // char literals, aggregates, and `'pos` of the subtype resolve
+            // through the same literals as the base.
+            Some(TypeInfo::Enum(lits)) => {
+                self.types.insert(name.clone(), TypeInfo::Enum(lits));
+            }
             Some(mut ti @ (TypeInfo::Record { .. } | TypeInfo::Array { .. })) => {
                 // An array subtype's constraint bounds its objects:
                 // carry it in the dims so signal declarations,

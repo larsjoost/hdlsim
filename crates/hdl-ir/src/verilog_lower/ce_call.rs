@@ -116,9 +116,19 @@ fn ce_builtin(
             Value::x(w)
         }));
     }
-    // VHDL `type'val(x)` / `type'pos(x)` — numeric identity (the 'val
-    // result width is applied by a Resize at the lower site).
-    if (name == "$val" || name == "$pos") && args.len() == 1 {
+    // VHDL `type'val(x)` / `type'pos(x)`. 'pos zero-extends to the 32-bit
+    // integer result (positions are non-negative — a narrow enum's bits
+    // must not sign-extend); 'val is identity (the lower site's Resize
+    // applies the prefix type's width).
+    if name == "$pos" && args.len() == 1 {
+        return Some(
+            ce_impl(&args[0], env, funcs, extras, slots).map(|v| match v.to_u64() {
+                Some(n) => Value::from_u64(32, n),
+                None => Value::x(32),
+            }),
+        );
+    }
+    if name == "$val" && args.len() == 1 {
         return Some(ce_impl(&args[0], env, funcs, extras, slots));
     }
     None
