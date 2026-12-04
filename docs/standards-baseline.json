@@ -14,7 +14,6 @@
     "crates/hdl-ir/src/vhdl_lower/process.rs": 1,
     "crates/hdl-ir/src/vhdl_lower/types.rs": 1,
     "crates/hdl-ir/src/vhdl_lower/types/decl.rs": 1,
-    "crates/hdlsim/src/commands/globals.rs": 1,
     "crates/hdlsim/src/commands/prove.rs": 1
   }
 }
