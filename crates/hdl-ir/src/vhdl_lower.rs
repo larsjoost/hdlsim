@@ -198,6 +198,7 @@ impl<'a> Lower<'a> {
             pkg_sig_types: HashMap::new(),
             pkg_sig_widths: HashMap::new(),
             sig_elem_rec: HashMap::new(),
+            sig_elem_arr: HashMap::new(),
             sig_arr_type: HashMap::new(),
             fn_open_slot_lens: Vec::new(),
             sig_width: HashMap::new(),
@@ -296,6 +297,7 @@ impl<'a> Lower<'a> {
             arith: self.arith_visible,
             sig_rec: self.sig_rec.clone(),
             sig_elem_rec: self.sig_elem_rec.clone(),
+            sig_elem_arr: self.sig_elem_arr.clone(),
             sig_arr_type: self.sig_arr_type.clone(),
             sig_width: self.sig_width.clone(),
             sig_dims: self.sig_dims.clone(),
@@ -321,6 +323,7 @@ impl<'a> Lower<'a> {
         self.sig_class.clear();
         self.sig_rec.clear();
         self.sig_elem_rec.clear();
+        self.sig_elem_arr.clear();
         self.sig_arr_type.clear();
         self.sig_width.clear();
         self.sig_dims.clear();
@@ -354,6 +357,7 @@ impl<'a> Lower<'a> {
         self.arith_visible |= m.arith;
         self.sig_rec = m.sig_rec;
         self.sig_elem_rec = m.sig_elem_rec;
+        self.sig_elem_arr = m.sig_elem_arr;
         self.sig_arr_type = m.sig_arr_type;
         self.sig_width = m.sig_width;
         self.sig_dims = m.sig_dims;

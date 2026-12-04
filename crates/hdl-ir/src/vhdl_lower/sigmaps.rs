@@ -20,6 +20,7 @@ pub struct SigMaps {
     pub(super) arith: bool,
     pub(super) sig_rec: HashMap<SigId, String>,
     pub(super) sig_elem_rec: HashMap<SigId, String>,
+    pub(super) sig_elem_arr: HashMap<SigId, String>,
     pub(super) sig_arr_type: HashMap<SigId, String>,
     pub(super) sig_width: HashMap<SigId, usize>,
     pub(super) sig_dims: HashMap<SigId, Vec<(i64, usize)>>,

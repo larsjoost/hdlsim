@@ -26,6 +26,9 @@ impl<'a> Lower<'a> {
         if name_pos0.is_none() && attr_pos.is_none() {
             let exprs: Vec<&SyntaxNode> = kids.iter().filter(|k| is_expr_node(k.kind())).collect();
             if exprs.len() >= 2 {
+                if let Some(ex) = self.postfix_elem_chain(&exprs, env) {
+                    return ex;
+                }
                 let mut cur = self.lower_expr(exprs[0], env);
                 for idx in &exprs[1..] {
                     let i = self.lower_expr(idx, env);
@@ -124,6 +127,55 @@ impl<'a> Lower<'a> {
             return ex;
         }
         self.dispatch_call(base_id, fname, args, &arg_nodes, named, env)
+    }
+
+    /// Element-of-element reads over an array-of-arrays signal
+    /// (`mx(0)(1)`, parser shape: nested Calls): the first index lowered
+    /// to a row-word read; further postfix indexes stride into the row
+    /// word by the row type's element width instead of nesting plain
+    /// `Idx` (which reads a single bit of the row). Returns `None` when
+    /// the base is not a signal-rooted row read — the caller keeps the
+    /// nested-`Idx` lowering for attribute-call bases.
+    fn postfix_elem_chain(
+        &mut self,
+        exprs: &[&SyntaxNode],
+        env: &HashMap<String, Value>,
+    ) -> Option<Expr> {
+        let cur = self.lower_expr(exprs[0], env);
+        let Expr::Idx { e: be, .. } = &cur else {
+            return None;
+        };
+        let Expr::Sig(sid) = &**be else {
+            return None;
+        };
+        let sid = *sid;
+        let mut ty = self
+            .sig_arr_type
+            .get(&sid)
+            .and_then(|tn| self.as_elem_array(tn))?;
+        let mut out = cur;
+        for (n, idx) in exprs[1..].iter().enumerate() {
+            let Some(TypeInfo::Array {
+                elem, elem_name, ..
+            }) = self.types.get(&ty).cloned()
+            else {
+                return None;
+            };
+            let i = self.lower_expr(idx, env);
+            out = Expr::Call {
+                name: "$const_idx".into(),
+                args: vec![out, i, Expr::Lit(Value::from_u64(32, elem.max(1) as u64))],
+                shapes: Vec::new(),
+            };
+            let stepped =
+                elem_name.filter(|en| matches!(self.types.get(en), Some(TypeInfo::Array { .. })));
+            match (stepped, n + 2 < exprs.len()) {
+                (Some(en), _) => ty = en,
+                (None, true) => return None,
+                (None, false) => {}
+            }
+        }
+        Some(out)
     }
 
     /// `c_vec(0).f(0)` — a selected-name chain as the callee: the parser

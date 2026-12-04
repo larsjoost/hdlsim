@@ -22,8 +22,11 @@ impl<'a> Lower<'a> {
         // Structural selected-name chain (`sig.f(i).g`, rooted at a
         // signal/constant/alias): walk field + index segments with
         // type tracking. Falls back to the per-shape handling below
-        // when the chain does not resolve this way.
-        if name.contains('.') {
+        // when the chain does not resolve this way. Multi-index chains
+        // (`mx(0)(1)`: an element of an element) route here too — the
+        // per-shape handler nests plain `Idx` and misses the row width.
+        let multi_idx = name.matches('(').count() >= 2;
+        if name.contains('.') || multi_idx {
             if let Some(ex) = self.lower_selected_chain(e, env) {
                 return ex;
             }

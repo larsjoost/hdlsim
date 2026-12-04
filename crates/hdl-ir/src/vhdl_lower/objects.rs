@@ -456,6 +456,21 @@ impl<'a> Lower<'a> {
         get(tn).or_else(|| self.access_inner.get(tn).and_then(|i| get(i)))
     }
 
+    /// Element type of an array-of-arrays type mark (`matrix_t` whose
+    /// element is itself an array): the structural chain walker steps to
+    /// the row type after the first index and addresses elements within
+    /// the row by stride.
+    pub(super) fn as_elem_array(&self, tn: &str) -> Option<String> {
+        let tn = tn.rsplit('.').next().unwrap_or(tn);
+        match self.types.get(tn) {
+            Some(TypeInfo::Array {
+                elem_name: Some(en),
+                ..
+            }) => matches!(self.types.get(en), Some(TypeInfo::Array { .. })).then(|| en.clone()),
+            _ => None,
+        }
+    }
+
     /// Record type at the end of a field path rooted at a record-typed signal
     /// (`sig.a.b` → the type of field `b`).
     pub(super) fn record_type_at_path(&self, base: &str, path: &[&str]) -> Option<String> {

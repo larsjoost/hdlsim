@@ -290,6 +290,11 @@ impl<'a> Lower<'a> {
             if let Some(en) = self.as_elem_record(tn) {
                 self.sig_elem_rec.insert(id, en);
                 self.sig_arr_type.insert(id, tn.clone());
+            } else if let Some(en) = self.as_elem_array(tn) {
+                // Array-of-arrays root: the structural chain walker steps
+                // to the row type after the first index.
+                self.sig_arr_type.insert(id, tn.clone());
+                self.sig_elem_arr.insert(id, en);
             }
             self.sig_array_dims(id, n, tn, s.constraint);
             self.sig_prot_object(module, id, n, tn);
