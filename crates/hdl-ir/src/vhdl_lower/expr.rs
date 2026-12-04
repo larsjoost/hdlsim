@@ -7,7 +7,7 @@
 
 use super::*;
 
-mod aggregate;
+pub(super) mod aggregate;
 mod attr_expr;
 mod call;
 pub(in crate::vhdl_lower) mod call_args;
@@ -255,11 +255,11 @@ impl<'a> Lower<'a> {
         &mut self,
         e: &SyntaxNode,
         n: usize,
-        lo: i64,
         elem: usize,
         elem_name: Option<String>,
+        rng: super::expr::aggregate::AggRange,
         env: &HashMap<String, Value>,
     ) -> Option<Expr> {
-        self.array_aggregate_specs(e, n, lo, elem, elem_name, env)
+        self.array_aggregate_specs(e, n, elem, elem_name, rng, env)
     }
 }

@@ -213,25 +213,6 @@ impl<'a> Lower<'a> {
         tn == "string" || self.type_elem.get(&tn) == Some(&8)
     }
 
-    /// Low bound of a declaration constraint's first range
-    /// (`(0 to 3)` → 0, `(2 downto 1)` → 2), const-folded.
-    pub(super) fn range_low(
-        &mut self,
-        c: &SyntaxNode,
-        env: &HashMap<String, Value>,
-    ) -> Option<i64> {
-        let sub = real_children(c)
-            .into_iter()
-            .find(|k| k.kind() == SyntaxKind::Range)?;
-        let first = real_children(&sub)
-            .into_iter()
-            .find(|k| is_expr_node(k.kind()))?;
-        let ex = self.lower_expr(&first, env);
-        self.ce_env(&ex, env)
-            .and_then(|v| v.to_u64())
-            .map(|v| v as i64)
-    }
-
     /// Low bound of a constraint's first range, folding only that bound with
     /// the registration env — a dynamic high bound (`string(1 to size)`)
     /// defeats a whole-range fold, and the direction decides which

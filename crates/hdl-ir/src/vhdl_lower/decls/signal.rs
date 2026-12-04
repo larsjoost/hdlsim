@@ -44,14 +44,16 @@ impl<'a> Lower<'a> {
         let total_width = width;
         let width = self.mem_row_width(type_mark.as_ref(), width);
         let kind = if real { SigKind::Real } else { SigKind::Wire };
-        let init = self.signal_init(init, total_width).or_else(|| {
-            // No explicit initializer: LRM 1076 §14.4.2 — the object takes
-            // its subtype's left value. Booleans store as 1-bit values
-            // (V0 = FALSE), so their left value is 0; other scalars keep
-            // the X default ('U' for std_ulogic, its left value, rendered
-            // as x; integer's left value is a separate consideration).
-            self.lrm_default_init(type_mark.as_ref(), width, mem)
-        });
+        let init = self
+            .signal_init(init, total_width, type_mark.as_ref(), constraint.as_ref())
+            .or_else(|| {
+                // No explicit initializer: LRM 1076 §14.4.2 — the object takes
+                // its subtype's left value. Booleans store as 1-bit values
+                // (V0 = FALSE), so their left value is 0; other scalars keep
+                // the X default ('U' for std_ulogic, its left value, rendered
+                // as x; integer's left value is a separate consideration).
+                self.lrm_default_init(type_mark.as_ref(), width, mem)
+            });
         let shape = SigShape {
             width,
             signed,
@@ -113,13 +115,31 @@ impl<'a> Lower<'a> {
         (names, type_mark, constraint, init)
     }
 
-    fn signal_init(&mut self, init: Option<SyntaxNode>, width: usize) -> Option<Value> {
+    fn signal_init(
+        &mut self,
+        init: Option<SyntaxNode>,
+        width: usize,
+        tm: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+    ) -> Option<Value> {
         init.and_then(|e| {
             let saved_w = self.agg_target_w;
-            if e.kind() == SyntaxKind::Aggregate {
+            let ex = if e.kind() == SyntaxKind::Aggregate {
                 self.agg_target_w = Some(width);
-            }
-            let ex = self.lower_expr(&e, &self.consts.clone());
+                // Type-driven fold (record field order; named index
+                // choices + others placed over the decl constraint) — the
+                // same dispatch constants use. The generic path replicates
+                // `others` across the whole width and drops index choices,
+                // so `(0 => '1', others => '0')` initialized all-'0'.
+                match tm {
+                    Some(tm) => {
+                        self.const_agg_expr(&e, tm, constraint, &self.consts.clone(), e.span())
+                    }
+                    None => self.lower_expr(&e, &self.consts.clone()),
+                }
+            } else {
+                self.lower_expr(&e, &self.consts.clone())
+            };
             self.agg_target_w = saved_w;
             self.ce(&ex)
         })
