@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Serialize;
+mod error;
 mod funcs;
 mod generics;
 mod inst;
@@ -25,6 +26,7 @@ mod params;
 mod remap;
 mod resolve_targets;
 
+pub use error::ElabError;
 use funcs::{dedup_functions, register_pkg_func_bodies};
 use params::{bind_param_variants, resolve_positional_params};
 pub use remap::{remap_expr, remap_stmt};
@@ -147,18 +149,6 @@ pub struct Flat {
 
 /// Elaborate `design` with `top` as the root. Params use defaults (overrides are
 /// applied per-instance during instantiation by the lowerer).
-/// Elaboration errors. `UnknownUnit` is retryable: a [`UnitResolver`] may load
-/// the missing unit and elaboration restarts.
-#[derive(Debug, thiserror::Error)]
-pub enum ElabError {
-    /// A design unit referenced by an instantiation is not compiled yet.
-    #[error("{where_}: unknown design unit '{name}'")]
-    UnknownUnit { name: String, where_: String },
-    /// Any other elaboration failure.
-    #[error("{0}")]
-    Message(String),
-}
-
 /// Resolution seam: when elaboration meets a design unit that is not in the
 /// `Design` yet, it asks the resolver to compile/load it into `design`
 /// (e.g. by searching libraries). Returns `Ok(true)` if the unit is now
@@ -569,5 +559,28 @@ mod tests {
         let mut d = two_module_design();
         d.modules[1].name = "renamed".into();
         assert!(elaborate(&d, "top").is_err());
+    }
+
+    #[test]
+    fn child_instance_error_carries_instance_path() {
+        let mut d = two_module_design();
+        d.modules[0].instances[0].conns = vec![Conn::ByName("missing".into())];
+        let err = elaborate(&d, "top").err().unwrap();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("while elaborating instance 'u0' of 'top'"),
+            "{msg}"
+        );
+        assert!(msg.contains("shorthand connection '.missing'"), "{msg}");
+    }
+
+    #[test]
+    fn unknown_unit_is_not_wrapped_in_context() {
+        // The on-demand-resolution retry loop matches on `UnknownUnit` by
+        // value, so `in_context` must leave it unwrapped.
+        let mut d = two_module_design();
+        d.modules[1].name = "renamed".into();
+        let err = elaborate(&d, "top").err().unwrap();
+        assert!(matches!(err, ElabError::UnknownUnit { .. }), "{err:?}");
     }
 }
