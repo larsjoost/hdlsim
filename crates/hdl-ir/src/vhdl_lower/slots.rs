@@ -12,6 +12,7 @@
 //! Extracted from subprogram.rs (pure move, no logic changes).
 
 use super::*;
+use hdl_syntax::expect_invariant;
 
 /// Per-call mutable collections threaded through a subprogram's
 /// declarative-item and body lowering: the slot list (name, width), the
@@ -308,14 +309,14 @@ impl<'a> Lower<'a> {
                 fb_asc,
             });
             self.formal_dyn.insert(formal, (lo, asc));
-            self.formal_dims
-                .insert(formal, hidden.last().expect("just pushed").dims.clone());
+            let last = expect_invariant!(hidden.last(), "just pushed");
+            self.formal_dims.insert(formal, last.dims.clone());
             for (nm, _) in [(format!("${n}_lo"), lo), (format!("${n}_asc"), asc)] {
                 Self::push_hidden_sig(&mut hidden_sigs, nm);
             }
             // Every dim slot id needs its frame-local entry too (one
             // SignalIr per SigId); dim 0's lo is the shared slot above.
-            for (d, (lod, nd)) in hidden.last().expect("just pushed").dims.iter().enumerate() {
+            for (d, (lod, nd)) in last.dims.iter().enumerate() {
                 let mut pair = vec![(format!("${n}_n{d}"), *nd)];
                 if d > 0 {
                     pair.insert(0, (format!("${n}_lo{d}"), *lod));

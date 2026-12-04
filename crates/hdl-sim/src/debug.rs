@@ -11,6 +11,7 @@
 use crate::events::{Observer, SimEvent};
 use hdl_ir::elab::Flat;
 use hdl_ir::Value;
+use hdl_syntax::expect_invariant;
 
 const BIT_CHARS: [char; 9] = ['0', '1', 'x', 'z', 'w', 'L', 'H', '-', 'U'];
 
@@ -35,9 +36,11 @@ pub fn fmt_value(v: &Value) -> String {
                 }
             }
             hex.push(
-                char::from_digit(val as u32, 16)
-                    .expect("val is a 4-bit nibble, so from_digit(16) succeeds")
-                    .to_ascii_uppercase(),
+                expect_invariant!(
+                    char::from_digit(val as u32, 16),
+                    "val is a 4-bit nibble, so from_digit(16) succeeds"
+                )
+                .to_ascii_uppercase(),
             );
         }
         hex

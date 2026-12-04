@@ -17,6 +17,7 @@ use super::{truthy, Control, Ev, Frame, Simulator, StmtMeta};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
 use hdl_ir::{Edge, ProcKind, Sens, Stmt};
+use hdl_syntax::expect_invariant;
 
 /// What to do next, decided by peeking at the top frame without holding
 /// a borrow across `exec_stmt`.
@@ -172,7 +173,7 @@ impl Simulator {
                     if !matches!(&cached, Some((id, _)) if *id == list) {
                         cached = Some((list, self.stmt_lists[list as usize].clone()));
                     }
-                    let (_, sl) = cached.as_ref().expect("list handle set above");
+                    let (_, sl) = expect_invariant!(cached.as_ref(), "list handle set above");
                     let s = &sl.stmts[pc as usize];
                     let m = &sl.meta[pc as usize];
                     if let Some(c) = self.exec_stmt_result(pid, s, m) {

@@ -4,6 +4,7 @@
 //! can use the kernel's imports; re-exported through `use value_util::*`.
 
 use super::*;
+use hdl_syntax::expect_invariant;
 
 /// Pack a string as a Value: first char in the high byte, MSB-first — the same
 /// layout as VHDL/Verilog string literals.
@@ -71,9 +72,11 @@ pub(super) fn vhdl_radix_string(v: &Value, radix: u32) -> String {
             });
         } else if known {
             out.push(
-                char::from_digit(digit, radix)
-                    .expect("digit < radix, so from_digit succeeds")
-                    .to_ascii_uppercase(),
+                expect_invariant!(
+                    char::from_digit(digit, radix),
+                    "digit < radix, so from_digit succeeds"
+                )
+                .to_ascii_uppercase(),
             );
         } else {
             out.push('X');

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::vhdl_lower::attrs::constraint_ranges;
+use hdl_syntax::expect_invariant;
 
 impl<'a> Lower<'a> {
     /// Lower one `type` declaration by form. Arm order matters: record is
@@ -406,9 +407,10 @@ impl<'a> Lower<'a> {
             Some(TypeInfo::Array { dims, .. }) if dims.is_empty() && constraint.is_some() => {
                 w.max(1)
                     * self
-                        .constraint_width(
-                            constraint.expect("match guard checked constraint.is_some()"),
-                        )
+                        .constraint_width(expect_invariant!(
+                            constraint,
+                            "match guard checked constraint.is_some()"
+                        ))
                         .max(1)
             }
             _ => w,

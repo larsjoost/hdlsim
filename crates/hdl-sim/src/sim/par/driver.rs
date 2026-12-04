@@ -29,6 +29,7 @@ use crate::sim::Simulator;
 use hdl_ir::elab::Flat;
 use hdl_ir::value::Value;
 use hdl_ir::SigId;
+use hdl_syntax::expect_invariant;
 use std::sync::Mutex;
 
 /// Lock a mutex, recovering from poisoning (a panicked holder still leaves
@@ -334,7 +335,7 @@ fn primary_loop(
         });
         io.bar.wait(); // B1: everyone posted
         let msgs: Vec<Msg> = (0..k)
-            .map(|p| mlock(&io.outbox[p]).take().expect("outbox posted"))
+            .map(|p| expect_invariant!(mlock(&io.outbox[p]).take(), "outbox posted"))
             .collect();
         let decision = decide(plan, &msgs, observers, io.inbox, state);
         io.bar.wait(); // B2: inboxes written

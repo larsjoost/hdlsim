@@ -5,6 +5,7 @@
 //! in `stmt_assign.rs`; split out of `verilog_lower.rs` to keep it at its
 //! standards baseline.
 
+use hdl_syntax::expect_invariant;
 use std::collections::HashMap;
 
 use super::const_eval::const_eval;
@@ -32,7 +33,8 @@ impl<'a> Lower<'a> {
                 })
             });
             if is_decl {
-                let np = name_pos.expect("is_decl is only true when name_pos was found");
+                let np =
+                    expect_invariant!(name_pos, "is_decl is only true when name_pos was found");
                 let n = self.text(&ik[np]);
                 if self.sig_id(&n).is_none() {
                     let id = (self.extra_base + self.extra_signals.len()) as SigId;
@@ -49,7 +51,8 @@ impl<'a> Lower<'a> {
                 if ik.get(np + 1).is_some_and(|k| self.text(k) == "=") {
                     if let Some(e) = ik.get(np + 2).filter(|e| is_expr_node(e.kind())) {
                         return Stmt::Assign {
-                            lhs: Expr::Sig(self.sig_id(&self.text(&ik[np])).expect(
+                            lhs: Expr::Sig(expect_invariant!(
+                                self.sig_id(&self.text(&ik[np])),
                                 "the signal was registered just above when it was missing",
                             )),
                             rhs: self.lower_expr(e, env),
@@ -184,7 +187,7 @@ impl<'a> Lower<'a> {
         if inits.is_empty() {
             Stmt::Null
         } else if inits.len() == 1 {
-            inits.pop().expect("checked inits.len() == 1")
+            expect_invariant!(inits.pop(), "checked inits.len() == 1")
         } else {
             Stmt::Block(inits)
         }
@@ -233,10 +236,10 @@ impl<'a> Lower<'a> {
         if dk.get(i + 1).is_some_and(|k| self.text(k) == "=") {
             if let Some(e) = dk.get(i + 2).filter(|e| is_expr_node(e.kind())) {
                 inits.push(Stmt::Assign {
-                    lhs: Expr::Sig(
-                        self.sig_id(&self.text(k))
-                            .expect("the signal was registered earlier in this declaration"),
-                    ),
+                    lhs: Expr::Sig(expect_invariant!(
+                        self.sig_id(&self.text(k)),
+                        "the signal was registered earlier in this declaration"
+                    )),
                     rhs: self.lower_expr(e, env),
                     nba: false,
                 });

@@ -130,11 +130,11 @@ fn register_pkg_aliases(lx: &mut Lower) {
         .iter()
         .filter(|(k, _)| k.contains("::"))
         .flat_map(|(k, v)| {
-            let bare = k
-                .rsplit("::")
-                .next()
-                .expect("rsplit always yields at least one item")
-                .to_string();
+            let bare = hdl_syntax::expect_invariant!(
+                k.rsplit("::").next(),
+                "rsplit always yields at least one item"
+            )
+            .to_string();
             v.iter().map(move |f| (bare.clone(), f.clone()))
         })
         .collect();

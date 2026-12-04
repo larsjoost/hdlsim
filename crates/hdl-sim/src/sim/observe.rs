@@ -8,6 +8,7 @@ use super::Simulator;
 use hdl_ir::elab::FlatSigId;
 use hdl_ir::fmt_time;
 use hdl_ir::value::Value;
+use hdl_syntax::expect_invariant;
 
 impl Simulator {
     /// Arm the signal watch: `spec` is a comma-separated list of
@@ -213,9 +214,10 @@ impl Simulator {
             0 => {}
             1 => out.push_str(&format!("did you mean '{}'?", shown[0])),
             _ => {
-                let (last_one, rest) = shown
-                    .split_last()
-                    .expect("the 0- and 1-length arms are handled above");
+                let (last_one, rest) = expect_invariant!(
+                    shown.split_last(),
+                    "the 0- and 1-length arms are handled above"
+                );
                 out.push_str(&format!(
                     "did you mean {} or '{}'?",
                     rest.iter()
@@ -290,9 +292,8 @@ impl Simulator {
         let proc_prefix = if sig_watched || !proc_watched {
             String::new()
         } else {
-            let pid = self
-                .cur_proc
-                .expect("cur_proc_watched implies a running process");
+            let pid =
+                expect_invariant!(self.cur_proc, "cur_proc_watched implies a running process");
             format!("proc {} ", self.watched_proc_name(pid))
         };
         let name = if sig_watched {
@@ -360,9 +361,8 @@ impl Simulator {
         let proc_prefix = if sig_watched || !proc_watched {
             String::new()
         } else {
-            let pid = self
-                .cur_proc
-                .expect("cur_proc_watched implies a running process");
+            let pid =
+                expect_invariant!(self.cur_proc, "cur_proc_watched implies a running process");
             format!("proc {} ", self.watched_proc_name(pid))
         };
         let name = if sig_watched {

@@ -14,6 +14,7 @@
 //! - The parser builds trees exclusively through [`TreeBuilder`], which enforces
 //!   the invariants mechanically.
 
+use crate::expect_invariant;
 use crate::kinds::SyntaxKind;
 use crate::source::{FileId, SourceDb, Span};
 use std::rc::Rc;
@@ -255,18 +256,16 @@ impl TreeBuilder {
             self.start_node(SyntaxKind::Root);
         }
         self.offset += len;
-        self.stack
-            .last_mut()
-            .expect("stack non-empty: just ensured")
+        expect_invariant!(self.stack.last_mut(), "stack non-empty: just ensured")
             .children
             .push(GreenChild::Token { kind, len });
     }
 
     pub fn finish_node(&mut self) {
-        let open = self
-            .stack
-            .pop()
-            .expect("finish_node without start_node: TreeBuilder invariant violated");
+        let open = expect_invariant!(
+            self.stack.pop(),
+            "finish_node without start_node: TreeBuilder invariant violated"
+        );
         let len = self.offset - open.start;
         let node = Rc::new(GreenNode {
             kind: open.kind,
@@ -284,9 +283,10 @@ impl TreeBuilder {
         while !self.stack.is_empty() {
             self.finish_node();
         }
-        let root = self
-            .root
-            .expect("TreeBuilder::finish called with no nodes: TreeBuilder invariant violated");
+        let root = expect_invariant!(
+            self.root,
+            "TreeBuilder::finish called with no nodes: TreeBuilder invariant violated"
+        );
         SyntaxNode::from_green(root, Span::new(self.file, 0, self.offset), None)
     }
 }

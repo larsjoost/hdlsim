@@ -14,6 +14,7 @@ use crate::rand;
 use hdl_ir::elab::FlatSigId;
 use hdl_ir::value::Value;
 use hdl_ir::{Expr, ShapeBind, SigId};
+use hdl_syntax::expect_invariant;
 
 impl Simulator {
     /// Dispatch a system call (builtin task/procedure or user subprogram).
@@ -237,7 +238,7 @@ impl Simulator {
                 self.emit_severity_message(
                     format!("assertion failed at t={}: {}\n", self.time, msg),
                     self.cur_span,
-                    severity.expect("matched Error/Failure above"),
+                    expect_invariant!(severity, "matched Error/Failure above"),
                 );
                 self.fail(format!("assertion failed at t={}: {}", self.time, msg));
             } else {
@@ -284,7 +285,7 @@ impl Simulator {
         ) {
             self.fail(format!(
                 "report severity {}: {}",
-                severity.expect("matched Some above").name(),
+                expect_invariant!(severity, "matched Some above").name(),
                 msg
             ));
         }
@@ -550,7 +551,10 @@ impl Simulator {
         let i = *s as usize;
         if i < locals.map_or(0, Vec::len) {
             Some(
-                locals.expect("the branch condition implies locals is Some and i in bounds")[i]
+                expect_invariant!(
+                    locals,
+                    "the branch condition implies locals is Some and i in bounds"
+                )[i]
                     .width(),
             )
         } else {

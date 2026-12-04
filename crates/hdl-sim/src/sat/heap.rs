@@ -2,6 +2,7 @@
 //! variables with `impl Solver` methods. Split from `sat.rs`.
 
 use super::{lit_of, Lit, Solver};
+use hdl_syntax::expect_invariant;
 
 impl Solver {
     pub(super) fn heap_less(&self, a: usize, b: usize) -> bool {
@@ -52,11 +53,10 @@ impl Solver {
         if !self.in_heap[v] {
             return;
         }
-        let pos = self
-            .heap
-            .iter()
-            .position(|&x| x == v)
-            .expect("in_heap invariant: v is in the heap");
+        let pos = expect_invariant!(
+            self.heap.iter().position(|&x| x == v),
+            "in_heap invariant: v is in the heap"
+        );
         self.heap.swap_remove(pos);
         self.in_heap[v] = false;
         if pos < self.heap.len() {

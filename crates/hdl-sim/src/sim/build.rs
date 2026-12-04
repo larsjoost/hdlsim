@@ -9,6 +9,7 @@ use super::{ProcRt, Simulator};
 use hdl_ir::elab::{Flat, FlatSigId};
 use hdl_ir::value::Value;
 use hdl_ir::{Edge, EdgeKind, Sens, Stmt};
+use hdl_syntax::expect_invariant;
 use std::collections::HashMap;
 
 /// `$random`'s built-in seed (also the default for `--seed 0`).
@@ -101,7 +102,9 @@ impl Simulator {
                 "error: sim-init would allocate ~{} MB (--max-mem-mb {}); \
                  largest allocators:\n",
                 total / 1024 / 1024,
-                total_limit.expect("over_total implies total_limit is Some") / 1024 / 1024
+                expect_invariant!(total_limit, "over_total implies total_limit is Some")
+                    / 1024
+                    / 1024
             ));
         }
         for (e, i) in ests.iter().take(8) {

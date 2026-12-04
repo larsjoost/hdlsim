@@ -4,6 +4,7 @@
 //! the page of the instantiated unit when that unit is part of the design.
 
 use crate::ir::{Design, Dir, ModuleIr};
+use hdl_syntax::expect_invariant;
 use hdl_syntax::language::Language;
 use hdl_syntax::source::{FileId, SourceFile};
 use hdl_syntax::token::{Token, TokenKind};
@@ -197,11 +198,10 @@ fn index_page(design: &Design, units: &[DocUnit]) -> String {
         units.iter().map(|u| (u.name.to_lowercase(), u)).collect();
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     for (_, u) in rows {
-        let m = design
-            .modules
-            .iter()
-            .find(|m| m.name == u.name)
-            .expect("doc units are projected from design.modules, so the module exists");
+        let m = expect_invariant!(
+            design.modules.iter().find(|m| m.name == u.name),
+            "doc units are projected from design.modules, so the module exists"
+        );
         body.push_str(&format!(
             "<tr><td><a href=\"{}\">{}</a></td><td>{}</td><td>{}:{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
             html_escape(&u.page),

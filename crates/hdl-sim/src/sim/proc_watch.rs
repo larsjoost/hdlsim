@@ -7,6 +7,7 @@
 
 use super::Simulator;
 use hdl_ir::fmt_time;
+use hdl_syntax::expect_invariant;
 
 /// The process side of `--watch`. `mask`/`any` keep the hot-path gates
 /// (`set_sig`'s writer attribution, `exec_spanned`'s line print) at one
@@ -229,9 +230,10 @@ impl Simulator {
             0 => {}
             1 => out.push_str(&format!("did you mean process '{}'?", shown[0])),
             _ => {
-                let (last_one, rest) = shown
-                    .split_last()
-                    .expect("the 0- and 1-length arms are handled above");
+                let (last_one, rest) = expect_invariant!(
+                    shown.split_last(),
+                    "the 0- and 1-length arms are handled above"
+                );
                 out.push_str(&format!(
                     "did you mean process {} or '{}'?",
                     rest.iter()

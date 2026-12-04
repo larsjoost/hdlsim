@@ -3,6 +3,7 @@
 
 use super::builder::Builder;
 use crate::sat::{neg, Lit};
+use hdl_syntax::expect_invariant;
 
 pub(super) fn or_bits(b: &mut Builder, bits: &[Lit]) -> Lit {
     let mut acc = b.false_lit();
@@ -59,7 +60,7 @@ pub(super) fn extend(b: &Builder, bits: &[Lit], w: usize, signed: bool) -> Vec<L
         out.truncate(w);
     } else {
         let fill = if signed && !out.is_empty() {
-            *out.last().expect("checked !out.is_empty()")
+            *expect_invariant!(out.last(), "checked !out.is_empty()")
         } else {
             b.false_lit()
         };

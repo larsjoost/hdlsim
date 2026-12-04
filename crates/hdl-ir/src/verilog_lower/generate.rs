@@ -2,6 +2,7 @@
 //! (constant init/cond/step, per-iteration scope prefix) and `if`-generate.
 //! Split out of `verilog_lower.rs` to keep it at its standards baseline.
 
+use hdl_syntax::expect_invariant;
 use std::collections::HashMap;
 
 use super::const_eval::const_eval;
@@ -54,7 +55,7 @@ impl<'a> Lower<'a> {
         };
         let gen_label = self.gen_block_label(body, &var);
         let step = &assigns[1];
-        let body_node = body.expect("body.is_none() returned early above").clone();
+        let body_node = expect_invariant!(body, "body.is_none() returned early above").clone();
         self.gen_for_loop(
             module, g, step, cond_node, body_node, &var, &gen_label, env, i,
         );
