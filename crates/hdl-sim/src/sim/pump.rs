@@ -248,7 +248,9 @@ impl Simulator {
                 // slot-spill latch is warning-only: report without
                 // changing the flow.
                 self.report_slot_spill();
-                let latched = self.report_fn_recursion() || self.report_fn_runaway();
+                let latched = self.report_fn_reports()
+                    || self.report_fn_recursion()
+                    || self.report_fn_runaway();
                 if latched {
                     return Step::Done;
                 }
@@ -270,7 +272,7 @@ impl Simulator {
         }
         // Function recursion latched while evaluating expressions (the
         // guard itself only unwinds with X — reporting needs &mut).
-        if self.report_fn_recursion() {
+        if self.report_fn_reports() || self.report_fn_recursion() {
             return true;
         }
         self.report_slot_spill();

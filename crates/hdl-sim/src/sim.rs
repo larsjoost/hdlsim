@@ -31,6 +31,7 @@ mod eval;
 mod eval_call;
 mod fixpoint;
 mod fmtargs;
+mod fn_syscall;
 mod func_match;
 mod funcs;
 mod guards;
@@ -293,6 +294,18 @@ pub struct Simulator {
     /// Latched when `fn_depth` passes the budget: the name of the function
     /// at detection. The pump reports it and stops the simulation.
     fn_recursion: std::cell::RefCell<Option<String>>,
+    /// Report/assert statements fired while executing a subprogram body
+    /// (latched by `FnRunner` — `&Simulator` cannot emit): `(text,
+    /// severity, span-at-fire)` in fire order. The pump drains it
+    /// (`report_fn_reports`) and records a test failure for
+    /// error/failure, with the fire-time span locating the statement.
+    fn_reports: std::cell::RefCell<
+        Vec<(
+            String,
+            crate::events::MessageSeverity,
+            Option<hdl_syntax::source::Span>,
+        )>,
+    >,
     /// Latched by `slot_splice` when dropping a write whose offset would
     /// grow the slot into a multi-gigabit allocation; the pump reports it
     /// (`&Simulator` cannot emit from inside one evaluation).
@@ -564,37 +577,9 @@ impl Simulator {
         });
     }
 
-    /// Write the full dynamic simulator state to `path` (own binary format
-    /// `HDLCKPT1`) — checkpoint/restore, see [`Simulator::restore_checkpoint`].
-    pub fn save_checkpoint(&mut self, path: &std::path::Path) -> std::io::Result<()> {
-        std::fs::write(path, self.save_checkpoint_bytes())
-    }
-
-    /// In-memory checkpoint (reverse debug history, tests): same format as
-    /// [`Simulator::save_checkpoint`], returned as bytes.
-    pub fn save_checkpoint_bytes(&mut self) -> Vec<u8> {
-        // A checkpoint is meant to be resumed: a hard `--max-time` stop sets
-        // `stopped`, which would make the restored run exit immediately.
-        // (`finished` via $finish is kept — that state is genuinely terminal.)
-        self.stopped = false;
-        let mut buf = Vec::new();
-        ckpt::save(self, &mut buf);
-        buf
-    }
-
-    /// Rebuild a simulator from `flat` plus a checkpoint written by
-    /// [`Simulator::save_checkpoint`]. The re-elaborated design must match the
-    /// checkpointed one (fingerprint check) or this returns an error.
-    pub fn restore_checkpoint(flat: Flat, path: &std::path::Path) -> Result<Simulator, String> {
-        let bytes =
-            std::fs::read(path).map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
-        Simulator::restore_checkpoint_bytes(flat, &bytes)
-    }
-
-    /// In-memory restore: see [`Simulator::restore_checkpoint`].
-    pub fn restore_checkpoint_bytes(flat: Flat, bytes: &[u8]) -> Result<Simulator, String> {
-        ckpt::load(flat, bytes)
-    }
+    // Checkpoint entry points live in sim/ckpt.rs (public surface):
+    // save_checkpoint / save_checkpoint_bytes / restore_checkpoint /
+    // restore_checkpoint_bytes.
 
     // ---- signal update + scheduling live in sim/signal.rs ---------------
 }

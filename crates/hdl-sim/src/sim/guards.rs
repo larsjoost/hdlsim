@@ -9,7 +9,9 @@
 
 use super::Simulator;
 use crate::events::{MessageSeverity, SimEvent};
+use crate::sim::value_util::string_of;
 use hdl_ir::fmt_time;
+use hdl_ir::{Expr, Value};
 
 impl Simulator {
     /// Report a latched function-recursion stop (latched by
@@ -152,5 +154,80 @@ impl Simulator {
         self.stopped = true;
         self.error_stopped = true;
         false
+    }
+
+    /// Latch a report/assert statement fired inside a subprogram body
+    /// (`FnRunner` holds only `&Simulator`, so it cannot emit): decodes the
+    /// condition/message/severity exactly like `systask_assert` does and
+    /// pushes `(text, severity)` onto `fn_reports` for the pump to drain.
+    /// An X condition does not fire (same "definitely false" rule).
+    pub(super) fn latch_fn_report(
+        &self,
+        name: &str,
+        args: &[Expr],
+        locals: Option<&Vec<Value>>,
+        span: Option<hdl_syntax::source::Span>,
+    ) -> bool {
+        let is_assert = name == "assert";
+        if is_assert {
+            let ok = args
+                .first()
+                .map(|a| self.eval_expr(a, locals).to_u64() != Some(0));
+            if ok.unwrap_or(true) {
+                return false;
+            }
+        }
+        // Arg layouts: `assert [cond, msg, severity]` (msg/severity
+        // optional), `report [msg, severity]` (severity optional).
+        let (msg_i, sev_i) = if is_assert { (1, 2) } else { (0, 1) };
+        let msg = args
+            .get(msg_i)
+            .map(|a| string_of(&self.eval_expr(a, locals)))
+            .unwrap_or_default();
+        let severity = args
+            .get(sev_i)
+            .and_then(|a| MessageSeverity::from_name(&string_of(&self.eval_expr(a, locals))))
+            .unwrap_or(if is_assert {
+                MessageSeverity::Error
+            } else {
+                MessageSeverity::Note
+            });
+        let text = if is_assert {
+            format!("assertion failed at t={}: {}\n", self.time, msg)
+        } else {
+            format!("{}{}\n", if msg.is_empty() { "" } else { ": " }, msg)
+        };
+        let failed = matches!(severity, MessageSeverity::Error | MessageSeverity::Failure);
+        self.fn_reports
+            .borrow_mut()
+            .push((text, severity, span.or(self.cur_span)));
+        failed
+    }
+
+    /// Drain the subprogram-body reports latched by
+    /// [`Simulator::latch_fn_report`]: emit each with its fire-time span
+    /// and record a test failure for error/failure severity. Returns
+    /// whether any error/failure was drained (the pump treats it like a
+    /// failed assert).
+    pub(super) fn report_fn_reports(&mut self) -> bool {
+        let reports = std::mem::take(&mut *self.fn_reports.borrow_mut());
+        if reports.is_empty() {
+            return false;
+        }
+        let mut failed = false;
+        for (text, severity, span) in reports {
+            self.emit(SimEvent::Message {
+                scope: self.cur_scope(),
+                text: text.clone(),
+                time_fs: self.time,
+                span,
+                severity: Some(severity),
+            });
+            if matches!(severity, MessageSeverity::Error | MessageSeverity::Failure) {
+                self.fail(text.trim_end().to_string());
+                failed = true;
+            }
+        }
+        failed
     }
 }
