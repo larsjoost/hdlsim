@@ -84,7 +84,9 @@ path from "something is wrong" to "here is the line":
    `--trace-dispatch`, `--trace-picked`, `--trace-calls` print the scheduler
    trace on stderr; `--trace-units` / `--trace-elab` log each design unit
    lowered and each instance elaborated (which unit the pipeline is on when
-   it hangs or fails).
+   it hangs or fails). To capture a failing invocation for an internal bug
+   report: `scripts/repro.sh OUTDIR -- <hdlsim args...>` (plain + JSON +
+   trace runs and exit codes in one directory).
 6. Waves: `--vcd w.vcd` / `--hwf` / `--fst` / `--wave out.html` on `run`;
    `--coverage` for a line/branch report; `hdlsim regress --junit out.xml` to
    run many testbenches for CI.
