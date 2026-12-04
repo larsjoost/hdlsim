@@ -9,6 +9,7 @@
 
 use super::WaveSink;
 use hdl_ir::elab::Flat;
+use hdl_ir::expect_invariant;
 use hdl_sim::events::SimEvent;
 use std::io::Write;
 
@@ -58,9 +59,7 @@ fn build_fst(flat: &Flat, events: &[SimEvent]) -> Vec<u8> {
     let times: Vec<u64> = tindex.keys().copied().collect();
     let times = if times.is_empty() { vec![0u64] } else { times };
     let start = times[0];
-    let end = *times
-        .last()
-        .expect("the empty case is replaced with [0] above");
+    let end = *expect_invariant!(times.last(), "the empty case is replaced with [0] above");
 
     // Record data: initial values + per-handle record chains.
     let (cur, recs) = records::collect(flat, events, &lay, &tindex);

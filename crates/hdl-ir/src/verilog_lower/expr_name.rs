@@ -4,6 +4,7 @@
 //! `expr.rs` to keep both at the module-size standard; the dispatcher and
 //! operator/selection forms stay there.
 
+use hdl_syntax::expect_invariant;
 use std::collections::HashMap;
 
 use super::literals::{parse_real_literal, time_literal_fs};
@@ -181,9 +182,9 @@ impl<'a> Lower<'a> {
         } else {
             ((fs as f64) / (self.time_unit_fs as f64)).round() as u64
         };
-        Expr::Lit(
-            parse_int_literal(&units.to_string())
-                .expect("a u64 unit count always parses as a decimal Verilog literal"),
-        )
+        Expr::Lit(expect_invariant!(
+            parse_int_literal(&units.to_string()),
+            "a u64 unit count always parses as a decimal Verilog literal"
+        ))
     }
 }

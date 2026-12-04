@@ -530,7 +530,7 @@ impl<'a> Lower<'a> {
         s: &SyntaxNode,
     ) -> ConcOut {
         let body = if stmts.len() == 1 {
-            stmts.into_iter().next().expect("checked stmts.len() == 1")
+            hdl_syntax::expect_invariant!(stmts.into_iter().next(), "checked stmts.len() == 1")
         } else {
             Stmt::Block(stmts)
         };

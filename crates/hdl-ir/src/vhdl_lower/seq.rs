@@ -15,7 +15,7 @@ impl<'a> Lower<'a> {
             .map(|k| self.lower_seq_stmt(k))
             .collect();
         if stmts.len() == 1 {
-            stmts.into_iter().next().expect("checked stmts.len() == 1")
+            hdl_syntax::expect_invariant!(stmts.into_iter().next(), "checked stmts.len() == 1")
         } else {
             Stmt::Block(stmts)
         }
@@ -212,7 +212,7 @@ impl<'a> Lower<'a> {
                     });
                 }
                 return if stmts.len() == 1 {
-                    stmts.pop().expect("checked stmts.len() == 1")
+                    hdl_syntax::expect_invariant!(stmts.pop(), "checked stmts.len() == 1")
                 } else {
                     Stmt::Block(stmts)
                 };
@@ -552,7 +552,7 @@ impl<'a> Lower<'a> {
             let body = {
                 let ss: Vec<Stmt> = stmts.iter().map(|k| self.lower_seq_stmt(k)).collect();
                 if ss.len() == 1 {
-                    ss.into_iter().next().expect("checked ss.len() == 1")
+                    hdl_syntax::expect_invariant!(ss.into_iter().next(), "checked ss.len() == 1")
                 } else {
                     Stmt::Block(ss)
                 }

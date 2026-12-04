@@ -33,7 +33,21 @@ fn report_hint() {
     );
 }
 
+/// Release builds abort on panic, so install a hook that keeps an internal
+/// invariant failure greppable and self-locating: a banner, the panic
+/// location/message, and a backtrace when `RUST_BACKTRACE` is set.
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("hdlsim: internal error (invariant violated)");
+        eprintln!("{info}");
+        if std::env::var_os("RUST_BACKTRACE").is_some_and(|v| v != "0") {
+            eprintln!("{}", std::backtrace::Backtrace::force_capture());
+        }
+    }));
+}
+
 fn main() {
+    install_panic_hook();
     let _ = log::set_logger(&LOGGER);
     log::set_max_level(log::LevelFilter::Info);
 

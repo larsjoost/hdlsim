@@ -7,6 +7,7 @@
 //! files always sort before body files so a package body never lowers
 //! before its declaration.
 
+use hdl_syntax::expect_invariant;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -204,10 +205,10 @@ impl LibraryManager {
     pub(crate) fn scan_provider_into_index(&mut self, pi: usize) {
         // Collect the scan under an immutable borrow, then index mutably.
         let scanned: Vec<(String, PathBuf, bool)> = {
-            let p = self
-                .all_providers()
-                .nth(pi)
-                .expect("pi indexes into the same providers list");
+            let p = expect_invariant!(
+                self.all_providers().nth(pi),
+                "pi indexes into the same providers list"
+            );
             if p.source_files().is_empty() {
                 Vec::new() // in-memory providers are indexed eagerly already
             } else {

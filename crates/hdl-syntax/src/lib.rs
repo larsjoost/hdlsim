@@ -30,3 +30,37 @@ pub mod source;
 pub mod token;
 pub mod verilog;
 pub mod vhdl;
+
+/// `.expect()` for internal invariants: on `None`, panics with the invariant
+/// message prefixed by the call-site `file:line:`, so a release build
+/// (`panic = "abort"`) still names the violated invariant and where.
+/// For `Result` receivers, pass `$expr.ok()` (the invariant text should say
+/// why the error cannot happen).
+#[macro_export]
+macro_rules! expect_invariant {
+    ($expr:expr, $msg:literal $(,)?) => {
+        match $expr {
+            ::core::option::Option::Some(v) => v,
+            ::core::option::Option::None => ::core::panic!(
+                "invariant violated at {}:{}: {}",
+                ::core::file!(),
+                ::core::line!(),
+                $msg
+            ),
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn expect_invariant_passes_values_through() {
+        assert_eq!(expect_invariant!(Some(41), "never"), 41);
+    }
+
+    #[test]
+    #[should_panic(expected = "invariant violated at")]
+    fn expect_invariant_names_the_call_site() {
+        let _ = expect_invariant!(None::<u8>, "the invariant text");
+    }
+}

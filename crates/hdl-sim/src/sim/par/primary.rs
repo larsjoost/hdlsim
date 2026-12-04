@@ -9,6 +9,7 @@ use super::split::flat_shape;
 use crate::events::Observer;
 use crate::sim::Simulator;
 use hdl_ir::elab::Flat;
+use hdl_syntax::expect_invariant;
 use std::sync::Mutex;
 
 pub(super) fn build_primary(
@@ -22,10 +23,10 @@ pub(super) fn build_primary(
     primary.started = true;
     primary.set_parallel_partitions(plan.parts.len());
     for (p, slot) in results.into_iter().enumerate() {
-        let res = slot
-            .into_inner()
-            .unwrap_or_else(|e| e.into_inner())
-            .expect("partition reported");
+        let res = expect_invariant!(
+            slot.into_inner().unwrap_or_else(|e| e.into_inner()),
+            "partition reported"
+        );
         merge_part_result(&mut primary, flat, plan, p, res);
     }
     let (failures, first_failure_span, global_stop) = state.merge_summary();

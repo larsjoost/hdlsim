@@ -32,6 +32,7 @@ pub mod value;
 pub mod verilog_lower;
 pub mod vhdl_lower;
 
+pub use hdl_syntax::expect_invariant;
 pub use ir::*;
 pub use math_real::math_real_call;
 pub use value::{BinOp, UnOp, Value};

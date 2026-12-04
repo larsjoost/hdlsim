@@ -7,6 +7,7 @@
 //! reproducing the match's fall-through.
 
 use super::*;
+use hdl_syntax::expect_invariant;
 
 impl<'a> Lower<'a> {
     /// The fname dispatch, in the original match-arm order: the signal-
@@ -203,7 +204,8 @@ impl<'a> Lower<'a> {
         }
         Expr::Idx {
             e: Box::new(Expr::Sig(base)),
-            i: Box::new(flat.expect(
+            i: Box::new(expect_invariant!(
+                flat,
                 "dims.len() == args.len() and args is non-empty, so the fold assigned flat",
             )),
         }
@@ -415,11 +417,10 @@ impl<'a> Lower<'a> {
         {
             return None;
         }
-        let target = match self
-            .aliases
-            .get(fname)
-            .expect("arm guard checked that this alias is a Call")
-        {
+        let target = match expect_invariant!(
+            self.aliases.get(fname),
+            "arm guard checked that this alias is a Call"
+        ) {
             Expr::Call { name: target, .. } => target.clone(),
             _ => unreachable!(),
         };

@@ -6,6 +6,7 @@
 //! Extracted from seq.rs (pure move, no logic changes).
 
 use super::*;
+use hdl_syntax::expect_invariant;
 
 /// The clauses of a `wait` statement: `until cond`, `on sens`, and
 /// `for time` (a physical literal in fs, or a lowered expression).
@@ -140,7 +141,10 @@ impl<'a> Lower<'a> {
     fn for_range_bounds(&mut self, range: Option<&SyntaxNode>) -> (Expr, Expr, bool) {
         match range.map(|r| r.kind()) {
             Some(SyntaxKind::Range) => {
-                let rk = real_children(range.expect("matched on range's kind, so range is Some"));
+                let rk = real_children(expect_invariant!(
+                    range,
+                    "matched on range's kind, so range is Some"
+                ));
                 // `for i in s'range loop` — the range is a Range node
                 // holding an Attr child; resolve the bounds from the
                 // signal's dims. `s'range(d)` wraps the Attr in a Call
@@ -155,7 +159,10 @@ impl<'a> Lower<'a> {
             }
             Some(SyntaxKind::Attr) => {
                 // `name'range` on an array signal: 0 to depth-1.
-                let ak = real_children(range.expect("matched on range's kind, so range is Some"));
+                let ak = real_children(expect_invariant!(
+                    range,
+                    "matched on range's kind, so range is Some"
+                ));
                 let base = ak.iter().find(|k| k.kind() == SyntaxKind::Name);
                 base.and_then(|b| self.for_bare_attr_bounds(&self.text(b)))
                     .unwrap_or((self.zero_lit(), self.zero_lit(), false))
