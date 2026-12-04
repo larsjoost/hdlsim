@@ -139,3 +139,43 @@ pub(super) fn string_of(v: &Value) -> String {
     }
     String::from_utf8_lossy(&bytes).into_owned()
 }
+
+/// Resolve the three frame-slot positions of a `uniform(seed1, seed2, x)`
+/// call: each argument must be a plain frame slot (LRM: inout/out formals
+/// need variables) within `locals_len`. None when the call shape is
+/// anything else.
+pub(super) fn uniform_slots(args: &[Expr], locals_len: usize) -> Option<(usize, usize, usize)> {
+    if args.len() != 3 {
+        return None;
+    }
+    let slot = |a: &Expr| match a {
+        Expr::Sig(s) if (*s as usize) < locals_len => Some(*s as usize),
+        _ => None,
+    };
+    Some((slot(&args[0])?, slot(&args[1])?, slot(&args[2])?))
+}
+
+/// One step of the IEEE 1076 `math_real.UNIFORM` combined LCG (L'Ecuyer
+/// 1988), mirrored from the standard package body: returns
+/// `(seed1', seed2', x)` with `x` in (0, 1). Fully specified by this
+/// arithmetic — no hidden state — so runs are reproducible across
+/// simulators and repeated folds.
+pub(super) fn uniform_step(seed1: i64, seed2: i64) -> (i64, i64, f64) {
+    let k1 = seed1 / 53668;
+    let mut s1 = 40014 * (seed1 - k1 * 53668) - k1 * 12211;
+    if s1 < 0 {
+        s1 += 2147483563;
+    }
+    let k2 = seed2 / 52774;
+    let mut s2 = 16807 * (seed2 - k2 * 52774) - k2 * 2836;
+    if s2 < 0 {
+        s2 += 2147483547;
+    }
+    let z = s1 - s2;
+    let x = if z > 0 {
+        z as f64 / 2147483563.0
+    } else {
+        (z + 2147483563) as f64 / 2147483563.0
+    };
+    (s1, s2, x)
+}

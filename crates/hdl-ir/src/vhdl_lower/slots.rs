@@ -18,7 +18,7 @@ use super::*;
 /// lowered locals, their declared type marks, and the two per-call queues
 /// (dynamic-width locals re-folded by const-eval; constant initializers
 /// prepended to the body).
-pub(super) struct FnLocalDecls {
+pub(in crate::vhdl_lower) struct FnLocalDecls {
     pub(super) slots: Vec<(String, usize)>,
     pub(super) locals: Vec<SignalIr>,
     pub(super) local_types: Vec<(String, String)>,

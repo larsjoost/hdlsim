@@ -46,3 +46,26 @@ fn named_use_initializer_const_evals_through_package_internal_calls() {
     assert!(!all.contains("warning"), "{all}");
     assert!(!all.contains("W0401"), "{all}");
 }
+
+/// `ieee.math_real.UNIFORM` lowers to a `$uniform` kernel op, so a constant
+/// initializer that seeds from it folds at t=0 (no W0401, no X) in both the
+/// constant path and the process-variable path. L'Ecuyer's combined LCG is
+/// deterministic: uniform(7,3) thrice is a fixed real.
+#[test]
+fn uniform_seed_initializer_folds_without_warning() {
+    let f = fixture("vhdl_uniform_fold_tb.vhd");
+    let out = hdlsim()
+        .args(["run", "--top", "uniform_fold_tb"])
+        .arg(&f)
+        .output()
+        .expect("runs");
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "run failed:\n{all}");
+    assert!(all.contains("c_r=0.1467369331385192"), "{all}");
+    assert!(!all.contains("W0401"), "{all}");
+    assert!(!all.contains("=x"), "{all}");
+}

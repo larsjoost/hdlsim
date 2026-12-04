@@ -70,28 +70,13 @@ impl<'a> Lower<'a> {
         }
         for d in decls {
             if fresh && matches!(d.kind(), SyntaxKind::SignalDecl | SyntaxKind::VariableDecl) {
-                let dk = real_children(d);
-                if let Some(colon) = dk
-                    .iter()
-                    .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ":")
-                {
-                    for k in &dk[..colon] {
-                        if k.kind() == SyntaxKind::Name {
-                            self.names.remove(&self.text(k));
-                        }
-                    }
-                }
+                Self::remove_signal_names_from_scope(self, d);
             }
             match d.kind() {
                 SyntaxKind::SignalDecl | SyntaxKind::VariableDecl => {
                     self.lower_signal_decl(module, d)
                 }
-                SyntaxKind::ConstantDecl => {
-                    // Generate-local declarations keep the X binding:
-                    // per-iteration slots would collide on the plain name.
-                    self.lower_constant_decl(None, d);
-                    self.materialize_const(module, d);
-                }
+                SyntaxKind::ConstantDecl => self.lower_gen_constant(module, d, fresh),
                 SyntaxKind::TypeDecl => self.lower_type_decl(d),
                 SyntaxKind::SubtypeDecl => self.lower_subtype_decl(d),
                 SyntaxKind::ViewDecl => self.lower_view_decl(d),
@@ -114,6 +99,36 @@ impl<'a> Lower<'a> {
                 _ => {}
             }
         }
+    }
+
+    /// Fresh signal/variable declarations inside a generate shadow the
+    /// enclosing scope's same-named constants: drop those names from the
+    /// const map so the inner declaration binds (see the caller).
+    fn remove_signal_names_from_scope(&mut self, d: &SyntaxNode) {
+        let dk = real_children(d);
+        if let Some(colon) = dk
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ":")
+        {
+            for k in &dk[..colon] {
+                if k.kind() == SyntaxKind::Name {
+                    self.names.remove(&self.text(k));
+                }
+            }
+        }
+    }
+
+    /// Generate-local constant: for-generate iterations keep the X
+    /// binding (per-iteration slots would collide on the plain name);
+    /// if-generate and block bodies elaborate once, so their constants
+    /// slot like architecture-level ones.
+    fn lower_gen_constant(&mut self, module: &mut ModuleIr, d: &SyntaxNode, fresh: bool) {
+        if fresh {
+            self.lower_constant_decl(None, d);
+        } else {
+            self.lower_constant_decl(Some(module), d);
+        }
+        self.materialize_const(module, d);
     }
 
     /// `for i in lo to/ downto hi generate … end generate;` — unrolled at

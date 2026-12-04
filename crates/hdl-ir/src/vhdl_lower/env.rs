@@ -294,6 +294,11 @@ pub(super) struct Lower<'a> {
     /// process: `(slot id, init expr)` in declaration order (see
     /// `Lower::const_bind_runtime`).
     pub(super) pending_runtime_const_inits: Vec<(SigId, Expr)>,
+    /// Sig ids of the runtime-slot constants already registered in this
+    /// file (`runtime_const_slots`) — constants whose initializer reads
+    /// one of these defer to the same t=0 init process, which assigns the
+    /// slots in declaration order.
+    pub(super) runtime_const_slots: std::collections::HashSet<SigId>,
     /// User-defined attribute names in scope (`attribute a : T;` in this file
     /// or a `use`d package) — `x'a` lowers to X silently for these.
     pub(super) attr_decls: std::collections::HashSet<String>,

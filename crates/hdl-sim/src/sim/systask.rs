@@ -7,7 +7,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
-use super::value_util::string_of;
+use super::value_util::{string_of, uniform_step};
 use super::{truthy, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
 use crate::rand;
@@ -462,6 +462,12 @@ impl Simulator {
     ) {
         if let Some(fi) = self.func_match(name, args, locals.as_deref()) {
             self.run_procedure(fi, args, shapes, locals);
+        } else if name.eq_ignore_ascii_case("uniform") {
+            // IEEE math_real `uniform(seed1, seed2, x)` with no design
+            // procedure shadowing it: the builtin combined LCG, executed
+            // directly on the frame slots (the embedded math_real spec
+            // declares no procedure bodies).
+            self.systask_uniform(args, locals);
         } else {
             self.emit(SimEvent::Message {
                 scope: self.cur_scope(),
@@ -474,6 +480,41 @@ impl Simulator {
                 severity: Some(MessageSeverity::Warning),
             });
         }
+    }
+
+    /// Execute the builtin `uniform(seed1, seed2, x)` in process context:
+    /// steps the combined LCG (see `uniform_step`) and writes the new
+    /// seeds and the returned real back. The targets live in the
+    /// subprogram frame when called from a procedure, else as flat
+    /// signals (process-level variables are hoisted signals) —
+    /// `store_value` covers both. A malformed call is skipped silently —
+    /// the design's own checks surface the missing value.
+    fn systask_uniform(&mut self, args: &[Expr], mut locals: Option<&mut Vec<Value>>) {
+        if args.len() != 3 {
+            return;
+        }
+        let s1 = self
+            .eval_expr(&args[0], locals.as_deref())
+            .to_u64()
+            .unwrap_or(1) as i64;
+        let s2 = self
+            .eval_expr(&args[1], locals.as_deref())
+            .to_u64()
+            .unwrap_or(1) as i64;
+        let (s1, s2, x) = uniform_step(s1, s2);
+        let w1 = self.eval_expr(&args[0], locals.as_deref()).width().max(1);
+        let w2 = self.eval_expr(&args[1], locals.as_deref()).width().max(1);
+        self.store_value(
+            &args[0],
+            Value::from_u64(w1, s1.max(0) as u64),
+            locals.as_deref_mut(),
+        );
+        self.store_value(
+            &args[1],
+            Value::from_u64(w2, s2.max(0) as u64),
+            locals.as_deref_mut(),
+        );
+        self.store_value(&args[2], Value::from_f64(x), locals);
     }
 
     /// Store into a statement target: a subprogram frame slot when the

@@ -33,7 +33,17 @@ impl<'a> FnRunner<'a> {
             return;
         }
         match stmt {
-            Stmt::Spanned { inner, .. } => self.exec(inner),
+            Stmt::Spanned { inner, span, .. } => {
+                // Report/assert latching wants the statement's own span
+                // (the &Simulator runner cannot set the kernel's current
+                // span) — pre-decode it here and pass it through.
+                if let Stmt::SysCall { name, args, .. } = &**inner {
+                    if self.exec_spanned_syscall(name, args, Some(*span)) {
+                        return;
+                    }
+                }
+                self.exec(inner)
+            }
             Stmt::Return(e) => self.exec_return(e),
             Stmt::Block(ss) => {
                 for s in ss {
@@ -43,14 +53,7 @@ impl<'a> FnRunner<'a> {
                     }
                 }
             }
-            Stmt::If { cond, then, els } => {
-                let c = self.sim.eval_expr(cond, Some(self.locals));
-                if truthy(&c) {
-                    self.exec(then);
-                } else if let Some(e) = els {
-                    self.exec(e);
-                }
-            }
+            Stmt::If { cond, then, els } => self.exec_if(cond, then, els.as_deref()),
             Stmt::Assign { lhs, rhs, .. } => {
                 let v = self.sim.eval_expr(rhs, Some(self.locals));
                 assign_local_slot(self.sim, self.locals, lhs, v);
@@ -70,15 +73,10 @@ impl<'a> FnRunner<'a> {
                 step,
                 body,
             } => self.exec_for(init, cond, step, body),
-            Stmt::SysCall { name, args, .. }
-                // Class field writes / randomize are &self-capable: run them
-                // as calls. Other syscalls need &mut self — only reachable
-                // here via `ProcRunner`-dispatched nested expression calls.
-                if (name.starts_with("$setf::") || name.starts_with("$randomize::")) =>
-            {
-                self.sim
-                    .eval_call(std::ptr::null(), name, args, &[], Some(self.locals));
-            }
+            // Statement-position syscalls that can run inside a function
+            // body dispatch through `sim/fn_syscall.rs` (see there for the
+            // handled set); everything else drops, as before.
+            Stmt::SysCall { name, args, .. } if self.exec_syscall(name, args) => {}
             _ => {}
         }
     }
@@ -99,6 +97,16 @@ impl<'a> FnRunner<'a> {
             }
         }
         false
+    }
+
+    /// Function-body `if`: pure condition eval, no suspension possible.
+    fn exec_if(&mut self, cond: &Expr, then: &Stmt, els: Option<&Stmt>) {
+        let c = self.sim.eval_expr(cond, Some(self.locals));
+        if truthy(&c) {
+            self.exec(then);
+        } else if let Some(e) = els {
+            self.exec(e);
+        }
     }
 
     fn exec_return(&mut self, e: &Expr) {

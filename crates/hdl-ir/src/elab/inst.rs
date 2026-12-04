@@ -142,6 +142,30 @@ impl Flat {
         }
     }
 
+    /// Default value of a field-slice port actual: `rec.field` where
+    /// `rec` is a signal with a known init. Bounds must be literals (field
+    /// splices are literal constants). None leaves the bridge's X default.
+    fn slice_actual_init(&self, expr: &Expr, width: usize) -> Option<Value> {
+        let Expr::Sel { e, msb, lsb } = expr else {
+            return None;
+        };
+        let Expr::Sig(base) = &**e else {
+            return None;
+        };
+        let init = self.signals[*base as usize].init.as_ref()?;
+        let hi = const_bound(msb)?;
+        let lo = const_bound(lsb)?;
+        let (hi, lo) = if hi >= lo { (hi, lo) } else { (lo, hi) };
+        let mut bits: Vec<u8> = Vec::with_capacity(width);
+        for k in lo..=hi {
+            bits.push(init.bit(k));
+        }
+        while bits.len() < width {
+            bits.push(VX);
+        }
+        Some(Value::from_bits(bits))
+    }
+
     /// A port with an actual: alias a plain signal actual (the child port
     /// *is* the parent signal); anything else bridges through an implicit
     /// port signal and a continuous assign in the port's direction. A
@@ -173,7 +197,15 @@ impl Flat {
                 } else {
                     port_dir_kind(port.dir)
                 };
-                let imp = self.new_sig(imp_name, psig.width.max(1), kind, None, scope, psig.signed);
+                // A simple (unconverted) association mirrors the actual in
+                // both directions, so the bridge must START at the actual's
+                // default value, not the port type's X default. A slice
+                // actual (`q => rec.phase`) otherwise lends the bridge's X
+                // init to the record field at the first settle wave,
+                // clobbering the field's LRM default init before the
+                // child's driver settles (designs assert on that transient).
+                let init = self.slice_actual_init(&expr, psig.width.max(1));
+                let imp = self.new_sig(imp_name, psig.width.max(1), kind, init, scope, psig.signed);
                 // Record-typed port bridged by an expression: keep
                 // the real-field layout for field selects.
                 if let Some(r) = m.real_ranges.get(&m.signals[port.sig as usize].name) {
@@ -551,4 +583,12 @@ fn port_dir_kind(d: Dir) -> SigKind {
         Dir::Out => SigKind::Output,
         Dir::Inout => SigKind::Inout,
     }
+}
+
+/// Literal bound of a select/range bound expression, if constant. Field
+/// splices lower to literal constants; anything dynamic falls back to the
+/// bridge's X default.
+fn const_bound(e: &Expr) -> Option<usize> {
+    let Expr::Lit(v) = e else { return None };
+    usize::try_from(v.to_i64()?).ok()
 }
