@@ -140,7 +140,7 @@ impl<'a> Lower<'a> {
     ) -> Option<Value> {
         let tn = type_mark.map(|tm| self.kw(tm).to_ascii_lowercase())?;
         if let Some(rec) = self.as_record(&tn) {
-            let r = self.record_default_init(&rec, width);
+            let r = self.record_default_init(&rec, width, 16);
             return r;
         }
         if self.bool_types.contains(&tn) {
@@ -162,7 +162,7 @@ impl<'a> Lower<'a> {
         };
         let en = elem_name.to_ascii_lowercase();
         let elem_def = if let Some(rec) = self.as_record(&en) {
-            self.record_default_init(&rec, width)
+            self.record_default_init(&rec, width, 16)
         } else if self.bool_types.contains(&en) {
             Some(Value::from_u64(width.max(1), 0))
         } else {
@@ -181,13 +181,24 @@ impl<'a> Lower<'a> {
     /// Flat default of a record signal: FALSE bits in boolean (or nested
     /// record containing boolean) fields, X elsewhere. Field offsets come
     /// from the record layout (first field = MSB, `record_fields_of_type`).
-    fn record_default_init(&self, rec: &str, width: usize) -> Option<Value> {
+    /// `depth` bounds recursion: a record type that (indirectly) contains
+    /// itself — reachable through access types and subtype chains — must
+    /// fall back to X instead of overflowing the stack. A field whose
+    /// layout exceeds the record's width is inconsistent bookkeeping; skip
+    /// it (its bits stay X) rather than index out of bounds.
+    fn record_default_init(&self, rec: &str, width: usize, depth: u32) -> Option<Value> {
+        if depth == 0 {
+            return None;
+        }
         let fields = self.record_fields_of_type(rec);
         if fields.is_empty() {
             return None;
         }
         let mut bits = vec![VX; width.max(1)];
         for (fname, lsb, fw) in fields {
+            if lsb + fw > width {
+                continue;
+            }
             let Some(fty) = self.rec_field_ty.get(&(rec.to_string(), fname.clone())) else {
                 continue;
             };
@@ -202,7 +213,7 @@ impl<'a> Lower<'a> {
                     bits[lsb + b] = V0;
                 }
             } else if let Some(nested) = self.as_record(fty) {
-                if let Some(nv) = self.record_default_init(&nested, fw) {
+                if let Some(nv) = self.record_default_init(&nested, fw, depth - 1) {
                     for b in 0..fw {
                         bits[lsb + b] = nv.bit(b);
                     }
