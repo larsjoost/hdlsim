@@ -86,6 +86,7 @@ mod sigmaps;
 pub use sigmaps::{ProtType, SigMaps, TypeInfo};
 mod slots;
 mod subprogram;
+mod subprogram_locals;
 mod types;
 mod units;
 pub use units::{Binding, BlockCfg, ConfigIr, Lowered, ObjClass, ObjDims, PackageIr, PendingArch};

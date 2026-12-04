@@ -132,7 +132,7 @@ impl<'a> Lower<'a> {
     /// representable without changing the field's encoding); an array
     /// replicates its element's default across the depth (`init_mems`
     /// slices the full init value into per-element words).
-    fn lrm_default_init(
+    pub(crate) fn lrm_default_init(
         &mut self,
         type_mark: Option<&SyntaxNode>,
         width: usize,
@@ -144,6 +144,13 @@ impl<'a> Lower<'a> {
             return r;
         }
         if self.bool_types.contains(&tn) {
+            return Some(Value::from_u64(width.max(1), 0));
+        }
+        // LRM 14.4.2: an enumeration type's default value is its leftmost
+        // literal — position 0 (all-zero bits of the declared width).
+        // std_logic/bit/char lower as metabits/ASCII, not `Enum`, so they
+        // keep their existing defaults.
+        if matches!(self.types.get(&tn), Some(TypeInfo::Enum(_))) {
             return Some(Value::from_u64(width.max(1), 0));
         }
         let Some(TypeInfo::Array {
@@ -185,6 +192,12 @@ impl<'a> Lower<'a> {
                 continue;
             };
             if self.bool_types.contains(fty) {
+                for b in 0..fw {
+                    bits[lsb + b] = V0;
+                }
+            } else if matches!(self.types.get(fty), Some(TypeInfo::Enum(_))) {
+                // LRM 14.4.2: an enum record field's default is its
+                // leftmost literal (position 0) in the field's slice.
                 for b in 0..fw {
                     bits[lsb + b] = V0;
                 }

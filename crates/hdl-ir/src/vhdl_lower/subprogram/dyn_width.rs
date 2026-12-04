@@ -13,7 +13,7 @@ impl<'a> Lower<'a> {
     /// per character, other vectors 1). Direction decides which bound is
     /// high; a null or reversed range still yields the (hi - lo + 1) shape
     /// the runtime assign would produce.
-    pub(super) fn dyn_width_expr(
+    pub(in crate::vhdl_lower) fn dyn_width_expr(
         &mut self,
         tm: &SyntaxNode,
         c: &SyntaxNode,
@@ -138,7 +138,11 @@ impl<'a> Lower<'a> {
     /// initializer folds to the per-call constraint width instead of the
     /// registration fallback. `None` keeps the generic lowering (non-OTHERS
     /// aggregates, already-lowered inits).
-    pub(super) fn dyn_others_init(&mut self, node: &SyntaxNode, wexpr: &Expr) -> Option<Expr> {
+    pub(in crate::vhdl_lower) fn dyn_others_init(
+        &mut self,
+        node: &SyntaxNode,
+        wexpr: &Expr,
+    ) -> Option<Expr> {
         if node.kind() != SyntaxKind::Aggregate {
             return None;
         }
