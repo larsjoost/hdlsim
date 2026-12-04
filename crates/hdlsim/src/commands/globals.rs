@@ -25,6 +25,8 @@ pub struct RunOptions {
     pub trace_overload: bool,
     pub trace_genrange: bool,
     pub trace_lower: bool,
+    pub trace_units: bool,
+    pub trace_elab: bool,
     pub max_mem_mb: Option<u64>,
     pub max_signal_mb: Option<u64>,
     pub max_proc_steps: Option<u64>,
@@ -221,6 +223,23 @@ fn parse_trace_flag(a: &str, i: &mut usize, ro: &mut RunOptions) -> bool {
             ro.trace_genrange = true;
             *i += 1;
         }
+        _ => return parse_pipeline_trace_flag(a, i, ro),
+    }
+    true
+}
+
+/// The pipeline-progress trace switches (`--trace-units`, `--trace-elab`),
+/// split out to keep `parse_trace_flag` under the function-length baseline.
+fn parse_pipeline_trace_flag(a: &str, i: &mut usize, ro: &mut RunOptions) -> bool {
+    match a {
+        "--trace-units" => {
+            ro.trace_units = true;
+            *i += 1;
+        }
+        "--trace-elab" => {
+            ro.trace_elab = true;
+            *i += 1;
+        }
         _ => return false,
     }
     true
@@ -337,6 +356,8 @@ fn arm_run_options(ro: &RunOptions) {
         ro.trace_genrange,
         ro.trace_lower,
     );
+    hdl_ir::debug::set_trace_units(ro.trace_units);
+    hdl_ir::debug::set_trace_elab(ro.trace_elab);
     // Both flags are known by now, whichever order they appeared in.
     hdl_ir::debug::set_dump_consts(ro.dump_consts, error_format() == ErrorFormat::Json);
     let d = std::time::Duration::from_secs_f64(ro.progress_sec.unwrap_or(0.0).max(0.0));

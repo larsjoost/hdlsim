@@ -17,8 +17,12 @@ pub(super) fn lower_pass0_packages(lx: &mut Lower, root: &SyntaxNode) -> Vec<Pac
     let mut packages: Vec<PackageIr> = Vec::new();
     for child in real_children(root) {
         match child.kind() {
-            SyntaxKind::Package => packages.push(lower_pass0_package(lx, &child, root)),
+            SyntaxKind::Package => {
+                crate::debug::trace_unit("package", child.span(), lx.db);
+                packages.push(lower_pass0_package(lx, &child, root));
+            }
             SyntaxKind::PackageInst => {
+                crate::debug::trace_unit("package-inst", child.span(), lx.db);
                 if let Some(p) = lower_pass0_package_inst(lx, &child) {
                     packages.push(p);
                 }
@@ -110,6 +114,7 @@ pub(super) fn lower_pass1_entities(
     let mut entity_roots: Vec<(String, SyntaxNode)> = Vec::new();
     for child in real_children(root) {
         if child.kind() == SyntaxKind::Entity {
+            crate::debug::trace_unit("entity", child.span(), lx.db);
             let m = lx.lower_entity(&child);
             entity_roots.push((m.name.clone(), root.clone()));
             entities.insert(m.name.clone(), modules.len());
@@ -159,6 +164,7 @@ pub(super) fn lower_pass2_architectures(
     let mut last_arch: HashMap<String, String> = HashMap::new();
     for child in real_children(root) {
         if child.kind() == SyntaxKind::Architecture {
+            crate::debug::trace_unit("architecture", child.span(), db);
             let known = arch_entity(&child, db)
                 .map(|(_, name)| entities.contains_key(&name))
                 .unwrap_or(false);
