@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use super::{const_eval, is_expr_node, real_children, type_kw_width, Lower, TypeDef, TypeKind};
+use super::{const_eval, is_expr_node, real_children, Lower, TypeDef, TypeKind};
 use crate::value::Value;
 use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::kinds::SyntaxKind;
@@ -233,4 +233,17 @@ impl<'a> Lower<'a> {
             },
         );
     }
+}
+
+/// Bit width implied by a Verilog type keyword, if any.
+pub(super) fn type_kw_width(t: &str) -> Option<usize> {
+    Some(match t {
+        "integer" | "time" | "int" => 32,
+        "longint" => 64,
+        "shortint" => 16,
+        "byte" => 8,
+        "real" => 64,
+        "bit" | "logic" | "reg" | "wire" => 1,
+        _ => return None,
+    })
 }
