@@ -96,6 +96,7 @@ pub(super) struct Lower<'a> {
     /// Signal id → element record type name for arrays of records, so
     /// `arr(i).field` lowers to a slice of the memory element.
     pub(super) sig_elem_rec: HashMap<SigId, String>,
+    pub(super) sig_elem_arr: HashMap<SigId, String>,
     /// Signal id → the object's own array type mark for arrays of records,
     /// so an operator on the whole array (`a * b`) dispatches by the
     /// array's type, not its element's (`sig_elem_rec` stays the element

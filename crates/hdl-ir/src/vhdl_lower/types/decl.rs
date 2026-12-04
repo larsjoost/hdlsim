@@ -478,14 +478,7 @@ impl<'a> Lower<'a> {
             return false;
         }
         let range = kids.iter().find(|k| k.kind() == SyntaxKind::Range);
-        let elem_pos = kids.iter().rposition(|k| k.kind() == SyntaxKind::Name);
-        let elem = elem_pos.map(|i| kids[i].clone());
-        // Element constraint, if any: `... of std_logic_vector(31 downto 0)`.
-        let elem_constraint = elem_pos.and_then(|i| {
-            kids.iter()
-                .skip(i + 1)
-                .find(|k| k.kind() == SyntaxKind::Range)
-        });
+        let (ew, elem_name) = self.array_elem_mark_width(d, kids);
         // An unconstrained index (`array (natural range <>) of ...`) has
         // no dims: the object's constraint or the folded value sizes it
         // (see `array_index_dims`).
@@ -494,11 +487,6 @@ impl<'a> Lower<'a> {
             range.map(|r| self.constraint_width(r)).unwrap_or(1).max(1)
         } else {
             dims.iter().map(|d| d.1).product::<usize>().max(1)
-        };
-        let elem_name = elem.as_ref().map(|e| self.text(e).to_ascii_lowercase());
-        let (ew, _, _, _) = match elem {
-            Some(e) => self.resolve_type(&e, elem_constraint, d.span()),
-            None => (8, false, None, false),
         };
         // A single concrete range records its direction for element/slice
         // addressing on objects declared without a constraint of their own;
@@ -525,6 +513,37 @@ impl<'a> Lower<'a> {
             },
         );
         true
+    }
+
+    /// Resolve an array type's element: the element mark (the last `Name`
+    /// child), its optional inline constraint (`... of
+    /// std_logic_vector(31 downto 0)`), and the resolved element width —
+    /// which a constrained element mark widens by the constraint's element
+    /// count (`of ph_arr_t(0 TO 2)`: 75 × 3 = 225). Without the widening a
+    /// two-dimensional array-of-arrays collapses each row to one element
+    /// and every second-dim read misses the storage.
+    fn array_elem_mark_width(
+        &mut self,
+        d: &SyntaxNode,
+        kids: &[SyntaxNode],
+    ) -> (usize, Option<String>) {
+        let elem_pos = kids.iter().rposition(|k| k.kind() == SyntaxKind::Name);
+        let elem = elem_pos.map(|i| kids[i].clone());
+        let elem_constraint = elem_pos.and_then(|i| {
+            kids.iter()
+                .skip(i + 1)
+                .find(|k| k.kind() == SyntaxKind::Range)
+        });
+        let elem_name = elem.as_ref().map(|e| self.text(e).to_ascii_lowercase());
+        let (ew, _, edepth, _) = match elem {
+            Some(e) => self.resolve_type(&e, elem_constraint, d.span()),
+            None => (8, false, None, false),
+        };
+        let ew = match (elem_constraint.is_some(), edepth) {
+            (true, Some(n)) => ew * n.max(1),
+            _ => ew,
+        };
+        (ew, elem_name)
     }
 
     /// Range type `type t is range 0 to 10;` → integer; the ieee fixed/float

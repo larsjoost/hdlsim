@@ -516,9 +516,14 @@ pub enum Expr {
     ToInt(Box<Expr>),
     /// VHDL `t'image(x)` — value as ASCII bytes; with `boolean`, 1-bit
     /// values spell `true`/`false` (wider operands keep the decimal form).
+    /// `enum_lits` is the prefix enumeration type's literal list in
+    /// declaration order (identifier literals spelled lowercase, the form
+    /// `TypeInfo::Enum` stores): non-empty, the value indexes the list —
+    /// `t'image` of an enum names the literal, never prints its position.
     ToString {
         e: Box<Expr>,
         boolean: bool,
+        enum_lits: Vec<String>,
     },
     /// Resize to a fixed width: `to_unsigned(x, n)` / `resize(x, n)`.
     /// `signed` selects sign-extension (truncation keeps the low bits).

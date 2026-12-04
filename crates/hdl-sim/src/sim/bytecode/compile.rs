@@ -16,6 +16,7 @@ pub(super) struct Pools {
     pub(super) ops: Vec<Op>,
     pub(super) consts: Vec<Value>,
     pub(super) strs: Vec<String>,
+    pub(super) lits: Vec<Vec<String>>,
 }
 
 impl Simulator {
@@ -225,9 +226,22 @@ impl Simulator {
 
     /// `to_integer` / `to_string` conversions (flags baked).
     fn emit_convert(&self, e: &Expr, locals_len: Option<usize>, p: &mut Pools) -> bool {
-        let (inner, is_string, boolean) = match e {
-            Expr::ToInt(inner) => (inner, false, false),
-            Expr::ToString { e, boolean } => (e, true, *boolean),
+        let (inner, is_string, boolean, lits_i) = match e {
+            Expr::ToInt(inner) => (inner, false, false, u32::MAX),
+            Expr::ToString {
+                e,
+                boolean,
+                enum_lits,
+            } => {
+                let i = if enum_lits.is_empty() {
+                    u32::MAX
+                } else {
+                    let i = p.lits.len().min(u32::MAX as usize - 1) as u32;
+                    p.lits.push(enum_lits.clone());
+                    i
+                };
+                (e, true, *boolean, i)
+            }
             _ => return false,
         };
         if !self.emit_expr(inner, locals_len, p) {
@@ -236,7 +250,7 @@ impl Simulator {
         let (r, s) = self.compute_expr_flags_len(inner, locals_len);
         let flags = (r as u8) | ((s as u8) << 1);
         if is_string {
-            p.ops.push(Op::ToString(boolean, flags));
+            p.ops.push(Op::ToString(boolean, flags, lits_i));
         } else {
             p.ops.push(Op::ToInt(flags));
         }
@@ -258,6 +272,7 @@ impl Pools {
             ops: self.ops,
             consts: self.consts,
             strs: self.strs,
+            lits: self.lits,
         }
     }
 }

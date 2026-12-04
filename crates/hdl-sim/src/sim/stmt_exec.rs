@@ -382,20 +382,48 @@ impl Simulator {
                 count: Box::new(Expr::Lit(self.eval_expr(count, None))),
                 e: Box::new(self.concretize_target(e)),
             },
-            Expr::Rising(e) => Expr::Rising(Box::new(self.concretize_target(e))),
-            Expr::Prev(e) => Expr::Prev(Box::new(self.concretize_target(e))),
-            Expr::Falling(e) => Expr::Falling(Box::new(self.concretize_target(e))),
-            Expr::ToInt(e) => Expr::ToInt(Box::new(self.concretize_target(e))),
-            Expr::ToString { e, boolean } => Expr::ToString {
+            Expr::Rising(e)
+            | Expr::Prev(e)
+            | Expr::Falling(e)
+            | Expr::ToInt(e)
+            | Expr::Signed(e) => self.concretize_wrap(lhs, e),
+            Expr::ToString { .. } | Expr::Resize { .. } => self.concretize_struct(lhs),
+        }
+    }
+
+    /// The struct-shaped target arms (`to_string`, `resize`): the operand
+    /// concretizes, the scalar fields carry over.
+    fn concretize_struct(&mut self, lhs: &Expr) -> Expr {
+        match lhs {
+            Expr::ToString {
+                e,
+                boolean,
+                enum_lits,
+            } => Expr::ToString {
                 e: Box::new(self.concretize_target(e)),
                 boolean: *boolean,
+                enum_lits: enum_lits.clone(),
             },
             Expr::Resize { e, width, signed } => Expr::Resize {
                 e: Box::new(self.concretize_target(e)),
                 width: *width,
                 signed: *signed,
             },
-            Expr::Signed(e) => Expr::Signed(Box::new(self.concretize_target(e))),
+            _ => lhs.clone(),
+        }
+    }
+
+    /// A unary-wrapped target keeps its wrapper, with the operand
+    /// concretized (matched by tag — every arm here has exactly one
+    /// operand child).
+    fn concretize_wrap(&mut self, lhs: &Expr, e: &Expr) -> Expr {
+        let inner = Box::new(self.concretize_target(e));
+        match lhs {
+            Expr::Rising(_) => Expr::Rising(inner),
+            Expr::Prev(_) => Expr::Prev(inner),
+            Expr::Falling(_) => Expr::Falling(inner),
+            Expr::ToInt(_) => Expr::ToInt(inner),
+            _ => Expr::Signed(inner),
         }
     }
 

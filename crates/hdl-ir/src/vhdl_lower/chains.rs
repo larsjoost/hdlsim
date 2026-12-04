@@ -137,7 +137,17 @@ impl<'a> Lower<'a> {
                 root_elem: Some(en.clone()),
                 cur_ty: en,
             },
-            _ => return None,
+            // Array of arrays: after the first index the walk continues on
+            // the row type (a following index addresses an element of the
+            // row value by stride).
+            (None, None) => {
+                let en = self.sig_elem_arr.get(&id)?;
+                ChainRoot::Walk {
+                    cur: Expr::Sig(id),
+                    root_elem: Some(en.clone()),
+                    cur_ty: en.clone(),
+                }
+            }
         })
     }
 

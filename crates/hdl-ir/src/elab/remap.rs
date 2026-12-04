@@ -39,22 +39,36 @@ pub fn remap_expr(e: &Expr, map: &[FlatSigId]) -> Expr {
         Expr::Prev(e) => Expr::Prev(Box::new(remap_expr(e, map))),
         Expr::Falling(e) => Expr::Falling(Box::new(remap_expr(e, map))),
         Expr::ToInt(e) => Expr::ToInt(Box::new(remap_expr(e, map))),
-        Expr::ToString { e, boolean } => Expr::ToString {
+        Expr::ToString { .. } | Expr::Resize { .. } | Expr::SigAttr { .. } => remap_struct(e, map),
+        Expr::Signed(e) => Expr::Signed(Box::new(remap_expr(e, map))),
+        Expr::Sel { e, msb, lsb } => remap_sel(e, msb, lsb, map),
+        Expr::Idx { e, i } => remap_idx(e, i, map),
+    }
+}
+
+/// The struct-shaped remap arms (`to_string`, `resize`, `sig'attr`):
+/// re-dispatch on the node's own shape.
+fn remap_struct(e: &Expr, map: &[FlatSigId]) -> Expr {
+    match e {
+        Expr::ToString {
+            e,
+            boolean,
+            enum_lits,
+        } => Expr::ToString {
             e: Box::new(remap_expr(e, map)),
             boolean: *boolean,
+            enum_lits: enum_lits.clone(),
         },
         Expr::Resize { e, width, signed } => Expr::Resize {
             e: Box::new(remap_expr(e, map)),
             width: *width,
             signed: *signed,
         },
-        Expr::Signed(e) => Expr::Signed(Box::new(remap_expr(e, map))),
         Expr::SigAttr { sig, attr } => Expr::SigAttr {
             sig: map[*sig as usize],
             attr,
         },
-        Expr::Sel { e, msb, lsb } => remap_sel(e, msb, lsb, map),
-        Expr::Idx { e, i } => remap_idx(e, i, map),
+        _ => e.clone(),
     }
 }
 

@@ -64,7 +64,7 @@ impl Simulator {
             }
             Op::IdxMem(_) | Op::IdxBit | Op::Stream(_) => self.run_index(op, stack),
             Op::Edge(..) | Op::Prev(_) | Op::ToInt(_) | Op::ToString(..) => {
-                self.run_probe(op, stack)
+                self.run_probe(code, op, stack)
             }
         }
         pc + 1
@@ -210,7 +210,7 @@ impl Simulator {
     }
 
     /// Edge / prev / to_integer / to_string probes.
-    fn run_probe(&self, op: &Op, stack: &mut Vec<Value>) {
+    fn run_probe(&self, code: &ExprCode, op: &Op, stack: &mut Vec<Value>) {
         match op {
             Op::Edge(rising, sig) => {
                 let v = stack.pop().unwrap_or_else(|| Value::x(1));
@@ -245,13 +245,31 @@ impl Simulator {
                 let r = self.to_int_op(stack, *flags);
                 stack.push(r);
             }
-            Op::ToString(boolean, flags) => {
-                let v = stack.pop().unwrap_or_else(|| Value::x(1));
-                let s = image::format_image(&v, flags & 1 != 0 || v.real, flags & 2 != 0, *boolean);
-                stack.push(pack_str_value(&s));
-            }
+            Op::ToString(..) => self.to_string_op(code, op, stack),
             _ => {}
         }
+    }
+
+    /// The `to_string` op body: pops the operand, resolves the enum literal
+    /// table from the code's literal pool, and pushes the packed string.
+    fn to_string_op(&self, code: &ExprCode, op: &Op, stack: &mut Vec<Value>) {
+        let Op::ToString(boolean, flags, lits_i) = op else {
+            return;
+        };
+        let v = stack.pop().unwrap_or_else(|| Value::x(1));
+        let lits: &[String] = if *lits_i == u32::MAX {
+            &[]
+        } else {
+            code.lits[*lits_i as usize].as_slice()
+        };
+        let s = image::format_image(
+            &v,
+            *flags & 1 != 0 || v.real,
+            *flags & 2 != 0,
+            *boolean,
+            lits,
+        );
+        stack.push(pack_str_value(&s));
     }
 
     /// The `to_integer` op body (flags: bit0 real, bit1 signed).
