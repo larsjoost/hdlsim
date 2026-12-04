@@ -377,7 +377,11 @@ impl LibraryManager {
                 w.mark(format!("compiling {}", p.display()));
             }
             if let Err(e) = self.compile_file(design, p) {
-                self.diags.push(Diagnostic::error("E0501", None, e));
+                self.diags.push(Diagnostic::error(
+                    "E0501",
+                    None,
+                    format!("{}: {e}", p.display()),
+                ));
             }
         }
         self.batch = false;

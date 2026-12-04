@@ -330,9 +330,10 @@ impl Flat {
                 format!("{}.{}", prefix, inst.name)
             };
             let child_params = bind_child_params(m, inst, map, param_vals);
+            let ctx = format!("while elaborating instance '{child_prefix}' of '{where_}'");
             let child_conns: Vec<Conn> = self
                 .resolve_conns(design, child_id, &inst.conns, map, m, &child_prefix, where_)
-                .map_err(ElabError::Message)?;
+                .map_err(|e| ElabError::Message(e).in_context(ctx.clone()))?;
             self.instantiate(
                 design,
                 child_id,
@@ -341,7 +342,8 @@ impl Flat {
                 &child_params,
                 &child_conns,
                 inst.config.as_deref(),
-            )?;
+            )
+            .map_err(|e| e.in_context(ctx))?;
         }
         Ok(())
     }
