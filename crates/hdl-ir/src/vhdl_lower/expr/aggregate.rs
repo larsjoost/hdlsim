@@ -16,6 +16,13 @@ struct AggScan {
     others: Option<usize>,
 }
 
+/// Placement range of an aggregate fold: the target's true low bound and
+/// its direction (`dir_down` = descending constraint).
+pub(in crate::vhdl_lower) struct AggRange {
+    pub(in crate::vhdl_lower) lo: i64,
+    pub(in crate::vhdl_lower) dir_down: bool,
+}
+
 impl<'a> Lower<'a> {
     /// True when the element at `kids[i]` is followed by the `=>`
     /// association arrow (a choice, not a positional value).
@@ -210,7 +217,16 @@ impl<'a> Lower<'a> {
                 let (n, lo) = self.array_agg_len(fw, elem);
                 match n {
                     Some(n) => self
-                        .lower_array_aggregate(vnode, tn, n, lo, env)
+                        .lower_array_aggregate(
+                            vnode,
+                            tn,
+                            n,
+                            AggRange {
+                                lo,
+                                dir_down: false,
+                            },
+                            env,
+                        )
                         .unwrap_or_else(|| self.lower_expr(vnode, env)),
                     None => self.lower_expr(vnode, env),
                 }
@@ -256,6 +272,7 @@ impl<'a> Lower<'a> {
         e: &SyntaxNode,
         tn: &str,
         dims: &[(i64, usize)],
+        dir_down: bool,
         env: &HashMap<String, Value>,
     ) -> Option<Expr> {
         let Some(TypeInfo::Array {
@@ -264,7 +281,7 @@ impl<'a> Lower<'a> {
         else {
             return None;
         };
-        self.const_agg_rows(e, elem.max(1), elem_name, dims, env)
+        self.const_agg_rows(e, elem.max(1), elem_name, dims, dir_down, env)
     }
 
     fn const_agg_rows(
@@ -273,12 +290,20 @@ impl<'a> Lower<'a> {
         elem: usize,
         elem_name: Option<String>,
         dims: &[(i64, usize)],
+        dir_down: bool,
         env: &HashMap<String, Value>,
     ) -> Option<Expr> {
         let (lo, n) = dims[0];
         let n = n.max(1);
         if dims.len() == 1 {
-            return self.array_aggregate_specs(e, n, lo, elem, elem_name, env);
+            return self.array_aggregate_specs(
+                e,
+                n,
+                elem,
+                elem_name,
+                AggRange { lo, dir_down },
+                env,
+            );
         }
         let kids = real_children(e);
         let scan = self.array_agg_scan(&kids, env)?;
@@ -288,7 +313,14 @@ impl<'a> Lower<'a> {
         let mut parts = Vec::with_capacity(n);
         for &pi in scan.positional.iter() {
             let row = kids[pi].clone();
-            parts.push(self.const_agg_rows(&row, elem, elem_name.clone(), &dims[1..], env)?);
+            parts.push(self.const_agg_rows(
+                &row,
+                elem,
+                elem_name.clone(),
+                &dims[1..],
+                dir_down,
+                env,
+            )?);
         }
         Some(Expr::Concat(parts))
     }
@@ -332,25 +364,58 @@ impl<'a> Lower<'a> {
         if n == 0 {
             return None;
         }
-        self.array_aggregate_specs(vnode, n, 0, elem, Some(tn.to_string()), env)
+        self.array_aggregate_specs(
+            vnode,
+            n,
+            elem,
+            Some(tn.to_string()),
+            AggRange {
+                lo: 0,
+                dir_down: false,
+            },
+            env,
+        )
     }
 
     pub(super) fn array_aggregate_specs(
         &mut self,
         e: &SyntaxNode,
         n: usize,
-        lo: i64,
         elem: usize,
         elem_name: Option<String>,
+        rng: AggRange,
         env: &HashMap<String, Value>,
     ) -> Option<Expr> {
         let elem = elem.max(1);
         let kids = real_children(e);
         let scan = self.array_agg_scan(&kids, env)?;
         let others = scan.others;
-        let slots = self.array_agg_slots(scan, n, lo)?;
+        // src[j] = source position j (concat position 0 = MSB). A
+        // positional element j is the j-th association from the left in
+        // every direction. A named element `iv` sits `d = iv - lo` steps
+        // from the low bound — its storage bit — at source position n-1-d
+        // for `downto` and d for `to`; `lo` must be the low bound.
+        let mut src: Vec<Option<usize>> = vec![None; n];
+        for (iv, vi) in &scan.named {
+            let d = iv - rng.lo;
+            if d < 0 || d as usize >= n {
+                return None; // choice outside the constraint: legacy path
+            }
+            let j = if rng.dir_down {
+                n - 1 - d as usize
+            } else {
+                d as usize
+            };
+            src[j] = Some(*vi);
+        }
+        for (j, &pi) in scan.positional.iter().enumerate() {
+            if j >= n {
+                return None; // too many positionals: legacy path
+            }
+            src[j] = Some(pi);
+        }
         let mut parts: Vec<Expr> = Vec::with_capacity(n);
-        for slot in slots.iter().copied() {
+        for slot in src.iter() {
             let raw = match slot.or(others) {
                 Some(vi) => {
                     let vnode = kids[vi].clone();
@@ -405,26 +470,5 @@ impl<'a> Lower<'a> {
             positional,
             others,
         })
-    }
-
-    /// Map choices onto element slots (`n` elements from low bound `lo`).
-    /// A choice outside the constraint (or too many positionals) takes the
-    /// legacy path: `None`.
-    fn array_agg_slots(&self, scan: AggScan, n: usize, lo: i64) -> Option<Vec<Option<usize>>> {
-        let mut slots: Vec<Option<usize>> = vec![None; n];
-        for (iv, vi) in scan.named {
-            let p = iv - lo;
-            if p < 0 || p as usize >= n {
-                return None; // choice outside the constraint: legacy path
-            }
-            slots[p as usize] = Some(vi);
-        }
-        for (j, &pi) in scan.positional.iter().enumerate() {
-            if j >= n {
-                return None;
-            }
-            slots[j] = Some(pi);
-        }
-        Some(slots)
     }
 }

@@ -9,13 +9,15 @@ impl<'a> Lower<'a> {
     /// flat-indexed from `lo`: named index choices (`0 => v`) place by
     /// value, `others` fills the rest, positional elements fill in order.
     /// Every element is resized to the element width; the result concatenates
-    /// element 0 first (flat convention: element 0 = MSB).
+    /// in SOURCE order (concat position 0 = MSB). `dir_down` is the range
+    /// direction of the target constraint: for `downto` a named element
+    /// `lo+p` sits at source position `n-1-p`, for `to` at `p`.
     pub(super) fn lower_array_aggregate(
         &mut self,
         e: &SyntaxNode,
         tn: &str,
         n: usize,
-        lo: i64,
+        rng: super::expr::aggregate::AggRange,
         env: &HashMap<String, Value>,
     ) -> Option<Expr> {
         let Some(TypeInfo::Array {
@@ -24,7 +26,7 @@ impl<'a> Lower<'a> {
         else {
             return None;
         };
-        self.lower_array_aggregate_specs(e, n, lo, elem, elem_name, env)
+        self.lower_array_aggregate_specs(e, n, elem, elem_name, rng, env)
     }
 
     /// Aggregate assigned to an array-typed signal: same element-ordinal
@@ -49,7 +51,17 @@ impl<'a> Lower<'a> {
             (*self.sig_width.get(&id)?).max(1).saturating_div(n)
         };
         let elem_rec = self.sig_elem_rec.get(&id).cloned();
-        self.lower_array_aggregate_specs(e, n, lo, ew.max(1), elem_rec, env)
+        self.lower_array_aggregate_specs(
+            e,
+            n,
+            ew.max(1),
+            elem_rec,
+            super::expr::aggregate::AggRange {
+                lo,
+                dir_down: false,
+            },
+            env,
+        )
     }
 
     /// Field layout of a record type name: (field name, lsb offset, width)

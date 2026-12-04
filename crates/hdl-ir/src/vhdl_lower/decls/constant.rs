@@ -142,7 +142,7 @@ impl<'a> Lower<'a> {
     /// Lower an aggregate initializer according to the constant's type
     /// mark: record fields ordered by the record, named/others choices
     /// placed over the decl constraint for array and builtin vector types.
-    fn const_agg_expr(
+    pub(super) fn const_agg_expr(
         &mut self,
         init: &SyntaxNode,
         tm: &SyntaxNode,
@@ -183,10 +183,17 @@ impl<'a> Lower<'a> {
         span: Span,
     ) -> Expr {
         let tn = self.text(tm).to_ascii_lowercase();
+        // constraint_dims gives the TRUE low bound (direction-aware);
+        // range_low returns the left bound, which for `downto` is the high
+        // bound — named choices would map outside the fold (legacy path).
+        let dir = constraint.and_then(|c| self.constraint_dirs(c).into_iter().next());
         let (n, lo) = match constraint {
             Some(c) => {
-                let n = self.constraint_width(c);
-                let lo = self.range_low(c, env).unwrap_or(0);
+                let (lo, n) = self
+                    .constraint_dims(c)
+                    .into_iter()
+                    .next()
+                    .unwrap_or((0, self.constraint_width(c)));
                 (Some(n), lo)
             }
             None => match self.positional_agg_dims(init, &tn) {
@@ -212,13 +219,23 @@ impl<'a> Lower<'a> {
             _ => None,
         };
         if let Some(dims) = mdims {
-            if let Some(flat) = self.const_agg_flat_rows(init, &tn, &dims, env) {
+            if let Some(flat) = self.const_agg_flat_rows(init, &tn, &dims, dir == Some(false), env)
+            {
                 return flat;
             }
         }
         match n {
             Some(n) if n > 0 => self
-                .lower_array_aggregate(init, &tn, n, lo, env)
+                .lower_array_aggregate(
+                    init,
+                    &tn,
+                    n,
+                    super::expr::aggregate::AggRange {
+                        lo,
+                        dir_down: dir == Some(false),
+                    },
+                    env,
+                )
                 .unwrap_or_else(|| self.lower_expr(init, env)),
             _ => self.lower_expr(init, env),
         }
@@ -256,16 +273,31 @@ impl<'a> Lower<'a> {
         env: &Rc<HashMap<String, Value>>,
     ) -> Expr {
         let elem = self.array_elem_width(tn).unwrap_or(1);
+        let dir = constraint.and_then(|c| self.constraint_dirs(c).into_iter().next());
         let (n, lo) = match constraint {
-            Some(c) => (
-                Some(self.constraint_width(c)),
-                self.range_low(c, env).unwrap_or(0),
-            ),
+            Some(c) => {
+                let (lo, n) = self
+                    .constraint_dims(c)
+                    .into_iter()
+                    .next()
+                    .unwrap_or((0, self.constraint_width(c)));
+                (Some(n), lo)
+            }
             None => (None, 0),
         };
         match n {
             Some(n) if n > 0 => self
-                .lower_array_aggregate_specs(init, n, lo, elem, None, env)
+                .lower_array_aggregate_specs(
+                    init,
+                    n,
+                    elem,
+                    None,
+                    super::expr::aggregate::AggRange {
+                        lo,
+                        dir_down: dir == Some(false),
+                    },
+                    env,
+                )
                 .unwrap_or_else(|| self.lower_expr(init, env)),
             _ => self.lower_expr(init, env),
         }
