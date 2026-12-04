@@ -127,6 +127,20 @@ pub(crate) fn time_literal_fs(t: &str) -> Option<u64> {
     Some((v * mult) as u64)
 }
 
+/// Pack a string as a Value (first char in the high byte), matching the
+/// kernel's string-literal packing.
+pub(super) fn pack_str(s: &str) -> Value {
+    let bytes = s.as_bytes();
+    let n = bytes.len().max(1);
+    let mut bits = vec![V0; n * 8];
+    for (bi, &b) in bytes.iter().enumerate() {
+        for j in 0..8 {
+            bits[(n - 1 - bi) * 8 + j] = if (b >> j) & 1 == 1 { V1 } else { V0 };
+        }
+    }
+    Value::from_bits(bits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
