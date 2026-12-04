@@ -30,7 +30,8 @@ impl<'a> Lower<'a> {
             return;
         }
         let ret_width = ret_mark
-            .map(|tm| self.resolve_type(&tm, None, f.span()).0)
+            .as_ref()
+            .map(|tm| self.resolve_type(tm, None, f.span()).0)
             .unwrap_or(32);
         let args = self.prot_method_args(&param_decls);
         self.register_func(FuncIr {
