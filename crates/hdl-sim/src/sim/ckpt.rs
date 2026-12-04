@@ -368,6 +368,7 @@ mod tests {
             Expr::ToString {
                 e: Box::new(sig(7)),
                 boolean: true,
+                enum_lits: Vec::new(),
             },
             Expr::Resize {
                 e: Box::new(sig(8)),

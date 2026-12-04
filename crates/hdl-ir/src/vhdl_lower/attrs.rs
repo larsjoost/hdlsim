@@ -448,6 +448,7 @@ impl<'a> Lower<'a> {
             return Expr::ToString {
                 e: Box::new(e),
                 boolean: true,
+                enum_lits: Vec::new(),
             };
         }
         // A character-literal enum's image is the literal spelling with
@@ -461,9 +462,22 @@ impl<'a> Lower<'a> {
                 Expr::ToString {
                     e: Box::new(e),
                     boolean: false,
+                    enum_lits: Vec::new(),
                 },
                 Expr::Lit(string_value("'")),
             ]);
+        }
+        // An enumeration type's image names the literal (LRM 1076 §14.1) —
+        // never the decimal position. The literal list rides on the node
+        // (identifier spellings, lowercase, declaration order — the form
+        // `TypeInfo::Enum` stores) so the evaluator can index it; X folds
+        // to `x` in the renderer.
+        if let Some(TypeInfo::Enum(lits)) = self.types.get(&pl).cloned() {
+            return Expr::ToString {
+                e: Box::new(e),
+                boolean: false,
+                enum_lits: lits,
+            };
         }
         // A signed-integer image renders two's complement
         // (`integer'image(-1)` is "-1"): mark the operand so the
@@ -479,6 +493,7 @@ impl<'a> Lower<'a> {
         Expr::ToString {
             e: Box::new(e),
             boolean: false,
+            enum_lits: Vec::new(),
         }
     }
 }

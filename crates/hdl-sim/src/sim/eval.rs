@@ -103,7 +103,11 @@ impl Simulator {
             Expr::Falling(e) => self.eval_edge(e, locals, false),
             Expr::Prev(e) => self.eval_prev(e, locals),
             Expr::ToInt(e) => self.eval_to_int(e, locals),
-            Expr::ToString { e, boolean } => self.eval_to_string(e, *boolean, locals),
+            Expr::ToString {
+                e,
+                boolean,
+                enum_lits,
+            } => self.eval_to_string(e, *boolean, enum_lits, locals),
             Expr::Un { op, e } => self.eval_un(*op, e, locals),
             Expr::Cond { c, t, e } => {
                 let cv = self.eval_tree(c, locals);
@@ -382,14 +386,20 @@ impl Simulator {
 
     /// `to_string(e)` (`Expr::ToString`): the image rendering packed as a
     /// string value.
-    fn eval_to_string(&self, e: &Expr, boolean: bool, locals: Option<&Vec<Value>>) -> Value {
+    fn eval_to_string(
+        &self,
+        e: &Expr,
+        boolean: bool,
+        enum_lits: &[String],
+        locals: Option<&Vec<Value>>,
+    ) -> Value {
         let v = self.eval_tree(e, locals);
         // A real-typed value from a function frame (or `real'image`) has no
         // static type metadata for `expr_real` to find — the value's own
         // marker is what says its bits are an IEEE-754 pattern, so the
         // renderer must honor it too or print the raw bit integer.
         let (er, es) = self.expr_flags(e, locals);
-        let s = image::format_image(&v, er || v.real, es, boolean);
+        let s = image::format_image(&v, er || v.real, es, boolean, enum_lits);
         pack_str_value(&s)
     }
 

@@ -137,9 +137,7 @@ pub(crate) fn ce_impl(
     match e {
         Expr::Rising(_) | Expr::Falling(_) | Expr::Prev(_) => None,
         Expr::ToInt(inner) => ce_to_int(inner, env, funcs, extras, slots.as_deref_mut()),
-        Expr::ToString { e: inner, .. } => {
-            ce_to_string(inner, env, funcs, extras, slots.as_deref_mut())
-        }
+        Expr::ToString { .. } | Expr::Resize { .. } => ce_struct(e, env, funcs, extras, slots),
         Expr::Lit(v) => Some(v.clone()),
         Expr::Real(x) => Some(Value::from_f64(*x)),
         Expr::Sig(i) => ce_sig_slot(*i, slots.as_deref_mut()),
@@ -159,22 +157,41 @@ pub(crate) fn ce_impl(
             ce_sel(inner, msb, lsb, env, funcs, extras, slots.as_deref_mut())
         }
         Expr::Idx { e: inner, i } => ce_idx(inner, i, env, funcs, extras, slots.as_deref_mut()),
-        Expr::Resize {
+        Expr::Signed(inner) => ce_impl(inner, env, funcs, extras, slots.as_deref_mut()),
+        Expr::SigAttr { sig, attr } => ce_sig_attr(sig, attr, slots),
+        Expr::Call { name, args, shapes } => ce_call(name, args, shapes, env, funcs, extras, slots),
+    }
+}
+
+/// The struct-shaped const-eval arms (`to_string`, `resize`): re-dispatch
+/// on the node's own shape.
+fn ce_struct(
+    e: &Expr,
+    env: &HashMap<String, Value>,
+    funcs: &HashMap<String, Vec<FuncIr>>,
+    extras: &HashMap<String, Vec<Rc<FuncIr>>>,
+    mut slots: Option<&mut Vec<Value>>,
+) -> Option<Value> {
+    match e {
+        Expr::ToString {
             e: inner,
-            width,
-            signed,
-        } => ce_resize(
+            boolean,
+            enum_lits,
+        } => ce_to_string(
             inner,
-            *width,
-            *signed,
+            *boolean,
+            enum_lits,
             env,
             funcs,
             extras,
             slots.as_deref_mut(),
         ),
-        Expr::Signed(inner) => ce_impl(inner, env, funcs, extras, slots.as_deref_mut()),
-        Expr::SigAttr { sig, attr } => ce_sig_attr(sig, attr, slots),
-        Expr::Call { name, args, shapes } => ce_call(name, args, shapes, env, funcs, extras, slots),
+        Expr::Resize {
+            e: inner,
+            width,
+            signed,
+        } => ce_resize(inner, *width, *signed, env, funcs, extras, slots),
+        _ => None,
     }
 }
 
@@ -202,18 +219,32 @@ fn ce_to_int(
 /// `T'image(x)` in a constant initializer (e.g. integer'image(42)).
 fn ce_to_string(
     e: &Expr,
+    boolean: bool,
+    enum_lits: &[String],
     env: &HashMap<String, Value>,
     funcs: &HashMap<String, Vec<FuncIr>>,
     extras: &HashMap<String, Vec<Rc<FuncIr>>>,
     slots: Option<&mut Vec<Value>>,
 ) -> Option<Value> {
     let v = ce_impl(e, env, funcs, extras, slots)?;
+    // An enum image names the literal (position indexes the carried
+    // list); X or out-of-range leaves nothing to fold.
+    if !enum_lits.is_empty() {
+        let p = v.to_u64()?;
+        return Some(crate::vhdl_lower::string_value(enum_lits.get(p as usize)?));
+    }
     let s = if ce_real(e) || v.real {
         ce_f64(&v).map(|f| format!("{}", f))?
     } else if ce_signed(e) {
         // Signed integer image: sign-extend from the value's own
         // width (`integer'image(-1)` is "-1", not 4294967295).
         v.to_i64().map(|n| n.to_string())?
+    } else if boolean && v.width() == 1 {
+        if v.to_u64().unwrap_or(0) & 1 == 1 {
+            "true".to_string()
+        } else {
+            "false".to_string()
+        }
     } else {
         v.to_u64().map(|n| n.to_string())?
     };

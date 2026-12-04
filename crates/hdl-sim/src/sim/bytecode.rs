@@ -64,8 +64,9 @@ pub(super) enum Op {
     Prev(u32),
     /// Pop v, push to_integer(v). u8 = baked flags: bit0 real, bit1 signed.
     ToInt(u8),
-    /// Pop v, push its image string. (bool = boolean spelling, u8 = flags).
-    ToString(bool, u8),
+    /// Pop v, push its image string. (bool = boolean spelling, u8 = flags,
+    /// u32 = index into the code's enum-literal tables or `u32::MAX`).
+    ToString(bool, u8, u32),
     /// Pop v, push the streamed value in `slice`-wide chunks.
     Stream(u32),
 }
@@ -76,6 +77,9 @@ pub(crate) struct ExprCode {
     ops: Vec<Op>,
     consts: Vec<Value>,
     strs: Vec<String>,
+    /// Enum literal tables for `ToString` image ops (indexed by the op's
+    /// third field; `u32::MAX` = no table).
+    lits: Vec<Vec<String>>,
 }
 
 /// Compile-cache cap: entries are (tree, frame-length) keyed and the trees

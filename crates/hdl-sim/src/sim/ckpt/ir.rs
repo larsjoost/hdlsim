@@ -49,7 +49,11 @@ pub(super) fn w_expr(w: &mut W, e: &Expr) {
         Expr::Falling(e) => w_expr_falling(w, e),
         Expr::Prev(e) => w_expr_prev(w, e),
         Expr::ToInt(e) => w_expr_to_int(w, e),
-        Expr::ToString { e, boolean } => w_expr_to_string(w, e, *boolean),
+        Expr::ToString {
+            e,
+            boolean,
+            enum_lits,
+        } => w_expr_to_string(w, e, *boolean, enum_lits),
         Expr::Resize { e, width, signed } => w_expr_resize(w, e, *width, *signed),
         Expr::Signed(e) => w_expr_signed(w, e),
         Expr::Real(x) => w_expr_real(w, *x),
@@ -145,10 +149,14 @@ fn w_expr_to_int(w: &mut W, e: &Expr) {
     w_expr(w, e);
 }
 
-fn w_expr_to_string(w: &mut W, e: &Expr, boolean: bool) {
+fn w_expr_to_string(w: &mut W, e: &Expr, boolean: bool, enum_lits: &[String]) {
     w.u8(13);
     w_expr(w, e);
     w.bool(boolean);
+    w.u32(enum_lits.len() as u32);
+    for l in enum_lits {
+        w.str(l);
+    }
 }
 
 fn w_expr_resize(w: &mut W, e: &Expr, width: usize, signed: bool) {
@@ -309,6 +317,12 @@ fn r_expr_to_string(r: &mut R) -> Result<Expr, String> {
     Ok(Expr::ToString {
         e: Box::new(r_expr(r)?),
         boolean: r.bool()?,
+        enum_lits: {
+            let n = r.u32()? as usize;
+            (0..n)
+                .map(|_| r.str().map(|s| s.to_string()))
+                .collect::<Result<Vec<_>, _>>()?
+        },
     })
 }
 
