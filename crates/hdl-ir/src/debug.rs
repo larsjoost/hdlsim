@@ -44,6 +44,32 @@ pub static DUMP_CONSTS: AtomicBool = AtomicBool::new(false);
 /// them without scraping.
 pub static DUMP_CONSTS_JSON: AtomicBool = AtomicBool::new(false);
 
+/// `--trace-units`: log every design unit as it is lowered (`[units]
+/// file:line kind`) — which unit the lowerer is on when it hangs or fails.
+pub static TRACE_UNITS: AtomicBool = AtomicBool::new(false);
+
+/// `--trace-elab`: log every instance as it is elaborated (`[elab] path :
+/// module`) — which instance the elaborator is on when it hangs or fails.
+pub static TRACE_ELAB: AtomicBool = AtomicBool::new(false);
+
+/// Arm [`TRACE_UNITS`].
+pub fn set_trace_units(on: bool) {
+    TRACE_UNITS.store(on, Ordering::Relaxed);
+}
+
+/// Arm [`TRACE_ELAB`].
+pub fn set_trace_elab(on: bool) {
+    TRACE_ELAB.store(on, Ordering::Relaxed);
+}
+
+/// Emit one `[units] file:line kind` line when [`TRACE_UNITS`] is armed.
+pub fn trace_unit(kind: &str, span: Span, db: &SourceDb) {
+    if TRACE_UNITS.load(Ordering::Relaxed) {
+        let (line, _col) = db.file(span.file).line_col(span.start);
+        eprintln!("[units] {}:{}: {}", db.file(span.file).name(), line, kind);
+    }
+}
+
 /// Set any subset of the trace flags in one call (`true` = on).
 pub fn set_traces(ce: bool, ce_all: bool, overload: bool, genrange: bool, lower: bool) {
     TRACE_CE.store(ce, Ordering::Relaxed);

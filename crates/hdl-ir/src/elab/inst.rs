@@ -35,6 +35,9 @@ impl Flat {
         } else {
             prefix.to_string()
         };
+        if crate::debug::TRACE_ELAB.load(std::sync::atomic::Ordering::Relaxed) {
+            eprintln!("[elab] {where_} : module '{}'", m.name);
+        }
 
         // Resolve parameters: defaults overridden by `params`.
         let mut param_vals: HashMap<String, Value> = HashMap::new();

@@ -16,6 +16,7 @@ impl<'a> Lower<'a> {
     /// Lower one module/package node: header scan, the ordered registration
     /// passes, item lowering, and the extra-signal drain.
     pub(super) fn lower_module(&mut self, m: &SyntaxNode) -> ModuleIr {
+        crate::debug::trace_unit("module/package", m.span(), self.db);
         let (name, ports_node, item_nodes) = self.module_header(m);
         let mut module = self.new_module_ir(name);
         // First pass: params (so ports and later items can use them in ranges).

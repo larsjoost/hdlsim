@@ -82,7 +82,9 @@ path from "something is wrong" to "here is the line":
    continuous-assign evaluation with the values its RHS read), or
    `hdlsim debug --top tb --driver sig --dump`. `--trace`,
    `--trace-dispatch`, `--trace-picked`, `--trace-calls` print the scheduler
-   trace on stderr.
+   trace on stderr; `--trace-units` / `--trace-elab` log each design unit
+   lowered and each instance elaborated (which unit the pipeline is on when
+   it hangs or fails).
 6. Waves: `--vcd w.vcd` / `--hwf` / `--fst` / `--wave out.html` on `run`;
    `--coverage` for a line/branch report; `hdlsim regress --junit out.xml` to
    run many testbenches for CI.
