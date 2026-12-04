@@ -5,6 +5,7 @@
 use super::*;
 
 mod alias;
+mod const_runtime;
 mod constant;
 mod prot;
 mod signal;

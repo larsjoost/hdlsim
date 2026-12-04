@@ -454,7 +454,18 @@ impl<'a> Lower<'a> {
             .map(|(_, k)| k);
         let resolvable = match arg {
             Some(a) if a.kind() == SyntaxKind::Name => {
-                let k = self.kw(a).to_ascii_lowercase();
+                // A dotted argument (`r.f.unit`): resolve the BASE object —
+                // the whole dotted text is never a key. The arg then lowers
+                // through the selected-name path (nested field Sels); a
+                // miss here fell through to the method-call fallback,
+                // emitting a bare call to the last segment (#127 family).
+                let k = self
+                    .kw(a)
+                    .to_ascii_lowercase()
+                    .split(['.', '('])
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
                 env.contains_key(&k)
                     || self.consts.contains_key(&k)
                     || self.names.contains_key(&k)

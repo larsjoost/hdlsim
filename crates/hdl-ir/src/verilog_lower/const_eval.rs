@@ -220,15 +220,14 @@ fn ce_to_string(
     Some(crate::vhdl_lower::string_value(&s))
 }
 
-/// Read slot `i` of the interpreted frame, growing it with X as needed.
+/// Read slot `i` of the interpreted frame. An id beyond the frame is a
+/// module-signal read (the runtime's `eval_sig_read` falls through to
+/// `vals`): the const-evaluator has no signal values, so the fold aborts
+/// and the constant defers to the kernel's t=0 init process instead of
+/// silently folding to X.
 fn ce_sig_slot(i: crate::ir::SigId, slots: Option<&mut Vec<Value>>) -> Option<Value> {
     match slots {
-        Some(s) => {
-            while s.len() <= i as usize {
-                s.push(Value::x(32));
-            }
-            Some(s[i as usize].clone())
-        }
+        Some(s) => s.get(i as usize).cloned(),
         None => None,
     }
 }

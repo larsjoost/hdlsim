@@ -11,11 +11,11 @@ use crate::vhdl_lower::sigmaps::{enum_char_pos, enum_char_pos_disabled};
 /// constraint (the first Range before `:=`), and the initializer
 /// expression (after `=` when present, else the first non-Name
 /// expression — a bare generic reference).
-struct ConstDeclParse {
-    names: Vec<String>,
-    type_mark: Option<SyntaxNode>,
-    constraint: Option<SyntaxNode>,
-    init: Option<SyntaxNode>,
+pub(in crate::vhdl_lower) struct ConstDeclParse {
+    pub(in crate::vhdl_lower) names: Vec<String>,
+    pub(in crate::vhdl_lower) type_mark: Option<SyntaxNode>,
+    pub(in crate::vhdl_lower) constraint: Option<SyntaxNode>,
+    pub(in crate::vhdl_lower) init: Option<SyntaxNode>,
 }
 
 impl<'a> Lower<'a> {
@@ -81,76 +81,6 @@ impl<'a> Lower<'a> {
                 }
             }
         }
-    }
-
-    /// Defer-to-runtime binding of an unfoldable constant whose
-    /// initializer contains a design-function call (LRM 1076 §4.3.2 —
-    /// elaboration evaluates it): a plain-named module signal (the
-    /// runtime slot, registered like a signal declaration) plus a t=0
-    /// assignment the kernel evaluates at simulation start. Uses resolve
-    /// through the signal namespace, so element/field reads behave like
-    /// any array/record object. Returns false — keeping the X binding —
-    /// when the initializer holds no callable body.
-    fn const_bind_runtime(
-        &mut self,
-        module: &mut ModuleIr,
-        ex: &Expr,
-        p: &ConstDeclParse,
-        d: &SyntaxNode,
-    ) -> bool {
-        if !self.refs_design_call(ex) {
-            return false;
-        }
-        // A call chain the kernel would misexecute — suspension bodies
-        // (wait inside an inline-run body: the constant would change value
-        // mid-simulation), recursion (the depth guard truncates to a
-        // silent wrong value) or a failing report/assert (the initializer
-        // would fail elaboration; the runtime slot would merely replay the
-        // failure at t=0) — cannot back a runtime slot: keep the X
-        // binding, and the W0401 warning for pure calls.
-        if self.refs_misexecuted_calls(ex) {
-            return false;
-        }
-        // An initializer hanging on an unbound formal generic is constant
-        // per instance: the bare module has no value to slot, and the
-        // bare-context fold failure must stay silent (const_bind_unfolded
-        // records the per-instance property).
-        if p.init
-            .as_ref()
-            .is_some_and(|init| self.refs_unset_generic(init))
-        {
-            return false;
-        }
-        let span = d.span();
-        for n in &p.names {
-            // All-or-nothing: a taken name keeps the whole declaration on
-            // the X path (a partial binding would split its uses).
-            if self.names.contains_key(n) || self.names.keys().any(|k| k.eq_ignore_ascii_case(n)) {
-                return false;
-            }
-        }
-        for n in &p.names {
-            match self.register_runtime_const_slot(
-                module,
-                n,
-                p.type_mark.as_ref(),
-                p.constraint.as_ref(),
-                span,
-            ) {
-                Some(id) => {
-                    self.pending_runtime_const_inits.push((id, ex.clone()));
-                    // The dump is the elaboration-time view: the slot's real
-                    // width is known even though its value is not, so the
-                    // placeholder carries the slot width, not 1.
-                    let w = module.signals[id as usize].width.max(1);
-                    self.dump_const(n, "constant", d.span(), "runtime", &Value::x(w));
-                }
-                // Unreachable after the taken-name pre-check above (same
-                // test); bailing keeps the X binding for any remainder.
-                None => return false,
-            }
-        }
-        true
     }
 
     /// Parse a constant declaration header: names, type mark, type-part

@@ -244,6 +244,7 @@ impl<'a> Lower<'a> {
             per_instance_names: std::collections::HashSet::new(),
             impure_fns: std::collections::HashSet::new(),
             pending_runtime_const_inits: Vec::new(),
+            runtime_const_slots: std::collections::HashSet::new(),
             prot_types: HashMap::new(),
             prot_body_ctx: None,
             sig_prot: HashMap::new(),
