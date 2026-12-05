@@ -110,6 +110,8 @@ fn ce_builtin(
             .to_u64()?
             .max(1) as usize;
         let total = v.width();
+        // An out-of-range field index yields X (the runtime arm's
+        // behavior) instead of aborting on the slice arithmetic.
         return Some(Some(if total >= (a + 1) * w && a * w < total {
             v.slice(total - 1 - a * w, total - (a + 1) * w)
         } else {

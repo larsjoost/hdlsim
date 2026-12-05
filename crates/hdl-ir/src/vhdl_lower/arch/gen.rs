@@ -452,6 +452,11 @@ impl<'a> Lower<'a> {
         proc_idx: &mut usize,
     ) {
         let kids = real_children(s);
+        // The generate's label scopes the body in the hierarchy (LRM 14.3):
+        // without it a same-named instance inside the generate and one at
+        // architecture level collapse into one path (the float_log2
+        // low_precision float_delayline collision).
+        let gen_label = self.stmt_label(s);
         for seg in self.gen_if_segments(&kids) {
             let take = if seg.kw == "else" {
                 true
@@ -468,7 +473,13 @@ impl<'a> Lower<'a> {
                     .unwrap_or(false)
             };
             if take {
+                if let Some(lbl) = &gen_label {
+                    self.gen_path.push(lbl.clone());
+                }
                 self.lower_scoped(module, &seg.decls, &seg.stmts, proc_idx);
+                if gen_label.is_some() {
+                    self.gen_path.pop();
+                }
                 return;
             }
         }
@@ -542,7 +553,16 @@ impl<'a> Lower<'a> {
                     .unwrap_or(false);
             if matches {
                 let GenCaseArm { decls, stmts, .. } = arm;
+                // Same scoping rule as if-generate: the statement's label is
+                // a hierarchical-path segment for the taken alternative.
+                let gen_label = self.stmt_label(s);
+                if let Some(lbl) = &gen_label {
+                    self.gen_path.push(lbl.clone());
+                }
                 self.lower_scoped(module, &decls, &stmts, proc_idx);
+                if gen_label.is_some() {
+                    self.gen_path.pop();
+                }
                 return;
             }
             if arm.others {

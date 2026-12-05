@@ -253,7 +253,7 @@ fn ce_splice_sel(
         // a misfolded index (a negative bound read as u64),
         // never a real constant — abort the fold instead of
         // gigabytes of X.
-        if w > (1 << 24) || lsb + off > (1 << 24) {
+        if w > (1 << 24) || lsb.checked_add(off).map(|t| t > (1 << 24)).unwrap_or(true) {
             return None::<()>;
         }
         if slots[s].bits().len() < lsb + off + w {
@@ -289,8 +289,12 @@ fn ce_sel_base(
             Expr::Sel {
                 e: inner, msb, lsb, ..
             } => {
-                off += ev(lsb, slots)?.to_u64()? as usize;
-                let _ = ev(msb, slots)?.to_u64()?;
+                let lv = ev(lsb, slots)?;
+                // Saturate the accumulated offset: a misfolded bound
+                // (a negative read as u64) must not wrap the usize
+                // arithmetic into a bogus small splice target.
+                off = off.saturating_add(lv.to_u64()? as usize);
+                let _ = ev(msb, slots)?;
                 node = &**inner;
             }
             _ => return None,
