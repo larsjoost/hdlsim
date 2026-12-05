@@ -325,8 +325,14 @@ impl<'a> Lower<'a> {
         if dims.iter().any(|d| d.1 > 0) {
             return None;
         }
-        let kids = real_children(e);
-        let scan = self.array_agg_scan(&kids, env)?;
+        // Speculative scan: choices that fold as integers (or fail to —
+        // the caller then falls back to the constraint/type-derived paths)
+        // must not leak diagnostics; a record aggregate's field name is
+        // not an identifier in scope (the LCS-2016-099 corpus file).
+        self.suppress_err += 1;
+        let scan = self.array_agg_scan(&real_children(e), env);
+        self.suppress_err -= 1;
+        let scan = scan?;
         if scan.named.is_empty() || !scan.positional.is_empty() {
             return None;
         }

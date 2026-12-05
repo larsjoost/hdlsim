@@ -149,13 +149,18 @@ impl<'a> Lower<'a> {
 
     /// Low bound of a named-only array-aggregate initializer: the smallest
     /// index choice (LRM 9.3.3.1 — the aggregate's bounds come from its
-    /// choices). `None` for positional or unscannable inits.
+    /// choices). `None` for positional or unscannable inits. The scan is
+    /// speculative: choice expressions that fail to fold (a record
+    /// aggregate's field name) must not leak diagnostics.
     fn named_choice_low(&mut self, init: &SyntaxNode) -> Option<i64> {
         if init.kind() != SyntaxKind::Aggregate {
             return None;
         }
         let kids = real_children(init);
-        let scan = self.array_agg_scan(&kids, &HashMap::new())?;
+        self.suppress_err += 1;
+        let scan = self.array_agg_scan(&kids, &HashMap::new());
+        self.suppress_err -= 1;
+        let scan = scan?;
         if scan.named.is_empty() || !scan.positional.is_empty() {
             return None;
         }
