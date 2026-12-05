@@ -168,6 +168,28 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// `(s'range)` constraint over a shape-bound formal `s`: returns
+    /// `(s'slot-id, (lo, asc) hidden-slot ids)` so the caller can route the
+    /// constrained local's element addressing through the formal's hidden
+    /// slots. `None` when the constraint is not a bare attribute range, the
+    /// base name does not resolve in this scope, or the base is not
+    /// shape-bound.
+    fn attr_range_formal_slots(
+        &self,
+        constraint: Option<&SyntaxNode>,
+    ) -> Option<(SigId, (SigId, SigId))> {
+        let c = constraint?;
+        let r = real_children(c)
+            .into_iter()
+            .find(|k| k.kind() == SyntaxKind::Range)
+            .unwrap_or_else(|| c.clone());
+        let txt = self.text(&r).trim().to_ascii_lowercase();
+        let base = txt.strip_suffix("'range")?;
+        let &base_id = self.names.get(base)?;
+        let slots = self.formal_dyn.get(&base_id).copied()?;
+        Some((base_id, slots))
+    }
+
     /// Register one subprogram local: the slot, the scope/width/shape
     /// bookkeeping, the dynamic-width expression, and the per-call init
     /// (the explicit initializer, else the LRM default).
@@ -206,6 +228,16 @@ impl<'a> Lower<'a> {
         self.sig_signed.insert(id, signed);
         self.sig_width.insert(id, w);
         self.record_obj_shape(id, tmark, constraint);
+        // A local whose constraint is a shape-bound formal's attribute
+        // range (`v : bit_vector (s'range)`) shares the formal's hidden
+        // shape slots: its element order follows the actual's direction,
+        // exactly like the formal's own addressing. Without the bind the
+        // remap falls back to raw low-aligned addressing and the function
+        // returns a reversed vector (the stdlib `to_bitvector` return).
+        if let Some((base, (lo, asc))) = self.attr_range_formal_slots(constraint) {
+            self.formal_dyn.insert(id, (lo, asc));
+            self.formal_dims.insert(id, self.formal_dims[&base].clone());
+        }
         if let Some(wexpr) = &dyn_w {
             fd.dyn_locals.push((id, wexpr.clone()));
             // The addressing remaps must size slices from the

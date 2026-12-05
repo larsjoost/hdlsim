@@ -34,7 +34,7 @@ impl<'a> Lower<'a> {
             Ok(r) => r,
             Err(done) => return done,
         };
-        if let Some(e) = self.dyn_attr_length(&r) {
+        if let Some(e) = self.dyn_attr_length(&r, elem as u64) {
             return e;
         }
         let Some((hi, lo)) = self.dyn_range_bounds(&r, dyn_inits) else {
@@ -78,7 +78,7 @@ impl<'a> Lower<'a> {
     /// width, so count x elem == the object's bits. A type-mark range folds
     /// statically and never reaches here. `None` when the range carries
     /// anything but a single `name'range`/`name'reverse_range` expression.
-    fn dyn_attr_length(&mut self, r: &SyntaxNode) -> Option<Expr> {
+    fn dyn_attr_length(&mut self, r: &SyntaxNode, elem: u64) -> Option<Expr> {
         let expr_nodes: Vec<SyntaxNode> = real_children(r)
             .into_iter()
             .filter(|k| is_expr_node(k.kind()))
@@ -99,10 +99,50 @@ impl<'a> Lower<'a> {
             return None;
         }
         let base = raw[..raw.len() - attr_len].trim();
-        self.sig_id(base).map(|id| Expr::SigAttr {
-            sig: id,
-            attr: "length",
-        })
+        let id = self.sig_id(base)?;
+        Some(self.attr_count_width(id, elem))
+    }
+
+    /// Bit-width expression of an attribute-range local over base `id`.
+    /// `elem` is the LOCAL's element width. A base with a different element
+    /// width (`float_array_t(arg'range)` over a `real_array_t` formal)
+    /// must scale: count = base extent / base element width, local bits =
+    /// count x elem — the raw `SigAttr length` would hand the local the
+    /// base's bit width and every element write past the first would fall
+    /// outside the slot (dropped writes / X). A shape-bound base carries
+    /// its element count in dim slot 0, which avoids the division.
+    fn attr_count_width(&self, id: SigId, elem: u64) -> Expr {
+        let base_elem = self.sig_elem.get(&id).copied().unwrap_or(1).max(1) as u64;
+        if base_elem == elem {
+            return Expr::SigAttr {
+                sig: id,
+                attr: "length",
+            };
+        }
+        if let Some(n0) = self
+            .formal_dims
+            .get(&id)
+            .and_then(|d| d.first())
+            .map(|(_, n)| *n)
+        {
+            return Expr::Bin {
+                op: BinOp::Mul,
+                l: Box::new(Expr::Sig(n0 as SigId)),
+                r: Box::new(Expr::Lit(Value::from_u64(32, elem))),
+            };
+        }
+        Expr::Bin {
+            op: BinOp::Mul,
+            l: Box::new(Expr::Bin {
+                op: BinOp::Div,
+                l: Box::new(Expr::SigAttr {
+                    sig: id,
+                    attr: "length",
+                }),
+                r: Box::new(Expr::Lit(Value::from_u64(32, base_elem))),
+            }),
+            r: Box::new(Expr::Lit(Value::from_u64(32, elem))),
+        }
     }
 
     /// Lower the Range's bound expressions and order them `(hi, lo)`: the

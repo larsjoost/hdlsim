@@ -115,11 +115,32 @@ impl<'a> Lower<'a> {
                 continue;
             };
             let node = nodes.get(p).and_then(|n| n.as_ref());
-            let Some((lo, asc)) = self.actual_shape(a, node) else {
+            let Some((mut lo, asc)) = self.actual_shape(a, node) else {
                 continue;
             };
-            let dims = self.actual_dims(a, node);
+            let mut dims = self.actual_dims(a, node);
             let ty = self.actual_type_mark(a);
+            // A concat/literal actual's LRM low index follows the formal's
+            // recorded convention: a string formal indexes 1-based
+            // ("abc" has range 1 to 3), every other array formal 0-based.
+            // The generic (0, ascending) bind shifted all string-formal
+            // addressing one element down (`head4`'s `arg(1 to 4)` of
+            // "abcdef" read "bcde").
+            if matches!(a, Expr::Concat(_) | Expr::Lit(_)) {
+                let fb = cands
+                    .iter()
+                    .flat_map(|f| f.hidden.iter())
+                    .filter(|h| h.formal == p)
+                    .map(|h| h.fb_lo)
+                    .max()
+                    .unwrap_or(0);
+                if let Expr::Lit(v) = &mut lo {
+                    *v = Value::from_u64(32, fb.max(0) as u64);
+                }
+                if let Some(d0) = dims.first_mut() {
+                    d0.0 = lo.clone();
+                }
+            }
             binds.push(ShapeBind {
                 formal: p,
                 lo,
@@ -133,12 +154,18 @@ impl<'a> Lower<'a> {
 
     /// The actual's per-dimension (low, size) for the callee's
     /// multi-dimensional fold, in the caller's context: a signal actual's
-    /// recorded `sig_dims`; a folded constant's `obj_dims`. Empty when the
-    /// shape is not statically known — the callee falls back to its
-    /// recorded convention per dimension.
+    /// recorded `sig_dims`; a folded constant's `obj_dims`; a concat or
+    /// literal actual's single static dimension from the bit width (see
+    /// `actual_shape` for why the element order is the descending
+    /// convention). Empty when the shape is not statically known — the
+    /// callee falls back to its recorded convention per dimension.
     fn actual_dims(&self, a: &Expr, node: Option<&SyntaxNode>) -> Vec<(Expr, Expr)> {
         let dims = match a {
             Expr::Sig(s) => self.sig_dims.get(s).cloned(),
+            Expr::Concat(_) | Expr::Lit(_) => {
+                let n = self.expr_width_est(a).max(1);
+                Some(vec![(0, n)])
+            }
             _ => {
                 let key = self.obj_name(node);
                 self.obj_dims.get(&key).cloned()
@@ -181,9 +208,12 @@ impl<'a> Lower<'a> {
     /// shape (`sig_asc`) lowers to literals; a folded constant actual
     /// carries no id, so its declared range comes from the recorded object
     /// shape (`obj_dims`/`obj_asc`) under the actual's name; a constrained
-    /// formal actual keeps its raw (0, descending) convention. `None` omits
-    /// the bind — the callee falls back to its recorded convention, which
-    /// is the pre-shape-binding behavior bit for bit.
+    /// formal actual keeps its raw (0, descending) convention; a concat or
+    /// literal actual packs its elements MSB-end (the first source element
+    /// at the highest bit), so its (0, descending) shape is statically
+    /// known from the width. `None` omits the bind — the callee falls back
+    /// to its recorded convention, which is the pre-shape-binding behavior
+    /// bit for bit.
     fn actual_shape(&self, a: &Expr, node: Option<&SyntaxNode>) -> Option<(Expr, Expr)> {
         match a {
             Expr::Sig(s) => {
@@ -205,6 +235,17 @@ impl<'a> Lower<'a> {
                     )
                 })
             }
+            // Concat / literal: the element order is statically known, no
+            // recorded object needed. The (0, ascending) bind matches the
+            // recorded ascending-signal convention the callee addresses
+            // with. Omitting the bind left the callee's shape slots
+            // unfilled — `'range` loops ran empty and fixed offsets read
+            // raw low-aligned (reversed) — so a
+            // `to_bitvector(std_ulogic_vector'(a & b))` actual returned X.
+            Expr::Concat(_) | Expr::Lit(_) => Some((
+                Expr::Lit(Value::from_u64(32, 0)),
+                Expr::Lit(Value::from_u64(32, 1)),
+            )),
             // Folded constant: the recorded object shape under the actual's
             // name.
             _ => {
