@@ -166,7 +166,12 @@ impl Simulator {
         shapes: &[ShapeBind],
         locals: Option<&Vec<Value>>,
     ) -> Option<Value> {
-        Some(match name {
+        // Unit-qualified design-function names (vhdl_lower's `unit_fn_key`)
+        // must not hide the builtin arms: match on the bare designator. The
+        // user-function dispatch below still sees the full name, and the
+        // runtime registry carries a bare fallback for qualified entries.
+        let bare = name.rsplit('\u{1f}').next().unwrap_or(name);
+        Some(match bare {
             "clog2" => {
                 let v = self.eval_expr(&args[0], locals);
                 let n = v.to_u64().unwrap_or(1);
@@ -203,7 +208,7 @@ impl Simulator {
                 }
             }
             "to_hstring" | "to_ostring" | "to_bstring" | "to_string" if !args.is_empty() => {
-                self.eval_to_string_family(name, args, shapes, locals)
+                self.eval_to_string_family(bare, args, shapes, locals)
             }
             "time" | "realtime" => Value::from_u64(64, self.time),
             // std.textio `endfile(f)`: peek at the file position (stdin: no EOF).

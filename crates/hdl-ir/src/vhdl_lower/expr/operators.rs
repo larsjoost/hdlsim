@@ -80,7 +80,7 @@ impl<'a> Lower<'a> {
     /// on a complex's record-typed `im` field).
     fn record_unary_op_call_name(&mut self, op: &str, n: &SyntaxNode) -> Option<String> {
         let fname = op.to_ascii_lowercase();
-        if !self.funcs.contains_key(&fname) && !self.funcs_ce.contains_key(&fname) {
+        if !self.has_visible_fn(&fname) && !self.funcs_ce.contains_key(&fname) {
             return None;
         }
         let n = self.unparen_operand(n);
@@ -142,7 +142,7 @@ impl<'a> Lower<'a> {
         rn: &SyntaxNode,
     ) -> Option<String> {
         let fname = op.to_ascii_lowercase();
-        if !self.funcs.contains_key(&fname) && !self.funcs_ce.contains_key(&fname) {
+        if !self.has_visible_fn(&fname) && !self.funcs_ce.contains_key(&fname) {
             return None;
         }
         let ln = self.unparen_operand(ln);
@@ -191,7 +191,7 @@ impl<'a> Lower<'a> {
             )
         };
         let mut cands: Vec<&FuncIr> = Vec::new();
-        if let Some(c) = self.funcs.get(fname) {
+        if let Some((_, c)) = self.func_cands(fname) {
             cands.extend(c.iter());
         }
         if let Some(c) = self.funcs_ce.get(fname) {

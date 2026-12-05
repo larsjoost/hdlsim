@@ -98,7 +98,9 @@ impl<'a> Lower<'a> {
         args: &[Expr],
         nodes: &[Option<SyntaxNode>],
     ) -> Vec<ShapeBind> {
-        let Some(cands) = self.funcs.get(fname) else {
+        // `fname` may already be a resolved unit-qualified key; the scope
+        // chain falls through to the bare package-merged entries.
+        let Some((_, cands)) = self.func_cands(fname) else {
             return Vec::new();
         };
         let mut positions: Vec<usize> = cands

@@ -512,7 +512,7 @@ impl<'a> Lower<'a> {
                 env.contains_key(&k)
                     || self.consts.contains_key(&k)
                     || self.names.contains_key(&k)
-                    || self.funcs.contains_key(&k)
+                    || self.has_visible_fn(&k)
                     || self.sig_id(&k).is_some()
             }
             Some(_) => true,

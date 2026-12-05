@@ -364,7 +364,7 @@ impl<'a> Lower<'a> {
     /// keep the reference a call (parameterized bare names are only
     /// legal as alias targets; they read X).
     fn parameterless_call(&self, key: &str) -> Option<Expr> {
-        let f = self.funcs.get(key).and_then(|c| c.first())?;
+        let f = self.func_cands(key)?.1.first()?;
         let n_actuals = if !f.defaults.is_empty() && f.defaults.iter().all(|d| d.is_some()) {
             0
         } else {

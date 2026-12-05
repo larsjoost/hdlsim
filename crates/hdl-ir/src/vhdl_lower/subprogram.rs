@@ -19,7 +19,7 @@ impl<'a> Lower<'a> {
     /// parameters, then local variables.
     pub(super) fn lower_function_decl(&mut self, module: &mut ModuleIr, f: &SyntaxNode) {
         if let Some(fi) = self.lower_function_node(f) {
-            self.register_func(fi.clone());
+            let fi = self.register_unit_func(fi);
             module.functions.push(fi);
         }
     }
@@ -189,7 +189,7 @@ impl<'a> Lower<'a> {
     ) {
         for k in nested_fns {
             if let Some(stub) = self.subprogram_stub(k) {
-                self.register_func(stub);
+                self.register_unit_func(stub);
             }
         }
         for d in decl_nodes {
@@ -212,7 +212,7 @@ impl<'a> Lower<'a> {
         self.map_slot_records(&fd.slots, &fd.local_types);
         for k in nested_fns {
             if let Some(fi) = self.lower_function_node(k) {
-                self.register_func(fi);
+                self.register_unit_func(fi);
             }
         }
     }
