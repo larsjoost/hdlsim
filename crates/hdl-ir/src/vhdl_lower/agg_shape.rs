@@ -61,7 +61,7 @@ impl<'a> Lower<'a> {
     /// would record one dim, and every multi-index read (`c(i, j)`) would
     /// then fall back to first-index-only in `flat_const_index`.
     pub(super) fn dims_from_init(
-        &self,
+        &mut self,
         tm: Option<&SyntaxNode>,
         init: Option<&SyntaxNode>,
         v: &Value,
@@ -71,22 +71,38 @@ impl<'a> Lower<'a> {
         }
         let tm = tm?;
         let tn_full = self.kw(tm);
-        let tn = tn_full.rsplit('.').next().unwrap_or("");
-        if let Some(TypeInfo::Array { ndims, elem, .. }) = self.types.get(tn) {
-            if *ndims > 1 {
-                let init = init?;
-                if init.kind() != SyntaxKind::Aggregate || v.width() == 0 {
-                    return None;
+        let tn = tn_full.rsplit('.').next().unwrap_or("").to_string();
+        let type_dims = match self.types.get(&tn) {
+            Some(TypeInfo::Array {
+                ndims, elem, dims, ..
+            }) => {
+                if *ndims > 1 {
+                    let type_lows: Vec<i64> = dims.iter().map(|d| d.0).collect();
+                    let init = init?;
+                    if init.kind() != SyntaxKind::Aggregate || v.width() == 0 {
+                        return None;
+                    }
+                    let dims = self.nested_agg_dims(init, *ndims)?;
+                    let got: usize = dims.iter().map(|d| d.1).product();
+                    if got.max(1) * elem.max(&1) != v.width() {
+                        return None;
+                    }
+                    // nested_agg_dims is 0-based; the type's own range
+                    // supplies the low bounds — a `2 to 9` table's row
+                    // select `t(8)` addresses row `8 - 2` (see
+                    // `const_dims_meta`).
+                    return Some(
+                        dims.into_iter()
+                            .enumerate()
+                            .map(|(i, (_, n))| (type_lows.get(i).copied().unwrap_or(0), n))
+                            .collect(),
+                    );
                 }
-                let dims = self.nested_agg_dims(init, *ndims)?;
-                let got: usize = dims.iter().map(|d| d.1).product();
-                if got.max(1) * elem.max(&1) != v.width() {
-                    return None;
-                }
-                return Some(dims);
+                dims.clone()
             }
-        }
-        let elem = self.array_elem_width(tn)?;
+            _ => Vec::new(),
+        };
+        let elem = self.array_elem_width(&tn)?;
         if v.width() == 0 {
             return Some(vec![(0, 0)]);
         }
@@ -94,13 +110,25 @@ impl<'a> Lower<'a> {
         v.to_u64()?;
         let (n, _lo) = self.array_agg_len(v.width(), elem);
         let n = n?;
-        // A string-typed object initialized from a literal takes the
-        // literal's range, `1 TO n` (LRM 7.3.1 string literal index
-        // subtype) — element addressing `s(k)` is 1-based off this low
-        // bound. Other array types keep the element-count shape with a
-        // 0-based flat mapping: an 8-bit-element vector array
-        // (`array (natural range <>) of std_ulogic_vector(0 to 7)`) is
-        // not a string, and its declared range reads 0-based here.
+        let lo = self.init_low_bound(&tn, &type_dims, init);
+        Some(vec![(lo, n)])
+    }
+
+    /// Low bound of an object's 1-D dims, derived from its type and
+    /// initializer. A string-typed object initialized from a literal takes
+    /// the literal's range, `1 TO n` (LRM 7.3.1 string literal index
+    /// subtype) — element addressing `s(k)` is 1-based off this low bound.
+    /// Otherwise the type's declared range supplies it: a `2 to 9` table's
+    /// row select `t(8)` addresses row `8 - 2` (see `const_dims_meta`).
+    /// Finally, a named-choice aggregate's bounds are its choices (LRM
+    /// 9.3.3.1): `(2 => a, 8 => b, others => c)` places element 2 first.
+    /// Positional/nesting-derived shapes keep 0.
+    fn init_low_bound(
+        &mut self,
+        tn: &str,
+        type_dims: &[(i64, usize)],
+        init: Option<&SyntaxNode>,
+    ) -> i64 {
         let stringish = tn == "string"
             || matches!(
                 self.types.get(tn),
@@ -110,8 +138,28 @@ impl<'a> Lower<'a> {
                 }) if en == "character" || en == "char"
             )
             || self.type_elem.get(tn) == Some(&8);
-        let lo = if stringish { 1 } else { 0 };
-        Some(vec![(lo, n)])
+        if stringish {
+            return 1;
+        }
+        if let Some(first) = type_dims.first() {
+            return first.0;
+        }
+        init.and_then(|i| self.named_choice_low(i)).unwrap_or(0)
+    }
+
+    /// Low bound of a named-only array-aggregate initializer: the smallest
+    /// index choice (LRM 9.3.3.1 — the aggregate's bounds come from its
+    /// choices). `None` for positional or unscannable inits.
+    fn named_choice_low(&mut self, init: &SyntaxNode) -> Option<i64> {
+        if init.kind() != SyntaxKind::Aggregate {
+            return None;
+        }
+        let kids = real_children(init);
+        let scan = self.array_agg_scan(&kids, &HashMap::new())?;
+        if scan.named.is_empty() || !scan.positional.is_empty() {
+            return None;
+        }
+        scan.named.iter().map(|(iv, _)| *iv).min()
     }
 
     /// Register `obj_dims` for a constant from its initializer (see
