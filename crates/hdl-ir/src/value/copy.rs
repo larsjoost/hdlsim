@@ -41,10 +41,25 @@ pub(super) fn copy_nibs(dst: &mut [u64], doff: usize, src: &[u64], soff: usize, 
 
 impl Value {
     /// Concatenate: `parts[0]` is the most significant part (Verilog `{a, b}`).
+    /// An all-real-parts concat (an array-of-real aggregate flowing into a
+    /// call argument or slot) keeps the real marker — a 64-bit slice of the
+    /// blob is an f64 word, and dropping the flag makes every element read
+    /// decode its raw bit pattern.
     pub fn concat(parts: &[Value]) -> Value {
         let total: usize = parts.iter().map(|p| p.width()).sum();
         if total == 0 {
             return Value::x(1);
+        }
+        let real = parts.iter().all(|p| p.real) && !parts.is_empty();
+        if std::env::var("CCT_DBG").is_ok() && real {
+            eprintln!(
+                "[cct] real concat total={} parts={:?}",
+                total,
+                parts
+                    .iter()
+                    .map(|p| (p.width(), p.real))
+                    .collect::<Vec<_>>()
+            );
         }
         let mut packed = Value::storage(total);
         let ws = packed.words_mut();
@@ -55,7 +70,7 @@ impl Value {
         }
         Value {
             width: total as u32,
-            real: false,
+            real,
             packed,
         }
     }
