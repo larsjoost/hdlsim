@@ -22,6 +22,7 @@ mod error;
 mod funcs;
 mod generics;
 mod inst;
+mod inst_bind;
 mod params;
 mod remap;
 mod resolve_targets;
