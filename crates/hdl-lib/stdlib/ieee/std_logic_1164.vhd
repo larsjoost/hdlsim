@@ -44,3 +44,22 @@ package std_logic_1164 is
     type unresolved_signed is array (natural range <>) of std_ulogic;
 
 end package std_logic_1164;
+
+package body std_logic_1164 is
+
+    -- std_ulogic metavalues carry no bit meaning: '0'/'L' read as 0,
+    -- everything else as 1 is wrong, so the LRM maps them all to '0'.
+    function to_bitvector (s : std_logic_vector) return bit_vector is
+        variable result : bit_vector (s'range);
+    begin
+        for i in s'range loop
+            if s(i) = '1' or s(i) = 'H' then
+                result(i) := '1';
+            else
+                result(i) := '0';
+            end if;
+        end loop;
+        return result;
+    end function to_bitvector;
+
+end package body std_logic_1164;
