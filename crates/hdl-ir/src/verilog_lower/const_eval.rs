@@ -79,8 +79,23 @@ fn ce_real(e: &Expr) -> bool {
 }
 
 /// Const-eval one operand of a real-typed binop as f64.
+///
+/// Non-real integer operands decode SIGNED at their own width, mirroring
+/// the simulator's `operand_f64_flagged`: without it the zero-extended
+/// bits made `real(-2)` read as 4294967294.0, `LDEXP(x, -M)` fold to inf,
+/// and the disk library's LOG/LOG2 const-eval abort (the ROM-populate
+/// garbage class).
 fn ce_f64(v: &Value) -> Option<f64> {
-    v.to_f64().or_else(|| v.to_u64().map(|n| n as f64))
+    if let Some(x) = v.to_f64() {
+        return Some(x);
+    }
+    let n = v.to_u64()?;
+    let w = v.width();
+    if w < 64 && (n >> (w - 1)) & 1 == 1 {
+        Some(((n | (u64::MAX << w)) as i64) as f64)
+    } else {
+        Some(n as f64)
+    }
 }
 
 /// Whether a const-evaluated expression is signed (mirrors the simulator's
@@ -211,7 +226,11 @@ fn ce_to_int(
     // half of the f64 bits).
     if ce_real(e) || v.real {
         let f = ce_f64(&v)?;
-        return Some(Value::from_u64(32, f.round() as u64));
+        // Cast through i64 so a negative rounded real wraps to its
+        // two's-complement encoding (`integer(floor(-0.801))` is -1);
+        // a direct `as u64` saturates negatives to 0. Mirrors the
+        // runtime's conversion in sim/eval.rs.
+        return Some(Value::from_u64(32, (f.round() as i64) as u64));
     }
     v.to_u64().map(|n| Value::from_u64(32, n))
 }
