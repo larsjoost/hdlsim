@@ -23,7 +23,7 @@ impl<'a> Lower<'a> {
                 }
                 SyntaxKind::Function if self.subprogram_is_function(k) => {
                     if let Some(stub) = self.subprogram_stub(k) {
-                        self.register_func(stub);
+                        self.register_unit_func(stub);
                     }
                     local_fns.push(k.clone());
                 }
@@ -81,7 +81,7 @@ impl<'a> Lower<'a> {
     fn register_local_fns(&mut self, local_fns: &[SyntaxNode]) {
         for k in local_fns {
             if let Some(fi) = self.lower_function_node(k) {
-                self.register_func(fi);
+                self.register_unit_func(fi);
             }
         }
     }

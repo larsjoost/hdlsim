@@ -112,4 +112,75 @@ impl<'a> Lower<'a> {
             self.inst_packages.push(q);
         }
     }
+
+    /// The unit-scoped map key for a subprogram declared in the current
+    /// declarative region: `<unit>\u{1f}<name>` — one design unit per key
+    /// (LRM 10.1: each declarative region is its own scope), so same-name
+    /// functions of different units of one file stay distinct instead of
+    /// collapsing into one candidate list (two architectures of one
+    /// hierarchy each declaring `NORMALIZATION_SHIFT` made every call
+    /// execute whichever body registered last). Empty scope (package
+    /// lowering) keeps the bare key: package functions are design-wide
+    /// via use clauses and their flat-pool names are bare.
+    pub(super) fn unit_fn_key(&self, name: &str) -> String {
+        if self.cur_scope.is_empty() {
+            name.to_ascii_lowercase()
+        } else {
+            format!(
+                "{}\u{1f}{}",
+                self.cur_scope.to_ascii_lowercase(),
+                name.to_ascii_lowercase()
+            )
+        }
+    }
+
+    /// Register a subprogram declared in the current unit (entity,
+    /// architecture, process, or nested): its flat-pool name and map key
+    /// carry the unit scope (see `unit_fn_key`), so runtime dispatch
+    /// resolves the declaring unit's body. Returns the renamed FuncIr for
+    /// the caller's `module.functions` push.
+    pub(super) fn register_unit_func(&mut self, mut f: FuncIr) -> FuncIr {
+        f.name = self.unit_fn_key(&f.name);
+        self.register_func(f.clone());
+        f
+    }
+
+    /// Candidates for a call to `name` from the current declarative scope,
+    /// with the resolved map key: the current unit's key, then its
+    /// ancestor-unit keys (the entity declarative part for an
+    /// architecture body — the `ent/arch` scope's `/`-prefixes), then the
+    /// design-wide bare key (packages merged by use clauses). `None`
+    /// leaves the caller's non-function handling (builtins, signal
+    /// indexing) in place.
+    pub(super) fn func_cands(&self, name: &str) -> Option<(String, &Vec<FuncIr>)> {
+        let lc = name.to_ascii_lowercase();
+        let scope = self.cur_scope.to_ascii_lowercase();
+        let mut unit = scope.as_str();
+        loop {
+            let key = format!("{}\u{1f}{}", unit, lc);
+            if let Some(c) = self.funcs.get(&key) {
+                return Some((key, c));
+            }
+            match unit.split_once('/') {
+                Some((_, rest)) => unit = rest,
+                None => break,
+            }
+        }
+        let c = self.funcs.get(&lc)?;
+        Some((lc, c))
+    }
+
+    /// Whether any subprogram candidate for `name` is visible from the
+    /// current scope (see `func_cands`).
+    pub(super) fn has_visible_fn(&self, name: &str) -> bool {
+        self.func_cands(name).is_some()
+    }
+
+    /// Resolve a call name to the key its flat-pool entry carries:
+    /// the visible candidate key (see `func_cands`) or the bare name.
+    pub(super) fn resolved_fn_key(&self, name: &str) -> String {
+        self.func_cands(name)
+            .map(|(k, _)| k)
+            .unwrap_or_else(|| name.to_ascii_lowercase())
+    }
 }

@@ -186,7 +186,7 @@ impl<'a> Lower<'a> {
             return None;
         }
         let root_lc = root.to_ascii_lowercase();
-        if self.funcs.contains_key(&root_lc) {
+        if self.has_visible_fn(&root_lc) {
             return None;
         }
         let const_root = env

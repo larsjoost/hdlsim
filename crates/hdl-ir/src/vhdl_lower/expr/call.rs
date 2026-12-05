@@ -207,7 +207,7 @@ impl<'a> Lower<'a> {
             return None;
         };
         let fname = name.rsplit('.').next().unwrap_or(name);
-        let fis = self.funcs.get(fname)?;
+        let fis = self.func_cands(fname)?.1;
         // Bodiless stubs carry a placeholder interface (empty ret type, no
         // formals) — their return type must not drive the chain lowering.
         if fis.is_empty() || fis.iter().any(|f| crate::ir::is_bodiless(&f.body)) {
@@ -264,7 +264,7 @@ impl<'a> Lower<'a> {
             return None;
         }
         let fname = name.rsplit('.').next().unwrap_or(name);
-        let fis = self.funcs.get(fname)?;
+        let fis = self.func_cands(fname)?.1;
         // A bodiless spec stub registers as zero-formal when its interface
         // list didn't lower into formals (`ieee_proposed`'s decl-only
         // `to_*` family): the runtime dispatch must see the actual argument
@@ -335,7 +335,7 @@ impl<'a> Lower<'a> {
             .next()
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if root.is_empty() || !self.consts.contains_key(&root) || self.funcs.contains_key(&root) {
+        if root.is_empty() || !self.consts.contains_key(&root) || self.has_visible_fn(&root) {
             return None;
         }
         self.lower_selected_chain(e, env)
@@ -495,7 +495,7 @@ impl<'a> Lower<'a> {
     /// pull the package's subprogram into scope so the call resolves (and
     /// can be const-evaluated in a constant initializer).
     fn merge_pkg_scope(&mut self, name: &str, fname: &str) {
-        if self.funcs.contains_key(fname) || !name.contains('.') {
+        if self.has_visible_fn(fname) || !name.contains('.') {
             return;
         }
         let parts: Vec<&str> = name.split('.').collect();

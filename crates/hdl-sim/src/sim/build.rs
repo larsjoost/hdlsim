@@ -205,26 +205,51 @@ impl Simulator {
             // count (`conv_float(integer)` vs `conv_float(unsigned)`), which
             // width dispatch separates at the call site. A body replaces a
             // stub of the same formal count; a stub never displaces a body.
-            let is_stub = |j: usize| match &*self.flat.functions[j].body {
-                Stmt::Null => true,
-                Stmt::Block(ss) => ss.is_empty(),
-                _ => false,
-            };
-            let new_is_stub = is_stub(i);
-            if new_is_stub
-                && cands
-                    .iter()
-                    .any(|&j| self.flat.functions[j].arity == f.arity && !is_stub(j))
-            {
-                continue;
+            Self::registry_push(cands, i, &self.flat.functions, f.arity);
+            // Bare-name fallback: a unit-local function registers under its
+            // unit-qualified key (vhdl_lower's `unit_fn_key`), but a
+            // cross-file caller lowers against a fresh scope and emits the
+            // bare name. Alias qualified entries under the bare suffix so
+            // that late-bound shape still resolves; same-name candidates
+            // merge and width dispatch separates them, exactly like the
+            // pre-scoping collision behavior.
+            if let Some((_, bare)) = f.name.split_once('\u{1f}') {
+                let bc = self.funcs.entry(bare.to_ascii_lowercase()).or_default();
+                if !bc.contains(&i) {
+                    Self::registry_push(bc, i, &self.flat.functions, f.arity);
+                }
             }
-            match cands
+        }
+    }
+
+    /// One registry-entry push with the stub rules (see
+    /// `init_func_registry`): a body replaces a stub of the same formal
+    /// count; a stub never displaces a body. `arity` is the incoming
+    /// function's formal count, `funcs` the flat pool.
+    fn registry_push(
+        cands: &mut Vec<usize>,
+        i: usize,
+        funcs: &[hdl_ir::elab::FlatFunc],
+        arity: usize,
+    ) {
+        let is_stub = |j: usize| match funcs[j].body.as_ref() {
+            Stmt::Null => true,
+            Stmt::Block(ss) => ss.is_empty(),
+            _ => false,
+        };
+        if is_stub(i)
+            && cands
                 .iter()
-                .position(|&j| self.flat.functions[j].arity == f.arity && is_stub(j))
-            {
-                Some(pos) => cands[pos] = i,
-                None => cands.push(i),
-            }
+                .any(|&j| funcs[j].arity == arity && !is_stub(j))
+        {
+            return;
+        }
+        match cands
+            .iter()
+            .position(|&j| funcs[j].arity == arity && is_stub(j))
+        {
+            Some(pos) => cands[pos] = i,
+            None => cands.push(i),
         }
     }
 

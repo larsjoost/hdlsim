@@ -160,10 +160,10 @@ impl<'a> Lower<'a> {
         if named.len() != args.len() || !named.iter().any(Option::is_some) {
             return None;
         }
-        self.funcs
-            .get(fname)
-            .into_iter()
-            .flatten()
+        self.func_cands(fname)
+            .map(|(_, c)| c.as_slice())
+            .unwrap_or(&[])
+            .iter()
             .find_map(|c| Self::bind_named_to_formals(c, args, arg_nodes, named))
             .or_else(|| {
                 self.funcs_ce

@@ -157,7 +157,7 @@ impl<'a> Lower<'a> {
         for d in decls {
             if d.kind() == SyntaxKind::Function {
                 if let Some(stub) = self.subprogram_stub(d) {
-                    self.register_func(stub);
+                    self.register_unit_func(stub);
                 }
             }
         }

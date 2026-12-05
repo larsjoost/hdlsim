@@ -32,7 +32,7 @@ impl<'a> Lower<'a> {
         // the result slot (slot 0), which must not turn a recursive call
         // into an index of that slot.
         if let Some(base) = base_id {
-            if !args.is_empty() && !self.funcs.contains_key(&fname) {
+            if !args.is_empty() && !self.has_visible_fn(&fname) {
                 return self.signal_index_call(base, &fname, &args);
             }
         }
@@ -99,16 +99,15 @@ impl<'a> Lower<'a> {
     }
 
     /// Whether a design subprogram with a body (not a bodiless forward
-    /// stub) is visible under `fname`, in this file's direct map or any
-    /// merged package. Package-only functions register in `funcs_ce` (see
-    /// the field docs in `env.rs`).
+    /// stub) is visible under `fname`, in this file's scoped direct map
+    /// or any merged package. Package-only functions register in
+    /// `funcs_ce` (see the field docs in `env.rs`).
     fn design_fn_has_body(&self, fname: &str) -> bool {
-        let key = fname.to_ascii_lowercase();
         let has_body = |cands: &Vec<FuncIr>| cands.iter().any(|f| !crate::ir::is_bodiless(&f.body));
-        self.funcs.get(&key).is_some_and(has_body)
+        self.func_cands(fname).is_some_and(|(_, c)| has_body(c))
             || self
                 .funcs_ce
-                .get(&key)
+                .get(&fname.to_ascii_lowercase())
                 .is_some_and(|c| c.iter().any(|f| !crate::ir::is_bodiless(&f.body)))
     }
 
@@ -329,10 +328,22 @@ impl<'a> Lower<'a> {
             });
         }
         if matches!(fname, "to_signed" | "conv_signed") && args.len() == 2 {
+            // std_logic_arith conv_signed keeps the VALUE: an unsigned
+            // (or untracked std_logic_vector) operand zero-extends into
+            // the wider signed; a signed operand sign-extends. Integer
+            // args convert by value, i.e. signed semantics. A hardcoded
+            // sign-extend turned unsigned 255 into -1 (the all-ones
+            // pattern reinterpreted) inside integer_to_float.
+            let signed = match &args[0] {
+                Expr::Sig(s) => self.sig_signed.get(s).copied().unwrap_or(false),
+                Expr::Signed(_) => true,
+                Expr::Resize { signed, .. } => *signed,
+                _ => true,
+            };
             return Some(Expr::Resize {
                 e: Box::new(args[0].clone()),
                 width: width(args),
-                signed: true,
+                signed,
             });
         }
         None
@@ -392,7 +403,7 @@ impl<'a> Lower<'a> {
         // A user type or subtype used as a conversion (`exponent_t(w(1 to
         // 8))`): bit-identical like the built-in vector conversions. A
         // subprogram sharing the type's name stays a call.
-        if self.types.contains_key(fname) && !self.funcs.contains_key(fname) {
+        if self.types.contains_key(fname) && !self.has_visible_fn(fname) {
             return Some(args[0].clone());
         }
         None
@@ -424,9 +435,10 @@ impl<'a> Lower<'a> {
             Expr::Call { name: target, .. } => target.clone(),
             _ => unreachable!(),
         };
-        let shapes = self.call_shape_binds(&target, args, arg_nodes);
+        let key = self.resolved_fn_key(&target);
+        let shapes = self.call_shape_binds(&key, args, arg_nodes);
         Some(Expr::Call {
-            name: target,
+            name: key,
             args: args.to_vec(),
             shapes,
         })
@@ -444,18 +456,21 @@ impl<'a> Lower<'a> {
         arg_nodes: &[SyntaxNode],
         named: &NamedArgs,
     ) -> Expr {
-        if let Some((ordered, nodes)) = self.order_named_call_args(&fname, &args, arg_nodes, named)
-        {
-            let shapes = self.call_shape_binds_opt(&fname, &ordered, &nodes);
+        // The emitted name must match the callee's flat-pool entry:
+        // unit-local functions register under their unit-qualified key
+        // (see `unit_fn_key`), everything else stays bare.
+        let key = self.resolved_fn_key(&fname);
+        if let Some((ordered, nodes)) = self.order_named_call_args(&key, &args, arg_nodes, named) {
+            let shapes = self.call_shape_binds_opt(&key, &ordered, &nodes);
             return Expr::Call {
-                name: fname,
+                name: key,
                 args: ordered,
                 shapes,
             };
         }
-        let shapes = self.call_shape_binds(&fname, &args, arg_nodes);
+        let shapes = self.call_shape_binds(&key, &args, arg_nodes);
         Expr::Call {
-            name: fname,
+            name: key,
             args,
             shapes,
         }
