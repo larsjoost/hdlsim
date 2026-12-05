@@ -445,6 +445,17 @@ impl<'a> Lower<'a> {
                     .insert(enum_lits[i].clone(), Value::from_u64(32, i as u64));
             }
         }
+        // std_ulogic is modeled as a 1-bit metabit scalar everywhere else
+        // (`register_builtin_scalar_types` pre-registers it; signal
+        // registration, element widths, and the sim's metavalues all treat
+        // it as 1 bit). Letting this MVL9 enum declaration override the
+        // builtin with a 4-bit enum encoding made the stdlib's own
+        // functions see 4-bit formals — `to_bitvector`'s `for i in s'range`
+        // computed `s'length / 4` and never ran. The literals still
+        // register as consts above, so `'U`-style references keep working.
+        if name == "std_ulogic" {
+            return true;
+        }
         self.types
             .insert(name.to_string(), TypeInfo::Enum(enum_lits));
         true
