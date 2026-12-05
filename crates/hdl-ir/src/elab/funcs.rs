@@ -26,10 +26,12 @@ pub(super) fn register_pkg_func_bodies(design: &Design, f: &mut Flat) {
             f.functions.push(FlatFunc {
                 name: func.name.clone(),
                 ret_width: func.ret_width,
+                ret_ty: func.ret_ty.clone(),
                 arity: func.args.len(),
                 slots,
                 formal_types: func.args.iter().map(|(_, _, t)| t.clone()).collect(),
                 arg_real_ranges: func.arg_real_ranges.clone(),
+                local_real_ranges: func.local_real_ranges.clone(),
                 defaults: func.defaults.clone(),
                 modes: func.modes.clone(),
                 hidden: func.hidden.clone(),

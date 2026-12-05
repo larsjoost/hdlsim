@@ -115,6 +115,29 @@ impl<'a> Lower<'a> {
                     .real_ranges
                     .insert(n.to_string(), self.record_real_ranges(&rn));
             }
+            // An array-of-real variable: every element is an f64 field.
+            // Element reads lower as constant slices over the flat signal,
+            // so `sel_real_len` needs the per-element ranges to decode the
+            // f64 pattern (the same role the record arm plays for record
+            // variables; without it `real'image(arr(i))` prints the raw
+            // bit pattern as an integer).
+            if let Some(TypeInfo::Array {
+                elem_name: Some(en),
+                ..
+            }) = self.types.get(tn)
+            {
+                if matches!(self.types.get(en), Some(TypeInfo::Real)) {
+                    let w = *self.sig_width.get(&id).unwrap_or(&0) as u32;
+                    let ew = 64u32;
+                    let mut rr = Vec::new();
+                    let mut hi = w;
+                    while hi >= ew {
+                        rr.push((hi - ew, hi - 1));
+                        hi -= ew;
+                    }
+                    module.real_ranges.insert(n.to_string(), rr);
+                }
+            }
             if let Some(en) = self.as_elem_record(tn) {
                 self.sig_elem_rec.insert(id, en);
                 self.sig_arr_type.insert(id, tn.clone());

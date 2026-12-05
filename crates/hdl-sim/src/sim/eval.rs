@@ -30,6 +30,14 @@ impl Simulator {
             if i < self.flat.signals.len() {
                 let sig = &self.flat.signals[i];
                 let target_real = sig.kind == SigKind::Real;
+                // A scalar real target is exactly 64 bits. An array-of-real
+                // signal (width > 64, same SigKind::Real so indexed element
+                // reads decode f64) carries a bit blob, not one number: a
+                // whole-array copy must pass through unscaled, or the int→
+                // real arm truncates it to the low word's integer value
+                // re-wrapped as an f64 (`arr := F()` losing all but the
+                // last element).
+                let scalar_real = sig.width.max(1) == 64;
                 // A real-marked value (mem word of a real array, function
                 // slot holding f64 bits) stays real even though the expr
                 // carries no type metadata. Leaf RHS shapes answer without
@@ -40,7 +48,7 @@ impl Simulator {
                     Expr::Sig(s) => self.sig_flags(*s, locals).0,
                     _ => self.expr_real(rhs, locals),
                 } || v.real;
-                if target_real && !src_real {
+                if target_real && scalar_real && !src_real {
                     // Integer -> real signal assignment: two's-complement
                     // bits decode as signed at the source width (see
                     // `operand_f64` — zero-extension turned `r <= -2`
@@ -58,7 +66,11 @@ impl Simulator {
                         None => Value::x(64),
                     };
                 }
-                if !target_real && src_real {
+                if !target_real && src_real && v.width() == 64 {
+                    // Only a 64-bit value is a scalar real: a real-marked
+                    // wider blob (record/array of reals via `Value::concat`)
+                    // is a bit field copy, not one number — converting it
+                    // would `to_f64`-fail to all-X.
                     let w = sig.width.max(1);
                     return match v.to_f64() {
                         Some(f) => Value::from_u64(w, (f.round() as i64) as u64),
@@ -159,6 +171,13 @@ impl Simulator {
         // flowing into a function frame (or any typed consumer) reads as
         // its raw integer pattern instead of the real value.
         if self.sel_real_len(e, msb, lsb, locals.map(|lv| lv.len())) {
+            out.real = true;
+        }
+        // Value-level rule for slices the type side cannot fold: an
+        // array-of-real element read lowers with direction-conditional
+        // bounds (`Cond` over the ascending flag), so `sel_real_len` bails
+        // — a whole f64 word sliced from a real-marked blob is an f64.
+        if v.real && out.width() == 64 {
             out.real = true;
         }
         out

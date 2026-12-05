@@ -163,7 +163,15 @@ impl Simulator {
         };
         runner.exec(&f.body);
         self.expr_memo.set(saved_memo);
-        let r = lvals[0].clone();
+        let mut r = lvals[0].clone();
+        // The return value crosses the frame boundary as raw bits: a real
+        // return type (scalar or array-of-real — the latter registered on
+        // slot 0 by `ret_slot_real_ranges`) must re-enter the caller with
+        // the real marker, or the caller's assign int→real-converts the
+        // f64 bit pattern.
+        if f.ret_ty == "real" || f.local_real_ranges.iter().any(|(id, _)| *id == 0) {
+            r.real = true;
+        }
         self.cur_fn.set(saved_fn);
         self.fn_depth.set(d - 1);
         self.fn_stack.borrow_mut().pop();

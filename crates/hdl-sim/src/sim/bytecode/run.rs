@@ -160,7 +160,16 @@ impl Simulator {
                 let v = stack.pop().unwrap_or_else(|| Value::x(1));
                 let m = msb.to_u64().unwrap_or(0) as usize;
                 let l = lsb.to_u64().unwrap_or(0) as usize;
-                stack.push(v.slice(m, l));
+                let mut r = v.slice(m, l);
+                // Value-level fallback for a slice the type side cannot
+                // fold (Op::SelReal is emitted only when the select's
+                // range resolves statically): a whole f64 word sliced from
+                // a real-marked blob (array-of-real element read) is an
+                // f64 element, not its raw bit pattern.
+                if v.real && r.width() == 64 {
+                    r.real = true;
+                }
+                stack.push(r);
             }
             Op::SelReal => {
                 let lsb = stack.pop().unwrap_or_else(|| Value::x(1));

@@ -203,6 +203,9 @@ impl Simulator {
     /// Record-field select on a real-typed field (`r.re`): decode the
     /// slice as IEEE-754 instead of an integer bit pattern. Constant
     /// bounds only — the lowerer emits literals for record fields.
+    /// Nested field selects (`c.re.value`) lower as a Sel chain whose
+    /// bounds index the base span, so the chain resolves to the root
+    /// signal and the absolute bit range before the lookup.
     pub(super) fn sel_real_len(
         &self,
         e: &Expr,
@@ -210,8 +213,14 @@ impl Simulator {
         lsb: &Expr,
         locals_len: Option<usize>,
     ) -> bool {
-        let (Expr::Sig(s), Some(m), Some(l)) = (e, self.const_bound(msb), self.const_bound(lsb))
-        else {
+        let (m, l) = match (self.const_bound(msb), self.const_bound(lsb)) {
+            (Some(m), Some(l)) => (m, l),
+            _ => return false,
+        };
+        let Some((root, m, l)) = self.const_sel_chain(e, m, l) else {
+            return false;
+        };
+        let Expr::Sig(s) = root else {
             return false;
         };
         let i = *s as usize;
@@ -224,11 +233,35 @@ impl Simulator {
             .is_some_and(|s| s.real_ranges.iter().any(|&(lo, hi)| lo == l && hi == m))
     }
 
+    /// Root signal and absolute bit range of a constant record-field select
+    /// chain: each level's bounds index its base span's value (bit 0 = the
+    /// span's LSB end), so a level over a span starting at `bl` shifts by
+    /// `bl`. Non-constant or non-Sig-rooted chains report `None` and keep
+    /// the unflagged (bit-pattern) read.
+    fn const_sel_chain<'a>(&self, base: &'a Expr, m: u32, l: u32) -> Option<(&'a Expr, u32, u32)> {
+        match base {
+            Expr::Sig(_) => Some((base, m, l)),
+            Expr::Sel {
+                e: inner,
+                msb: m1,
+                lsb: l1,
+            } => {
+                let (root, _, bl) =
+                    self.const_sel_chain(inner, self.const_bound(m1)?, self.const_bound(l1)?)?;
+                Some((root, bl + m, bl + l))
+            }
+            _ => None,
+        }
+    }
+
     /// Real-field select of a subprogram formal slot (`l.value` where `l`
     /// is a record formal): slots carry no type registry, so consult the
     /// executing subprogram's per-formal real ranges
     /// (`FlatFunc::arg_real_ranges`). Slot 0 is the return slot — no
     /// ranges; slots past the formals (shapes, locals) fall out as false.
+    /// Record-typed locals carry their own ranges
+    /// (`FlatFunc::local_real_ranges`) — a field write splices raw bits
+    /// into the slot, so the read needs the type knowledge here.
     fn slot_sel_real(&self, slot: usize, lo: u32, hi: u32) -> bool {
         let Some(fi) = self.cur_fn.get() else {
             return false;
@@ -236,12 +269,17 @@ impl Simulator {
         let Some(f) = self.flat.functions.get(fi) else {
             return false;
         };
-        let Some(ai) = slot.checked_sub(1) else {
-            return false;
-        };
-        f.arg_real_ranges
-            .get(ai)
-            .is_some_and(|rs| rs.iter().any(|&(l, h)| l == lo && h == hi))
+        if let Some(ai) = slot.checked_sub(1) {
+            if f.arg_real_ranges
+                .get(ai)
+                .is_some_and(|rs| rs.iter().any(|&(l, h)| l == lo && h == hi))
+            {
+                return true;
+            }
+        }
+        f.local_real_ranges
+            .iter()
+            .any(|(id, rs)| *id as usize == slot && rs.iter().any(|&(l, h)| l == lo && h == hi))
     }
 
     /// Constant bound of a select (record-field bounds are literals from
@@ -252,6 +290,21 @@ impl Simulator {
     fn const_bound(&self, e: &Expr) -> Option<u32> {
         if let Expr::Lit(v) = e {
             return v.to_u64().map(|x| x as u32);
+        }
+        // Constant arithmetic bounds: array element slices lower as
+        // width-index expressions (`w - 1 - i * ew`) over literals, unlike
+        // record-field splices whose bounds arrive as literals. Missing
+        // this fold makes `sel_real_len` miss the element's f64 range and
+        // every array-of-real element read print its raw bit pattern.
+        if let Expr::Bin { op, l, r } = e {
+            let (a, b) = (self.const_bound(l)?, self.const_bound(r)?);
+            return match op {
+                BinOp::Add => a.checked_add(b),
+                BinOp::Sub => a.checked_sub(b),
+                BinOp::Mul => a.checked_mul(b),
+                BinOp::Div => a.checked_div(b),
+                _ => None,
+            };
         }
         None
     }

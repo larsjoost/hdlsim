@@ -30,6 +30,19 @@ impl<'a> Lower<'a> {
         if is_aggregate {
             return self.qualified_record_agg(&kids, env);
         }
+        // A qualified *positional* array aggregate (`REAL_ARR_3'(X, Y, Z)`)
+        // is a construction too: no arrow, but the type mark is an array
+        // and the parens hold two or more comma-separated elements. The
+        // conversion fallback would lower only the first element. A
+        // single-element list (`T'(x)`) is a plain conversion and keeps
+        // that path (string qualifiers set the ASCII context there).
+        let tn = kids.first().map(|k| self.kw(k)).unwrap_or_default();
+        if let Some(TypeInfo::Array { .. }) = self.types.get(&tn).cloned() {
+            let expr_count = kids.iter().filter(|k| is_expr_node(k.kind())).count();
+            if expr_count >= 2 {
+                return self.qualified_array_agg(&kids, env);
+            }
+        }
         match rest.iter().find(|k| is_expr_node(k.kind())) {
             Some(k) => {
                 // `string'("-")` — the qualifier forces the operand's
@@ -72,6 +85,36 @@ impl<'a> Lower<'a> {
             }
         }
         Expr::Lit(Value::x(32))
+    }
+
+    /// A qualified positional array aggregate `T'(a, b, c)`: the elements
+    /// in source order, each lowered at its own width (element 0 = the
+    /// MSB end, the array packing convention). The parser folds the
+    /// parenthesized list into the qualified node, so the elements are
+    /// the expression children between the parens.
+    fn qualified_array_agg(&mut self, kids: &[SyntaxNode], env: &HashMap<String, Value>) -> Expr {
+        let start = kids
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "(")
+            .map(|p| p + 1)
+            .unwrap_or(1);
+        let end = kids
+            .last()
+            .filter(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ")")
+            .map(|_| kids.len() - 1)
+            .unwrap_or(kids.len());
+        let saved_inner_w = self.agg_target_w.take();
+        let mut parts: Vec<Expr> = Vec::new();
+        for k in &kids[start..end] {
+            if is_expr_node(k.kind()) {
+                parts.push(self.lower_expr(k, env));
+            }
+        }
+        self.agg_target_w = saved_inner_w;
+        if parts.is_empty() {
+            return Expr::Lit(Value::x(32));
+        }
+        Expr::Concat(parts)
     }
 
     /// `name'attr` — only 'length/'high/'low/'range supported statically.

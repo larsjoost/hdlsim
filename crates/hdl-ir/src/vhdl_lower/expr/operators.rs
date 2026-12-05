@@ -47,6 +47,70 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// Operand node with enclosing parentheses stripped: `abs(x)` parses
+    /// the operand as a ParenExpr, and the operand-type helpers below are
+    /// name/shape-based, so the wrapper must come off before resolving
+    /// (otherwise `abs(rec)` misses the record overload and lowers as a
+    /// bitwise builtin over packed record bits).
+    fn unparen_operand(&self, n: &SyntaxNode) -> SyntaxNode {
+        let mut cur = n.clone();
+        while cur.kind() == SyntaxKind::ParenExpr {
+            match real_children(&cur)
+                .into_iter()
+                .find(|k| is_expr_node(k.kind()))
+            {
+                Some(inner) => cur = inner,
+                None => break,
+            }
+        }
+        cur
+    }
+
+    /// Name for the call a record-typed unary operator lowers to: the
+    /// bare operator name, a specialization of the unique visible
+    /// one-argument overload that takes the operand's record type, or
+    /// None to keep the predefined unary op.
+    ///
+    /// Mirrors `record_op_call_name` for the unary form (`-x`, `abs x`):
+    /// the kernel's flat Un negates/inverts the operand's packed bits,
+    /// which has no VHDL meaning on a record. The operand's type comes
+    /// from `operand_record_type` (bare/indexed names) or, for a
+    /// selected name `obj.field`, from the FIELD's own type mark — an
+    /// overload taking the field's record type must dispatch (e.g. `-`
+    /// on a complex's record-typed `im` field).
+    fn record_unary_op_call_name(&mut self, op: &str, n: &SyntaxNode) -> Option<String> {
+        let fname = op.to_ascii_lowercase();
+        if !self.funcs.contains_key(&fname) && !self.funcs_ce.contains_key(&fname) {
+            return None;
+        }
+        let n = self.unparen_operand(n);
+        let ot = self
+            .operand_record_type(&n)
+            .or_else(|| self.selected_field_record_type(&n))?;
+        let takers = self.bodied_type_takers(&fname, Some(&ot), None);
+        // Unary overloads only: a two-argument overload of the same name
+        // (e.g. a binary `-`) must not match a one-operand use.
+        let takers: Vec<FuncIr> = takers.into_iter().filter(|f| f.args.len() == 1).collect();
+        match takers.as_slice() {
+            [one] => Some(self.register_op_specialization(&fname, one, &ot, "")),
+            [] => None,
+            _ => Some(fname),
+        }
+    }
+
+    /// Record type of a selected name `obj.field`: the FIELD's type mark
+    /// via the base object's record type. `operand_record_type`
+    /// deliberately refuses dotted names (a scalar field must not reach
+    /// the base record's overload); this resolves the field's own type,
+    /// which may itself be a record. Anything else returns None.
+    fn selected_field_record_type(&self, n: &SyntaxNode) -> Option<String> {
+        let t = self.text(n).to_ascii_lowercase();
+        let (base, field) = t.rsplit_once('.')?;
+        let id = self.sig_id(base)?;
+        let rec = self.sig_rec.get(&id)?.clone();
+        self.rec_field_ty.get(&(rec, field.to_string())).cloned()
+    }
+
     /// Whether an infix operator must lower to a call of the user's
     /// overload: a visible function carries the operator's name
     /// (`FUNCTION "+" (...)`) and at least one operand resolves to a
@@ -81,8 +145,10 @@ impl<'a> Lower<'a> {
         if !self.funcs.contains_key(&fname) && !self.funcs_ce.contains_key(&fname) {
             return None;
         }
-        let lt = self.operand_record_type(ln);
-        let rt = self.operand_record_type(rn);
+        let ln = self.unparen_operand(ln);
+        let rn = self.unparen_operand(rn);
+        let lt = self.operand_record_type(&ln);
+        let rt = self.operand_record_type(&rn);
         if lt.is_none() && rt.is_none() {
             return None;
         }
@@ -259,6 +325,18 @@ impl<'a> Lower<'a> {
                             return Expr::Signed(Box::new(Expr::Lit(Value::from_u64(w, neg))));
                         }
                     }
+                }
+                // A user-defined operator overload on a record-typed
+                // operand (e.g. `-` on a record field whose type is
+                // itself a record) must run as a call: the kernel's flat
+                // Un negates the packed record bits, which has no VHDL
+                // meaning.
+                if let Some(cname) = self.record_unary_op_call_name(&op_text, o) {
+                    return Expr::Call {
+                        name: cname,
+                        args: vec![oe],
+                        shapes: Vec::new(),
+                    };
                 }
                 Expr::Un {
                     op,

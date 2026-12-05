@@ -303,6 +303,17 @@ pub struct FuncIr {
     /// slots carry no type registry at runtime, so the simulator decodes
     /// those slices of a formal slot as reals (see the sim's `sel_real`).
     pub arg_real_ranges: Vec<Vec<(u32, u32)>>,
+    /// The same for record-typed local variables: (slot id, real-field
+    /// ranges). A field write splices raw bits into the slot, so a later
+    /// read needs this to decode the f64 pattern as a number — without it
+    /// `real'image(v.field)` prints the raw pattern as an integer.
+    pub local_real_ranges: Vec<(SigId, Vec<(u32, u32)>)>,
+    /// The return type mark, lowercased (`real_arr_3`, `real`), empty when
+    /// unknown (Verilog, synthesized stubs). Array element reads over a
+    /// zero-formal call result (`F(i)` where F takes no arguments) need the
+    /// return type's element width; a scalar/record return keeps such a
+    /// suffix a (dropped-argument) call.
+    pub ret_ty: String,
     /// Const-evaluated default value per formal (same order as `args`),
     /// `None` where the formal has no default. A call may omit trailing
     /// actuals whose formals carry `Some`. Empty when no formal has one.

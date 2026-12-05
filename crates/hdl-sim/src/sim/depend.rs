@@ -267,10 +267,12 @@ mod tests {
         FlatFunc {
             name: name.to_string(),
             ret_width: 32,
+            ret_ty: String::new(),
             arity,
             slots: vec![32; arity],
             formal_types: vec![String::new(); arity],
             arg_real_ranges: vec![Vec::new(); arity],
+            local_real_ranges: Vec::new(),
             defaults: vec![None; arity],
             modes: vec![ArgMode::In; arity],
             hidden: Vec::new(),

@@ -265,8 +265,10 @@ impl<'a> Lower<'a> {
         let ctor = FuncIr {
             name: format!("{}::new", name),
             ret_width: 1,
+            ret_ty: String::new(),
             args: Vec::new(),
             arg_real_ranges: Vec::new(),
+            local_real_ranges: Vec::new(),
             defaults: Vec::new(),
             modes: Vec::new(),
             locals: Vec::new(),
