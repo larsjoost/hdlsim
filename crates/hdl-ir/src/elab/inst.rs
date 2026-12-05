@@ -3,6 +3,9 @@
 //! configuration block bindings. Split out of `elab.rs` to keep it at its
 //! standards baseline.
 
+use super::inst_bind::{
+    apply_config_blocks, bind_child_params, push_wildcard_conns, shorthand_conn,
+};
 use super::*;
 
 use std::sync::Arc;
@@ -291,10 +294,12 @@ impl Flat {
             self.functions.push(FlatFunc {
                 name: f.name.clone(),
                 ret_width: f.ret_width,
+                ret_ty: f.ret_ty.clone(),
                 arity: f.args.len(),
                 slots,
                 formal_types: f.args.iter().map(|(_, _, t)| t.clone()).collect(),
                 arg_real_ranges: f.arg_real_ranges.clone(),
+                local_real_ranges: f.local_real_ranges.clone(),
                 defaults: f.defaults.clone(),
                 modes: f.modes.clone(),
                 hidden: f.hidden.clone(),

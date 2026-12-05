@@ -23,6 +23,10 @@ pub(in crate::vhdl_lower) struct FnLocalDecls {
     pub(super) slots: Vec<(String, usize)>,
     pub(super) locals: Vec<SignalIr>,
     pub(super) local_types: Vec<(String, String)>,
+    /// Real-field bit ranges of record-typed locals: (slot id, ranges) —
+    /// the runtime decodes those slices of the local's frame slot as
+    /// IEEE-754 (see `FuncIr.local_real_ranges`).
+    pub(super) local_real_ranges: Vec<(SigId, Vec<(u32, u32)>)>,
     pub(super) dyn_locals: Vec<(SigId, Expr)>,
     pub(super) pending_const_inits: Vec<(SigId, Expr)>,
     /// Dynamic fn-local constants (name → slot id, initializer): their
@@ -32,6 +36,22 @@ pub(in crate::vhdl_lower) struct FnLocalDecls {
     /// substitutes the initializer into its recorded width expression —
     /// the frame-build fold runs before any body statement.
     pub(super) dyn_const_inits: HashMap<SigId, Expr>,
+}
+
+impl FnLocalDecls {
+    /// Empty declaration state for a freshly installed slot space; the
+    /// vectors fill in as the declarative-item walk registers items.
+    pub(super) fn new(slots: Vec<(String, usize)>, locals: Vec<SignalIr>) -> Self {
+        Self {
+            slots,
+            locals,
+            local_types: Vec::new(),
+            local_real_ranges: Vec::new(),
+            pending_const_inits: Vec::new(),
+            dyn_locals: Vec::new(),
+            dyn_const_inits: HashMap::new(),
+        }
+    }
 }
 
 /// Saved outer-scope state from installing a subprogram's slot space:
@@ -186,10 +206,24 @@ impl<'a> Lower<'a> {
             .next()
             .unwrap_or("")
             .to_ascii_lowercase();
-        matches!(
-            self.types.get(&tn),
-            Some(TypeInfo::Vector { .. }) | Some(TypeInfo::Array { .. })
-        ) && constraint.is_none_or(|c| self.text(c).contains("<>"))
+        // Only a formal whose index range is not statically known is
+        // shape-bound: an explicit `<>` constraint on the formal, or —
+        // with no constraint of its own — an unconstrained array type
+        // mark (its TypeInfo records no dims). A constrained array type
+        // mark or an index-constrained formal carries its own dims: its
+        // element addressing lowers statically from `record_obj_shape`,
+        // exactly like a variable of the same type; routing it through
+        // hidden shape slots made every call without a statically-known
+        // actual shape (an inline aggregate, a constant, a caller local)
+        // fall to the (0, descending) fallback and mis-address.
+        match self.types.get(&tn) {
+            Some(TypeInfo::Array { dims, .. }) => match constraint {
+                Some(c) => self.text(c).contains("<>"),
+                None => dims.is_empty(),
+            },
+            Some(TypeInfo::Vector { .. }) => constraint.is_none_or(|c| self.text(c).contains("<>")),
+            _ => false,
+        }
     }
 
     /// Allocate the hidden shape slots for a subprogram's shape-bound

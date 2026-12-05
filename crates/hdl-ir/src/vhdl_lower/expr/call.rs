@@ -30,6 +30,14 @@ impl<'a> Lower<'a> {
                     return ex;
                 }
                 let mut cur = self.lower_expr(exprs[0], env);
+                // A call result indexed by the postfix suffix (`F(a, b)(1)`,
+                // LRM 8.6): lower as constant element reads over the call's
+                // array return value, not the single-bit fallback — the
+                // fallback read one bit of the packed array and real-array
+                // elements printed their raw bit patterns.
+                if let Some(ex) = self.call_result_index_chain(cur.clone(), &exprs[1..], env) {
+                    return ex;
+                }
                 for idx in &exprs[1..] {
                     let i = self.lower_expr(idx, env);
                     cur = Expr::Idx {
@@ -44,6 +52,11 @@ impl<'a> Lower<'a> {
             return ex;
         }
         let (name, _, arg_nodes, args, named) = self.call_callee_args(&kids, attr_pos, env);
+        if named.is_empty() {
+            if let Some(ex) = self.zero_formal_call_index(e, env, &name, &arg_nodes) {
+                return ex;
+            }
+        }
         self.route_call(e, env, name, arg_nodes, args, &named)
     }
 
@@ -176,6 +189,129 @@ impl<'a> Lower<'a> {
             }
         }
         Some(out)
+    }
+
+    /// Element reads over a lowered call result (`F(a, b)(i)`): when the
+    /// callee's return type is an array (all visible overloads agree),
+    /// lower as `$const_idx` chains stepping the element type, so real
+    /// elements keep f64 and multi-bit elements address whole elements.
+    /// Returns `None` for non-call roots or unresolved return types — the
+    /// caller keeps the generic single-bit `Idx` fallback.
+    fn call_result_index_chain(
+        &mut self,
+        cur: Expr,
+        idxs: &[&SyntaxNode],
+        env: &HashMap<String, Value>,
+    ) -> Option<Expr> {
+        let Expr::Call { name, .. } = &cur else {
+            return None;
+        };
+        let fname = name.rsplit('.').next().unwrap_or(name);
+        let fis = self.funcs.get(fname)?;
+        // Bodiless stubs carry a placeholder interface (empty ret type, no
+        // formals) — their return type must not drive the chain lowering.
+        if fis.is_empty() || fis.iter().any(|f| crate::ir::is_bodiless(&f.body)) {
+            return None;
+        }
+        let ret_ty = &fis[0].ret_ty;
+        if fis.iter().any(|f| &f.ret_ty != ret_ty) {
+            return None;
+        }
+        let mut ty = ret_ty.clone();
+        let mut out = cur;
+        for (n, idx) in idxs.iter().enumerate() {
+            let Some(TypeInfo::Array {
+                elem, elem_name, ..
+            }) = self.types.get(&ty).cloned()
+            else {
+                return None;
+            };
+            let i = self.lower_expr(idx, env);
+            out = Expr::Call {
+                name: "$const_idx".into(),
+                args: vec![out, i, Expr::Lit(Value::from_u64(32, elem.max(1) as u64))],
+                shapes: Vec::new(),
+            };
+            let stepped =
+                elem_name.filter(|en| matches!(self.types.get(en), Some(TypeInfo::Array { .. })));
+            match (stepped, n + 1 < idxs.len()) {
+                (Some(en), _) => ty = en,
+                (None, true) => return None,
+                (None, false) => {}
+            }
+        }
+        Some(out)
+    }
+
+    /// `F(i)` where every visible overload of `F` takes no formals: the
+    /// call interpretation has no matching formal list, so the
+    /// parenthesized suffix is an index over the zero-argument call result
+    /// (LRM 8.6 indexed name whose prefix is a function call). Without
+    /// this the index lowers as a silently dropped call argument and the
+    /// whole array result reaches the consumer (`real'image(F(1))` read
+    /// the array's low word). Array return types lower as `$const_idx`
+    /// element reads (real elements keep f64); a non-array return keeps
+    /// the legacy single-bit element read. Returns `None` when `name` is
+    /// not a known zero-formal subprogram, leaving the plain-call path.
+    fn zero_formal_call_index(
+        &mut self,
+        e: &SyntaxNode,
+        env: &HashMap<String, Value>,
+        name: &str,
+        arg_nodes: &[SyntaxNode],
+    ) -> Option<Expr> {
+        if arg_nodes.is_empty() {
+            return None;
+        }
+        let fname = name.rsplit('.').next().unwrap_or(name);
+        let fis = self.funcs.get(fname)?;
+        // A bodiless spec stub registers as zero-formal when its interface
+        // list didn't lower into formals (`ieee_proposed`'s decl-only
+        // `to_*` family): the runtime dispatch must see the actual argument
+        // to reject the stub and reach the built-in, so a stub candidate
+        // disables the index rewrite exactly like a formal-bearing one.
+        if fis.is_empty()
+            || fis
+                .iter()
+                .any(|f| !f.args.is_empty() || crate::ir::is_bodiless(&f.body))
+        {
+            return None;
+        }
+        let mut ty = fis[0].ret_ty.clone();
+        let mut cur = self.route_call(
+            e,
+            env,
+            name.to_string(),
+            Vec::new(),
+            Vec::new(),
+            &Vec::new(),
+        );
+        for (n, a) in arg_nodes.iter().enumerate() {
+            let idx = self.lower_expr(a, env);
+            let Some(TypeInfo::Array {
+                elem, elem_name, ..
+            }) = self.types.get(&ty).cloned()
+            else {
+                cur = Expr::Idx {
+                    e: Box::new(cur),
+                    i: Box::new(idx),
+                };
+                return Some(cur);
+            };
+            cur = Expr::Call {
+                name: "$const_idx".into(),
+                args: vec![cur, idx, Expr::Lit(Value::from_u64(32, elem.max(1) as u64))],
+                shapes: Vec::new(),
+            };
+            let stepped =
+                elem_name.filter(|en| matches!(self.types.get(en), Some(TypeInfo::Array { .. })));
+            match (stepped, n + 1 < arg_nodes.len()) {
+                (Some(en), _) => ty = en,
+                (None, true) => return None,
+                (None, false) => {}
+            }
+        }
+        Some(cur)
     }
 
     /// `c_vec(0).f(0)` — a selected-name chain as the callee: the parser

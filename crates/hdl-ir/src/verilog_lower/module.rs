@@ -511,8 +511,10 @@ impl<'a> Lower<'a> {
                 ci.methods.iter().map(move |m| FuncIr {
                     name: format!("{}::{}", ci.name, m.name),
                     ret_width: m.ret_width,
+                    ret_ty: String::new(),
                     args: m.args.clone(),
                     arg_real_ranges: Vec::new(),
+                    local_real_ranges: Vec::new(),
                     defaults: m.defaults.clone(),
                     modes: vec![ArgMode::In; m.args.len()],
                     locals: m.locals.clone(),

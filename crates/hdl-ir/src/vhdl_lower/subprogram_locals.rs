@@ -193,6 +193,13 @@ impl<'a> Lower<'a> {
         }
         if let Some(tm) = &tmark {
             fd.local_types.push((n.clone(), self.kw(tm)));
+            // A record local whose fields include reals: record the real
+            // fields' bit ranges so the runtime decodes field slices as
+            // IEEE-754 (the same rule record formals follow).
+            let rr = self.formal_real_ranges(&self.kw(tm), w);
+            if !rr.is_empty() {
+                fd.local_real_ranges.push((id, rr));
+            }
         }
         fd.slots.push((n.clone(), w));
         self.names.insert(n.clone(), id);

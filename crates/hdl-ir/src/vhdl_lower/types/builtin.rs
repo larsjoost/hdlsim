@@ -137,8 +137,10 @@ impl<'a> Lower<'a> {
             self.register_func(FuncIr {
                 name: n.to_string(),
                 ret_width: ret,
+                ret_ty: String::new(),
                 args: Vec::new(),
                 arg_real_ranges: Vec::new(),
+                local_real_ranges: Vec::new(),
                 defaults: Vec::new(),
                 modes: Vec::new(),
                 locals: Vec::new(),

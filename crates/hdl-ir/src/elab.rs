@@ -98,6 +98,9 @@ pub struct FlatAssign {
 pub struct FlatFunc {
     pub name: String,
     pub ret_width: usize,
+    /// Return type mark (lowercased), carried from `FuncIr::ret_ty`. Array
+    /// element reads over a zero-formal call result (`F(i)`) key on it.
+    pub ret_ty: String,
     /// Number of formal arguments — resolves overloads (same name,
     /// different parameter count) when the simulator looks a call up.
     pub arity: usize,
@@ -114,6 +117,11 @@ pub struct FlatFunc {
     /// carried from `FuncIr::arg_real_ranges`: frame slots have no type
     /// registry, so the simulator decodes those slices as IEEE-754.
     pub arg_real_ranges: Vec<Vec<(u32, u32)>>,
+    /// Real-field bit ranges of record-typed local variables:
+    /// (slot id, ranges), carried from `FuncIr::local_real_ranges` — a
+    /// field write splices raw bits into the slot, so the runtime decodes
+    /// those slices as IEEE-754 on read.
+    pub local_real_ranges: Vec<(SigId, Vec<(u32, u32)>)>,
     /// Recorded interface defaults, one per formal (`None` where the formal
     /// has none). A call may omit trailing actuals whose entries are `Some`;
     /// empty means no formal carries a default.

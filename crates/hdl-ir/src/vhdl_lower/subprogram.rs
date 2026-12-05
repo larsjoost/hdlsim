@@ -83,10 +83,12 @@ impl<'a> Lower<'a> {
         Some(FuncIr {
             name,
             ret_width: 32,
+            ret_ty: String::new(),
             args: (0..nargs)
                 .map(|i| (format!("a{i}"), 32, String::new()))
                 .collect(),
             arg_real_ranges: Vec::new(),
+            local_real_ranges: Vec::new(),
             defaults: Vec::new(),
             modes: vec![ArgMode::In; nargs],
             locals: Vec::new(),
@@ -116,52 +118,62 @@ impl<'a> Lower<'a> {
             defaults: Vec::new(),
             modes: Vec::new(),
             ret_width: 32,
+            ret_ty: String::new(),
         };
         for pd in decl_nodes
             .iter()
             .filter(|d| d.kind() == SyntaxKind::PortDecl)
         {
-            let pk = real_children(pd);
-            let (names, tmark, constraint, mode) = self.formal_parts(pd);
-            // `b : a'subtype` — the base is an earlier formal of this
-            // subprogram (VHDL-2019 subprogram generics); adopt its width.
-            let (w, _, _, _) = match &tmark {
-                Some(tm) if fp.param_w.contains_key(&self.kw(tm)) => {
-                    (fp.param_w[&self.kw(tm)], false, None, false)
-                }
-                Some(tm) => self.resolve_type(tm, constraint.as_ref(), pd.span()),
-                None => (32, false, None, false),
-            };
-            // The declared type name disambiguates same-width overloads at
-            // dispatch (see FlatFunc::formal_types).
-            let ty = tmark
-                .as_ref()
-                .map(|tm| self.text(tm).to_ascii_lowercase())
-                .unwrap_or_default();
-            let default_v = self.iface_default(&pk, w);
-            for n in names {
-                fp.param_w.insert(n.to_ascii_lowercase(), w);
-                if let Some(tm) = &tmark {
-                    fp.arg_types.push((n.clone(), self.kw(tm)));
-                }
-                // Per-formal type mark + constraint for `record_obj_shape` —
-                // the formal's element width (`string` → 8) and index
-                // direction must be known while the body lowers
-                // (`arg'length`, slices over locals).
-                fp.arg_shapes
-                    .push((n.clone(), tmark.clone(), constraint.clone()));
-                fp.args.push((n, w, ty.clone()));
-                fp.defaults.push(default_v.clone());
-                fp.modes.push(mode);
-            }
+            self.push_formal(&mut fp, pd);
         }
         if let Some(tm) = ret_mark {
             fp.ret_width = match fp.param_w.get(&self.kw(tm)) {
                 Some(w) => *w,
                 None => self.resolve_type(tm, None, f.span()).0,
             };
+            fp.ret_ty = self.kw(tm);
         }
         fp
+    }
+
+    /// Process one formal PortDecl into the accumulating `FormalParams`:
+    /// width resolution (including the `b : a'subtype` base-formal
+    /// adoption), the dispatch type name, interface defaults, and the
+    /// per-name map pushes.
+    fn push_formal(&mut self, fp: &mut FormalParams, pd: &SyntaxNode) {
+        let pk = real_children(pd);
+        let (names, tmark, constraint, mode) = self.formal_parts(pd);
+        // `b : a'subtype` — the base is an earlier formal of this
+        // subprogram (VHDL-2019 subprogram generics); adopt its width.
+        let (w, _, _, _) = match &tmark {
+            Some(tm) if fp.param_w.contains_key(&self.kw(tm)) => {
+                (fp.param_w[&self.kw(tm)], false, None, false)
+            }
+            Some(tm) => self.resolve_type(tm, constraint.as_ref(), pd.span()),
+            None => (32, false, None, false),
+        };
+        // The declared type name disambiguates same-width overloads at
+        // dispatch (see FlatFunc::formal_types).
+        let ty = tmark
+            .as_ref()
+            .map(|tm| self.text(tm).to_ascii_lowercase())
+            .unwrap_or_default();
+        let default_v = self.iface_default(&pk, w);
+        for n in names {
+            fp.param_w.insert(n.to_ascii_lowercase(), w);
+            if let Some(tm) = &tmark {
+                fp.arg_types.push((n.clone(), self.kw(tm)));
+            }
+            // Per-formal type mark + constraint for `record_obj_shape` —
+            // the formal's element width (`string` → 8) and index
+            // direction must be known while the body lowers
+            // (`arg'length`, slices over locals).
+            fp.arg_shapes
+                .push((n.clone(), tmark.clone(), constraint.clone()));
+            fp.args.push((n, w, ty.clone()));
+            fp.defaults.push(default_v.clone());
+            fp.modes.push(mode);
+        }
     }
 
     /// Lower a subprogram's declarative part: pre-register nested
@@ -331,6 +343,7 @@ impl<'a> Lower<'a> {
             defaults,
             modes,
             ret_width,
+            ret_ty,
             ..
         } = fp;
         let FnSpace {
@@ -348,14 +361,7 @@ impl<'a> Lower<'a> {
         // evaluated on every call, prepended to the body as an assignment.
         // Locals whose constraint depends on subprogram formals — const-eval
         // re-folds their widths per call (see `FuncIr.dyn_locals`).
-        let mut fd = FnLocalDecls {
-            slots,
-            locals: hidden_sigs,
-            local_types: Vec::new(),
-            pending_const_inits: Vec::new(),
-            dyn_locals: Vec::new(),
-            dyn_const_inits: HashMap::new(),
-        };
+        let mut fd = FnLocalDecls::new(slots, hidden_sigs);
         // Pre-register nested subprograms so constant initializers in the
         // declarative part can reference them (`constant r : string := f;`);
         // real bodies are lowered after the loop and overwrite the stubs.
@@ -377,15 +383,18 @@ impl<'a> Lower<'a> {
         guard.restore(self);
         // Per-formal real-field ranges while the type registry is still
         // installed (slots carry no type metadata at runtime).
-        let arg_real_ranges = args
-            .iter()
-            .map(|(_, _, tn)| self.formal_real_ranges(tn))
-            .collect();
+        let arg_real_ranges = self.formals_real_ranges(&args);
+        let mut local_real_ranges = fd.local_real_ranges.clone();
+        if let Some(rr) = self.ret_slot_real_ranges(&ret_ty, ret_width) {
+            local_real_ranges.insert(0, rr);
+        }
         FuncIr {
             name,
             ret_width: ret_width.max(1),
+            ret_ty,
             args,
             arg_real_ranges,
+            local_real_ranges,
             defaults,
             modes,
             locals: fd.locals,
@@ -397,9 +406,69 @@ impl<'a> Lower<'a> {
 
     /// Real-field bit ranges of a formal's declared type mark: record
     /// types recurse (first field = MSB), every other type has none.
-    fn formal_real_ranges(&self, tn: &str) -> Vec<(u32, u32)> {
-        self.as_record(tn)
-            .map_or_else(Vec::new, |rn| self.record_real_ranges(&rn))
+    pub(in crate::vhdl_lower) fn formal_real_ranges(
+        &self,
+        tn: &str,
+        width: usize,
+    ) -> Vec<(u32, u32)> {
+        if let Some(rn) = self.as_record(tn) {
+            return self.record_real_ranges(&rn);
+        }
+        // An array-of-real formal: f64 element words, `(hi-64, hi-1)` per
+        // element, same shape the return slot registers — element reads
+        // `v(i)` resolve through these and decode f64 instead of raw bits.
+        if self.ret_is_real_array(tn) {
+            let mut rr = Vec::new();
+            let mut hi = width.max(64) as u32;
+            while hi >= 64 {
+                rr.push((hi - 64, hi - 1));
+                hi -= 64;
+            }
+            return rr;
+        }
+        Vec::new()
+    }
+
+    /// `formal_real_ranges` over every formal of a subprogram, in order.
+    fn formals_real_ranges(&self, args: &[(String, usize, String)]) -> Vec<Vec<(u32, u32)>> {
+        args.iter()
+            .map(|(_, w, tn)| self.formal_real_ranges(tn, *w))
+            .collect()
+    }
+
+    /// Real-field ranges for slot 0 (the return value) when the return
+    /// type is an array of real: f64 element words, `(hi-64, hi-1)` per
+    /// element. Registering them marks the ret value real at runtime, so
+    /// element reads over the call result (`F(a)(i)`) decode f64 instead
+    /// of raw bit patterns.
+    fn ret_slot_real_ranges(
+        &self,
+        ret_ty: &str,
+        ret_width: usize,
+    ) -> Option<(u32, Vec<(u32, u32)>)> {
+        if !self.ret_is_real_array(ret_ty) {
+            return None;
+        }
+        let mut rr = Vec::new();
+        let mut hi = ret_width.max(64) as u32;
+        while hi >= 64 {
+            rr.push((hi - 64, hi - 1));
+            hi -= 64;
+        }
+        Some((0, rr))
+    }
+
+    /// Whether a type mark is an array whose element type is `real`
+    /// (`type REAL_ARR_3 is array (0 to 2) of real`) — its values carry
+    /// f64 element words.
+    fn ret_is_real_array(&self, tn: &str) -> bool {
+        match self.types.get(tn) {
+            Some(TypeInfo::Array {
+                elem_name: Some(en),
+                ..
+            }) => matches!(self.types.get(en), Some(TypeInfo::Real)),
+            _ => false,
+        }
     }
 }
 
@@ -419,4 +488,6 @@ struct FormalParams {
     modes: Vec<ArgMode>,
     /// return width, resolved after the formal loop
     ret_width: usize,
+    /// return type mark (lowercased), empty when the subprogram has none
+    ret_ty: String,
 }
