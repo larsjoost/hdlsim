@@ -268,6 +268,15 @@ impl Simulator {
     /// the string itself; ≤32 bits → decimal; wider → hex.
     fn fmt_text_value(&self, v: &Value) -> String {
         let w = v.width();
+        // std.textio write(real): a real-marked 64-bit value (the
+        // scalar-real rule) spells its number, never the f64's hex bits
+        // (`0x4059000000000000` for 100.0).
+        if v.real && w == 64 {
+            return match v.to_f64() {
+                Some(f) => format!("{}", f),
+                None => "x".to_string(),
+            };
+        }
         if w > 0 && w % 8 == 0 && w <= 8 * 1024 {
             let bytes: Vec<u8> = v
                 .bits()
