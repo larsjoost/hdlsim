@@ -308,6 +308,10 @@ impl<'a> Lower<'a> {
         if self.text(r).contains("<>") {
             return (0, 1);
         }
+        if let Some(dims) = self.attr_range_dims(r) {
+            let (lo, n) = dims.first().copied().unwrap_or((0, 1));
+            return (lo, n);
+        }
         let rk = real_children(r);
         if let Some(n) = rk.iter().find(|k| k.kind() == SyntaxKind::Name) {
             let tn = self.text(n).to_ascii_lowercase();

@@ -52,21 +52,7 @@ impl<'a> Lower<'a> {
         let want_str = type_mark.is_some_and(|tm| self.string_typed(tm));
         let saved_str = self.str_ctx;
         self.str_ctx = want_str;
-        let ex = match type_mark {
-            Some(tm)
-                if init.kind() == SyntaxKind::CharLiteral || {
-                    let t = self.text(&init);
-                    t.len() == 3 && t.starts_with('\'') && t.ends_with('\'')
-                } =>
-            {
-                self.const_enum_char(&init, tm, d.span())
-                    .unwrap_or_else(|| self.lower_expr(&init, &env))
-            }
-            Some(tm) if init.kind() == SyntaxKind::Aggregate => {
-                self.const_agg_expr(&init, tm, p.constraint.as_ref(), &env, d.span())
-            }
-            _ => self.lower_expr(&init, &env),
-        };
+        let ex = self.lower_const_init_expr(&init, type_mark, p.constraint.as_ref(), &env);
         self.str_ctx = saved_str;
         self.bind_const_type_marks(type_mark, &p.names);
         match self.ce_env(&ex, &env) {
@@ -81,6 +67,34 @@ impl<'a> Lower<'a> {
                 }
             }
         }
+    }
+
+    /// Lower a constant's initializer expression: an enum-typed char
+    /// literal folds to the literal's position, an array aggregate folds
+    /// through the typed-aggregate path, everything else lowers normally.
+    fn lower_const_init_expr(
+        &mut self,
+        init: &SyntaxNode,
+        type_mark: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+        env: &Rc<HashMap<String, Value>>,
+    ) -> Expr {
+        if let Some(tm) = type_mark {
+            if init.kind() == SyntaxKind::CharLiteral || {
+                let t = self.text(init);
+                t.len() == 3 && t.starts_with('\'') && t.ends_with('\'')
+            } {
+                return self
+                    .const_enum_char(init, tm, init.span())
+                    .unwrap_or_else(|| self.lower_expr(init, env));
+            }
+        }
+        if let Some(tm) = type_mark {
+            if init.kind() == SyntaxKind::Aggregate {
+                return self.const_agg_expr(init, tm, constraint, env, init.span());
+            }
+        }
+        self.lower_expr(init, env)
     }
 
     /// Parse a constant declaration header: names, type mark, type-part
@@ -183,45 +197,26 @@ impl<'a> Lower<'a> {
         span: Span,
     ) -> Expr {
         let tn = self.text(tm).to_ascii_lowercase();
-        // constraint_dims gives the TRUE low bound (direction-aware);
-        // range_low returns the left bound, which for `downto` is the high
-        // bound — named choices would map outside the fold (legacy path).
         let dir = constraint.and_then(|c| self.constraint_dirs(c).into_iter().next());
-        let (n, lo) = match constraint {
-            Some(c) => {
-                let (lo, n) = self
-                    .constraint_dims(c)
-                    .into_iter()
-                    .next()
-                    .unwrap_or((0, self.constraint_width(c)));
-                (Some(n), lo)
-            }
-            None => match self.positional_agg_dims(init, &tn) {
-                Some(dims) if !dims.is_empty() => (Some(dims[0].1), dims[0].0),
-                // Named-choice aggregates (enum choices, `others`) are not
-                // positional — the type's resolved width gives the element
-                // count, as before.
-                _ => {
-                    let w = self.resolve_type(tm, None, span).0;
-                    self.array_agg_len(w, elem)
-                }
-            },
-        };
+        let shape = self.const_agg_shape(init, tm, &tn, elem, constraint, span);
+        let (n, lo, mdims) = (shape.n, shape.lo, shape.mdims);
         // Multi-dim positional aggregates (2-D+ table constants): rows
         // lower as sub-aggregates — the 1-D slot path Resize-truncates
         // each row to the cell width, keeping only the last cell per row.
-        let mdims: Option<Vec<(i64, usize)>> = match constraint {
-            Some(c) if !self.text(c).contains("<>") => {
-                let cd = self.constraint_dims(c);
-                (cd.len() >= 2).then_some(cd)
-            }
-            None => self.positional_agg_dims(init, &tn).filter(|d| d.len() >= 2),
-            _ => None,
-        };
         if let Some(dims) = mdims {
             if let Some(flat) = self.const_agg_flat_rows(init, &tn, &dims, dir == Some(false), env)
             {
                 return flat;
+            }
+        }
+        // Named/others aggregate with no textual constraint: the CHOICE
+        // extent sizes and places the value (LRM 9.3.3.1). Positional
+        // choices need the index subtype's left bound, which an
+        // unconstrained subtype does not resolve — those keep the
+        // constraint-derived paths below.
+        if constraint.is_none() {
+            if let Some(ex) = self.const_agg_choices(init, &tn, elem, env) {
+                return ex;
             }
         }
         match n {
@@ -239,6 +234,50 @@ impl<'a> Lower<'a> {
                 .unwrap_or_else(|| self.lower_expr(init, env)),
             _ => self.lower_expr(init, env),
         }
+    }
+
+    /// Shape of a constant array aggregate: (element count, low bound,
+    /// multi-dim dims). The decl constraint gives the TRUE low bound
+    /// (direction-aware; `range_low` returns the left bound, which for
+    /// `downto` is the high bound — named choices would map outside the
+    /// fold). Positional aggregates derive dims from their own nesting;
+    /// named-choice aggregates (enum choices, `others`) are not positional
+    /// — the type's resolved width gives the element count.
+    fn const_agg_shape(
+        &mut self,
+        init: &SyntaxNode,
+        tm: &SyntaxNode,
+        tn: &str,
+        elem: usize,
+        constraint: Option<&SyntaxNode>,
+        span: Span,
+    ) -> super::super::expr::aggregate::ConstAggShape {
+        let (n, lo) = match constraint {
+            Some(c) => {
+                let (lo, n) = self
+                    .constraint_dims(c)
+                    .into_iter()
+                    .next()
+                    .unwrap_or((0, self.constraint_width(c)));
+                (Some(n), lo)
+            }
+            None => match self.positional_agg_dims(init, tn) {
+                Some(dims) if !dims.is_empty() => (Some(dims[0].1), dims[0].0),
+                _ => {
+                    let w = self.resolve_type(tm, None, span).0;
+                    self.array_agg_len(w, elem)
+                }
+            },
+        };
+        let mdims: Option<Vec<(i64, usize)>> = match constraint {
+            Some(c) if !self.text(c).contains("<>") => {
+                let cd = self.constraint_dims(c);
+                (cd.len() >= 2).then_some(cd)
+            }
+            None => self.positional_agg_dims(init, tn).filter(|d| d.len() >= 2),
+            _ => None,
+        };
+        super::super::expr::aggregate::ConstAggShape { n, lo, mdims }
     }
 
     /// Scalar enumeration-typed constant with a char-literal initializer:

@@ -108,6 +108,47 @@ impl<'a> Lower<'a> {
         self.range_width(c)
     }
 
+    /// Dims of a `name'range` / `name'reverse_range` node used as an index
+    /// constraint (e.g. `std_ulogic_vector(C_POLY'range)` where C_POLY is a
+    /// materialized row of a 2-D constant table): the object's recorded
+    /// dims, else the materialized array constant's depth, else the type
+    /// mark's dims. Mirrors `for_range_attr_bounds`' static paths. `None`
+    /// falls through to the expression bounds.
+    pub(super) fn attr_range_dims(&self, r: &SyntaxNode) -> Option<Vec<(i64, usize)>> {
+        let attr = if r.kind() == SyntaxKind::Attr {
+            Some(r.clone())
+        } else {
+            real_children(r)
+                .into_iter()
+                .find(|k| k.kind() == SyntaxKind::Attr)
+        }?;
+        let name = real_children(&attr)
+            .into_iter()
+            .find(|k| k.kind() == SyntaxKind::Name)?;
+        let bn = self.text(&name).to_ascii_lowercase();
+        if let Some(dims) = self.obj_dims.get(&bn).filter(|d| !d.is_empty()) {
+            return Some(dims.clone());
+        }
+        let id = self.object_id(&bn);
+        if let Some(dims) = id
+            .as_ref()
+            .and_then(|id| self.sig_dims.get(id))
+            .filter(|d| !d.is_empty())
+        {
+            return Some(dims.clone());
+        }
+        if let Some(depth) = id
+            .and_then(|id| self.mems.get(&id).copied())
+            .filter(|d| *d > 0)
+        {
+            return Some(vec![(0, depth)]);
+        }
+        match self.types.get(&bn) {
+            Some(TypeInfo::Array { dims, .. }) if !dims.is_empty() => Some(dims.clone()),
+            _ => None,
+        }
+    }
+
     /// Width of a single range: `a to/downto b`, `(n)`, box `<>`, or an
     /// index given as a type mark (`array (enum_t) of ...` → literal count).
     pub(super) fn range_width(&mut self, r: &SyntaxNode) -> usize {
@@ -115,6 +156,11 @@ impl<'a> Lower<'a> {
         // to evaluate the index type name (it would report "unknown identifier").
         if self.text(r).contains("<>") {
             return 1;
+        }
+        // `name'range` as an index constraint resolves from the named
+        // object/type, not from an expression evaluation.
+        if let Some(dims) = self.attr_range_dims(r) {
+            return dims.iter().map(|d| d.1).product::<usize>().max(1);
         }
         let kids = real_children(r);
         // Index given as a type mark: the depth is the enum's literal count.

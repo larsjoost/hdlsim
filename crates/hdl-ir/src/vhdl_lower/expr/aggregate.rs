@@ -10,9 +10,9 @@ use crate::vhdl_lower::sigmaps::{enum_char_pos, enum_char_pos_disabled};
 
 /// Classified array-aggregate elements: named index choices (choice value,
 /// value-node index), positional value indexes, and the `others` value index.
-struct AggScan {
-    named: Vec<(i64, usize)>,
-    positional: Vec<usize>,
+pub(in crate::vhdl_lower) struct AggScan {
+    pub(in crate::vhdl_lower) named: Vec<(i64, usize)>,
+    pub(in crate::vhdl_lower) positional: Vec<usize>,
     others: Option<usize>,
 }
 
@@ -21,6 +21,15 @@ struct AggScan {
 pub(in crate::vhdl_lower) struct AggRange {
     pub(in crate::vhdl_lower) lo: i64,
     pub(in crate::vhdl_lower) dir_down: bool,
+}
+
+/// Shape of a constant array aggregate: the element count (`None` when the
+/// count does not resolve), the aggregate's low bound, and the per-dim dims
+/// of a multi-dim positional aggregate.
+pub(in crate::vhdl_lower) struct ConstAggShape {
+    pub(in crate::vhdl_lower) n: Option<usize>,
+    pub(in crate::vhdl_lower) lo: i64,
+    pub(in crate::vhdl_lower) mdims: Option<Vec<(i64, usize)>>,
 }
 
 impl<'a> Lower<'a> {
@@ -284,6 +293,65 @@ impl<'a> Lower<'a> {
         self.const_agg_rows(e, elem.max(1), elem_name, dims, dir_down, env)
     }
 
+    /// Named/others array aggregate over a type with no textual decl
+    /// constraint: LRM 9.3.3.1 — the aggregate's bounds come from its
+    /// index choices, so the choice extent (min..max named index) sizes
+    /// the value and places every named element at `iv - lo`; `others`
+    /// fills the gaps. Row-typed elements recurse through
+    /// [`Self::lower_typed_field`]'s Array arm, so 2-D named tables
+    /// (`2 => (0, 0, 2, 1), 8 => (8, 6, 5, 4)`) place whole rows.
+    /// Positional choices start at the index subtype's left bound, which
+    /// an unconstrained subtype does not resolve, so any positional
+    /// choice keeps the constraint/nesting-derived paths. `None` falls
+    /// back to them.
+    pub(crate) fn const_agg_choices(
+        &mut self,
+        e: &SyntaxNode,
+        tn: &str,
+        elem: usize,
+        env: &HashMap<String, Value>,
+    ) -> Option<Expr> {
+        let Some(TypeInfo::Array {
+            elem_name, dims, ..
+        }) = self.types.get(tn).cloned()
+        else {
+            return None;
+        };
+        // A type whose index range is already fixed (a constrained type
+        // mark, e.g. an enum-indexed `array (field_id) of …`) takes its
+        // bounds from the type, not from the choices — the constraint- and
+        // type-derived paths below place named/others aggregates correctly
+        // there.
+        if dims.iter().any(|d| d.1 > 0) {
+            return None;
+        }
+        // Speculative scan: choices that fold as integers (or fail to —
+        // the caller then falls back to the constraint/type-derived paths)
+        // must not leak diagnostics; a record aggregate's field name is
+        // not an identifier in scope (the LCS-2016-099 corpus file).
+        self.suppress_err += 1;
+        let scan = self.array_agg_scan(&real_children(e), env);
+        self.suppress_err -= 1;
+        let scan = scan?;
+        if scan.named.is_empty() || !scan.positional.is_empty() {
+            return None;
+        }
+        let lo = scan.named.iter().map(|(iv, _)| *iv).min()?;
+        let hi = scan.named.iter().map(|(iv, _)| *iv).max()?;
+        let n = (hi - lo + 1).max(1) as usize;
+        self.array_aggregate_specs(
+            e,
+            n,
+            elem,
+            elem_name,
+            AggRange {
+                lo,
+                dir_down: false,
+            },
+            env,
+        )
+    }
+
     fn const_agg_rows(
         &mut self,
         e: &SyntaxNode,
@@ -435,7 +503,7 @@ impl<'a> Lower<'a> {
     /// Classify array-aggregate elements: named index choices (constant-
     /// folded; `None` on an unresolvable choice), positional values, and
     /// the `others` value index.
-    fn array_agg_scan(
+    pub(crate) fn array_agg_scan(
         &mut self,
         kids: &[SyntaxNode],
         env: &HashMap<String, Value>,
