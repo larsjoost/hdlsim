@@ -268,9 +268,13 @@ impl Simulator {
         let total = v.width();
         if total >= (a + 1) * w && a * w < total {
             let mut r = v.slice(total - 1 - a * w, total - (a + 1) * w);
-            // An element of a real-marked array blob is an f64 pattern
-            // (array-of-real constants; the lowerer marks the blob).
-            if v.real && w == 64 {
+            // An element of a real-marked blob is itself a real-marked
+            // blob (array-of-real constants; an array-of-record element
+            // whose field then selects an f64 — the field's Sel needs the
+            // element's marker to fire the 64-bit-slice rule). The blob
+            // mark only exists when every part was real, so propagating
+            // cannot mislabel a mixed record.
+            if v.real {
                 r.real = true;
             }
             r
