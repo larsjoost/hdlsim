@@ -32,6 +32,17 @@ impl<'a> Lower<'a> {
     /// package-exported type dims, then the type's own array dims. A signal
     /// id short-circuits the chain even without an entry — a signal with no
     /// dims (unconstrained port) does not fall through to the type's dims.
+    /// One lookup source's bound folded to the attribute value: dimension
+    /// 1 uses the recorded direction ('left/'right are direction-aware),
+    /// higher dimensions keep the descending convention.
+    fn dim_val(&self, attr: &str, dim: usize, d: (i64, usize), asc: bool) -> u64 {
+        if dim == 1 {
+            dim_attr_value_dir(attr, d.0, d.1, asc)
+        } else {
+            dim_attr_value(attr, d.0, d.1)
+        }
+    }
+
     pub(super) fn attr_dim_lookup(
         &self,
         base: &str,
@@ -41,25 +52,41 @@ impl<'a> Lower<'a> {
         if dim == 0 {
             return None;
         }
-        let val = |(lo, sz): (i64, usize)| -> u64 { dim_attr_value(attr, lo, sz) };
         let blc = base.to_ascii_lowercase();
         if let Some(id) = self.sig_id(&blc) {
+            let asc0 = self.sig_asc.get(&id).map(|&(_, a)| a).unwrap_or(false);
             return self
                 .sig_dims
                 .get(&id)
                 .and_then(|d| d.get(dim - 1))
                 .copied()
-                .map(|d| ("sig_dims", val(d)));
+                .map(|d| ("sig_dims", self.dim_val(attr, dim, d, asc0)));
         }
+        let obj_asc0 = self
+            .obj_asc
+            .get(&blc)
+            .and_then(|v| v.first())
+            .copied()
+            .unwrap_or(false);
         if let Some(dims) = self.obj_dims.get(&blc) {
-            return dims.get(dim - 1).copied().map(|d| ("obj_dims", val(d)));
+            return dims
+                .get(dim - 1)
+                .copied()
+                .map(|d| ("obj_dims", self.dim_val(attr, dim, d, obj_asc0)));
         }
         let tn = blc.rsplit('.').next().unwrap_or("");
+        let type_asc0 = self.type_asc.get(tn).copied().unwrap_or(false);
         if let Some(dims) = self.type_dims.get(tn) {
-            return dims.get(dim - 1).copied().map(|d| ("type_dims", val(d)));
+            return dims
+                .get(dim - 1)
+                .copied()
+                .map(|d| ("type_dims", self.dim_val(attr, dim, d, type_asc0)));
         }
         if let Some(TypeInfo::Array { dims, .. }) = self.types.get(tn) {
-            return dims.get(dim - 1).copied().map(|d| ("type", val(d)));
+            return dims
+                .get(dim - 1)
+                .copied()
+                .map(|d| ("type", self.dim_val(attr, dim, d, type_asc0)));
         }
         None
     }
@@ -114,7 +141,8 @@ impl<'a> Lower<'a> {
         let Some((lo, hi)) = bounds else {
             return Expr::Lit(Value::x(32)); // unconstrained vector etc.
         };
-        let v = dim_attr_value(attr, lo, (hi - lo + 1).max(0) as usize);
+        let asc = self.type_asc.get(&n).copied().unwrap_or(false);
+        let v = dim_attr_value_dir(attr, lo, (hi - lo + 1).max(0) as usize, asc);
         Expr::Lit(Value::from_u64(32, v))
     }
 
@@ -124,8 +152,18 @@ impl<'a> Lower<'a> {
     /// Objects without dims return `None` and fall through to the type-mark
     /// lookup.
     pub(super) fn obj_attr_expr(&self, bn: &str, attr: &str) -> Option<Expr> {
-        let (lo, sz) = *self.obj_dims.get(&bn.to_ascii_lowercase())?.first()?;
-        Some(Expr::Lit(Value::from_u64(32, dim_attr_value(attr, lo, sz))))
+        let blc = bn.to_ascii_lowercase();
+        let (lo, sz) = *self.obj_dims.get(&blc)?.first()?;
+        let asc = self
+            .obj_asc
+            .get(&blc)
+            .and_then(|v| v.first())
+            .copied()
+            .unwrap_or(false);
+        Some(Expr::Lit(Value::from_u64(
+            32,
+            dim_attr_value_dir(attr, lo, sz, asc),
+        )))
     }
 
     /// Element width in bits of a one-dimensional array object type:
@@ -415,12 +453,33 @@ pub(super) fn constraint_ranges(c: &SyntaxNode) -> Vec<SyntaxNode> {
 
 /// Shared bound→value mapping for the `'length`/`'high`/`'low`/`'left`/`'right`
 /// family given a dimension's low bound and size: `high`/`left` is the last
-/// index, clamped at 0 for empty dimensions.
+/// index, clamped at 0 for empty dimensions. `'left`/`'right` follow the
+/// declared range's direction (LRM 1076 §16.2.2: the leftmost/rightmost
+/// bound); `asc` defaults to the descending `downto` convention.
 fn dim_attr_value(attr: &str, lo: i64, sz: usize) -> u64 {
+    dim_attr_value_dir(attr, lo, sz, false)
+}
+
+fn dim_attr_value_dir(attr: &str, lo: i64, sz: usize, asc: bool) -> u64 {
+    let hi = (lo + sz as i64 - 1).max(0) as u64;
     match attr {
         "length" => sz as u64,
-        "high" | "left" => (lo + sz as i64 - 1).max(0) as u64,
-        _ => lo.max(0) as u64, // low | right
+        "high" => hi,
+        "low" => lo.max(0) as u64,
+        "left" => {
+            if asc {
+                lo.max(0) as u64
+            } else {
+                hi
+            }
+        }
+        _ => {
+            if asc {
+                hi
+            } else {
+                lo.max(0) as u64
+            } // right
+        }
     }
 }
 
