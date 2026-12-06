@@ -40,6 +40,7 @@ pub(super) fn w_binop(w: &mut W, op: BinOp) {
         BinOp::Rol => 30,
         BinOp::Ror => 31,
         BinOp::Pow => 32,
+        BinOp::Rem => 33,
     })
 }
 pub(super) fn r_binop(r: &mut R) -> Result<BinOp, String> {
@@ -77,6 +78,7 @@ pub(super) fn r_binop(r: &mut R) -> Result<BinOp, String> {
         30 => BinOp::Rol,
         31 => BinOp::Ror,
         32 => BinOp::Pow,
+        33 => BinOp::Rem,
         t => return Err(format!("bad BinOp tag {}", t)),
     })
 }

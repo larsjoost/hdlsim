@@ -28,6 +28,7 @@ fn ctx_operand_arms(op: BinOp) -> (bool, bool) {
             | BinOp::Mul
             | BinOp::Div
             | BinOp::Mod
+            | BinOp::Rem
             | BinOp::Pow
             | BinOp::BAnd
             | BinOp::BOr

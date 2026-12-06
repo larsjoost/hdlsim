@@ -73,16 +73,18 @@ impl Simulator {
     /// The op dispatch shared by both real paths.
     fn real_binop(&self, op: BinOp, a: Option<f64>, b: Option<f64>) -> Value {
         match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => match (a, b) {
-                (Some(x), Some(y)) => Value::from_f64(match op {
-                    BinOp::Add => x + y,
-                    BinOp::Sub => x - y,
-                    BinOp::Mul => x * y,
-                    BinOp::Div => x / y,
-                    _ => x % y,
-                }),
-                _ => Value::x(64),
-            },
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Rem => {
+                match (a, b) {
+                    (Some(x), Some(y)) => Value::from_f64(match op {
+                        BinOp::Add => x + y,
+                        BinOp::Sub => x - y,
+                        BinOp::Mul => x * y,
+                        BinOp::Div => x / y,
+                        _ => x % y,
+                    }),
+                    _ => Value::x(64),
+                }
+            }
             BinOp::Lt
             | BinOp::Le
             | BinOp::Gt

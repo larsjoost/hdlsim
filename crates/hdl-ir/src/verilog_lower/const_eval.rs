@@ -62,7 +62,7 @@ fn ce_real(e: &Expr) -> bool {
     match e {
         Expr::Real(_) => true,
         Expr::Bin {
-            op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod,
+            op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Rem,
             l,
             r,
         } => ce_real(l) || ce_real(r),
@@ -302,7 +302,7 @@ fn ce_bin(
     // Const-eval convention (same as the BMC encoding): div/mod by
     // zero yields 0, so a default like `depth = N/width` with
     // `width=0` still folds instead of failing the range check.
-    if matches!(op, BinOp::Div | BinOp::Mod) && rv.to_u64() == Some(0) {
+    if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem) && rv.to_u64() == Some(0) {
         return Some(Value::from_u64(1, 0));
     }
     // Ordered comparison with a signed operand: sign-extend both
@@ -311,6 +311,40 @@ fn ce_bin(
     if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) && (ce_signed(l) || ce_signed(r))
     {
         return ce_bin_signed_cmp(*op, &lv, &rv);
+    }
+    // Multiplication, division and modulo with a signed operand are not
+    // two's-complement exact on the u64 readings: the signed product of
+    // two 32-bit operands widened past 64 bits must keep its sign bits in
+    // the high half (the kernel's eval_bin_signed stores the i128
+    // result's low w bits). Mirrors that arm: `rem` truncates toward zero
+    // (Rust's i64 %), `mod` carries the divisor's sign.
+    if matches!(op, BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Rem)
+        && (ce_signed(l) || ce_signed(r))
+    {
+        let w = if *op == BinOp::Mul {
+            lv.width().saturating_add(rv.width()).max(1)
+        } else {
+            lv.width().max(rv.width()).max(1)
+        };
+        match (ce_to_i(&lv, w), ce_to_i(&rv, w)) {
+            (Some(a), Some(b)) if b != 0 || *op == BinOp::Mul => {
+                let r = match op {
+                    BinOp::Mul => a.wrapping_mul(b),
+                    BinOp::Div => a / b,
+                    BinOp::Rem => a % b,
+                    _ => {
+                        let r = a % b;
+                        if r != 0 && ((r < 0) != (b < 0)) {
+                            r + b
+                        } else {
+                            r
+                        }
+                    }
+                };
+                return Some(Value::from_i128(w, r));
+            }
+            _ => return None,
+        }
     }
     Some(lv.binop(*op, &rv))
 }
@@ -325,7 +359,7 @@ fn ce_bin_real(op: BinOp, lv: &Value, rv: &Value) -> Option<Value> {
             BinOp::Sub => Value::from_f64(x - y),
             BinOp::Mul => Value::from_f64(x * y),
             BinOp::Div => Value::from_f64(x / y),
-            BinOp::Mod => Value::from_f64(x % y),
+            BinOp::Mod | BinOp::Rem => Value::from_f64(x % y),
             BinOp::Pow => Value::from_f64(x.powf(y)),
             BinOp::Lt => Value::from_u64(1, (x < y) as u64),
             BinOp::Le => Value::from_u64(1, (x <= y) as u64),

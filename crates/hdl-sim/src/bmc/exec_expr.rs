@@ -360,6 +360,10 @@ fn eval_bin_op(
         BinOp::Mul => mul_bits(b, l2, r2, w),
         BinOp::Div => divmod_bits(b, l2, r2, w).0,
         BinOp::Mod => divmod_bits(b, l2, r2, w).1,
+        // rem shares mod's bit-level circuit (the trunc remainder);
+        // the divisor-sign adjustment that separates VHDL mod is an
+        // eval-level convention, not a circuit difference.
+        BinOp::Rem => divmod_bits(b, l2, r2, w).1,
         BinOp::Shl => {
             let m = extend(b, rv, 6, false);
             shift_bits(b, l2, &m, w, ShiftDir::Left, None)
@@ -430,6 +434,7 @@ fn eval_bin_logic(
         | BinOp::Mul
         | BinOp::Div
         | BinOp::Mod
+        | BinOp::Rem
         | BinOp::Shl
         | BinOp::Shr
         | BinOp::Sar

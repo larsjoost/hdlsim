@@ -256,6 +256,32 @@ impl Value {
         }
     }
 
+    /// Build a `width`-bit value (≤ 128) holding the low `width` bits of a
+    /// signed i128. Signed multiply/divide results wider than 64 bits need
+    /// this: `from_u64` seeds only 64 bits and zero-fills the rest, which
+    /// turns a negative product stored in a 128-bit cell into a positive
+    /// one (the sign bits land in the zero-filled high half).
+    pub fn from_i128(width: usize, v: i128) -> Value {
+        let w = width.clamp(1, 128);
+        let u = v as u128;
+        let mut packed = Value::storage(w);
+        let ws = packed.words_mut();
+        for (j, word) in ws.iter_mut().enumerate() {
+            let lo = j * 16;
+            *word = if lo < 128 {
+                spread16((u >> lo) as u64)
+            } else {
+                0
+            };
+        }
+        mask_padding(ws, w);
+        Value {
+            width: w as u32,
+            real: false,
+            packed,
+        }
+    }
+
     /// All-X value of the given width.
     pub fn x(width: usize) -> Value {
         Value::new(width, VX)
@@ -490,7 +516,11 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    /// VHDL `mod`: remainder with the divisor's sign (LRM 7.2.5).
     Mod,
+    /// VHDL `rem`: remainder with the dividend's sign, truncation toward
+    /// zero (LRM 7.2.5); Verilog `%` follows the same convention.
+    Rem,
     /// Exponentiation `**` (VHDL and Verilog); saturates on overflow.
     Pow,
     Shl,

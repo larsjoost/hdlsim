@@ -82,7 +82,7 @@ impl Value {
             NeM => Value::from_u64(1, !self.matches_case(rhs) as u64),
             LtM | LeM | GtM | GeM => self.compare_ord_m(op, rhs),
             LogAnd | LogOr => self.logical(op, rhs),
-            Add | Sub | Mul | Div | Mod | Pow | Shl | Shr | Sar | Rol | Ror => {
+            Add | Sub | Mul | Div | Mod | Rem | Pow | Shl | Shr | Sar | Rol | Ror => {
                 // Full-width arithmetic on the u64 readings — the per-bit
                 // table result would be discarded wholesale.
                 self.arith(op, rhs, w)
@@ -246,10 +246,14 @@ impl Value {
         match (a, b) {
             (Some(a), Some(b)) => {
                 let r = match op {
-                    Add | Sub | Mul | Div | Mod | Pow | Shl | Shr => match arith_basic(op, a, b) {
-                        Some(r) => r,
-                        None => return Value::x(w),
-                    },
+                    // Unsigned readings: rem and mod coincide (LRM 7.2.5),
+                    // so Rem takes Mod's arm.
+                    Add | Sub | Mul | Div | Mod | Rem | Pow | Shl | Shr => {
+                        match arith_basic(op, a, b) {
+                            Some(r) => r,
+                            None => return Value::x(w),
+                        }
+                    }
                     Rol | Ror => arith_rotate(op, a, b, w),
                     // Arithmetic: sign-extend to i64, shift, keep low w bits.
                     Sar => arith_sar(a, b, w),
@@ -337,7 +341,7 @@ fn arith_basic(op: BinOp, a: u64, b: u64) -> Option<u64> {
             }
             a / b
         }
-        Mod => {
+        Mod | Rem => {
             if b == 0 {
                 return None;
             }

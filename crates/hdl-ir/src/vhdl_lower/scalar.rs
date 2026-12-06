@@ -208,7 +208,10 @@ pub(super) fn vhdl_binop(op: &str) -> Option<BinOp> {
         "-" => BinOp::Sub,
         "*" => BinOp::Mul,
         "/" => BinOp::Div,
-        "mod" | "rem" => BinOp::Mod,
+        "mod" => BinOp::Mod,
+        // rem: the dividend's sign (truncation toward zero), distinct
+        // from mod's divisor-sign result (LRM 7.2.5).
+        "rem" => BinOp::Rem,
         "**" => BinOp::Pow,
         // VHDL equality is a predefined value comparison (LRM 7.2), not the
         // X-propagating loose ops: `'U' = '0'` is FALSE and `'U' /= '0'` is

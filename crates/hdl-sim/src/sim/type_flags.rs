@@ -187,7 +187,7 @@ impl Simulator {
         // other binops need both sides signed.
         let real = matches!(
             op,
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Rem
         ) && (lr || rr);
         let signed = if matches!(
             op,
