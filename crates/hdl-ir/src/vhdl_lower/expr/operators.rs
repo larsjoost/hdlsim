@@ -305,6 +305,13 @@ impl<'a> Lower<'a> {
     /// itself into the unit's type table. Several candidates with
     /// different return marks stay unresolved (the wrong pick would
     /// hijack a predefined op).
+    ///
+    /// Only record marks answer: a scalar mark (`1.0 / conv_real(...)`
+    /// — the callee returns `real`) must keep the predefined binop, the
+    /// convention that keeps the design's real-math overloads from
+    /// hijacking every scalar operation. Record-ness reads the merged
+    /// field map, which carries every record type the design's packages
+    /// declared — not just the ones this unit's type table merged.
     fn call_record_return_type(&self, kind: SyntaxKind, base: &str) -> Option<String> {
         if kind != SyntaxKind::Call {
             return None;
@@ -331,7 +338,11 @@ impl<'a> Lower<'a> {
         if multi {
             return None;
         }
-        ret
+        let ret = ret?;
+        self.rec_field_ty
+            .keys()
+            .any(|(r, _)| r.eq_ignore_ascii_case(&ret))
+            .then_some(ret)
     }
 
     pub(super) fn lower_unary_expr(
