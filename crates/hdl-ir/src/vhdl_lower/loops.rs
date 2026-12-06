@@ -24,7 +24,14 @@ impl<'a> Lower<'a> {
     /// time via `SigAttr`. Only applies when the slot is not memory-backed
     /// and has no static dims — real array signals keep their static bounds.
     pub(super) fn flat_slot_range(&self, id: SigId) -> Option<(Expr, Expr)> {
-        if self.mems.contains_key(&id) || self.sig_dims.contains_key(&id) {
+        // A formal's slot is runtime-shaped by the call's actuals: even
+        // when the slot id collides with a memory-backed flat signal's id,
+        // the slot's own length/element width are the right bounds. Slot
+        // ids alias flat signal ids, so the mem/dims disqualification only
+        // applies to non-formal objects.
+        if !self.fn_formals.contains(&id)
+            && (self.mems.contains_key(&id) || self.sig_dims.contains_key(&id))
+        {
             return None;
         }
         // The loop variable walks ELEMENTS, so the high bound is the bound
@@ -228,10 +235,11 @@ impl<'a> Lower<'a> {
 
     /// Bounds of `name'range` / `name'reverse_range` inside a discrete
     /// range (optionally dimension-suffixed, `name'range(2)`, 1-based):
-    /// a shape-bound formal's hidden per-dim slots, else flat-slot runtime
-    /// bounds, else the object's/type's dims, else the memory depth of a
-    /// materialized array constant. `None` falls through to the
-    /// discrete-range expression form.
+    /// flat-slot runtime bounds for a subprogram formal (a formal's slot
+    /// is runtime-shaped by the call's actuals, even when its id aliases a
+    /// memory-backed flat signal's id), else the object's/type's dims,
+    /// else the memory depth of a materialized array constant. `None`
+    /// falls through to the discrete-range expression form.
     pub(super) fn for_range_attr_bounds(
         &self,
         bn: &str,

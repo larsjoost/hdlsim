@@ -180,7 +180,13 @@ impl Simulator {
                 }
                 match &**e {
                     Expr::Sig(s) => {
-                        if self.is_mem.get(*s as usize).copied().unwrap_or(false) {
+                        // Frame slots shadow flat signals (matching
+                        // `eval_sig_read`): a slot id below the frame length
+                        // is never a memory word read, or a slot colliding
+                        // with a memory-backed flat signal id reads the
+                        // wrong word.
+                        let is_slot = (*s as usize) < locals_len.unwrap_or(0);
+                        if !is_slot && self.is_mem.get(*s as usize).copied().unwrap_or(false) {
                             p.ops.push(Op::IdxMem(*s))
                         } else if !self.emit_expr(e, locals_len, p) {
                             return false;

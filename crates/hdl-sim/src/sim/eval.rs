@@ -457,7 +457,15 @@ impl Simulator {
             return Value::x(1);
         };
         match e {
-            Expr::Sig(s) if (*s as usize) < self.is_mem.len() && self.is_mem[*s as usize] => {
+            // Frame slots shadow flat signals (matching `eval_sig_read`): a
+            // slot id below the frame length is never a memory read, or a
+            // frame slot colliding with a memory-backed flat signal id
+            // reads the wrong (whole, foreign-width) word.
+            Expr::Sig(s)
+                if (*s as usize) >= locals.map_or(0, |l| l.len())
+                    && (*s as usize) < self.is_mem.len()
+                    && self.is_mem[*s as usize] =>
+            {
                 let sig = *s as usize;
                 let r = self.mems[sig]
                     .get(a as usize)
