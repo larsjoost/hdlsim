@@ -137,31 +137,42 @@ fn ce_builtin(
 }
 
 /// Candidate function bodies for `name`: the directly visible table first,
-/// else the design-wide package fallback — either/or, never merged. Within
-/// a table, real bodies come before interface stubs (a stub const-evals to
-/// X, which loops on forever — see the matching ordering in the simulator's
-/// dispatch).
+/// with the design-wide package fallback appended after it. Within the
+/// pool, real bodies come before interface stubs (a stub const-evals to
+/// X, which loops on forever — see the matching ordering in the
+/// simulator's dispatch).
+///
+/// The package fallback must stay reachable even when the visible table
+/// has a same-name body: the caller's `use` clauses can make a namesake
+/// with a non-fitting signature visible (`work.math.log2`, the integer
+/// form, while the call passes a `real`), and VHDL overload resolution
+/// considers every visible declaration — the design-wide package body the
+/// defining region itself uses (`float_pkg` USEs `math_real`) must remain
+/// a candidate. The fit-based pick keeps a visible exact-width body ahead
+/// of the fallback on ties (the pool is ordered visible-then-fallback).
 fn ce_candidates<'a>(
     name: &str,
     funcs: &'a HashMap<String, Vec<FuncIr>>,
     extras: &'a HashMap<String, Vec<Rc<FuncIr>>>,
 ) -> Option<Vec<&'a FuncIr>> {
-    match funcs.get(&name.to_ascii_lowercase()) {
-        Some(c) => {
-            let mut v: Vec<&FuncIr> = c.iter().filter(|f| !is_stub_ir(f)).collect();
-            v.extend(c.iter().filter(|f| is_stub_ir(f)));
-            Some(v)
-        }
-        None => {
-            let c = extras.get(&name.to_ascii_lowercase())?;
-            let mut v: Vec<&FuncIr> = c
-                .iter()
-                .map(std::rc::Rc::as_ref)
-                .filter(|f| !is_stub_ir(f))
-                .collect();
-            v.extend(c.iter().map(std::rc::Rc::as_ref).filter(|f| is_stub_ir(f)));
-            Some(v)
-        }
+    let key = name.to_ascii_lowercase();
+    let mut v: Vec<&'a FuncIr> = Vec::new();
+    if let Some(c) = funcs.get(&key) {
+        v.extend(c.iter().filter(|f| !is_stub_ir(f)));
+    }
+    if let Some(c) = extras.get(&key) {
+        v.extend(c.iter().map(std::rc::Rc::as_ref).filter(|f| !is_stub_ir(f)));
+    }
+    if let Some(c) = funcs.get(&key) {
+        v.extend(c.iter().filter(|f| is_stub_ir(f)));
+    }
+    if let Some(c) = extras.get(&key) {
+        v.extend(c.iter().map(std::rc::Rc::as_ref).filter(|f| is_stub_ir(f)));
+    }
+    if v.is_empty() {
+        None
+    } else {
+        Some(v)
     }
 }
 
@@ -304,6 +315,11 @@ fn ce_trace(name: &str, f: &FuncIr, argv: &[Value], r: &Option<Value>) {
 /// records, not scalars — and other formals match by width distance, which
 /// keeps a `(record_t, boolean, natural, …)` overload ahead of a
 /// `(natural, string, string, …)` namesake when a record actual arrives.
+/// A `real`-marked actual (an f64 bit pattern) binds only a `real` formal:
+/// VHDL has no implicit integer↔real conversion in overload resolution, so
+/// a same-name `integer` overload must not absorb the call and return a
+/// truncated value (the design's `log2(0.098)` folded `LOG2(integer)`'s
+/// truncation to 0 instead of the disk library's `LOG2(real)`).
 /// Viability (exact arity or trailing defaults) is checked by the caller.
 fn ce_overload_fit(f: &FuncIr, argv: &[Value]) -> Option<u64> {
     let mut cost = 0u64;
@@ -318,6 +334,11 @@ fn ce_overload_fit(f: &FuncIr, argv: &[Value]) -> Option<u64> {
         ) {
             // A scalar formal cannot bind an array/record actual.
             if aw > 64 {
+                return None;
+            }
+            // A real actual binds only a real formal (no implicit
+            // integer↔real conversion in VHDL overload resolution).
+            if v.real && t != "real" {
                 return None;
             }
             cost += 1;
