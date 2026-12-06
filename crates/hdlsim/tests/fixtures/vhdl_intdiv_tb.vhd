@@ -33,6 +33,16 @@ begin
     variable m1, m2 : integer;
     variable uq, um, ur : natural;
     variable fr : real;
+    -- The divider invariant shape: variable operands, so the multiply
+    -- sees runtime signal reads and widens to L'LENGTH+R'LENGTH. The
+    -- signed multiply of two 32-bit operands pre-extended to the product
+    -- width used to store only the low 64 bits of the i128 product in
+    -- the widened cell, zero-filling the high half — a negative product
+    -- lost its sign bits and `a = b*q + r` compared unequal to the very
+    -- dividend it reconstructs (the design divider tb's "Error in
+    -- remainder" family).
+    variable a_v : integer := -123;
+    variable b_v : integer := 6;
   begin
     q1 := -123 / 6;
     q2 := -123 / -6;
@@ -79,6 +89,28 @@ begin
     -- Real rem: trunc remainder (7.5 = 3*2.0 + 1.5).
     assert C_FR = 1.5 and fr = 1.5
       report "real rem: " & real'image(C_FR) & " " & real'image(fr)
+      severity error;
+    -- Widened-multiply invariant (runtime signal-read operands): the
+    -- product must keep its sign bits so the reconstruction holds.
+    q1 := a_v / b_v;
+    r1 := a_v rem b_v;
+    assert a_v = b_v * q1 + r1
+      report "widened invariant: " & integer'image(b_v * q1 + r1) &
+             " /= " & integer'image(a_v)
+      severity error;
+    -- Second vector pair with a larger divisor (the design's failing
+    -- samples: -123/100 = -1 rem -23).
+    b_v := 100;
+    q1 := a_v / b_v;
+    r1 := a_v rem b_v;
+    assert a_v = b_v * q1 + r1
+      report "widened invariant 2: " & integer'image(b_v * q1 + r1) &
+             " /= " & integer'image(a_v)
+      severity error;
+    -- Negative control: a genuinely broken remainder must still be
+    -- caught by the same comparison.
+    assert a_v /= b_v * q1 + (r1 + 1)
+      report "negative control: broken remainder compared equal"
       severity error;
     report "PASS: signed integer division" severity note;
     wait;

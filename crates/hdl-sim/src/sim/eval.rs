@@ -338,20 +338,23 @@ impl Simulator {
                 _ => Value::x(1),
             };
         }
-        // Division and modulo are the exceptions to the two's-complement
-        // identity: the quotient differs between signed and unsigned
-        // readings of the same bits (-123/6 is -20, not (2³²-123)/6).
-        // Divide the extended operands as signed integers; a zero-extended
-        // unsigned side contributes its numeric value, the same
-        // per-side rule the multiply takes. VHDL `rem` truncates toward
+        // Multiplication, division and modulo are not two's-complement
+        // exact on the u64 readings once the widths grow: the signed
+        // product of two 32-bit operands widened to 64+64 by the binop's
+        // own `*` rule came back as a 128-bit cell holding only the low 64
+        // bits — zero-filled, so a negative product lost its sign bits and
+        // the divider tb's `b*q + r` invariant compared unequal to the
+        // dividend. Compute the result as i128 on the sign-extended
+        // operands and store its low w bits. VHDL `rem` truncates toward
         // zero (the dividend's sign — Rust's i64 %), while `mod` carries
         // the divisor's sign (LRM 7.2.5): add b when the trunc remainder
         // and b disagree in sign.
-        if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem) {
+        if matches!(op, BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Rem) {
             let to_i = |v: &Value| v.to_i128_signed(w);
             return match (to_i(&l2), to_i(&r2)) {
-                (Some(a), Some(b)) if b != 0 => {
+                (Some(a), Some(b)) if b != 0 || op == BinOp::Mul => {
                     let r = match op {
+                        BinOp::Mul => a.wrapping_mul(b),
                         BinOp::Div => a / b,
                         BinOp::Rem => a % b,
                         _ => {
@@ -363,7 +366,7 @@ impl Simulator {
                             }
                         }
                     };
-                    Value::from_u64(w, r as u64)
+                    Value::from_i128(w, r)
                 }
                 _ => Value::x(w),
             };

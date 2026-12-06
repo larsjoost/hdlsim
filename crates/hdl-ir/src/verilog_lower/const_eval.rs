@@ -312,16 +312,24 @@ fn ce_bin(
     {
         return ce_bin_signed_cmp(*op, &lv, &rv);
     }
-    // Division and modulo with a signed operand are not two's-complement
-    // exact: the quotient differs between signed and unsigned readings of
-    // the same bits. Mirrors the kernel's eval_bin_signed arm: `rem`
-    // truncates toward zero (Rust's i64 %), `mod` carries the divisor's
-    // sign.
-    if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem) && (ce_signed(l) || ce_signed(r)) {
-        let w = lv.width().max(rv.width()).max(1);
+    // Multiplication, division and modulo with a signed operand are not
+    // two's-complement exact on the u64 readings: the signed product of
+    // two 32-bit operands widened past 64 bits must keep its sign bits in
+    // the high half (the kernel's eval_bin_signed stores the i128
+    // result's low w bits). Mirrors that arm: `rem` truncates toward zero
+    // (Rust's i64 %), `mod` carries the divisor's sign.
+    if matches!(op, BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Rem)
+        && (ce_signed(l) || ce_signed(r))
+    {
+        let w = if *op == BinOp::Mul {
+            lv.width().saturating_add(rv.width()).max(1)
+        } else {
+            lv.width().max(rv.width()).max(1)
+        };
         match (ce_to_i(&lv, w), ce_to_i(&rv, w)) {
-            (Some(a), Some(b)) if b != 0 => {
+            (Some(a), Some(b)) if b != 0 || *op == BinOp::Mul => {
                 let r = match op {
+                    BinOp::Mul => a.wrapping_mul(b),
                     BinOp::Div => a / b,
                     BinOp::Rem => a % b,
                     _ => {
@@ -333,7 +341,7 @@ fn ce_bin(
                         }
                     }
                 };
-                return Some(Value::from_u64(w, r as u64));
+                return Some(Value::from_i128(w, r));
             }
             _ => return None,
         }
