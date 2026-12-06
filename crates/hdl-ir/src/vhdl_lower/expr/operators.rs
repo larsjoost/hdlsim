@@ -242,14 +242,17 @@ impl<'a> Lower<'a> {
     }
 
     /// Record type of an operator operand: a bare or indexed name of a
-    /// record-valued object. The node kind picks the view:
+    /// record-valued object, or a record-returning function call. The
+    /// node kind picks the view:
     /// - bare `sig` — the object's own type (a record's type mark, or the
     ///   ARRAY type mark for an array of records: the element type would
     ///   hijack `a * b` to the element overload, whose body's element
     ///   multiply then recurses);
     /// - indexed `a(i)` (a `Call` node) — one ELEMENT: the element record
     ///   (`sig_elem_rec`), the type the element overload takes;
-    /// - slice `a(0 to 1)` (a `PartSelect`) — still the array type mark.
+    /// - slice `a(0 to 1)` (a `PartSelect`) — still the array type mark;
+    /// - a call over a non-object base — the callee's record return type
+    ///   (`call_record_return_type`).
     ///
     /// Anything else returns None: a selected name `sig.field` is the
     /// FIELD's type, not the base object's (the field may be real/scalar
@@ -289,6 +292,46 @@ impl<'a> Lower<'a> {
         self.const_types
             .get(&base)
             .and_then(|ty| self.as_record(ty))
+            .or_else(|| self.call_record_return_type(n.kind(), &base))
+    }
+
+    /// Record type of a function-call operand: the callee's return type
+    /// mark, when it names a record. `-conv_float(v)` is an operator over
+    /// a record-returning call; with no return-type arm the operand type
+    /// stays unresolved and the predefined unary op negates the packed
+    /// record bits, which has no VHDL meaning. The mark is compared as a
+    /// string against the overload formals' declared type names, so it
+    /// works with item-specific `use` clauses that never merge the type
+    /// itself into the unit's type table. Several candidates with
+    /// different return marks stay unresolved (the wrong pick would
+    /// hijack a predefined op).
+    fn call_record_return_type(&self, kind: SyntaxKind, base: &str) -> Option<String> {
+        if kind != SyntaxKind::Call {
+            return None;
+        }
+        let mut cands: Vec<&FuncIr> = Vec::new();
+        if let Some((_, c)) = self.func_cands(base) {
+            cands.extend(c.iter());
+        }
+        if let Some(c) = self.funcs_ce.get(base) {
+            cands.extend(c.iter().map(|f| &**f));
+        }
+        let mut ret: Option<String> = None;
+        let mut multi = false;
+        for f in cands.iter() {
+            let r = f.ret_ty.as_str();
+            if r.is_empty() || ret.as_deref() == Some(r) {
+                continue;
+            }
+            if ret.is_some() {
+                multi = true;
+            }
+            ret = Some(r.to_string());
+        }
+        if multi {
+            return None;
+        }
+        ret
     }
 
     pub(super) fn lower_unary_expr(
