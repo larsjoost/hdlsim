@@ -338,6 +338,10 @@ impl<'a> Lower<'a> {
                 Expr::Sig(s) => self.sig_signed.get(s).copied().unwrap_or(false),
                 Expr::Signed(_) => true,
                 Expr::Resize { signed, .. } => *signed,
+                // `r.field(…)` / a slice of it: the field's declared
+                // signedness answers (e.g. `conv_signed(a.mantissa(0 TO
+                // 16), w)` over an `unsigned` field must zero-extend).
+                Expr::Sel { .. } => self.sel_field_signed(&args[0]).unwrap_or(true),
                 _ => true,
             };
             return Some(Expr::Resize {
@@ -347,6 +351,44 @@ impl<'a> Lower<'a> {
             });
         }
         None
+    }
+
+    /// The signedness of a record-field select argument (`r.field`,
+    /// optionally sliced): the innermost `Sel` directly over a record `Sig`
+    /// identifies the field by its exact bit window (fields are packed
+    /// first-declared = MSB, matching `record_field_offset`); the field's
+    /// declared signedness answers. `None` when the base is not a record
+    /// signal or the window does not match a field — the caller falls back.
+    fn sel_field_signed(&self, e: &Expr) -> Option<bool> {
+        // Walk the Sel chain down to its record `Sig` base: `r.f(0 TO n)`
+        // lowers to a slice Sel over the field-select Sel, and the FIELD
+        // is identified by the innermost Sel's exact bit window.
+        let mut cur = e;
+        loop {
+            let Expr::Sel { e: base, msb, lsb } = cur else {
+                return None;
+            };
+            if let Expr::Sig(s) = &**base {
+                let tn = self.sig_rec.get(s)?;
+                let TypeInfo::Record { fields, .. } = self.types.get(tn)? else {
+                    return None;
+                };
+                let env = HashMap::new();
+                let m = self.ce_env(msb, &env)?.to_u64()? as i64;
+                let l = self.ce_env(lsb, &env)?.to_u64()? as i64;
+                let total: i64 = fields.iter().map(|f| f.1 as i64).sum();
+                let mut hi = total - 1;
+                for (_, w, signed) in fields {
+                    let lo = hi - *w as i64 + 1;
+                    if m == hi && l == lo {
+                        return Some(*signed);
+                    }
+                    hi = lo - 1;
+                }
+                return None;
+            }
+            cur = base;
+        }
     }
 
     /// `resize(x, w)` — signedness inherited from the operand — and
