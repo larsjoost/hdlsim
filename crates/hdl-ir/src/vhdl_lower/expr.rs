@@ -247,6 +247,15 @@ impl<'a> Lower<'a> {
                 Expr::Lit(Value::from_u64(32, 0)),
                 Expr::Lit(Value::from_u64(32, 1)),
             )),
+            // A slice actual's index range is its own window: the low bound
+            // is the slice's lsb and the direction follows the prefix's
+            // convention. See `slice_actual_shape`.
+            Expr::Sel { e, lsb, .. } => {
+                let Expr::Sig(s) = &**e else {
+                    return None;
+                };
+                self.slice_actual_shape(*s, lsb)
+            }
             // Folded constant: the recorded object shape under the actual's
             // name.
             _ => {
@@ -263,6 +272,31 @@ impl<'a> Lower<'a> {
                 ))
             }
         }
+    }
+
+    /// Slice arm of [`Self::actual_shape`]: the actual's index range is its
+    /// own window — the low bound is the slice's lsb and the direction
+    /// follows the prefix's convention (the LRM requires the slice's
+    /// direction to match its prefix). Without this arm the bind was
+    /// omitted entirely and the callee's shape slots stayed unfilled — the
+    /// runtime overload picker then had no shape/type information and a
+    /// width-exact integer formal hijacked a std_ulogic_vector slice
+    /// actual (`conv_float(w(0 to 31))` read the f32 bits as a signed
+    /// integer: the complex_* census family).
+    fn slice_actual_shape(&self, s: SigId, lsb: &Expr) -> Option<(Expr, Expr)> {
+        if let Some(&(_, fasc)) = self.formal_dyn.get(&s) {
+            return Some((lsb.clone(), Expr::Sig(fasc)));
+        }
+        let asc = if let Some(&(_, a)) = self.sig_asc.get(&s) {
+            a
+        } else if self.fn_formals.contains(&s) {
+            // A constrained formal actual's slice: the raw (0, descending)
+            // convention, same as the bare signal arm.
+            false
+        } else {
+            return None;
+        };
+        Some((lsb.clone(), Expr::Lit(Value::from_u64(32, asc as u64))))
     }
 
     /// The recorded-shape lookup key of an actual node: the node's full
