@@ -6,7 +6,6 @@
 //! function at its standards baseline.
 
 use super::*;
-use crate::vhdl_lower::sigmaps::enum_char_pos;
 
 impl<'a> Lower<'a> {
     /// Qualified expression `type_mark'(expr)` — a type conversion:
@@ -248,10 +247,29 @@ impl<'a> Lower<'a> {
             .or(sig_w)
             .unwrap_or(1);
         let lo: i64 = dims.and_then(|d| d.first().map(|(l, _)| *l)).unwrap_or(0);
+        // 'left/'right follow the declared range's direction (LRM 1076
+        // §16.2.2: the leftmost/rightmost bound); the recorded direction
+        // defaults to descending (`downto`, the builtin-vector convention).
+        let asc = self.sig_asc.get(&id).map(|&(_, a)| a).unwrap_or(false);
+        let hi = (lo + n as i64 - 1).max(0) as u64;
         let v = match attr {
             "length" => n as u64,
-            "high" | "left" => (lo + n as i64 - 1).max(0) as u64,
-            _ => lo.max(0) as u64, // low | right
+            "high" => hi,
+            "low" => lo.max(0) as u64,
+            "left" => {
+                if asc {
+                    lo.max(0) as u64
+                } else {
+                    hi
+                }
+            }
+            _ => {
+                if asc {
+                    hi
+                } else {
+                    lo.max(0) as u64
+                } // right
+            }
         };
         Expr::Lit(Value::from_u64(32, v))
     }
@@ -269,6 +287,37 @@ impl<'a> Lower<'a> {
     /// (`string`: 8) right here, where the element
     /// width is known.
     fn unsized_sig_attr(&self, id: SigId, attr: &str) -> Expr {
+        // 'left/'right need the declared range's direction and low bound:
+        // the runtime only knows the live bit width, so rebuild the bound
+        // from the `length` SigAttr plus the statically folded low bound.
+        // Without a recorded direction (an unconstrained formal) the old
+        // width-based approximation stands.
+        if attr == "left" || attr == "right" {
+            if let Some(&(lo, asc)) = self.sig_asc.get(&id) {
+                let lo = lo.max(0) as u64;
+                // The low-bound end is the static literal; the other end is
+                // `lo + n - 1`, i.e. length + lo - 1 with the live length.
+                let static_end = Expr::Lit(Value::from_u64(32, lo));
+                let live_end = Expr::Bin {
+                    op: BinOp::Sub,
+                    l: Box::new(Expr::Bin {
+                        op: BinOp::Add,
+                        l: Box::new(Expr::SigAttr {
+                            sig: id,
+                            attr: "length",
+                        }),
+                        r: Box::new(Expr::Lit(Value::from_u64(32, lo))),
+                    }),
+                    r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
+                };
+                let want_static_end = if attr == "left" { asc } else { !asc };
+                return if want_static_end {
+                    static_end
+                } else {
+                    live_end
+                };
+            }
+        }
         let sa = Expr::SigAttr {
             sig: id,
             attr: sig_attr_name(attr),
@@ -479,98 +528,7 @@ impl<'a> Lower<'a> {
         })))
     }
 
-    /// `type'val(x)` / `type'pos(x)` emit a `$val`/`$pos` call; 'val
-    /// additionally resizes to the prefix type's width.
-    fn attr_val_pos_call(
-        &mut self,
-        e: &SyntaxNode,
-        env: &HashMap<String, Value>,
-        kids: &[SyntaxNode],
-        ap: usize,
-        ak: &[SyntaxNode],
-        attr_name: &str,
-    ) -> Option<Expr> {
-        let arg = kids
-            .iter()
-            .enumerate()
-            .find(|(i, k)| *i != ap && is_expr_node(k.kind()))
-            .map(|(_, k)| k);
-        let resolvable = match arg {
-            Some(a) if a.kind() == SyntaxKind::Name => {
-                // A dotted argument (`r.f.unit`): resolve the BASE object —
-                // the whole dotted text is never a key. The arg then lowers
-                // through the selected-name path (nested field Sels); a
-                // miss here fell through to the method-call fallback,
-                // emitting a bare call to the last segment (#127 family).
-                let k = self
-                    .kw(a)
-                    .to_ascii_lowercase()
-                    .split(['.', '('])
-                    .next()
-                    .unwrap_or("")
-                    .to_string();
-                env.contains_key(&k)
-                    || self.consts.contains_key(&k)
-                    || self.names.contains_key(&k)
-                    || self.has_visible_fn(&k)
-                    || self.sig_id(&k).is_some()
-            }
-            Some(_) => true,
-            None => false,
-        };
-        let arg = arg?;
-        if !resolvable {
-            return None;
-        }
-        if attr_name == "pos" {
-            if let Some(pos) = self.enum_pos_fold(ak, arg) {
-                return Some(pos);
-            }
-        }
-        let inner = Expr::Call {
-            name: format!("${attr_name}"),
-            args: vec![self.lower_expr(arg, env)],
-            shapes: Vec::new(),
-        };
-        if attr_name == "val" {
-            let prefix = ak.iter().find(|k| k.kind() == SyntaxKind::Name).cloned();
-            if let Some(pn) = prefix {
-                let (w, _, _, _) = self.resolve_type(&pn, None, e.span());
-                return Some(Expr::Resize {
-                    e: Box::new(inner),
-                    width: w.max(1),
-                    signed: false,
-                });
-            }
-        }
-        Some(inner)
-    }
-
-    /// `enum'pos('c')` folds to the literal's declaration-order position —
-    /// the generic lowering turns the char into a std_logic metabit or 8-bit
-    /// ASCII, which is not the enum's position (`std_ulogic'pos('0')` would
-    /// print 0, the bit value). `None` keeps the generic `$pos` path.
-    fn enum_pos_fold(&self, ak: &[SyntaxNode], arg: &SyntaxNode) -> Option<Expr> {
-        let charlit = arg.kind() == SyntaxKind::CharLiteral || {
-            let t = self.text(arg);
-            t.len() == 3 && t.starts_with('\'') && t.ends_with('\'')
-        };
-        if !charlit {
-            return None;
-        }
-        let pn = ak.iter().rfind(|k| k.kind() == SyntaxKind::Name)?;
-        let tn = self
-            .kw(pn)
-            .rsplit('.')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let Some(TypeInfo::Enum(lits)) = self.types.get(&tn).cloned() else {
-            return None;
-        };
-        let pos = enum_char_pos(&lits, &self.text(arg))?;
-        Some(Expr::Lit(Value::from_u64(32, pos as u64)))
-    }
+    // `type'val(x)` / `type'pos(x)` folds live in `attr_pos.rs`.
 }
 
 /// The five foldable signal attribute names pass through unchanged (the

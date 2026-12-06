@@ -4,7 +4,6 @@
 //! baseline.
 
 use super::*;
-use crate::vhdl_lower::attrs::constraint_ranges;
 use hdl_syntax::expect_invariant;
 
 impl<'a> Lower<'a> {
@@ -459,104 +458,6 @@ impl<'a> Lower<'a> {
         self.types
             .insert(name.to_string(), TypeInfo::Enum(enum_lits));
         true
-    }
-
-    /// Array type `type t is array (range) of elem;`.
-    /// An array type declaration's index dims: unconstrained (`natural
-    /// range <>`) reports no dims, since the object's constraint or the
-    /// folded value sizes it — `constraint_dims` would report a (0, 1)
-    /// unknown-sentinel dim, which materialized constants would take as a
-    /// real 1-element constraint. The declaration's index-range count is
-    /// kept as `decl_ndims` — subprogram formals of the type allocate one
-    /// hidden (lo, n) slot pair per dimension.
-    fn array_index_dims(&mut self, range: Option<&SyntaxNode>) -> (bool, usize, Vec<(i64, usize)>) {
-        let unconstrained = range.map(|r| self.text(r).contains("<>")).unwrap_or(true);
-        let ndims = range
-            .map(|r| constraint_ranges(r).len())
-            .filter(|&n| n > 0)
-            .unwrap_or(1);
-        let dims = if unconstrained {
-            Vec::new()
-        } else {
-            range.map(|r| self.constraint_dims(r)).unwrap_or_default()
-        };
-        (unconstrained, ndims, dims)
-    }
-
-    fn lower_array_type(&mut self, d: &SyntaxNode, kids: &[SyntaxNode], name: &str) -> bool {
-        if !kids
-            .iter()
-            .any(|k| k.kind() == SyntaxKind::Ident && self.kw(k) == "array")
-        {
-            return false;
-        }
-        let range = kids.iter().find(|k| k.kind() == SyntaxKind::Range);
-        let (ew, elem_name) = self.array_elem_mark_width(d, kids);
-        // An unconstrained index (`array (natural range <>) of ...`) has
-        // no dims: the object's constraint or the folded value sizes it
-        // (see `array_index_dims`).
-        let (_, decl_ndims, dims) = self.array_index_dims(range);
-        let depth = if dims.is_empty() {
-            range.map(|r| self.constraint_width(r)).unwrap_or(1).max(1)
-        } else {
-            dims.iter().map(|d| d.1).product::<usize>().max(1)
-        };
-        // A single concrete range records its direction for element/slice
-        // addressing on objects declared without a constraint of their own;
-        // multi-dimensional and unconstrained index constraints keep `None`.
-        let asc = if dims.len() == 1 {
-            range.and_then(|r| self.constraint_ascending(r))
-        } else {
-            None
-        };
-        let ndims = if dims.is_empty() {
-            decl_ndims
-        } else {
-            dims.len()
-        };
-        self.types.insert(
-            name.to_string(),
-            TypeInfo::Array {
-                elem: ew,
-                depth,
-                dims,
-                ndims,
-                elem_name,
-                asc,
-            },
-        );
-        true
-    }
-
-    /// Resolve an array type's element: the element mark (the last `Name`
-    /// child), its optional inline constraint (`... of
-    /// std_logic_vector(31 downto 0)`), and the resolved element width —
-    /// which a constrained element mark widens by the constraint's element
-    /// count (`of ph_arr_t(0 TO 2)`: 75 × 3 = 225). Without the widening a
-    /// two-dimensional array-of-arrays collapses each row to one element
-    /// and every second-dim read misses the storage.
-    fn array_elem_mark_width(
-        &mut self,
-        d: &SyntaxNode,
-        kids: &[SyntaxNode],
-    ) -> (usize, Option<String>) {
-        let elem_pos = kids.iter().rposition(|k| k.kind() == SyntaxKind::Name);
-        let elem = elem_pos.map(|i| kids[i].clone());
-        let elem_constraint = elem_pos.and_then(|i| {
-            kids.iter()
-                .skip(i + 1)
-                .find(|k| k.kind() == SyntaxKind::Range)
-        });
-        let elem_name = elem.as_ref().map(|e| self.text(e).to_ascii_lowercase());
-        let (ew, _, edepth, _) = match elem {
-            Some(e) => self.resolve_type(&e, elem_constraint, d.span()),
-            None => (8, false, None, false),
-        };
-        let ew = match (elem_constraint.is_some(), edepth) {
-            (true, Some(n)) => ew * n.max(1),
-            _ => ew,
-        };
-        (ew, elem_name)
     }
 
     /// Range type `type t is range 0 to 10;` → integer; the ieee fixed/float

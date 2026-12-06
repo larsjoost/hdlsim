@@ -15,6 +15,7 @@ begin
   process
     variable u : unsigned(7 downto 0);
     variable s : signed(7 downto 0);
+    variable big : unsigned(63 downto 0);
   begin
     u := x"0F";                       -- 0000 1111
     assert (u sll 1) = x"1E" report "sll failed" severity error;
@@ -31,6 +32,17 @@ begin
     assert (s sra 1) = x"F8" report "sra failed" severity error;   -- -8
     assert (s srl 1) = x"78" report "srl-on-signed failed" severity error; -- logical
     assert to_integer(s sra 4) = -1 report "sra sign failed" severity error;
+
+    -- Shift counts never wrap: an HDL shift by >= the operand width fills
+    -- zeros (numeric_std SHL/SHR, Verilog <<); a wrapping count would mask
+    -- the shift by 64 and return the operand (a 64-bit SHL(a, 64) = a).
+    assert (u sll 64) = x"00" report "sll by 64 failed" severity error;
+    assert (u srl 64) = x"00" report "srl by 64 failed" severity error;
+    assert (u sll 65) = x"00" report "sll by 65 failed" severity error;
+    big := x"0102030405060708";
+    assert SHL(big, 64) = x"0000000000000000" report "SHL by 64 failed" severity error;
+    assert SHR(big, 64) = x"0000000000000000" report "SHR by 64 failed" severity error;
+    assert SHL(big, 65) = x"0000000000000000" report "SHL by 65 failed" severity error;
 
     report "PASS: vhdl shifts";
     std.env.finish;

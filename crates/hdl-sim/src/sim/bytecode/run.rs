@@ -106,7 +106,13 @@ impl Simulator {
                         &rv,
                     ));
                 } else if flags & 0b1010 != 0 {
-                    stack.push(self.eval_bin_signed(*bop, &lv, &rv));
+                    stack.push(self.eval_bin_signed(
+                        *bop,
+                        &lv,
+                        &rv,
+                        flags & 0b10 != 0,
+                        flags & 0b1000 != 0,
+                    ));
                 } else {
                     stack.push(lv.binop(*bop, &rv));
                 }

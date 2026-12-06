@@ -229,12 +229,19 @@ impl Simulator {
         let new_elem_meta = cur.has_meta();
         let old_flat =
             (changed && self.watch_elem_report(sig as FlatSigId)).then(|| self.mem_flat(sig));
-        self.mems[sig][a as usize] = cur;
+        self.mems[sig][a as usize] = cur.clone();
         self.watch_mem_elem_write(sig, a, new_elem_meta, old_flat);
         // Word writes bypass `set_sig` — mark the memory dirty for the
         // assign worklist (see sim/depend.rs).
         self.dirty_sigs.push(sig as SigId);
         self.wake_mem_watchers(sig, a as usize, old);
+        // Parallel mode: an owned boundary memory publishes its whole
+        // image, matching `assign_mem_word` — without it a foreign
+        // element read never sees this slice write (the last image
+        // published at the exchange would predate it).
+        if changed {
+            self.publish_boundary(sig as SigId);
+        }
         changed
     }
 }

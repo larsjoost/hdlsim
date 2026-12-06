@@ -187,6 +187,8 @@ impl<'a> Lower<'a> {
             type_elem: HashMap::new(),
             type_dims: HashMap::new(),
             type_asc: HashMap::new(),
+            type_elem_asc: HashMap::new(),
+            sig_elem_asc: HashMap::new(),
             names: HashMap::new(),
             bool_types: ["boolean".to_string()].into_iter().collect(),
             mems: HashMap::new(),
