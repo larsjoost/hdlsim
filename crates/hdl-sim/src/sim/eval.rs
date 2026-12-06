@@ -338,6 +338,28 @@ impl Simulator {
                 _ => Value::x(1),
             };
         }
+        // Division and modulo are the exceptions to the two's-complement
+        // identity: the quotient differs between signed and unsigned
+        // readings of the same bits (-123/6 is -20, not (2³²-123)/6).
+        // Divide the extended operands as signed integers; a zero-extended
+        // unsigned side contributes its numeric value, the same
+        // per-side rule the multiply takes. VHDL integer division and
+        // `rem` truncate toward zero, which is Rust's i64 division and
+        // remainder; `mod` (lowered to the same Mod op today) keeps that
+        // convention until the lowering distinguishes the two operators.
+        if matches!(op, BinOp::Div | BinOp::Mod) {
+            let to_i = |v: &Value| v.to_i128_signed(w);
+            return match (to_i(&l2), to_i(&r2)) {
+                (Some(a), Some(b)) if b != 0 => Value::from_u64(
+                    w,
+                    match op {
+                        BinOp::Div => (a / b) as u64,
+                        _ => (a % b) as u64,
+                    },
+                ),
+                _ => Value::x(w),
+            };
+        }
         l2.binop(op, &r2)
     }
 

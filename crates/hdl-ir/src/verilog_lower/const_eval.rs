@@ -312,6 +312,25 @@ fn ce_bin(
     {
         return ce_bin_signed_cmp(*op, &lv, &rv);
     }
+    // Division and modulo with a signed operand are not two's-complement
+    // exact: the quotient differs between signed and unsigned readings of
+    // the same bits. Mirrors the kernel's eval_bin_signed arm (VHDL
+    // integer division and rem truncate toward zero).
+    if matches!(op, BinOp::Div | BinOp::Mod) && (ce_signed(l) || ce_signed(r)) {
+        let w = lv.width().max(rv.width()).max(1);
+        match (ce_to_i(&lv, w), ce_to_i(&rv, w)) {
+            (Some(a), Some(b)) if b != 0 => {
+                return Some(Value::from_u64(
+                    w,
+                    match op {
+                        BinOp::Div => (a / b) as u64,
+                        _ => (a % b) as u64,
+                    },
+                ));
+            }
+            _ => return None,
+        }
+    }
     Some(lv.binop(*op, &rv))
 }
 
