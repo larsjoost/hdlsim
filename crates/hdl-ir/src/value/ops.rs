@@ -350,8 +350,24 @@ fn arith_basic(op: BinOp, a: u64, b: u64) -> Option<u64> {
                 a.checked_pow(b as u32).unwrap_or(u64::MAX)
             }
         }
-        Shl => a.wrapping_shl(b as u32),
-        Shr => a.wrapping_shr(b as u32),
+        // Shift counts never wrap: an HDL shift by >= the operand width
+        // fills zeros (numeric_std SHL/SHR, Verilog <<) — `wrapping_shl`
+        // would mask the count by 64 and return the operand for a
+        // full-width shift (a 64-bit `SHL(a, 64)` evaluating to `a`).
+        Shl => {
+            if b >= 64 {
+                0
+            } else {
+                a << b
+            }
+        }
+        Shr => {
+            if b >= 64 {
+                0
+            } else {
+                a >> b
+            }
+        }
         _ => unreachable!("arith_basic: non-basic op"),
     })
 }
