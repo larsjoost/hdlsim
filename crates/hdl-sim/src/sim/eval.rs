@@ -279,17 +279,30 @@ impl Simulator {
         if lv.real || rv.real || lr || rr {
             return self.eval_bin_real(op, l, r, &lv, &rv, locals);
         }
-        // VHDL signed operands: sign-extend both to the wider width
-        // before arithmetic/comparison (zero-extend is the default).
+        // VHDL signed operands: extend each side to the wider width per its
+        // own signedness before arithmetic/comparison (zero-extend is the
+        // default).
         if ls || rs {
-            return self.eval_bin_signed(op, &lv, &rv);
+            return self.eval_bin_signed(op, &lv, &rv, ls, rs);
         }
         lv.binop(op, &rv)
     }
 
-    /// The signed-operand path of `eval_bin`: sign-extend both sides to the
-    /// common width, then compare as i128 or run two's-complement arithmetic.
-    pub(super) fn eval_bin_signed(&self, op: BinOp, lv: &Value, rv: &Value) -> Value {
+    /// The signed-operand path of `eval_bin`: extend each side to the
+    /// common width per its own signedness (signed sides sign-extend,
+    /// unsigned sides zero-extend), then compare as i128 or run
+    /// two's-complement arithmetic. A mixed signed×unsigned multiply must
+    /// zero-extend the unsigned side — sign-extending it (the old
+    /// both-sides rule) turned a one-hot factor with its MSB set into a
+    /// negative operand (the mirrored barrel's shift-by-0 negation).
+    pub(super) fn eval_bin_signed(
+        &self,
+        op: BinOp,
+        lv: &Value,
+        rv: &Value,
+        ls: bool,
+        rs: bool,
+    ) -> Value {
         // Shifts/rotates: the amount must not widen the result. `*` widens
         // to the sum of the operand widths (numeric_std), so the operands
         // must be sign-extended to that width — the two's-complement
@@ -306,8 +319,8 @@ impl Simulator {
         } else {
             lv.width().max(rv.width()).max(1)
         };
-        let l2 = sign_extend(lv, w);
-        let r2 = sign_extend(rv, w);
+        let l2 = if ls { sign_extend(lv, w) } else { lv.resize(w) };
+        let r2 = if rs { sign_extend(rv, w) } else { rv.resize(w) };
         // Comparisons must be signed; arithmetic is two's
         // complement so the unsigned binop is exact for it.
         if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
