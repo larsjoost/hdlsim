@@ -246,10 +246,14 @@ impl Value {
         match (a, b) {
             (Some(a), Some(b)) => {
                 let r = match op {
-                    Add | Sub | Mul | Div | Mod | Pow | Shl | Shr => match arith_basic(op, a, b) {
-                        Some(r) => r,
-                        None => return Value::x(w),
-                    },
+                    // Unsigned readings: rem and mod coincide (LRM 7.2.5),
+                    // so Rem takes Mod's arm.
+                    Add | Sub | Mul | Div | Mod | Rem | Pow | Shl | Shr => {
+                        match arith_basic(op, a, b) {
+                            Some(r) => r,
+                            None => return Value::x(w),
+                        }
+                    }
                     Rol | Ror => arith_rotate(op, a, b, w),
                     // Arithmetic: sign-extend to i64, shift, keep low w bits.
                     Sar => arith_sar(a, b, w),
@@ -337,7 +341,7 @@ fn arith_basic(op: BinOp, a: u64, b: u64) -> Option<u64> {
             }
             a / b
         }
-        Mod => {
+        Mod | Rem => {
             if b == 0 {
                 return None;
             }

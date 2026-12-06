@@ -18,12 +18,21 @@ architecture sim of tb_intdiv is
   -- mod carries the divisor's sign (LRM 7.2.5).
   constant C_M1 : integer := -123 mod 6;
   constant C_M2 : integer := 123 mod -6;
+  -- Unsigned (natural) operands take the value-level unsigned arith
+  -- path, where rem and mod coincide (LRM 7.2.5).
+  constant C_UQ : natural := 123 / 6;
+  constant C_UM : natural := 123 mod 6;
+  constant C_UR : natural := 123 rem 6;
+  -- Real rem: the trunc remainder (real_eval path).
+  constant C_FR : real := 7.5 rem 2.0;
 begin
   main : process
     -- Runtime path: the same operations on variables.
     variable q1, q2, q3 : integer;
     variable r1, r2 : integer;
     variable m1, m2 : integer;
+    variable uq, um, ur : natural;
+    variable fr : real;
   begin
     q1 := -123 / 6;
     q2 := -123 / -6;
@@ -32,6 +41,10 @@ begin
     r2 := -123 rem -6;
     m1 := -123 mod 6;
     m2 := 123 mod -6;
+    uq := 123 / 6;
+    um := 123 mod 6;
+    ur := 123 rem 6;
+    fr := 7.5 rem 2.0;
     assert C_Q1 = -20 and C_Q2 = 20 and C_Q3 = -20
       report "const div: " & integer'image(C_Q1) & " " &
              integer'image(C_Q2) & " " & integer'image(C_Q3)
@@ -53,6 +66,19 @@ begin
       severity error;
     assert m1 = 3 and m2 = -3
       report "var mod: " & integer'image(m1) & " " & integer'image(m2)
+      severity error;
+    -- Unsigned value-level path: rem/mod coincide, div is plain.
+    assert C_UQ = 20 and C_UM = 3 and C_UR = 3
+      report "const unsigned: " & integer'image(C_UQ) & " " &
+             integer'image(C_UM) & " " & integer'image(C_UR)
+      severity error;
+    assert uq = 20 and um = 3 and ur = 3
+      report "var unsigned: " & integer'image(uq) & " " &
+             integer'image(um) & " " & integer'image(ur)
+      severity error;
+    -- Real rem: trunc remainder (7.5 = 3*2.0 + 1.5).
+    assert C_FR = 1.5 and fr = 1.5
+      report "real rem: " & real'image(C_FR) & " " & real'image(fr)
       severity error;
     report "PASS: signed integer division" severity note;
     wait;

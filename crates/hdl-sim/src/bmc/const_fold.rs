@@ -175,7 +175,8 @@ fn const_binop(op: BinOp, a: &[bool], b: &[bool], w: usize, signed: bool) -> Opt
         BinOp::Sub => const_to_u(a).wrapping_sub(const_to_u(b)),
         BinOp::Mul => const_to_u(a).wrapping_mul(const_to_u(b)),
         BinOp::Div => const_to_u(a).checked_div(const_to_u(b)).unwrap_or(0),
-        BinOp::Mod => {
+        // Unsigned readings: rem and mod coincide (LRM 7.2.5).
+        BinOp::Mod | BinOp::Rem => {
             let (x, y) = (const_to_u(a), const_to_u(b));
             if y == 0 {
                 0
