@@ -2,6 +2,7 @@
 //!
 //! Extracted verbatim from vhdl_lower.rs (pure move, no logic changes).
 
+mod array;
 mod builtin;
 mod decl;
 mod phys;

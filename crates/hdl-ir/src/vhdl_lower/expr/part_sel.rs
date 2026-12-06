@@ -31,30 +31,24 @@ impl<'a> Lower<'a> {
     }
 
     /// The slice base and bound expressions: a leading `Name` child is the
-    /// base (the rest are bounds); otherwise the first of three or more
-    /// expression children is the base of a selected-chain slice.
+    /// base (the rest are bounds). A selected-chain base
+    /// (`c_arr(0).f(0)(0 TO 15)`) arrives as a Call child instead of a bare
+    /// Name: the first expression child is then the base and the remaining
+    /// ones the bounds. The FIRST expression child decides — a Name bound
+    /// later in the list (`arr(i)(lo_v to hi_v)`, a variable low bound) must
+    /// not be mistaken for the base.
     fn slice_base_bounds(&self, kids: &[SyntaxNode]) -> (Option<SyntaxNode>, Vec<SyntaxNode>) {
-        let name_pos = kids.iter().position(|k| k.kind() == SyntaxKind::Name);
-        match name_pos {
-            Some(np) => (
-                Some(kids[np].clone()),
-                kids.iter()
-                    .enumerate()
-                    .filter(|(i, k)| Some(*i) != Some(np) && is_expr_node(k.kind()))
-                    .map(|(_, k)| k.clone())
-                    .collect(),
-            ),
-            None => {
-                let exprs: Vec<SyntaxNode> = kids
-                    .iter()
-                    .filter(|k| is_expr_node(k.kind()))
-                    .cloned()
-                    .collect();
-                match exprs.len() {
-                    n if n >= 3 => (Some(exprs[0].clone()), exprs[1..].to_vec()),
-                    _ => (None, exprs),
-                }
+        let exprs: Vec<SyntaxNode> = kids
+            .iter()
+            .filter(|k| is_expr_node(k.kind()))
+            .cloned()
+            .collect();
+        match exprs.first() {
+            Some(first) if first.kind() == SyntaxKind::Name => {
+                (Some(first.clone()), exprs[1..].to_vec())
             }
+            Some(_) if exprs.len() >= 3 => (Some(exprs[0].clone()), exprs[1..].to_vec()),
+            _ => (None, exprs),
         }
     }
 
@@ -91,6 +85,9 @@ impl<'a> Lower<'a> {
         env: &HashMap<String, Value>,
     ) -> Expr {
         if let Some(sel) = self.mem_elem_slice(&base_e, msb, lsb, env) {
+            return sel;
+        }
+        if let Some(sel) = self.mem_elem_type_slice(&base_e, msb, lsb, env) {
             return sel;
         }
         // Element addressing on a plain (non-memory) vector: the
@@ -221,6 +218,51 @@ impl<'a> Lower<'a> {
             ew,
             lo_u,
             asc,
+            self.lower_expr(msb, env),
+            self.lower_expr(lsb, env),
+        );
+        Some(Expr::Sel {
+            e: Box::new(base_e.clone()),
+            msb: Box::new(msb_e),
+            lsb: Box::new(lsb_e),
+        })
+    }
+
+    /// Slice over a memory element (`arr(i)(16 to 47)`): the bounds index
+    /// the ELEMENT's value, whose layout follows the element type's own
+    /// direction — an ascending element (`0 to W-1`) mirrors (element k =
+    /// value bit W-1-k), so the raw bounds land the window at the wrong
+    /// end. The plain-signal route above cannot see this base (`Idx`, not
+    /// `Sig`); the element's (lo, asc, ew) comes from the array type's
+    /// element constraint (`type_elem_asc`, keyed via `sig_arr_type`).
+    /// `None` keeps the raw lowering (descending 1-bit elements, unknown
+    /// element direction).
+    fn mem_elem_type_slice(
+        &mut self,
+        base_e: &Expr,
+        msb: &SyntaxNode,
+        lsb: &SyntaxNode,
+        env: &HashMap<String, Value>,
+    ) -> Option<Expr> {
+        let Expr::Idx { e: inner, i: _ } = base_e else {
+            return None;
+        };
+        let Expr::Sig(sid) = &**inner else {
+            return None;
+        };
+        if !self.mems.contains_key(sid) {
+            return None;
+        }
+        let (elo, easc, eew) = *self.sig_elem_asc.get(sid)?;
+        if !easc && elo == 0 {
+            return None;
+        }
+        let ew = self.sig_elem.get(sid).copied().unwrap_or(1).max(1) as u64;
+        let (msb_e, lsb_e) = remapped_sel_bounds(
+            Expr::Lit(Value::from_u64(32, ew)),
+            eew as u64,
+            elo.max(0) as u64,
+            easc,
             self.lower_expr(msb, env),
             self.lower_expr(lsb, env),
         );

@@ -332,6 +332,11 @@ impl<'a> Lower<'a> {
                 // to the row type after the first index.
                 self.sig_arr_type.insert(id, tn.clone());
                 self.sig_elem_arr.insert(id, en);
+            } else if let Some(&(elo, easc, eew)) = self.type_elem_asc.get(tn) {
+                // Array of a constrained builtin vector: the element's own
+                // direction rides here (`as_elem_array` only matches
+                // array-of-array types), for memory-element slice remaps.
+                self.sig_elem_asc.insert(id, (elo, easc, eew));
             }
             self.sig_array_dims(id, n, tn, s.constraint);
             self.sig_prot_object(module, id, n, tn);

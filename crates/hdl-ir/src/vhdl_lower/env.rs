@@ -60,6 +60,21 @@ pub(super) struct Lower<'a> {
     /// descending and reads element 0 from the wrong end. Exported via
     /// [`PackageIr::type_asc`] for cross-file folds.
     pub(super) type_asc: HashMap<String, bool>,
+    /// Array type name → (element low bound, element direction, element's
+    /// own element width) for arrays whose element is a constrained vector
+    /// (`array (natural range <>) of std_ulogic_vector(0 to W-1)`). A slice
+    /// over one of its memory elements (`arr(i)(a to b)`) indexes the
+    /// ELEMENT's value, whose layout follows the element's direction — an
+    /// ascending element mirrors (element k = value bit W-1-k) and the raw
+    /// bounds land the window at the wrong end. Element width 1 unless the
+    /// element is itself a multi-bit-element array (array of `string`).
+    pub(super) type_elem_asc: HashMap<String, (i64, bool, usize)>,
+    /// Signal id → the same element shape as [`Self::type_elem_asc`],
+    /// copied onto each object of the array type at declaration (the
+    /// object's type mark keys the type map). Builtin-vector elements keep
+    /// `sig_elem_arr`/`sig_arr_type` empty (`as_elem_array` only matches
+    /// array-of-array types), so the slice route keys on this instead.
+    pub(super) sig_elem_asc: HashMap<SigId, (i64, bool, usize)>,
     /// Signal/variable name → signal id in the current module.
     pub(super) names: HashMap<String, SigId>,
     /// Signal id → memory depth (for `name'range` loops over arrays).
