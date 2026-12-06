@@ -490,7 +490,11 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    /// VHDL `mod`: remainder with the divisor's sign (LRM 7.2.5).
     Mod,
+    /// VHDL `rem`: remainder with the dividend's sign, truncation toward
+    /// zero (LRM 7.2.5); Verilog `%` follows the same convention.
+    Rem,
     /// Exponentiation `**` (VHDL and Verilog); saturates on overflow.
     Pow,
     Shl,

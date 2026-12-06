@@ -343,20 +343,28 @@ impl Simulator {
         // readings of the same bits (-123/6 is -20, not (2³²-123)/6).
         // Divide the extended operands as signed integers; a zero-extended
         // unsigned side contributes its numeric value, the same
-        // per-side rule the multiply takes. VHDL integer division and
-        // `rem` truncate toward zero, which is Rust's i64 division and
-        // remainder; `mod` (lowered to the same Mod op today) keeps that
-        // convention until the lowering distinguishes the two operators.
-        if matches!(op, BinOp::Div | BinOp::Mod) {
+        // per-side rule the multiply takes. VHDL `rem` truncates toward
+        // zero (the dividend's sign — Rust's i64 %), while `mod` carries
+        // the divisor's sign (LRM 7.2.5): add b when the trunc remainder
+        // and b disagree in sign.
+        if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem) {
             let to_i = |v: &Value| v.to_i128_signed(w);
             return match (to_i(&l2), to_i(&r2)) {
-                (Some(a), Some(b)) if b != 0 => Value::from_u64(
-                    w,
-                    match op {
-                        BinOp::Div => (a / b) as u64,
-                        _ => (a % b) as u64,
-                    },
-                ),
+                (Some(a), Some(b)) if b != 0 => {
+                    let r = match op {
+                        BinOp::Div => a / b,
+                        BinOp::Rem => a % b,
+                        _ => {
+                            let r = a % b;
+                            if r != 0 && ((r < 0) != (b < 0)) {
+                                r + b
+                            } else {
+                                r
+                            }
+                        }
+                    };
+                    Value::from_u64(w, r as u64)
+                }
                 _ => Value::x(w),
             };
         }

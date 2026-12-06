@@ -82,7 +82,7 @@ impl Value {
             NeM => Value::from_u64(1, !self.matches_case(rhs) as u64),
             LtM | LeM | GtM | GeM => self.compare_ord_m(op, rhs),
             LogAnd | LogOr => self.logical(op, rhs),
-            Add | Sub | Mul | Div | Mod | Pow | Shl | Shr | Sar | Rol | Ror => {
+            Add | Sub | Mul | Div | Mod | Rem | Pow | Shl | Shr | Sar | Rol | Ror => {
                 // Full-width arithmetic on the u64 readings — the per-bit
                 // table result would be discarded wholesale.
                 self.arith(op, rhs, w)
