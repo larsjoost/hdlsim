@@ -50,9 +50,9 @@ impl<'a> Lower<'a> {
                 // No explicit initializer: LRM 1076 §14.4.2 — the object takes
                 // its subtype's left value. Booleans store as 1-bit values
                 // (V0 = FALSE), so their left value is 0; other scalars keep
-                // the X default ('U' for std_ulogic, its left value, rendered
-                // as x; integer's left value is a separate consideration).
-                self.lrm_default_init(type_mark.as_ref(), width, mem)
+                // the X default ('U' for std_ulogic, its left value); the
+                // integer class takes its left bound (see the arm below).
+                self.lrm_default_init(type_mark.as_ref(), constraint.as_ref(), width, mem)
             });
         let shape = SigShape {
             width,
@@ -155,6 +155,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn lrm_default_init(
         &mut self,
         type_mark: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
         width: usize,
         mem: Option<usize>,
     ) -> Option<Value> {
@@ -172,6 +173,23 @@ impl<'a> Lower<'a> {
         // keep their existing defaults.
         if matches!(self.types.get(&tn), Some(TypeInfo::Enum(_))) {
             return Some(Value::from_u64(width.max(1), 0));
+        }
+        // LRM 14.4.2: an integer object without an initializer takes its
+        // subtype's left bound — integers have no metavalue, and an X
+        // default poisons every `idx <= idx + 1` counter (X+1 stays X, so
+        // the checker's index_out_i never advanced). `natural`/`positive`
+        // are the predefined subtypes; a `range A to/downto B` constraint
+        // re-declares the left bound as A (written first, either
+        // direction); plain `integer` falls to integer'LEFT.
+        if matches!(self.types.get(&tn), Some(TypeInfo::Integer { .. })) {
+            let left = constraint
+                .and_then(|c| self.integer_left_bound(c))
+                .unwrap_or(match tn.as_str() {
+                    "natural" => 0,
+                    "positive" => 1,
+                    _ => i32::MIN as i64,
+                });
+            return Some(Value::from_u64(width.max(1), (left as i32) as u32 as u64));
         }
         let Some(TypeInfo::Array {
             elem_name: Some(elem_name),
@@ -196,6 +214,25 @@ impl<'a> Lower<'a> {
             }
         }
         Some(Value::from_bits(bits))
+    }
+
+    /// Left bound of an integer subtype's range constraint as written
+    /// (`range A to B` and `A downto B` both have left bound A — LRM 3.1):
+    /// the LRM 14.4.2 default-init bound. `None` when the constraint is not
+    /// a static two-bound range.
+    fn integer_left_bound(&mut self, c: &SyntaxNode) -> Option<i64> {
+        let r = if c.kind() == SyntaxKind::Range {
+            c.clone()
+        } else {
+            real_children(c)
+                .into_iter()
+                .find(|k| k.kind() == SyntaxKind::Range)?
+        };
+        let expr = real_children(&r)
+            .into_iter()
+            .find(|k| is_expr_node(k.kind()))
+            .map(|k| self.lower_expr(&k, &HashMap::new()))?;
+        self.ce_env(&expr, &HashMap::new())?.to_i64()
     }
 
     /// Flat default of a record signal: FALSE bits in boolean (or nested

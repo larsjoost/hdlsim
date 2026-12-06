@@ -130,7 +130,9 @@ impl<'a> Lower<'a> {
         if !static_width {
             return;
         }
-        if let Some(def) = self.lrm_default_init(tmark, w, None) {
+        // Range-constrained local subtypes keep the X fill for now: the
+        // caller does not thread the constraint node here.
+        if let Some(def) = self.lrm_default_init(tmark, None, w, None) {
             fd.pending_const_inits.push((id, Expr::Lit(def)));
         }
     }
