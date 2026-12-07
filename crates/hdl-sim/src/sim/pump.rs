@@ -276,6 +276,7 @@ impl Simulator {
             return true;
         }
         self.report_slot_spill();
+        self.report_loop_guards();
         self.report_fn_runaway()
     }
 

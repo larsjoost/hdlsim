@@ -183,6 +183,9 @@ impl Simulator {
         if self.report_fn_runaway() {
             return Some(FixStop::Runaway);
         }
+        // Tripped loop guards surface mid-sweep (a runaway while-loop's
+        // 2s per call otherwise hides inside one 54207-assign wavefront).
+        self.report_loop_guards();
         if self.stop_requested() {
             return Some(FixStop::Interrupt);
         }

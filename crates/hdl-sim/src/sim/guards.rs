@@ -125,6 +125,35 @@ impl Simulator {
         false
     }
 
+    /// Latch a tripped loop guard (`exec_for`'s 1M-iteration ceiling): the
+    /// loop did not converge and its result is truncated. Callable from
+    /// `&self` evaluation contexts (the runners); the pump drains the latch
+    /// as a warning.
+    pub(super) fn note_loop_guard(&self, fname: &str) {
+        *self
+            .loop_guard_hits
+            .borrow_mut()
+            .entry(fname.to_string())
+            .or_insert(0) += 1;
+    }
+
+    /// Drain latched loop-guard trips as warnings (once per function name).
+    pub(super) fn report_loop_guards(&mut self) {
+        let hits = std::mem::take(&mut *self.loop_guard_hits.borrow_mut());
+        for (name, n) in hits {
+            self.emit(SimEvent::Message {
+                scope: self.cur_scope(),
+                text: format!(
+                    "warning: loop iteration limit (1000000) exceeded {n} time(s) in function '{name}' at t={} — the loop did not converge and its result is truncated\n",
+                    fmt_time(self.time)
+                ),
+                time_fs: self.time,
+                span: self.cur_span,
+                severity: Some(MessageSeverity::Warning),
+            });
+        }
+    }
+
     /// Graceful memory guard (`--max-mem-mb`): over the limit, stop
     /// with an actionable diagnostic instead of being OOM-killed (exit 137,
     /// no output). Throttled to every 128th call — the `/proc` read is not
@@ -205,16 +234,20 @@ impl Simulator {
     }
 
     /// Drain the subprogram-body reports latched by
-    /// [`Simulator::latch_fn_report`]: emit each with its fire-time span
-    /// and record a test failure for error/failure severity. Returns
-    /// whether any error/failure was drained (the pump treats it like a
-    /// failed assert).
+    /// [`Simulator::latch_fn_report`], mirroring the process-context
+    /// assert semantics (systask_assert): error/failure record a test
+    /// failure and the run continues; only failure additionally aborts
+    /// ("severity failure ... simulation aborted"). Returns true only
+    /// when the run must stop — an error-severity report from a function
+    /// body (e.g. the 1076.2 disk's ARCTAN(0.0, 0.0) undetermined assert)
+    /// must not halt the simulation a process-context assert would let
+    /// continue.
     pub(super) fn report_fn_reports(&mut self) -> bool {
         let reports = std::mem::take(&mut *self.fn_reports.borrow_mut());
         if reports.is_empty() {
             return false;
         }
-        let mut failed = false;
+        let mut abort = false;
         for (text, severity, span) in reports {
             self.emit(SimEvent::Message {
                 scope: self.cur_scope(),
@@ -225,9 +258,22 @@ impl Simulator {
             });
             if matches!(severity, MessageSeverity::Error | MessageSeverity::Failure) {
                 self.fail(text.trim_end().to_string());
-                failed = true;
+            }
+            if severity == MessageSeverity::Failure {
+                self.emit(SimEvent::Message {
+                    scope: self.cur_scope(),
+                    text: format!(
+                        "error: severity failure at t={}; simulation stopped\n",
+                        fmt_time(self.time)
+                    ),
+                    time_fs: self.time,
+                    span: self.cur_span,
+                    severity: Some(MessageSeverity::Error),
+                });
+                self.stopped = true;
+                abort = true;
             }
         }
-        failed
+        abort
     }
 }
