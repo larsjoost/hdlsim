@@ -1,0 +1,280 @@
+//! Record-type layout and field-select lowering: field offsets, type
+//! paths, real-field bit ranges, the folded real-field extraction, and
+//! the dotted-name field-select family. Pure move from `objects` and
+//! `expr::name` (no logic changes).
+
+use super::*;
+
+impl<'a> Lower<'a> {
+    /// If `tn` is (or is an access to) a record type, return the record type
+    /// name — access-typed signals get implicit `.all` on field selects.
+    pub(super) fn as_record(&self, tn: &str) -> Option<String> {
+        // `X.field'subtype` where X is a record-typed signal: the field's type.
+        if let Some((base, rest)) = tn.split_once('.') {
+            let path: Vec<&str> = rest.split('.').collect();
+            if let Some(ft) = self.record_type_at_path(base, &path) {
+                if matches!(self.types.get(&ft), Some(TypeInfo::Record { .. })) {
+                    return Some(ft);
+                }
+            }
+        }
+        // Selected type mark (`work.p.rec_t`): the bare item name is registered.
+        let tn = tn.rsplit('.').next().unwrap_or(tn);
+        if matches!(self.types.get(tn), Some(TypeInfo::Record { .. })) {
+            return Some(tn.to_string());
+        }
+        if let Some(inner) = self.access_inner.get(tn) {
+            if matches!(self.types.get(inner), Some(TypeInfo::Record { .. })) {
+                return Some(inner.clone());
+            }
+        }
+        // `X'subtype` where X is a record-typed port/signal: adopt its record.
+        if let Some(id) = self.sig_id(tn) {
+            if let Some(rn) = self.sig_rec.get(&id) {
+                return Some(rn.clone());
+            }
+        }
+        None
+    }
+
+    /// If `tn` is (or is an access to) an array-of-records, return the element
+    /// record type name (for `arr(i).field`).
+    pub(super) fn as_elem_record(&self, tn: &str) -> Option<String> {
+        // Selected type mark (`work.p.arr_t`): the bare item name is registered.
+        let tn = tn.rsplit('.').next().unwrap_or(tn);
+        let get = |t: &str| match self.types.get(t) {
+            Some(TypeInfo::Array {
+                elem_name: Some(en),
+                ..
+            }) => matches!(self.types.get(en), Some(TypeInfo::Record { .. })).then(|| en.clone()),
+            _ => None,
+        };
+        get(tn).or_else(|| self.access_inner.get(tn).and_then(|i| get(i)))
+    }
+
+    /// Element type of an array-of-arrays type mark (`matrix_t` whose
+    /// element is itself an array): the structural chain walker steps to
+    /// the row type after the first index and addresses elements within
+    /// the row by stride.
+    pub(super) fn as_elem_array(&self, tn: &str) -> Option<String> {
+        let tn = tn.rsplit('.').next().unwrap_or(tn);
+        match self.types.get(tn) {
+            Some(TypeInfo::Array {
+                elem_name: Some(en),
+                ..
+            }) => matches!(self.types.get(en), Some(TypeInfo::Array { .. })).then(|| en.clone()),
+            _ => None,
+        }
+    }
+
+    /// Record type at the end of a field path rooted at a record-typed signal
+    /// (`sig.a.b` → the type of field `b`).
+    pub(super) fn record_type_at_path(&self, base: &str, path: &[&str]) -> Option<String> {
+        let mut cur = match self.sig_id(base) {
+            Some(id) => self.sig_rec.get(&id)?.clone(),
+            // Record alias base (`alias LAW is AxiBus.WriteAddress;`).
+            None => self.alias_rec.get(base)?.clone(),
+        };
+        for seg in path {
+            cur = self
+                .rec_field_ty
+                .get(&(cur.clone(), seg.to_ascii_lowercase()))?
+                .clone();
+        }
+        Some(cur)
+    }
+
+    /// Offset (lsb, width) of a (possibly nested) record field path inside
+    /// record type `tn`; fields are packed first-declared = MSB.
+    pub(super) fn record_field_offset(&self, tn: &str, segs: &[&str]) -> Option<(usize, usize)> {
+        let mut cur = tn.to_string();
+        let mut base_lsb = 0usize;
+        for (si, seg) in segs.iter().enumerate() {
+            let TypeInfo::Record { fields, .. } = self.types.get(&cur)? else {
+                return None;
+            };
+            // Protected type (registered as an empty record): any member
+            // select is an opaque placeholder.
+            if fields.is_empty() {
+                return Some((0, 32));
+            }
+            let total: usize = fields.iter().map(|f| f.1).sum();
+            let mut run = 0usize;
+            let mut found: Option<(usize, usize, Option<String>)> = None;
+            for (fn_, w, _) in fields {
+                let lsb = total - run - w;
+                if fn_ == seg {
+                    found = Some((
+                        lsb,
+                        *w,
+                        self.rec_field_ty.get(&(cur.clone(), fn_.clone())).cloned(),
+                    ));
+                    break;
+                }
+                run += *w;
+            }
+            let (lsb, w, fty) = found?;
+            base_lsb += lsb;
+            if si + 1 < segs.len() {
+                cur = fty?;
+            } else {
+                return Some((base_lsb, w));
+            }
+        }
+        None
+    }
+
+    /// Type mark of the leaf field selected by `segs` in record type `tn`
+    /// (the same walk as [`Self::record_field_offset`]).
+    pub(super) fn record_field_ty(&self, tn: &str, segs: &[&str]) -> Option<String> {
+        let mut cur = tn.to_string();
+        for (si, seg) in segs.iter().enumerate() {
+            let TypeInfo::Record { fields, .. } = self.types.get(&cur)? else {
+                return None;
+            };
+            if fields.is_empty() {
+                return None;
+            }
+            let (fn_, _, _) = fields.iter().find(|(fn_, _, _)| fn_ == seg)?;
+            let fty = self
+                .rec_field_ty
+                .get(&(cur.clone(), fn_.clone()))
+                .cloned()?;
+            if si + 1 < segs.len() {
+                cur = fty;
+            } else {
+                return Some(fty);
+            }
+        }
+        None
+    }
+
+    /// Inclusive bit ranges of real-typed leaves within record type `tn`
+    /// (first field = MSB, like [`Self::record_fields_of_type`]). Nested
+    /// record fields recurse with the outer offset. The simulator decodes
+    /// those slices as IEEE-754 reals; everything else as a bit pattern.
+    pub(super) fn record_real_ranges(&self, tn: &str) -> Vec<(u32, u32)> {
+        let mut out = Vec::new();
+        self.collect_real_ranges(tn, 0, &mut out);
+        out
+    }
+
+    pub(super) fn collect_real_ranges(&self, tn: &str, base: usize, out: &mut Vec<(u32, u32)>) {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
+            return;
+        };
+        let total: usize = fields.iter().map(|f| f.1).sum();
+        let mut run = 0usize;
+        for (fn_, w, _) in fields {
+            let lsb = total - run - w;
+            let fty = self
+                .rec_field_ty
+                .get(&(tn.to_string(), fn_.clone()))
+                .cloned();
+            match fty.as_deref().map(|t| self.types.get(t)) {
+                Some(Some(TypeInfo::Real)) => {
+                    out.push(((base + lsb) as u32, (base + lsb + w - 1) as u32));
+                }
+                Some(Some(TypeInfo::Record { .. })) => {
+                    self.collect_real_ranges(fty.as_deref().unwrap_or(""), base + lsb, out);
+                }
+                _ => {}
+            }
+            run += w;
+        }
+    }
+    /// Lowercase the field path and resolve its bit offset in `tn`.
+    pub(super) fn field_path_offset(
+        &self,
+        tn: &str,
+        fields_path: &[&str],
+    ) -> Option<(usize, usize)> {
+        let path: Vec<String> = fields_path.iter().map(|s| s.to_ascii_lowercase()).collect();
+        let path_refs: Vec<&str> = path.iter().map(|s| s.as_str()).collect();
+        self.record_field_offset(tn, &path_refs)
+    }
+
+    /// The remaining dotted-name roots: protected-state member placeholder,
+    /// package-level signal/shared-variable placeholder, and a record-
+    /// typed constant/generic root (`rec_const.field` slices the literal).
+    pub(super) fn field_placeholder_or_const(
+        &self,
+        base: &str,
+        fields_path: &[&str],
+        env: &HashMap<String, Value>,
+    ) -> Option<Expr> {
+        let field = fields_path.join(".").to_ascii_lowercase();
+        // Nested member select rooted at a protected-type state
+        // variable (`st.ptr`, `st` a record-typed state field):
+        // placeholder (not simulated).
+        if env.get(base).is_none() {
+            if let Some(t) = self.prot_body_ctx.clone() {
+                if let Some(pt) = self.prot_types.get(&t) {
+                    if pt.fields.iter().any(|(n, _, _, _)| *n == base) {
+                        return Some(Expr::Lit(Value::x(32)));
+                    }
+                }
+            }
+        }
+        // Package-level signal / shared variable: record-field or
+        // protected-type member select lowers to a placeholder
+        // (not simulated).
+        if let Some(tn) = self.pkg_sig_types.get(base).cloned() {
+            if let Some(TypeInfo::Record { fields, .. }) = self.types.get(&tn) {
+                if let Some((_, w, _)) = fields.iter().find(|(fn_, _, _)| *fn_ == field) {
+                    return Some(Expr::Lit(Value::x((*w).max(1))));
+                }
+                return Some(Expr::Lit(Value::x(32)));
+            }
+        }
+        if let (Some(v), Some(tn)) = (
+            self.consts.get(base).cloned(),
+            self.const_types.get(base).cloned(),
+        ) {
+            // `rec_const.field` (nested: `c.a.b`) on a record-typed
+            // constant/generic: slice the literal value directly. A
+            // real-typed field folds to a real literal instead — the
+            // bit-slice drops the Value's real flag, and the fold reads
+            // the f64 bits back as an integer (`C_ALPHA := C_PARAMETERS
+            // .alpha` then multiplies as 4.58e18, the alpha_filter
+            // golden-model garbage).
+            if let Some((lsb, w)) = self.field_path_offset(&tn, fields_path) {
+                let real_leaf = self.record_field_ty(&tn, fields_path).is_some_and(|fty| {
+                    fty == "real" || matches!(self.types.get(&fty), Some(TypeInfo::Real))
+                });
+                if real_leaf && w == 64 {
+                    if let Some(f) = const_field_f64(&v, lsb) {
+                        return Some(Expr::Real(f));
+                    }
+                }
+                return Some(lit_sel(Expr::Lit(v), lsb, w));
+            }
+        }
+        None
+    }
+}
+
+/// The f64 value of a real record field at bit offset `lsb` in a folded
+/// record constant: `None` when any of the 64 bits is unknown (the caller
+/// falls back to the plain bit-slice, which folds to X).
+pub(super) fn const_field_f64(v: &Value, lsb: usize) -> Option<f64> {
+    let mut bits: u64 = 0;
+    for k in (0..64).rev() {
+        match v.bit(lsb + k) {
+            V0 => bits <<= 1,
+            V1 => bits = (bits << 1) | 1,
+            _ => return None,
+        }
+    }
+    Some(f64::from_bits(bits))
+}
+
+/// A bit-window select `e(msb downto lsb)` as a lowered `Expr::Sel` with
+/// literal bounds.
+pub(super) fn lit_sel(e: Expr, lsb: usize, w: usize) -> Expr {
+    Expr::Sel {
+        e: Box::new(e),
+        msb: Box::new(Expr::Lit(Value::from_u64(32, (lsb + w - 1) as u64))),
+        lsb: Box::new(Expr::Lit(Value::from_u64(32, lsb as u64))),
+    }
+}

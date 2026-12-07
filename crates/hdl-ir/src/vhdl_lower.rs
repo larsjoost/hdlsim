@@ -82,6 +82,7 @@ mod ports;
 mod proc_vars;
 mod process;
 mod process_sel;
+mod records;
 mod scalar;
 mod seq;
 mod sigmaps;

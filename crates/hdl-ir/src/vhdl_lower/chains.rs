@@ -5,6 +5,7 @@
 //!
 //! Extracted from objects.rs (pure move, no logic changes).
 
+use super::records::const_field_f64;
 use super::*;
 
 /// One step of a folded selected-name chain: a record field select (`.f`)
@@ -265,6 +266,20 @@ impl<'a> Lower<'a> {
         let (lsb, w) = hit?;
         let outer_ty = cur_ty.clone();
         let field_ty = self.rec_field_ty.get(&(cur_ty.clone(), f.clone()))?.clone();
+        // A real-typed field of a folded constant record is a real
+        // literal, not a bit-slice: the slice drops the Value's real
+        // flag, and the fold reads the f64 bits back as an integer
+        // (`C_ALPHA := C_PARAMETERS.alpha` then multiplies as 4.58e18,
+        // the alpha_filter golden-model garbage).
+        if (field_ty == "real" || matches!(self.types.get(&field_ty), Some(TypeInfo::Real)))
+            && w == 64
+        {
+            if let Expr::Lit(v) = &cur {
+                if let Some(real) = const_field_f64(v, lsb) {
+                    return Some((Expr::Real(real), field_ty, None));
+                }
+            }
+        }
         let cur_dims = self
             .rec_field_dims
             .get(&(outer_ty, f.clone()))
