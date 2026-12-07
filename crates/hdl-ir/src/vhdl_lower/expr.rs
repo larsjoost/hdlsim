@@ -121,7 +121,20 @@ impl<'a> Lower<'a> {
                 continue;
             };
             let mut dims = self.actual_dims(a, node);
-            let ty = self.actual_type_mark(a);
+            // A type-conversion actual (`std_ulogic_vector(y)`) dispatches
+            // on the conversion's target mark (LRM 8.6): the lowering
+            // passes the operand through bit-identically, so the walked
+            // object mark below answers the operand's type (`unsigned` for
+            // `y : unsigned`) and the runtime type filter drops the
+            // conversion-typed overload — `conv_float(std_ulogic_vector(y))`
+            // bound the treat-as-integer `conv_float(unsigned)` overload and
+            // returned the raw bit-pattern integer.
+            let conv = self.conversion_type_mark(node);
+            let ty = if conv.is_empty() {
+                self.actual_type_mark(a)
+            } else {
+                conv
+            };
             // A concat/literal actual's LRM low index follows the formal's
             // recorded convention: a string formal indexes 1-based
             // ("abc" has range 1 to 3), every other array formal 0-based.
@@ -129,19 +142,7 @@ impl<'a> Lower<'a> {
             // addressing one element down (`head4`'s `arg(1 to 4)` of
             // "abcdef" read "bcde").
             if matches!(a, Expr::Concat(_) | Expr::Lit(_)) {
-                let fb = cands
-                    .iter()
-                    .flat_map(|f| f.hidden.iter())
-                    .filter(|h| h.formal == p)
-                    .map(|h| h.fb_lo)
-                    .max()
-                    .unwrap_or(0);
-                if let Expr::Lit(v) = &mut lo {
-                    *v = Value::from_u64(32, fb.max(0) as u64);
-                }
-                if let Some(d0) = dims.first_mut() {
-                    d0.0 = lo.clone();
-                }
+                self.rebind_concat_lo(cands, p, &mut lo, &mut dims);
             }
             binds.push(ShapeBind {
                 formal: p,
@@ -152,6 +153,30 @@ impl<'a> Lower<'a> {
             });
         }
         binds
+    }
+
+    /// The concat/literal actual's form-low bind: the formal's recorded
+    /// low index overrides the generic (0, ascending) default.
+    fn rebind_concat_lo(
+        &self,
+        cands: &[FuncIr],
+        formal: usize,
+        lo: &mut Expr,
+        dims: &mut [(Expr, Expr)],
+    ) {
+        let fb = cands
+            .iter()
+            .flat_map(|f| f.hidden.iter())
+            .filter(|h| h.formal == formal)
+            .map(|h| h.fb_lo)
+            .max()
+            .unwrap_or(0);
+        if let Expr::Lit(v) = lo {
+            *v = Value::from_u64(32, fb.max(0) as u64);
+        }
+        if let Some(d0) = dims.first_mut() {
+            d0.0 = lo.clone();
+        }
     }
 
     /// The actual's per-dimension (low, size) for the callee's
@@ -203,6 +228,51 @@ impl<'a> Lower<'a> {
                 _ => return String::new(),
             }
         }
+    }
+
+    /// A type-conversion argument's target mark (`std_ulogic_vector(y)`):
+    /// the argument node parses as a Call whose callee is a type mark with
+    /// exactly one argument. Restricted to the built-in vector conversions
+    /// the lowering passes through bit-identically (`type_convert_call`) —
+    /// user-type conversions keep the walked mark, which stays correct for
+    /// subtype marks the formal's declared type already matches. Empty when
+    /// the node is not a vector conversion.
+    fn conversion_type_mark(&self, node: Option<&SyntaxNode>) -> String {
+        let Some(n) = node else {
+            return String::new();
+        };
+        if n.kind() != SyntaxKind::Call {
+            return String::new();
+        }
+        let kids = real_children(n);
+        let name = kids
+            .iter()
+            .find(|k| k.kind() == SyntaxKind::Name)
+            .map(|k| self.text(k))
+            .unwrap_or_default();
+        let fname = name
+            .rsplit('.')
+            .next()
+            .unwrap_or(name.as_str())
+            .to_ascii_lowercase();
+        // Argument count excludes the callee Name itself (it is an
+        // expression child in the CST: `f(x)` is Call[Name f, Name x]).
+        let nargs = match kids.iter().position(|k| k.kind() == SyntaxKind::Name) {
+            Some(p) => kids[p + 1..]
+                .iter()
+                .filter(|k| is_expr_node(k.kind()))
+                .count(),
+            None => 0,
+        };
+        if nargs == 1
+            && matches!(
+                fname.as_str(),
+                "std_logic_vector" | "std_ulogic_vector" | "unsigned" | "bit_vector"
+            )
+        {
+            return fname;
+        }
+        String::new()
     }
 
     /// One actual's index range in the caller's context, best-effort: an
