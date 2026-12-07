@@ -97,6 +97,9 @@ pub(super) struct PartResult {
     pub(super) error_stopped: bool,
     pub(super) interrupt_info: Option<(String, i32)>,
     pub(super) first_failure_span: Option<hdl_syntax::source::Span>,
+    /// The stopping partition's first-cause ledger entry; merged into the
+    /// primary so the summary names the real cause of a parallel stop.
+    pub(super) stop_reason: Option<super::super::stop::StopReason>,
 }
 
 /// Per-partition observer that buffers events for the driver to merge.
@@ -281,6 +284,7 @@ fn take_result(sim: &mut Simulator) -> PartResult {
         error_stopped: sim.error_stopped,
         interrupt_info: sim.interrupt_info.clone(),
         first_failure_span: sim.first_failure_span,
+        stop_reason: sim.stop_cause.clone(),
     }
 }
 

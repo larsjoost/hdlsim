@@ -7,6 +7,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
+use super::stop;
 use super::Simulator;
 use crate::events::{MessageSeverity, SimEvent};
 use crate::sim::value_util::string_of;
@@ -52,6 +53,9 @@ impl Simulator {
                 });
             self.stopped = true;
             self.error_stopped = true;
+            self.note_stop(stop::StopReason::InternalGuard(
+                "function call depth exceeded",
+            ));
             return true;
         }
         false
@@ -120,6 +124,9 @@ impl Simulator {
                 });
             self.stopped = true;
             self.error_stopped = true;
+            self.note_stop(stop::StopReason::InternalGuard(
+                "function call limit exceeded",
+            ));
             return true;
         }
         false
@@ -145,6 +152,35 @@ impl Simulator {
                 scope: self.cur_scope(),
                 text: format!(
                     "warning: loop iteration limit (1000000) exceeded {n} time(s) in function '{name}' at t={} — the loop did not converge and its result is truncated\n",
+                    fmt_time(self.time)
+                ),
+                time_fs: self.time,
+                span: self.cur_span,
+                severity: Some(MessageSeverity::Warning),
+            });
+        }
+    }
+
+    /// Latch a call executed into a bodiless (interface-only) subprogram
+    /// stub: the empty body silently returns the default value of the
+    /// return type. Callable from `&self` evaluation contexts; the pump
+    /// drains the latch as a warning, once per function name.
+    pub(super) fn note_no_body_call(&self, fname: &str) {
+        *self
+            .no_body_calls
+            .borrow_mut()
+            .entry(fname.to_string())
+            .or_insert(0) += 1;
+    }
+
+    /// Drain latched bodiless-stub calls as warnings (once per name).
+    pub(super) fn report_no_body_calls(&mut self) {
+        let hits = std::mem::take(&mut *self.no_body_calls.borrow_mut());
+        for (name, n) in hits {
+            self.emit(SimEvent::Message {
+                scope: self.cur_scope(),
+                text: format!(
+                    "warning: subprogram '{name}' has no body (declared without one, e.g. in a spec-only package) — it returned the default value of its return type ({n} call(s), first at t={})\n",
                     fmt_time(self.time)
                 ),
                 time_fs: self.time,
@@ -182,6 +218,7 @@ impl Simulator {
         });
         self.stopped = true;
         self.error_stopped = true;
+        self.note_stop(stop::StopReason::InternalGuard("memory limit exceeded"));
         false
     }
 
@@ -271,6 +308,9 @@ impl Simulator {
                     severity: Some(MessageSeverity::Error),
                 });
                 self.stopped = true;
+                self.note_stop(stop::StopReason::SeverityFailure(
+                    text.trim_end().to_string(),
+                ));
                 abort = true;
             }
         }

@@ -121,6 +121,13 @@ impl Simulator {
         locals: Option<&Vec<Value>>,
     ) -> Value {
         let f = &self.flat.functions[fi];
+        // A bodiless stub executed for real returns the default value of
+        // its return type silently — latch a warning (the pump drains it).
+        // The math_real stub family is intercepted before this point and
+        // evaluated natively, so only genuinely bodiless calls latch.
+        if hdl_ir::is_bodiless(&f.body) {
+            self.note_no_body_call(&f.name);
+        }
         // Runaway-loop budget: count every call made at runtime (not
         // const-eval/elaboration, which run with cur_proc = None). A loop
         // whose body only calls functions never returns to `exec_frames`,
@@ -304,6 +311,11 @@ impl Simulator {
         let modes = self.flat.functions[fi].modes.clone();
         let hidden = self.flat.functions[fi].hidden.clone();
         let body = std::sync::Arc::clone(&self.fn_bodies[fi]);
+        // A bodiless procedure stub (same trap as `run_func`'s): nothing
+        // runs, the call returns silently. Latch a warning.
+        if hdl_ir::is_bodiless(&body) {
+            self.note_no_body_call(&name);
+        }
         let d = self.fn_depth.get() + 1;
         if d > self.max_func_depth {
             self.fn_recursion.borrow_mut().get_or_insert(name);

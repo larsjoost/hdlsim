@@ -8,6 +8,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
+use super::stop;
 use super::{Ev, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
@@ -171,6 +172,7 @@ impl Simulator {
         });
         self.interrupt_info = Some((reason.to_string(), rc));
         self.stopped = true;
+        self.note_stop(stop::StopReason::Interrupt);
     }
 
     fn pump(&mut self, max_time_fs: u64, soft: bool) {
@@ -239,6 +241,14 @@ impl Simulator {
         // Advance time to the next event.
         let next = self.time_events.keys().next().copied();
         self.examine_settle(next);
+        self.pump_settle_next(next, max_time_fs, soft)
+    }
+
+    /// The settled-timestamp tail of `pump_step`: advance to the next
+    /// event, or stop. The horizon discriminator separates the budget's
+    /// normal end (an event beyond `max_time_fs`) from an empty queue
+    /// (the stimulus drained — or died — before the horizon).
+    fn pump_settle_next(&mut self, next: Option<u64>, max_time_fs: u64, soft: bool) -> Step {
         match next {
             Some(t) if t <= max_time_fs => Step::Settled(t),
             _ => {
@@ -248,6 +258,7 @@ impl Simulator {
                 // slot-spill latch is warning-only: report without
                 // changing the flow.
                 self.report_slot_spill();
+                self.report_no_body_calls();
                 let latched = self.report_fn_reports()
                     || self.report_fn_recursion()
                     || self.report_fn_runaway();
@@ -255,6 +266,10 @@ impl Simulator {
                     return Step::Done;
                 }
                 if !soft {
+                    self.note_stop(match next {
+                        Some(_) => stop::StopReason::HorizonReached,
+                        None => stop::StopReason::EventQueueDrained,
+                    });
                     self.emit(SimEvent::Stop { time_fs: self.time });
                     self.stopped = true;
                     return Step::Done;
@@ -277,6 +292,7 @@ impl Simulator {
         }
         self.report_slot_spill();
         self.report_loop_guards();
+        self.report_no_body_calls();
         self.report_fn_runaway()
     }
 
@@ -313,6 +329,7 @@ impl Simulator {
             .is_some_and(|f| f.load(std::sync::atomic::Ordering::Relaxed))
         {
             self.finished = true;
+            self.note_stop(stop::StopReason::Stop);
             return true;
         }
         false
@@ -333,6 +350,9 @@ impl Simulator {
             });
         self.stopped = true;
         self.error_stopped = true;
+        self.note_stop(stop::StopReason::InternalGuard(
+            "delta-cycle limit exceeded",
+        ));
     }
 
     /// Run every queued process once, heartbeating inside large batches and
@@ -373,6 +393,7 @@ impl Simulator {
             });
         self.stopped = true;
         self.error_stopped = true;
+        self.note_stop(stop::StopReason::InternalGuard("zero-delay process loop"));
     }
 
     /// Apply the collected NBA writes (whole-signal and part-select/memory),

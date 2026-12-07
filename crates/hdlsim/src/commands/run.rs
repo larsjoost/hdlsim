@@ -439,18 +439,36 @@ pub(super) fn arm_probes(sim: &mut Simulator, a: &RunArgs) -> anyhow::Result<()>
 }
 
 /// The simulate phase: run to the time budget, flush the final examines, and
-/// print the stopped line with the design size.
+/// print the stopped line with the design size. A stop before the requested
+/// horizon is named by its cause (the ledger) and flagged against the
+/// horizon, so a truncated run cannot read as a complete one.
 fn simulate_phase(sim: &mut Simulator, max_time_fs: u64) {
     let sim_phase = crate::phase::Phase::start("simulate");
     sim.run(max_time_fs);
     sim.examine_flush_final();
     sim_phase.done(format!("t={}", hdl_ir::fmt_time(sim.time())));
-    println!(
+    let mut line = format!(
         "hdlsim: simulation stopped at t={} ({} signals, {} processes)",
         hdl_ir::fmt_time(sim.time()),
         sim.flat().signals.len(),
         sim.flat().procs.len()
     );
+    match sim.stop_reason() {
+        // The normal budgeted end, and an interrupt (whose `error:` line
+        // and exit-code note already say why): keep the plain line.
+        None | Some(hdl_sim::StopReason::HorizonReached) | Some(hdl_sim::StopReason::Interrupt) => {
+        }
+        Some(reason) => {
+            line.push_str(&format!(" — {reason}"));
+            if max_time_fs != u64::MAX {
+                line.push_str(&format!(
+                    "; requested horizon t={}",
+                    hdl_ir::fmt_time(max_time_fs)
+                ));
+            }
+        }
+    }
+    println!("{line}");
 }
 
 /// The post-run exit code: SIGINT/SIGTERM/`--max-wall` map to 130/124, a
