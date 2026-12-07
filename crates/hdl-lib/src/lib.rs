@@ -29,6 +29,7 @@ mod config;
 mod deps;
 pub mod doctor;
 mod indexing;
+mod pkgmerge;
 pub mod providers;
 mod resolve;
 mod scope;
