@@ -12,6 +12,7 @@ mod attr_expr;
 mod attr_pos;
 mod call;
 pub(in crate::vhdl_lower) mod call_args;
+mod convert;
 mod dispatch;
 mod literal;
 mod name;
