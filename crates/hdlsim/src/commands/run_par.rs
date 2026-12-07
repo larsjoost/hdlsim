@@ -95,13 +95,30 @@ pub(super) fn run_parallel_or_serial(
         Ok(primary) => {
             let sim_phase = crate::phase::Phase::start("simulate");
             sim_phase.done(format!("t={}", hdl_ir::fmt_time(primary.time())));
-            println!(
+            let mut line = format!(
                 "hdlsim: simulation stopped at t={} ({} signals, {} processes, {} partitions)",
                 hdl_ir::fmt_time(primary.time()),
                 primary.flat().signals.len(),
                 primary.flat().procs.len(),
                 primary.parallel_partitions(),
             );
+            // Same cause ledger as the serial path: the stopping
+            // partition's reason is merged into the primary.
+            match primary.stop_reason() {
+                None
+                | Some(hdl_sim::StopReason::HorizonReached)
+                | Some(hdl_sim::StopReason::Interrupt) => {}
+                Some(reason) => {
+                    line.push_str(&format!(" — {reason}"));
+                    if max_time_fs != u64::MAX {
+                        line.push_str(&format!(
+                            "; requested horizon t={}",
+                            hdl_ir::fmt_time(max_time_fs)
+                        ));
+                    }
+                }
+            }
+            println!("{line}");
             (primary, true)
         }
         Err(observers) => {

@@ -54,6 +54,8 @@ mod pump;
 mod real_eval;
 mod rng;
 mod runners;
+pub mod stop;
+pub use self::stop::StopReason;
 mod sens;
 mod signal;
 mod span_index;
@@ -348,6 +350,9 @@ pub struct Simulator {
     /// Stopped by an internal error guard (combinational loop, delta/step
     /// limit): the run must fail the process exit code, not exit 0.
     error_stopped: bool,
+    /// The first cause that ended the run (`sim/stop.rs`); the CLI's
+    /// summary reports it. First site to note wins.
+    stop_cause: Option<stop::StopReason>,
     /// Deferred NBA writes to non-scalar targets (part-selects, memories).
     nba_exprs: Vec<(Expr, Value, Option<u32>)>,
     /// Process currently executing (for driver tracing); `None` outside

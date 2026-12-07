@@ -7,6 +7,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
+use super::stop;
 use super::Simulator;
 use crate::events::{MessageSeverity, SimEvent};
 use crate::sim::value_util::string_of;
@@ -52,6 +53,9 @@ impl Simulator {
                 });
             self.stopped = true;
             self.error_stopped = true;
+            self.note_stop(stop::StopReason::InternalGuard(
+                "function call depth exceeded",
+            ));
             return true;
         }
         false
@@ -120,6 +124,9 @@ impl Simulator {
                 });
             self.stopped = true;
             self.error_stopped = true;
+            self.note_stop(stop::StopReason::InternalGuard(
+                "function call limit exceeded",
+            ));
             return true;
         }
         false
@@ -211,6 +218,7 @@ impl Simulator {
         });
         self.stopped = true;
         self.error_stopped = true;
+        self.note_stop(stop::StopReason::InternalGuard("memory limit exceeded"));
         false
     }
 
@@ -300,6 +308,9 @@ impl Simulator {
                     severity: Some(MessageSeverity::Error),
                 });
                 self.stopped = true;
+                self.note_stop(stop::StopReason::SeverityFailure(
+                    text.trim_end().to_string(),
+                ));
                 abort = true;
             }
         }

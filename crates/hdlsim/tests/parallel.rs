@@ -51,9 +51,18 @@ fn normalize(out: &str) -> String {
         .map(|l| {
             let mut l = l.to_string();
             if l.contains("partitions") {
-                // "... processes, K partitions)" -> "... processes)"
-                if let Some(pos) = l.rfind(", ") {
-                    l = format!("{})", &l[..pos]);
+                // "... processes, K partitions) <tail>" -> "... processes) <tail>":
+                // the ledger appends its reason after the suffix, so only the
+                // ", K partitions" span itself is removed.
+                let b = l.as_bytes();
+                if let Some(end) = l.find(" partitions") {
+                    let mut start = end;
+                    while start > 0 && b[start - 1].is_ascii_digit() {
+                        start -= 1;
+                    }
+                    if start >= 2 && &l[start - 2..start] == ", " {
+                        l = format!("{}{}", &l[..start - 2], &l[end + " partitions".len()..]);
+                    }
                 }
             }
             if l.contains("hdlsim: ") {

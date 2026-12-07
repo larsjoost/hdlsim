@@ -29,4 +29,4 @@ pub mod sat;
 pub mod sim;
 
 pub use events::{MessageSeverity, NullObserver, Observer, SimEvent};
-pub use sim::{set_progress_interval, Simulator};
+pub use sim::{set_progress_interval, Simulator, StopReason};

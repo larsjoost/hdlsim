@@ -7,6 +7,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
+use super::stop;
 use super::value_util::{string_of, uniform_step};
 use super::{truthy, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
@@ -50,9 +51,15 @@ impl Simulator {
             "sva_assert" => self.systask_sva_assert(args, locals.as_deref()),
             "error" | "fatal" => self.systask_error_fatal(name, args, locals.as_deref()),
             "warning" | "info" => self.systask_warning_info(name, args, locals.as_deref()),
-            "finish" => self.finished = true,
+            "finish" => {
+                self.finished = true;
+                self.note_stop(stop::StopReason::Finish(None));
+            }
             "$env_finish" => self.systask_env_finish(args, locals.as_deref()),
-            "stop" => self.stopped = true,
+            "stop" => {
+                self.stopped = true;
+                self.note_stop(stop::StopReason::Stop);
+            }
             "readmemh" | "readmemb" => self.systask_readmem(name, args, locals.as_deref()),
             "writememh" | "writememb" => self.systask_writemem(name, args, locals.as_deref()),
             "rand_solve" => self.systask_rand_solve(args, locals.as_deref()),
@@ -262,6 +269,9 @@ impl Simulator {
                     MessageSeverity::Error,
                 );
                 self.stopped = true;
+                self.note_stop(stop::StopReason::SeverityFailure(format!(
+                    "assertion failed: {msg}"
+                )));
             }
         }
     }
@@ -299,6 +309,7 @@ impl Simulator {
                 MessageSeverity::Error,
             );
             self.stopped = true;
+            self.note_stop(stop::StopReason::SeverityFailure(format!("report: {msg}")));
         }
     }
 
@@ -338,6 +349,7 @@ impl Simulator {
         self.fail(format!("${} at t={}: {}", name, self.time, text));
         if name == "fatal" {
             self.stopped = true;
+            self.note_stop(stop::StopReason::SeverityFailure(format!("$fatal: {text}")));
         }
     }
 
@@ -366,6 +378,7 @@ impl Simulator {
             let raw = self.eval_expr(a, locals).to_u64().unwrap_or(0) as u32;
             self.finish_status = Some(raw as i32);
         }
+        self.note_stop(stop::StopReason::Finish(self.finish_status));
     }
 
     fn systask_readmem(&mut self, name: &str, args: &[Expr], locals: Option<&Vec<Value>>) {
