@@ -233,6 +233,31 @@ impl Simulator {
     fn func_type_ok(&self, i: usize, args: &[Expr], shapes: &[ShapeBind]) -> bool {
         let f = &self.flat.functions[i];
         args.iter().enumerate().all(|(j, a)| {
+            // The actual's recorded type mark: the shape bind's mark when
+            // one exists, else — for a function-result actual — the
+            // callee's return type (LRM 8.6): the call result carries no
+            // recorded object, so its VHDL type mark is the callee's
+            // return type, and `conv_float(float_to_std_ulogic_vector(q,
+            // w))` must bind the `std_ulogic_vector` overload, not the
+            // same-width `integer` one. Recorded only when every overload
+            // of the callee returns the same type — the callee's own
+            // resolution is not known here.
+            let mut mark = shapes
+                .iter()
+                .find(|b| b.formal == j)
+                .map(|b| b.ty.clone())
+                .unwrap_or_default();
+            if mark.is_empty() {
+                mark = self.func_call_ret_mark(a);
+            }
+            if !mark.is_empty()
+                && !f
+                    .formal_types
+                    .get(j)
+                    .is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case(&mark))
+            {
+                return false;
+            }
             // A `signed` hint covers the integer family too: an
             // integer-typed actual lowers `Signed`-marked (bit-identical)
             // and must prefer the `integer` formal over a same-width
@@ -247,25 +272,30 @@ impl Simulator {
                     return false;
                 }
             }
-            // The shape bind's recorded actual type mark: the bind exists
-            // only for formals unconstrained in some candidate, and the
-            // mark separates same-width overloads that differ only by
-            // formal type (`conv_integer(unsigned)` vs
-            // `conv_integer(std_ulogic_vector)`, both w1) — VHDL has no
-            // implicit conversion between the two, so a mismatched formal
-            // is not a legal binding. An empty mark or formal type stays
-            // unconstrained (Verilog stubs, unknown objects).
-            if let Some(b) = shapes.iter().find(|b| b.formal == j && !b.ty.is_empty()) {
-                if !f
-                    .formal_types
-                    .get(j)
-                    .is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case(&b.ty))
-                {
-                    return false;
-                }
-            }
             true
         })
+    }
+
+    /// A function-result actual's return type mark (`Expr::Call`): the
+    /// common return type of every visible overload of the callee, or
+    /// empty when the callee is unknown or its overloads disagree.
+    fn func_call_ret_mark(&self, a: &Expr) -> String {
+        let Expr::Call { name, .. } = a else {
+            return String::new();
+        };
+        let Some(cands) = self.funcs.get(&name.to_ascii_lowercase()) else {
+            return String::new();
+        };
+        let mut ret: Option<&str> = None;
+        for &i in cands {
+            let t = self.flat.functions[i].ret_ty.as_str();
+            match ret {
+                None => ret = Some(t),
+                Some(r) if r.eq_ignore_ascii_case(t) => {}
+                _ => return String::new(),
+            }
+        }
+        ret.unwrap_or_default().to_ascii_lowercase()
     }
 
     fn func_pick_width_in(

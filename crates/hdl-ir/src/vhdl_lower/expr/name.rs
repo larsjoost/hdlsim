@@ -8,6 +8,7 @@
 //! standards baseline.
 
 use super::*;
+use crate::vhdl_lower::records::lit_sel;
 
 impl<'a> Lower<'a> {
     pub(super) fn lower_name(&mut self, e: &SyntaxNode, env: &HashMap<String, Value>) -> Expr {
@@ -238,59 +239,6 @@ impl<'a> Lower<'a> {
             }
         }
         self.field_placeholder_or_const(&base, fields_path, env)
-    }
-
-    /// Lowercase the field path and resolve its bit offset in `tn`.
-    fn field_path_offset(&self, tn: &str, fields_path: &[&str]) -> Option<(usize, usize)> {
-        let path: Vec<String> = fields_path.iter().map(|s| s.to_ascii_lowercase()).collect();
-        let path_refs: Vec<&str> = path.iter().map(|s| s.as_str()).collect();
-        self.record_field_offset(tn, &path_refs)
-    }
-
-    /// The remaining dotted-name roots: protected-state member placeholder,
-    /// package-level signal/shared-variable placeholder, and a record-
-    /// typed constant/generic root (`rec_const.field` slices the literal).
-    fn field_placeholder_or_const(
-        &self,
-        base: &str,
-        fields_path: &[&str],
-        env: &HashMap<String, Value>,
-    ) -> Option<Expr> {
-        let field = fields_path.join(".").to_ascii_lowercase();
-        // Nested member select rooted at a protected-type state
-        // variable (`st.ptr`, `st` a record-typed state field):
-        // placeholder (not simulated).
-        if env.get(base).is_none() {
-            if let Some(t) = self.prot_body_ctx.clone() {
-                if let Some(pt) = self.prot_types.get(&t) {
-                    if pt.fields.iter().any(|(n, _, _, _)| *n == base) {
-                        return Some(Expr::Lit(Value::x(32)));
-                    }
-                }
-            }
-        }
-        // Package-level signal / shared variable: record-field or
-        // protected-type member select lowers to a placeholder
-        // (not simulated).
-        if let Some(tn) = self.pkg_sig_types.get(base).cloned() {
-            if let Some(TypeInfo::Record { fields, .. }) = self.types.get(&tn) {
-                if let Some((_, w, _)) = fields.iter().find(|(fn_, _, _)| *fn_ == field) {
-                    return Some(Expr::Lit(Value::x((*w).max(1))));
-                }
-                return Some(Expr::Lit(Value::x(32)));
-            }
-        }
-        if let (Some(v), Some(tn)) = (
-            self.consts.get(base).cloned(),
-            self.const_types.get(base).cloned(),
-        ) {
-            // `rec_const.field` (nested: `c.a.b`) on a record-typed
-            // constant/generic: slice the literal value directly.
-            if let Some((lsb, w)) = self.field_path_offset(&tn, fields_path) {
-                return Some(lit_sel(Expr::Lit(v), lsb, w));
-            }
-        }
-        None
     }
 
     /// Plain identifier resolution: inner scope (env: loop vars, params),
@@ -577,14 +525,4 @@ fn strip_all_derefs(text: String) -> String {
         .filter(|s| !s.eq_ignore_ascii_case("all"))
         .collect::<Vec<_>>()
         .join(".")
-}
-
-/// Field slice of a record carrier (first field = MSB): bit range
-/// [lsb+w-1 … lsb] of `e`.
-fn lit_sel(e: Expr, lsb: usize, w: usize) -> Expr {
-    Expr::Sel {
-        e: Box::new(e),
-        msb: Box::new(Expr::Lit(Value::from_u64(32, (lsb + w - 1) as u64))),
-        lsb: Box::new(Expr::Lit(Value::from_u64(32, lsb as u64))),
-    }
 }
