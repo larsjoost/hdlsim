@@ -29,17 +29,27 @@ impl<'a> Lower<'a> {
         if is_aggregate {
             return self.qualified_record_agg(&kids, env);
         }
-        // A qualified *positional* array aggregate (`REAL_ARR_3'(X, Y, Z)`)
-        // is a construction too: no arrow, but the type mark is an array
-        // and the parens hold two or more comma-separated elements. The
-        // conversion fallback would lower only the first element. A
-        // single-element list (`T'(x)`) is a plain conversion and keeps
-        // that path (string qualifiers set the ASCII context there).
+        // A qualified *positional* aggregate (`REAL_ARR_3'(X, Y, Z)`,
+        // `COMPLEX'(Z.RE, -Z.IM)`) is a construction too: no arrow, but the
+        // type mark is an array or record and the parens hold two or more
+        // comma-separated elements. The conversion fallback would lower
+        // only the first element. A single-element list (`T'(x)`) is a
+        // plain conversion and keeps that path (string qualifiers set the
+        // ASCII context there).
         let tn = kids.first().map(|k| self.kw(k)).unwrap_or_default();
-        if let Some(TypeInfo::Array { .. }) = self.types.get(&tn).cloned() {
+        let is_ty = self.types.get(&tn).cloned();
+        let ty_takes_list = matches!(
+            is_ty,
+            Some(TypeInfo::Array { .. }) | Some(TypeInfo::Record { .. })
+        );
+        if ty_takes_list {
             let expr_count = kids.iter().filter(|k| is_expr_node(k.kind())).count();
             if expr_count >= 2 {
-                return self.qualified_array_agg(&kids, env);
+                return if matches!(is_ty, Some(TypeInfo::Record { .. })) {
+                    self.qualified_record_agg(&kids, env)
+                } else {
+                    self.qualified_array_agg(&kids, env)
+                };
             }
         }
         match rest.iter().find(|k| is_expr_node(k.kind())) {

@@ -296,8 +296,17 @@ impl Value {
     }
 
     /// Negate / pass-through: known values wrap at the operand width; an
-    /// unknown operand stays unknown (X of the same width).
+    /// unknown operand stays unknown (X of the same width). A real-marked
+    /// value's bits are an IEEE-754 pattern — negate the f64, never the
+    /// raw bits.
     fn neg_pos(&self, op: UnOp) -> Value {
+        if self.real {
+            return match (op, self.to_f64()) {
+                (UnOp::Neg, Some(x)) => Value::from_f64(-x),
+                (UnOp::Pos, Some(x)) => Value::from_f64(x),
+                _ => Value::x(64),
+            };
+        }
         if op == UnOp::Neg && self.is_known() {
             if let Some(v) = self.to_u64() {
                 return Value::from_u64(self.width(), v.wrapping_neg());
@@ -310,10 +319,17 @@ impl Value {
     }
 
     /// Absolute value: interpret the low `w` bits as two's complement and
-    /// widen to i64 before negating; X when the operand is unknown.
+    /// widen to i64 before negating; X when the operand is unknown. A
+    /// real-marked value takes the f64 absolute value.
     fn abs(&self) -> Value {
         if !self.is_known() {
             return Value::x(self.width());
+        }
+        if self.real {
+            return match self.to_f64() {
+                Some(x) => Value::from_f64(x.abs()),
+                None => Value::x(64),
+            };
         }
         let w = self.width();
         let n = self.to_u64().unwrap_or(0);

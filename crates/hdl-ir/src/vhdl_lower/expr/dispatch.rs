@@ -63,6 +63,9 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.operator_call(&fname, &args) {
             return ex;
         }
+        if let Some(ex) = self.unary_op_call(&fname, &args, arg_nodes) {
+            return ex;
+        }
         if let Some(ex) = self.alias_call(&fname, &args, arg_nodes) {
             return ex;
         }
@@ -458,6 +461,52 @@ impl<'a> Lower<'a> {
             return None;
         }
         Some(self.mark_signed_compare(op, args[0].clone(), args[1].clone()))
+    }
+
+    /// Unary operator-designator call with one argument (`"ABS"(Z)`,
+    /// `"-"(Z)`): the operator symbol is itself a function designator
+    /// (LRM 1076 §4.5.2), so a record-typed operand must resolve the
+    /// user's overload exactly like the prefix form (`abs Z`) — the
+    /// quoted name never matches a flat-pool entry, and the fallback
+    /// would run the predefined op over the packed record bits. Only a
+    /// resolved overload diverts; anything else keeps the existing
+    /// lowering (the arity-2 binary form is `operator_call`'s).
+    fn unary_op_call(
+        &mut self,
+        fname: &str,
+        args: &[Expr],
+        arg_nodes: &[SyntaxNode],
+    ) -> Option<Expr> {
+        if args.len() != 1 || arg_nodes.len() != 1 {
+            return None;
+        }
+        let op = fname.trim_matches('"');
+        vhdl_unop(op)?;
+        if let Some(cname) = self.record_unary_op_call_name(op, &arg_nodes[0]) {
+            return Some(Expr::Call {
+                name: cname,
+                args: args.to_vec(),
+                shapes: Vec::new(),
+            });
+        }
+        // No lowering-time overload match — e.g. the matching body lowers
+        // later in the same package (ieee.math_complex's
+        // COMPLEX_TO_POLAR calls "ABS" five lines before ABS's body
+        // lowers), so only bodiless spec stubs are in the candidate table.
+        // An operator designator is itself a function designator (LRM
+        // 1076 §4.5.2): emit the bare runtime call and let the flattened
+        // pool dispatch — its stub rules keep a real body ahead of a spec
+        // stub, and same-width overloads resolve in declaration order.
+        // Only when some visible function carries the name; otherwise the
+        // quoted name keeps its existing (predefined/fallback) lowering.
+        if self.has_visible_fn(op) || self.funcs_ce.contains_key(op) {
+            return Some(Expr::Call {
+                name: op.to_string(),
+                args: args.to_vec(),
+                shapes: Vec::new(),
+            });
+        }
+        None
     }
 
     /// Alias to a subprogram: `alias a is f[...];` — calls to `a(...)`
