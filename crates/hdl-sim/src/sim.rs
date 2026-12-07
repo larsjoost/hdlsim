@@ -335,6 +335,11 @@ pub struct Simulator {
     /// name → trip count. Reported as warnings by the pump — the loop's
     /// result is truncated, which the design must see.
     loop_guard_hits: std::cell::RefCell<std::collections::HashMap<String, u64>>,
+    /// Calls executed into a bodiless (interface-only) subprogram stub:
+    /// function name → call count. The empty body silently returns the
+    /// default value of the return type; the pump drains the latch as a
+    /// warning so the design sees it.
+    no_body_calls: std::cell::RefCell<std::collections::HashMap<String, u64>>,
     /// Graceful memory guard (`--max-mem-mb` in MiB): exceeding it
     /// stops the run with an actionable diagnostic instead of an OOM kill.
     max_mem_kb: Option<u64>,

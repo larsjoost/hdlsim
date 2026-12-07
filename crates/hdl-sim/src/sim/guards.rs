@@ -154,6 +154,35 @@ impl Simulator {
         }
     }
 
+    /// Latch a call executed into a bodiless (interface-only) subprogram
+    /// stub: the empty body silently returns the default value of the
+    /// return type. Callable from `&self` evaluation contexts; the pump
+    /// drains the latch as a warning, once per function name.
+    pub(super) fn note_no_body_call(&self, fname: &str) {
+        *self
+            .no_body_calls
+            .borrow_mut()
+            .entry(fname.to_string())
+            .or_insert(0) += 1;
+    }
+
+    /// Drain latched bodiless-stub calls as warnings (once per name).
+    pub(super) fn report_no_body_calls(&mut self) {
+        let hits = std::mem::take(&mut *self.no_body_calls.borrow_mut());
+        for (name, n) in hits {
+            self.emit(SimEvent::Message {
+                scope: self.cur_scope(),
+                text: format!(
+                    "warning: subprogram '{name}' has no body (declared without one, e.g. in a spec-only package) — it returned the default value of its return type ({n} call(s), first at t={})\n",
+                    fmt_time(self.time)
+                ),
+                time_fs: self.time,
+                span: self.cur_span,
+                severity: Some(MessageSeverity::Warning),
+            });
+        }
+    }
+
     /// Graceful memory guard (`--max-mem-mb`): over the limit, stop
     /// with an actionable diagnostic instead of being OOM-killed (exit 137,
     /// no output). Throttled to every 128th call — the `/proc` read is not

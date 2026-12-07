@@ -248,6 +248,7 @@ impl Simulator {
                 // slot-spill latch is warning-only: report without
                 // changing the flow.
                 self.report_slot_spill();
+                self.report_no_body_calls();
                 let latched = self.report_fn_reports()
                     || self.report_fn_recursion()
                     || self.report_fn_runaway();
@@ -277,6 +278,7 @@ impl Simulator {
         }
         self.report_slot_spill();
         self.report_loop_guards();
+        self.report_no_body_calls();
         self.report_fn_runaway()
     }
 
