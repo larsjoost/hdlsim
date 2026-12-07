@@ -1081,3 +1081,351 @@ package MATH_COMPLEX is
   -- Notes:
   --         None
 end package MATH_COMPLEX;
+
+-- Package body. The spec above declares every subprogram bodiless (the
+-- same convention as the stdlib's math_real); this body provides the
+-- definitions so the operators resolve as real overload calls instead of
+-- empty-body candidates that return the type's default value. Written in
+-- this project's own style; the arithmetic follows the standard's
+-- definitions (1076.2 clause 16 / 1076-2008 annex).
+--
+-- Only the math_real builtins the stdlib spec declares are used (sqrt,
+-- log, exp, sin, cos, arctan, floor); sinh/cosh are computed from exp.
+
+package body MATH_COMPLEX is
+
+  use IEEE.MATH_REAL.all;
+
+  -- e^x/2-based hyperbolics: the stdlib math_real spec declares no sinh /
+  -- cosh, and the transcendental route already covers exp.
+  function sinh_of(x : in REAL) return REAL is
+    constant e : REAL := exp(x);
+  begin
+    return (e - 1.0 / e) / 2.0;
+  end function sinh_of;
+
+  function cosh_of(x : in REAL) return REAL is
+    constant e : REAL := exp(x);
+  begin
+    return (e + 1.0 / e) / 2.0;
+  end function cosh_of;
+
+  function "=" (L : in COMPLEX_POLAR; R : in COMPLEX_POLAR) return BOOLEAN is
+  begin
+    return (L.MAG = R.MAG) and (L.ARG = R.ARG);
+  end function "=";
+
+  function "/=" (L : in COMPLEX_POLAR; R : in COMPLEX_POLAR) return BOOLEAN is
+  begin
+    return not ("=" (L, R));
+  end function "/=";
+
+  function CMPLX(X : in REAL; Y : in REAL := 0.0) return COMPLEX is
+  begin
+    return COMPLEX'(X, Y);
+  end function CMPLX;
+
+  function GET_PRINCIPAL_VALUE(X : in REAL) return PRINCIPAL_VALUE is
+  begin
+    return X - MATH_2_PI * floor((X + MATH_PI) / MATH_2_PI);
+  end function GET_PRINCIPAL_VALUE;
+
+  function COMPLEX_TO_POLAR(Z : in COMPLEX) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_POLAR'("ABS"(Z), ARG(Z));
+  end function COMPLEX_TO_POLAR;
+
+  function POLAR_TO_COMPLEX(Z : in COMPLEX_POLAR) return COMPLEX is
+  begin
+    return COMPLEX'(Z.MAG * cos(Z.ARG), Z.MAG * sin(Z.ARG));
+  end function POLAR_TO_COMPLEX;
+
+  function "ABS"(Z : in COMPLEX) return POSITIVE_REAL is
+  begin
+    return sqrt(Z.RE * Z.RE + Z.IM * Z.IM);
+  end function "ABS";
+
+  function "ABS"(Z : in COMPLEX_POLAR) return POSITIVE_REAL is
+  begin
+    return Z.MAG;
+  end function "ABS";
+
+  function ARG(Z : in COMPLEX) return PRINCIPAL_VALUE is
+  begin
+    if (Z.RE = 0.0) and (Z.IM = 0.0) then
+      return 0.0;
+    end if;
+    return GET_PRINCIPAL_VALUE(arctan(Z.IM, Z.RE));
+  end function ARG;
+
+  function ARG(Z : in COMPLEX_POLAR) return PRINCIPAL_VALUE is
+  begin
+    return Z.ARG;
+  end function ARG;
+
+  function "-" (Z : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(-Z.RE, -Z.IM);
+  end function "-";
+
+  function "-" (Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_POLAR'(Z.MAG, GET_PRINCIPAL_VALUE(Z.ARG + MATH_PI));
+  end function "-";
+
+  function CONJ (Z : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(Z.RE, -Z.IM);
+  end function CONJ;
+
+  function CONJ (Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_POLAR'(Z.MAG, GET_PRINCIPAL_VALUE(-Z.ARG));
+  end function CONJ;
+
+  function SQRT(Z : in COMPLEX) return COMPLEX is
+    constant P : COMPLEX_POLAR := COMPLEX_TO_POLAR(Z);
+  begin
+    if (Z.RE = 0.0) and (Z.IM = 0.0) then
+      return COMPLEX'(0.0, 0.0);
+    end if;
+    return POLAR_TO_COMPLEX(COMPLEX_POLAR'(sqrt(P.MAG), P.ARG / 2.0));
+  end function SQRT;
+
+  function SQRT(Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    if Z.MAG = 0.0 then
+      return COMPLEX_POLAR'(0.0, 0.0);
+    end if;
+    return COMPLEX_POLAR'(sqrt(Z.MAG), Z.ARG / 2.0);
+  end function SQRT;
+
+  function EXP(Z : in COMPLEX) return COMPLEX is
+    constant R : REAL := exp(Z.RE);
+  begin
+    return COMPLEX'(R * cos(Z.IM), R * sin(Z.IM));
+  end function EXP;
+
+  function EXP(Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(EXP(POLAR_TO_COMPLEX(Z)));
+  end function EXP;
+
+  function LOG(Z : in COMPLEX) return COMPLEX is
+    constant P : COMPLEX_POLAR := COMPLEX_TO_POLAR(Z);
+  begin
+    if (Z.RE = 0.0) and (Z.IM = 0.0) then
+      return COMPLEX'(REAL'low, 0.0);
+    end if;
+    return COMPLEX'(log(P.MAG), P.ARG);
+  end function LOG;
+
+  function LOG(Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_POLAR'(log(Z.MAG), Z.ARG);
+  end function LOG;
+
+  function LOG2(Z : in COMPLEX) return COMPLEX is
+  begin
+    return LOG(Z) / MATH_LOG2_E;
+  end function LOG2;
+
+  function LOG2(Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return LOG(Z) / MATH_LOG2_E;
+  end function LOG2;
+
+  function LOG10(Z : in COMPLEX) return COMPLEX is
+  begin
+    return LOG(Z) / MATH_LOG10_E;
+  end function LOG10;
+
+  function LOG10(Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return LOG(Z) / MATH_LOG10_E;
+  end function LOG10;
+
+  function LOG(Z : in COMPLEX; BASE : in REAL) return COMPLEX is
+  begin
+    return LOG(Z) / LOG(CMPLX(BASE));
+  end function LOG;
+
+  function LOG(Z : in COMPLEX_POLAR; BASE : in REAL) return COMPLEX_POLAR is
+  begin
+    return LOG(Z) / LOG(CMPLX(BASE));
+  end function LOG;
+
+  function SIN (Z : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(sin(Z.RE) * cosh_of(Z.IM),
+                    cos(Z.RE) * sinh_of(Z.IM));
+  end function SIN;
+
+  function SIN (Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(SIN(POLAR_TO_COMPLEX(Z)));
+  end function SIN;
+
+  function COS (Z : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(cos(Z.RE) * cosh_of(Z.IM),
+                    -sin(Z.RE) * sinh_of(Z.IM));
+  end function COS;
+
+  function COS (Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(COS(POLAR_TO_COMPLEX(Z)));
+  end function COS;
+
+  function SINH (Z : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(sinh_of(Z.RE) * cos(Z.IM),
+                    cosh_of(Z.RE) * sin(Z.IM));
+  end function SINH;
+
+  function SINH (Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(SINH(POLAR_TO_COMPLEX(Z)));
+  end function SINH;
+
+  function COSH (Z : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(cosh_of(Z.RE) * cos(Z.IM),
+                    sinh_of(Z.RE) * sin(Z.IM));
+  end function COSH;
+
+  function COSH (Z : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(COSH(POLAR_TO_COMPLEX(Z)));
+  end function COSH;
+
+  function "+" (L : in COMPLEX; R : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(L.RE + R.RE, L.IM + R.IM);
+  end function "+";
+
+  function "+" (L : in REAL; R : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(L + R.RE, R.IM);
+  end function "+";
+
+  function "+" (L : in COMPLEX; R : in REAL) return COMPLEX is
+  begin
+    return COMPLEX'(L.RE + R, L.IM);
+  end function "+";
+
+  function "+" (L : in COMPLEX_POLAR; R : in COMPLEX_POLAR)
+    return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(POLAR_TO_COMPLEX(L) + POLAR_TO_COMPLEX(R));
+  end function "+";
+
+  function "+" (L : in REAL; R : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(L + POLAR_TO_COMPLEX(R));
+  end function "+";
+
+  function "+" (L : in COMPLEX_POLAR; R : in REAL) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(POLAR_TO_COMPLEX(L) + R);
+  end function "+";
+
+  function "-" (L : in COMPLEX; R : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(L.RE - R.RE, L.IM - R.IM);
+  end function "-";
+
+  function "-" (L : in REAL; R : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(L - R.RE, -R.IM);
+  end function "-";
+
+  function "-" (L : in COMPLEX; R : in REAL) return COMPLEX is
+  begin
+    return COMPLEX'(L.RE - R, L.IM);
+  end function "-";
+
+  function "-" (L : in COMPLEX_POLAR; R : in COMPLEX_POLAR)
+    return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(POLAR_TO_COMPLEX(L) - POLAR_TO_COMPLEX(R));
+  end function "-";
+
+  function "-" (L : in REAL; R : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(L - POLAR_TO_COMPLEX(R));
+  end function "-";
+
+  function "-" (L : in COMPLEX_POLAR; R : in REAL) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(POLAR_TO_COMPLEX(L) - R);
+  end function "-";
+
+  function "*" (L : in COMPLEX; R : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(L.RE * R.RE - L.IM * R.IM,
+                    L.RE * R.IM + L.IM * R.RE);
+  end function "*";
+
+  function "*" (L : in REAL; R : in COMPLEX) return COMPLEX is
+  begin
+    return COMPLEX'(L * R.RE, L * R.IM);
+  end function "*";
+
+  function "*" (L : in COMPLEX; R : in REAL) return COMPLEX is
+  begin
+    return COMPLEX'(L.RE * R, L.IM * R);
+  end function "*";
+
+  function "*" (L : in COMPLEX_POLAR; R : in COMPLEX_POLAR)
+    return COMPLEX_POLAR is
+  begin
+    return COMPLEX_POLAR'(L.MAG * R.MAG,
+                          GET_PRINCIPAL_VALUE(L.ARG + R.ARG));
+  end function "*";
+
+  function "*" (L : in REAL; R : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_POLAR'(L * R.MAG, R.ARG);
+  end function "*";
+
+  function "*" (L : in COMPLEX_POLAR; R : in REAL) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_POLAR'(L.MAG * R, L.ARG);
+  end function "*";
+
+  function "/" (L : in COMPLEX; R : in COMPLEX) return COMPLEX is
+    constant D : REAL := R.RE * R.RE + R.IM * R.IM;
+  begin
+    return COMPLEX'((L.RE * R.RE + L.IM * R.IM) / D,
+                    (L.IM * R.RE - L.RE * R.IM) / D);
+  end function "/";
+
+  function "/" (L : in REAL; R : in COMPLEX) return COMPLEX is
+  begin
+    return "/" (CMPLX(L), R);
+  end function "/";
+
+  function "/" (L : in COMPLEX; R : in REAL) return COMPLEX is
+  begin
+    return COMPLEX'(L.RE / R, L.IM / R);
+  end function "/";
+
+  function "/" (L : in COMPLEX_POLAR; R : in COMPLEX_POLAR)
+    return COMPLEX_POLAR is
+  begin
+    return COMPLEX_POLAR'(L.MAG / R.MAG,
+                          GET_PRINCIPAL_VALUE(L.ARG - R.ARG));
+  end function "/";
+
+  function "/" (L : in REAL; R : in COMPLEX_POLAR) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_TO_POLAR(CMPLX(L) / POLAR_TO_COMPLEX(R));
+  end function "/";
+
+  function "/" (L : in COMPLEX_POLAR; R : in REAL) return COMPLEX_POLAR is
+  begin
+    return COMPLEX_POLAR'(L.MAG / R, L.ARG);
+  end function "/";
+
+end package body MATH_COMPLEX;

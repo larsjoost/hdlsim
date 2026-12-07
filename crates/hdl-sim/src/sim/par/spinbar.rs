@@ -38,7 +38,12 @@ impl SpinBarrier {
             let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
             let mut spins = 0u32;
             while self.phase.load(Ordering::Acquire) == phase {
-                spins += 1;
+                // Wrapping: the counter only paces the yield check; a long
+                // round (an oversubscribed box, a partition pumping a huge
+                // batch) runs this loop past u32::MAX, and an overflow panic
+                // here would kill the whole sim long after the deadline
+                // fallback had taken over.
+                spins = spins.wrapping_add(1);
                 if spins & 0xFFF == 0 && std::time::Instant::now() >= deadline {
                     // Oversubscribed (`--jobs` > cores) or very long round:
                     // let the scheduler run the last arriver instead of

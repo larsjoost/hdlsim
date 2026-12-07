@@ -78,7 +78,15 @@ impl<'a> Lower<'a> {
     /// selected name `obj.field`, from the FIELD's own type mark — an
     /// overload taking the field's record type must dispatch (e.g. `-`
     /// on a complex's record-typed `im` field).
-    fn record_unary_op_call_name(&mut self, op: &str, n: &SyntaxNode) -> Option<String> {
+    /// Mirrors `record_op_call_name` for the unary form (`-x`, `abs x`,
+    /// and the operator-designator call `"abs"(x)`): the kernel's flat Un
+    /// negates/inverts the operand's packed bits, which has no VHDL
+    /// meaning on a record. The operand's type comes from
+    /// `operand_record_type` (bare/indexed names) or, for a selected
+    /// name `obj.field`, from the FIELD's own type mark — an overload
+    /// taking the field's record type must dispatch (e.g. `-` on a
+    /// complex's record-typed `im` field).
+    pub(super) fn record_unary_op_call_name(&mut self, op: &str, n: &SyntaxNode) -> Option<String> {
         let fname = op.to_ascii_lowercase();
         if !self.has_visible_fn(&fname) && !self.funcs_ce.contains_key(&fname) {
             return None;
@@ -367,30 +375,41 @@ impl<'a> Lower<'a> {
         match operand {
             Some(o) => {
                 let oe = self.lower_expr(o, env);
-                // `-literal` is a signed universal integer: fold to a
-                // signed-marked literal so ordered comparisons are
-                // signed (`-1 >= 0` is false, not 4294967295 >= 0).
-                if op == UnOp::Neg {
-                    if let Expr::Lit(v) = &oe {
-                        if let Some(n) = v.to_u64() {
-                            let w = v.width().max(1);
-                            let mask = if w >= 64 { u64::MAX } else { (1u64 << w) - 1 };
-                            let neg = (!(n & mask)).wrapping_add(1) & mask;
-                            return Expr::Signed(Box::new(Expr::Lit(Value::from_u64(w, neg))));
-                        }
-                    }
-                }
                 // A user-defined operator overload on a record-typed
                 // operand (e.g. `-` on a record field whose type is
                 // itself a record) must run as a call: the kernel's flat
                 // Un negates the packed record bits, which has no VHDL
-                // meaning.
+                // meaning. This must precede the `-literal` fold below —
+                // a record CONSTANT lowers to a literal, and folding
+                // `-lit` two's-complements the packed fields.
                 if let Some(cname) = self.record_unary_op_call_name(&op_text, o) {
                     return Expr::Call {
                         name: cname,
                         args: vec![oe],
                         shapes: Vec::new(),
                     };
+                }
+                // `-literal` is a signed universal integer: fold to a
+                // signed-marked literal so ordered comparisons are
+                // signed (`-1 >= 0` is false, not 4294967295 >= 0).
+                // A real constant's 64 bits are an IEEE-754 pattern,
+                // not an integer — negate the f64 (the integer path
+                // turned `-MATH_PI` into the bit two's-complement
+                // read as a real, 1.38e19, and the design's
+                // angle-reduction walk never terminated).
+                if op == UnOp::Neg {
+                    if let Expr::Lit(v) = &oe {
+                        if v.real {
+                            if let Some(x) = v.to_f64() {
+                                return Expr::Lit(Value::from_f64(-x));
+                            }
+                        } else if let Some(n) = v.to_u64() {
+                            let w = v.width().max(1);
+                            let mask = if w >= 64 { u64::MAX } else { (1u64 << w) - 1 };
+                            let neg = (!(n & mask)).wrapping_add(1) & mask;
+                            return Expr::Signed(Box::new(Expr::Lit(Value::from_u64(w, neg))));
+                        }
+                    }
                 }
                 Expr::Un {
                     op,

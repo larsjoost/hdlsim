@@ -37,6 +37,7 @@ mod funcs;
 mod guards;
 mod image;
 mod introspect;
+mod local_slot;
 mod memfile;
 mod observe;
 pub mod par;
@@ -330,6 +331,10 @@ pub struct Simulator {
     fn_stack: std::cell::RefCell<Vec<usize>>,
     /// Names of the call chain captured at latch time (`fn_stack` clone).
     fn_chain: std::cell::RefCell<Vec<String>>,
+    /// Loop guards tripped (`exec_for`'s 1M-iteration ceiling): function
+    /// name → trip count. Reported as warnings by the pump — the loop's
+    /// result is truncated, which the design must see.
+    loop_guard_hits: std::cell::RefCell<std::collections::HashMap<String, u64>>,
     /// Graceful memory guard (`--max-mem-mb` in MiB): exceeding it
     /// stops the run with an actionable diagnostic instead of an OOM kill.
     max_mem_kb: Option<u64>,
