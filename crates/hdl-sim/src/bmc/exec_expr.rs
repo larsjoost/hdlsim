@@ -222,9 +222,12 @@ impl<'e, 'a> Exec<'e, 'a> {
     fn eval_to_int(&mut self, e: &Expr) -> Result<Val, String> {
         let v = self.eval(e)?;
         let b = &self.enc.b;
+        // A signed-marked operand (the lowering wraps conv_integer's
+        // signed-typed argument in Expr::Signed) sign-extends: reading
+        // the two's-complement bits unsigned decoded 10-bit -107 as +917.
         Ok(Val {
-            bits: extend(b, &v.bits, 32, false),
-            signed: false,
+            bits: extend(b, &v.bits, 32, v.signed),
+            signed: v.signed,
         })
     }
 
