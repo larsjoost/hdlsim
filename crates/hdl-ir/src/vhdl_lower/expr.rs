@@ -221,13 +221,76 @@ impl<'a> Lower<'a> {
                 Expr::Sig(s) => {
                     return self.sig_type.get(s).cloned().unwrap_or_default();
                 }
-                Expr::Signed(e)
-                | Expr::Resize { e, .. }
-                | Expr::Sel { e, .. }
-                | Expr::Idx { e, .. } => cur = e,
+                Expr::Signed(e) | Expr::Resize { e, .. } | Expr::Idx { e, .. } => cur = e,
+                Expr::Sel { .. } => return self.sel_chain_type_mark(cur),
                 _ => return String::new(),
             }
         }
+    }
+
+    /// Type mark of a select chain rooted at a record / array-of-record
+    /// object: a select CHANGES the type (a record field's mark is the
+    /// field's own, an array element's the element's). Walking through to
+    /// the root returned the root's mark, so a
+    /// `conv_normalized(data.re, ...)` actual carried `complex` instead of
+    /// `real` and the runtime type filter re-picked the complex overload
+    /// at every nesting level — mutual recursion between the overloads.
+    /// Falls back to the root's mark (the pre-fix behavior, correct for
+    /// slices of vectors) when the select cannot be resolved statically.
+    fn sel_chain_type_mark(&self, e: &Expr) -> String {
+        // Unwind the Sel chain to the root, then resolve root-outward.
+        let mut sels: Vec<(&Expr, &Expr)> = Vec::new();
+        let mut cur = e;
+        let root = loop {
+            match cur {
+                Expr::Sel { e, msb, lsb } => {
+                    sels.push((msb.as_ref(), lsb.as_ref()));
+                    cur = e;
+                }
+                Expr::Sig(s) => break *s,
+                _ => return String::new(),
+            }
+        };
+        // The root's record mark: formals via `map_slot_records`, signals
+        // via the same machinery. An array-of-records root's first select
+        // indexes the array (element mark); only deeper selects address
+        // the element's fields.
+        let elem_array = self.sig_elem_rec.get(&root).cloned();
+        let mut cur_mark = match self.sig_rec.get(&root).cloned() {
+            Some(m) => m,
+            None => match elem_array.clone() {
+                Some(en) => en,
+                None => return self.sig_type.get(&root).cloned().unwrap_or_default(),
+            },
+        };
+        for (i, (msb, lsb)) in sels.iter().enumerate() {
+            if i == 0 && elem_array.is_some() {
+                continue;
+            }
+            match self.types.get(&cur_mark) {
+                Some(TypeInfo::Record { .. }) => {
+                    let (Expr::Lit(m), Expr::Lit(l)) = (msb, lsb) else {
+                        // Dynamic bounds inside a record: the select is not
+                        // statically a field — no mark hint (width rules
+                        // decide, the pre-shape-bind behavior).
+                        return String::new();
+                    };
+                    let (Some(m), Some(l)) = (m.to_u64(), l.to_u64()) else {
+                        return String::new();
+                    };
+                    match self.record_field_ty_at_offset(&cur_mark, l, m) {
+                        Some(t) => cur_mark = t,
+                        None => return String::new(),
+                    }
+                }
+                Some(TypeInfo::Array {
+                    elem_name: Some(en),
+                    ..
+                }) => cur_mark = en.clone(),
+                _ => return String::new(),
+            }
+        }
+        cur_mark
     }
 
     /// A type-conversion argument's target mark (`std_ulogic_vector(y)`):
