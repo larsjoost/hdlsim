@@ -45,17 +45,29 @@ impl LibraryManager {
         let mut found = false;
         if !stem_cands.is_empty() {
             found = self.try_candidates(design, name, lname, stem_cands)?;
-            // A package body may live in a file whose stem differs from the
-            // unit name (`complex_pkg_body.vhd` declares unit `complex_pkg`):
-            // the stem index cannot see it. When the stem hit resolved a
-            // package, fall through to the declared-unit index so the body's
-            // file compiles too — a skipped body leaves every subprogram it
-            // defines bodiless (each call silently returns the default).
-            if found && !design.packages.contains_key(lname) {
+            // The stem hit compiled this unit's file. A package body may
+            // live in a file whose stem differs from the unit name
+            // (`complex_pkg_body.vhd` declares unit `complex_pkg`) — the
+            // stem index cannot see it. When the compiled package still
+            // holds bodiless (spec-only) subprograms, fall through to the
+            // content scan so the body's file compiles too; a fully-bodied
+            // package is done — scanning could only add foreign same-named
+            // units. A skipped body leaves every subprogram it defines
+            // bodiless (each call silently returns the default).
+            if found && !self.package_needs_body(design, lname) {
                 return Ok(true);
             }
         }
         self.resolve_declared_index(design, name, lname, pi, found)
+    }
+
+    /// Whether the resolved package still declares subprograms without
+    /// bodies (the body file may not have been compiled yet).
+    fn package_needs_body(&self, design: &Design, lname: &str) -> bool {
+        design
+            .packages
+            .get(lname)
+            .is_some_and(|p| p.functions.iter().any(|f| hdl_ir::is_bodiless(&f.body)))
     }
 
     /// Declared-unit-index half of [`Self::resolve_in_library`]: the
@@ -80,13 +92,23 @@ impl LibraryManager {
             .map(|v| v.iter().filter(|(i, _)| *i == pi).cloned().collect())
             .unwrap_or_default();
         if !idx_cands.is_empty() && self.try_candidates(design, name, lname, idx_cands)? {
-            found = true;
-            if !design.packages.contains_key(lname) {
-                return Ok(true);
-            }
+            // An in-memory provider's full file set is known up front and
+            // the entry's file compiles spec+body together — re-resolving
+            // it (the scan below) re-parses built-in packages and can
+            // replace the merged spec+body entry with a stub-only one, so
+            // return here regardless of unit kind.
+            return Ok(true);
         }
         // Last scoped chance: a unit whose name differs from its file name
-        // (multi-unit files) — parse-scan this library once.
+        // (multi-unit files) — parse-scan this library once. When we fell
+        // through from a stem hit whose package still holds bodiless
+        // subprograms (a body file the stem index cannot see), compile
+        // scan candidates only when unambiguous: exactly one candidate
+        // not yet compiled, named after the unit (the `p_body.vhd`
+        // convention). A unit with several same-named files — test
+        // corpora ship dialect variants — stays as it is: compiling
+        // foreign bodies into a working pool poisons overload dispatch.
+        let from_incomplete_stem = stem_found && self.package_needs_body(design, lname);
         if !self.lib_scanned.contains(&pi) {
             self.scan_provider_into_index(pi);
             let scan_cands: Vec<(usize, PathBuf)> = self
@@ -94,6 +116,31 @@ impl LibraryManager {
                 .get(lname)
                 .map(|v| v.iter().filter(|(i, _)| *i == pi).cloned().collect())
                 .unwrap_or_default();
+            if from_incomplete_stem {
+                let new_cands: Vec<_> = scan_cands
+                    .iter()
+                    .filter(|(_, path)| {
+                        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                        !self.compiled.contains(&canon)
+                    })
+                    .cloned()
+                    .collect();
+                let stem_ok = new_cands.len() == 1
+                    && new_cands[0]
+                        .1
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| {
+                            let s = s.to_ascii_lowercase();
+                            s.starts_with(lname)
+                                && s[lname.len()..]
+                                    .starts_with(|c: char| !c.is_ascii_alphanumeric())
+                        });
+                if !stem_ok {
+                    return Ok(found);
+                }
+                return Ok(self.try_candidates(design, name, lname, new_cands)? || found);
+            }
             if !scan_cands.is_empty() && self.try_candidates(design, name, lname, scan_cands)? {
                 found = true;
             }
