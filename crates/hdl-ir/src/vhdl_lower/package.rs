@@ -92,6 +92,9 @@ impl<'a> Lower<'a> {
             }
             None => cands.push(f),
         }
+        // A body's suspension answer feeds the `call_suspends` memo; a
+        // stub→body replacement (or a new overload) can change it.
+        self.suspends_cache.clear();
     }
 
     pub(super) fn merge_package(&mut self, p: &PackageIr, item: Option<&str>, force: bool) {

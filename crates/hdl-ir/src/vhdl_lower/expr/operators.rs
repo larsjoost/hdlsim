@@ -246,6 +246,7 @@ impl<'a> Lower<'a> {
             .entry(mangled.clone())
             .or_default()
             .push(std::rc::Rc::new(ce_spec));
+        self.suspends_cache.clear();
         mangled
     }
 
