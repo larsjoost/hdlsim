@@ -42,9 +42,47 @@ impl LibraryManager {
             .get(lname)
             .map(|v| v.iter().filter(|(i, _)| *i == pi).cloned().collect())
             .unwrap_or_default();
-        if !stem_cands.is_empty() && self.try_candidates(design, name, lname, stem_cands)? {
-            return Ok(true);
+        let mut found = false;
+        if !stem_cands.is_empty() {
+            found = self.try_candidates(design, name, lname, stem_cands)?;
+            // The stem hit compiled this unit's file. A package body may
+            // live in a file whose stem differs from the unit name
+            // (`complex_pkg_body.vhd` declares unit `complex_pkg`) — the
+            // stem index cannot see it. When the compiled package still
+            // holds bodiless (spec-only) subprograms, fall through to the
+            // content scan so the body's file compiles too; a fully-bodied
+            // package is done — scanning could only add foreign same-named
+            // units. A skipped body leaves every subprogram it defines
+            // bodiless (each call silently returns the default).
+            if found && !self.package_needs_body(design, lname) {
+                return Ok(true);
+            }
         }
+        self.resolve_declared_index(design, name, lname, pi, found)
+    }
+
+    /// Whether the resolved package still declares subprograms without
+    /// bodies (the body file may not have been compiled yet).
+    fn package_needs_body(&self, design: &Design, lname: &str) -> bool {
+        design
+            .packages
+            .get(lname)
+            .is_some_and(|p| p.functions.iter().any(|f| hdl_ir::is_bodiless(&f.body)))
+    }
+
+    /// Declared-unit-index half of [`Self::resolve_in_library`]: the
+    /// eagerly-indexed in-memory entries, then a one-time content scan of
+    /// the library for units whose name differs from their file name
+    /// (multi-unit files). Returns the final resolution verdict.
+    fn resolve_declared_index(
+        &mut self,
+        design: &mut Design,
+        name: &str,
+        lname: &str,
+        pi: usize,
+        stem_found: bool,
+    ) -> Result<bool, String> {
+        let mut found = stem_found;
         // In-memory (built-in) providers are indexed eagerly; directory
         // providers land here after their content scan below.
         self.ensure_index();
@@ -54,10 +92,23 @@ impl LibraryManager {
             .map(|v| v.iter().filter(|(i, _)| *i == pi).cloned().collect())
             .unwrap_or_default();
         if !idx_cands.is_empty() && self.try_candidates(design, name, lname, idx_cands)? {
+            // An in-memory provider's full file set is known up front and
+            // the entry's file compiles spec+body together — re-resolving
+            // it (the scan below) re-parses built-in packages and can
+            // replace the merged spec+body entry with a stub-only one, so
+            // return here regardless of unit kind.
             return Ok(true);
         }
         // Last scoped chance: a unit whose name differs from its file name
-        // (multi-unit files) — parse-scan this library once.
+        // (multi-unit files) — parse-scan this library once. When we fell
+        // through from a stem hit whose package still holds bodiless
+        // subprograms (a body file the stem index cannot see), compile
+        // scan candidates only when unambiguous: exactly one candidate
+        // not yet compiled, named after the unit (the `p_body.vhd`
+        // convention). A unit with several same-named files — test
+        // corpora ship dialect variants — stays as it is: compiling
+        // foreign bodies into a working pool poisons overload dispatch.
+        let from_incomplete_stem = stem_found && self.package_needs_body(design, lname);
         if !self.lib_scanned.contains(&pi) {
             self.scan_provider_into_index(pi);
             let scan_cands: Vec<(usize, PathBuf)> = self
@@ -65,11 +116,66 @@ impl LibraryManager {
                 .get(lname)
                 .map(|v| v.iter().filter(|(i, _)| *i == pi).cloned().collect())
                 .unwrap_or_default();
+            if from_incomplete_stem {
+                let new_cands: Vec<_> = scan_cands
+                    .iter()
+                    .filter(|(_, path)| {
+                        let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                        !self.compiled.contains(&canon)
+                    })
+                    .cloned()
+                    .collect();
+                let stem_ok = new_cands.len() == 1
+                    && new_cands[0]
+                        .1
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| {
+                            let s = s.to_ascii_lowercase();
+                            s.starts_with(lname)
+                                && s[lname.len()..]
+                                    .starts_with(|c: char| !c.is_ascii_alphanumeric())
+                        });
+                if !stem_ok {
+                    return Ok(found);
+                }
+                return Ok(self.try_candidates(design, name, lname, new_cands)? || found);
+            }
             if !scan_cands.is_empty() && self.try_candidates(design, name, lname, scan_cands)? {
-                return Ok(true);
+                found = true;
             }
         }
-        Ok(false)
+        Ok(found)
+    }
+
+    /// Library-qualified half of [`Self::resolve_opts`]: `lib.unit` (and
+    /// `lib.unit/arch`) resolves inside `lib` first. Returns the base name
+    /// the rest of the staged lookup keys on (the module name — the unit
+    /// part — what the module-name checks and the elaborator's top lookup
+    /// match) and whether resolution is already complete. When the library
+    /// is unknown or lacks the unit, the plain module name falls back
+    /// through the staged lookup (same fallback as `use lib.unit`), which
+    /// reports everything that was searched.
+    fn resolve_library_qualified(
+        &mut self,
+        design: &mut Design,
+        base: String,
+        want_arch: &Option<String>,
+    ) -> Result<(String, bool), String> {
+        let Some((lib, unit)) = base.split_once('.') else {
+            return Ok((base, false));
+        };
+        if lib.is_empty() || unit.is_empty() {
+            return Ok((base, false));
+        }
+        let (unit_name, unit_module) = match want_arch {
+            Some(a) => (unit.to_string(), format!("{unit}/{a}")),
+            None => (unit.to_string(), unit.to_string()),
+        };
+        if self.resolve_in_library(design, &unit_module, &unit_name, lib)? {
+            return Ok((unit_module, true));
+        }
+        Ok((unit_module, false))
     }
 
     /// The file that defines `unit` according to the library index, if any.
@@ -118,30 +224,23 @@ impl LibraryManager {
         // and the elaborator's top lookup match — so the rest of the staged
         // lookup keys on the unit part. `lib.unit/arch` selects the
         // architecture the same way as an unqualified top.
-        let base = match base.split_once('.') {
-            Some((lib, unit)) if !lib.is_empty() && !unit.is_empty() => {
-                let (unit_name, unit_module) = match &want_arch {
-                    Some(a) => (unit.to_string(), format!("{unit}/{a}")),
-                    None => (unit.to_string(), unit.to_string()),
-                };
-                if self.resolve_in_library(design, &unit_module, &unit_name, lib)? {
-                    return Ok(true);
-                }
-                // The library is unknown or lacks the unit: fall back to the
-                // plain unit name (same fallback as `use lib.unit`), which
-                // reports everything that was searched.
-                unit_module
-            }
-            _ => base,
-        };
+        let (base, done) = self.resolve_library_qualified(design, base, &want_arch)?;
+        if done {
+            return Ok(true);
+        }
         // Staged lookup: cheap file-stem index (no parsing) → in-memory
         // built-ins → full parse scan of directory providers → project search.
         self.ensure_stem_index();
+        let mut stem_found = false;
         if let Some(cands) = self.stem_index.get(&base).cloned() {
             if self.progress {
                 eprintln!("  resolving '{name}' via library index (file-name match)");
             }
-            if self.try_candidates(design, &base, &base, cands)? {
+            stem_found = self.try_candidates(design, &base, &base, cands)?;
+            // Same rule as `resolve_in_library`: a stem hit on a package must
+            // still consult the declared-unit index — the package body may
+            // live in a file whose stem differs from the unit name.
+            if stem_found && !design.packages.contains_key(&base) {
                 return Ok(true);
             }
         }
@@ -155,6 +254,13 @@ impl LibraryManager {
         }
         let candidates = self.index.get(&base).cloned();
         if candidates.is_none() {
+            // The stem candidates already put the unit on the design (a
+            // package whose body is not in any scanned file): the lookups
+            // below would report not-found for the body file — keep the
+            // stem resolution.
+            if stem_found {
+                return Ok(true);
+            }
             // Out-of-the-box fallback: search the project roots (cwd, input
             // file dirs) for a file defining this unit.
             if let Some(found) = self.resolve_via_project_search(
@@ -169,9 +275,14 @@ impl LibraryManager {
             return Err(self.resolve_not_found_error(name));
         }
         if let Some(cands) = candidates {
-            return self.try_candidates(design, &base, &base, cands);
+            if self.try_candidates(design, &base, &base, cands)? {
+                return Ok(true);
+            }
+            // Scan candidates all failed to compile; the stem candidates
+            // still put the unit on the design.
+            return Ok(stem_found);
         }
-        Ok(false)
+        Ok(stem_found)
     }
 
     /// The project-search fallback of `resolve_opts`: search the project

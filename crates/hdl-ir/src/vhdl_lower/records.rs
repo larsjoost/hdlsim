@@ -84,6 +84,36 @@ impl<'a> Lower<'a> {
         Some(cur)
     }
 
+    /// Type mark of the field whose bit range contains `[lsb, msb]` in
+    /// record type `tn` — the inverse of [`Self::record_field_offset`]'s
+    /// packing (fields packed first-declared = MSB). Matches a full-field
+    /// select exactly and a sub-slice of a field by containment (a slice
+    /// keeps the field's own type). `None` when `tn` is not a record or no
+    /// field's range contains the window.
+    pub(super) fn record_field_ty_at_offset(&self, tn: &str, lsb: u64, msb: u64) -> Option<String> {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
+            return None;
+        };
+        if fields.is_empty() {
+            return None;
+        }
+        let total: usize = fields.iter().map(|f| f.1).sum();
+        let mut run = 0usize;
+        for (fn_, w, _) in fields {
+            let w = *w;
+            let flo = (total - run - w) as u64;
+            let fhi = (total - run) as u64 - 1;
+            if lsb >= flo && msb <= fhi && msb >= lsb {
+                return self
+                    .rec_field_ty
+                    .get(&(tn.to_string(), fn_.clone()))
+                    .cloned();
+            }
+            run += w;
+        }
+        None
+    }
+
     /// Offset (lsb, width) of a (possibly nested) record field path inside
     /// record type `tn`; fields are packed first-declared = MSB.
     pub(super) fn record_field_offset(&self, tn: &str, segs: &[&str]) -> Option<(usize, usize)> {

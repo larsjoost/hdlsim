@@ -177,136 +177,225 @@ impl<'a> Lower<'a> {
     /// (`report_fn_recursion`), and an error/failure assert replays at
     /// t=0 exactly as the LRM reports an elaboration failure — both loud,
     /// so deferral cannot turn them into a silently wrong constant.
-    pub(in crate::vhdl_lower) fn refs_misexecuted_calls(&self, ex: &Expr) -> bool {
-        self.expr_suspends(ex, &mut HashSet::new())
+    pub(in crate::vhdl_lower) fn refs_misexecuted_calls(&mut self, ex: &Expr) -> bool {
+        let mut visited = HashSet::new();
+        expr_suspends_in(
+            ex,
+            &self.funcs,
+            &self.funcs_ce,
+            &mut self.suspends_cache,
+            &mut visited,
+        )
     }
+}
+/// The transitive suspend walk, as free functions over the registry maps.
+/// Free-standing (not methods on `Lower`) so the walk borrows the maps
+/// while the memo writes only the cache — the split keeps the borrow
+/// checker happy without deep-cloning candidate lists.
+///
+/// Memoization note: the design's package bodies make the walk expensive
+/// (every call site re-walked every reachable body — the 106s→384s
+/// elaboration regression), so a top-level, path-free `call_suspends_in`
+/// result is cached and the registry is scanned once per designator.
+/// Nested entries (inside a walk) stay uncached: in a call cycle the
+/// answer is path-dependent (`f→g→f` blocks the inner `f`), so only the
+/// outermost entry, whose answer depends solely on the registry, is
+/// memoized. `register_func` clears the cache when a body registers.
+type FuncMap = HashMap<String, Vec<FuncIr>>;
+type CeMap = HashMap<String, Vec<std::rc::Rc<FuncIr>>>;
+type SuspCache = HashMap<String, bool>;
 
-    fn expr_suspends(&self, ex: &Expr, visited: &mut HashSet<String>) -> bool {
-        match ex {
-            Expr::Call { name, args, .. } => {
-                self.call_suspends(name, visited)
-                    || args.iter().any(|a| self.expr_suspends(a, visited))
-            }
-            Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } => false,
-            Expr::Bin { l, r, .. } => {
-                self.expr_suspends(l, visited) || self.expr_suspends(r, visited)
-            }
-            Expr::Un { e, .. } | Expr::Signed(e) | Expr::ToInt(e) | Expr::ToString { e, .. } => {
-                self.expr_suspends(e, visited)
-            }
-            Expr::Cond { c, t, e } => {
-                self.expr_suspends(c, visited)
-                    || self.expr_suspends(t, visited)
-                    || self.expr_suspends(e, visited)
-            }
-            Expr::Concat(v) => v.iter().any(|e| self.expr_suspends(e, visited)),
-            Expr::Stream { e, .. } => self.expr_suspends(e, visited),
-            Expr::Replicate { count, e } => {
-                self.expr_suspends(count, visited) || self.expr_suspends(e, visited)
-            }
-            Expr::Sel { e, msb, lsb } => {
-                self.expr_suspends(e, visited)
-                    || self.expr_suspends(msb, visited)
-                    || self.expr_suspends(lsb, visited)
-            }
-            Expr::Idx { e, i } => self.expr_suspends(e, visited) || self.expr_suspends(i, visited),
-            Expr::Rising(e) | Expr::Falling(e) | Expr::Prev(e) | Expr::Resize { e, .. } => {
-                self.expr_suspends(e, visited)
-            }
+fn expr_suspends_in(
+    ex: &Expr,
+    funcs: &FuncMap,
+    funcs_ce: &CeMap,
+    cache: &mut SuspCache,
+    visited: &mut HashSet<String>,
+) -> bool {
+    match ex {
+        Expr::Call { name, args, .. } => {
+            call_suspends_in(name, funcs, funcs_ce, cache, visited)
+                || args
+                    .iter()
+                    .any(|a| expr_suspends_in(a, funcs, funcs_ce, cache, visited))
+        }
+        Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } => false,
+        Expr::Bin { l, r, .. } => {
+            expr_suspends_in(l, funcs, funcs_ce, cache, visited)
+                || expr_suspends_in(r, funcs, funcs_ce, cache, visited)
+        }
+        Expr::Un { e, .. } | Expr::Signed(e) | Expr::ToInt(e) | Expr::ToString { e, .. } => {
+            expr_suspends_in(e, funcs, funcs_ce, cache, visited)
+        }
+        Expr::Cond { c, t, e } => {
+            expr_suspends_in(c, funcs, funcs_ce, cache, visited)
+                || expr_suspends_in(t, funcs, funcs_ce, cache, visited)
+                || expr_suspends_in(e, funcs, funcs_ce, cache, visited)
+        }
+        Expr::Concat(v) => v
+            .iter()
+            .any(|e| expr_suspends_in(e, funcs, funcs_ce, cache, visited)),
+        Expr::Stream { e, .. } => expr_suspends_in(e, funcs, funcs_ce, cache, visited),
+        Expr::Replicate { count, e } => {
+            expr_suspends_in(count, funcs, funcs_ce, cache, visited)
+                || expr_suspends_in(e, funcs, funcs_ce, cache, visited)
+        }
+        Expr::Sel { e, msb, lsb } => {
+            expr_suspends_in(e, funcs, funcs_ce, cache, visited)
+                || expr_suspends_in(msb, funcs, funcs_ce, cache, visited)
+                || expr_suspends_in(lsb, funcs, funcs_ce, cache, visited)
+        }
+        Expr::Idx { e, i } => {
+            expr_suspends_in(e, funcs, funcs_ce, cache, visited)
+                || expr_suspends_in(i, funcs, funcs_ce, cache, visited)
+        }
+        Expr::Rising(e) | Expr::Falling(e) | Expr::Prev(e) | Expr::Resize { e, .. } => {
+            expr_suspends_in(e, funcs, funcs_ce, cache, visited)
         }
     }
+}
 
-    /// Whether any registered overload of `name` (a real body, not a
-    /// forward-reference stub) suspends, directly or through nested
-    /// calls. Name-keyed `visited` keeps the walk cycle-safe: the
-    /// question is only whether SOME overload might suspend, so legal
-    /// cross-overload calling (`conv_db(float_t)` calling
-    /// `conv_db(real)`) cannot read as a finding.
-    fn call_suspends(&self, name: &str, visited: &mut HashSet<String>) -> bool {
-        let key = name.to_ascii_lowercase();
-        if !visited.insert(key.clone()) {
-            return false;
-        }
-        let found = self
-            .funcs
-            .get(&key)
-            .is_some_and(|c| c.iter().any(|f| self.stmt_suspends(&f.body, visited)))
-            || self
-                .funcs_ce
-                .get(&key)
-                .is_some_and(|c| c.iter().any(|f| self.stmt_suspends(&f.body, visited)));
-        visited.remove(&key);
-        found
+/// Whether any registered overload of `name` (a real body, not a
+/// forward-reference stub) suspends, directly or through nested calls.
+/// Name-keyed `visited` keeps the walk cycle-safe: the question is only
+/// whether SOME overload might suspend, so legal cross-overload calling
+/// (`conv_db(float_t)` calling `conv_db(real)`) cannot read as a finding.
+fn call_suspends_in(
+    name: &str,
+    funcs: &FuncMap,
+    funcs_ce: &CeMap,
+    cache: &mut SuspCache,
+    visited: &mut HashSet<String>,
+) -> bool {
+    let key = name.to_ascii_lowercase();
+    if !visited.insert(key.clone()) {
+        return false;
     }
-
-    fn stmt_suspends(&self, s: &Stmt, visited: &mut HashSet<String>) -> bool {
-        match s {
-            Stmt::Wait { .. } | Stmt::WaitUntil { .. } | Stmt::Delay { .. } => true,
-            Stmt::Block(ss) => ss.iter().any(|s| self.stmt_suspends(s, visited)),
-            Stmt::If { cond, then, els } => {
-                self.expr_suspends(cond, visited)
-                    || self.stmt_suspends(then, visited)
-                    || els
-                        .as_deref()
-                        .is_some_and(|e| self.stmt_suspends(e, visited))
-            }
-            Stmt::Case { items, default, .. } => {
-                items.iter().any(|(_, s)| self.stmt_suspends(s, visited))
-                    || default
-                        .as_deref()
-                        .is_some_and(|d| self.stmt_suspends(d, visited))
-            }
-            Stmt::For {
-                init,
-                cond,
-                step,
-                body,
-            } => {
-                self.stmt_suspends(init, visited)
-                    || self.expr_suspends(cond, visited)
-                    || self.stmt_suspends(step, visited)
-                    || self.stmt_suspends(body, visited)
-            }
-            Stmt::Repeat { count, body } => {
-                self.expr_suspends(count, visited) || self.stmt_suspends(body, visited)
-            }
-            Stmt::SysCall { name, args, .. } => {
-                self.syscall_suspends(name, args)
-                    || args.iter().any(|a| self.expr_suspends(a, visited))
-            }
-            Stmt::Assign { lhs, rhs, .. }
-            | Stmt::AssignDelayed { lhs, rhs, .. }
-            | Stmt::ProcContAssign { lhs, rhs } => {
-                self.expr_suspends(lhs, visited) || self.expr_suspends(rhs, visited)
-            }
-            Stmt::ExprStmt(e) => self.expr_suspends(e, visited),
-            Stmt::Return(e) => self.expr_suspends(e, visited),
-            Stmt::Deassign { lhs } => self.expr_suspends(lhs, visited),
-            Stmt::Spanned { inner, .. } => self.stmt_suspends(inner, visited),
-            Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::Null => false,
+    let found = if visited.len() == 1 {
+        if let Some(&hit) = cache.get(&key) {
+            hit
+        } else {
+            let f = call_suspends_scan_in(&key, funcs, funcs_ce, cache, visited);
+            cache.insert(key.clone(), f);
+            f
         }
+    } else {
+        call_suspends_scan_in(&key, funcs, funcs_ce, cache, visited)
+    };
+    visited.remove(&key);
+    found
+}
+
+/// The uncached transitive scan behind [`call_suspends_in`]: whether any
+/// registered overload of `key` suspends, directly or through nested calls.
+fn call_suspends_scan_in(
+    key: &str,
+    funcs: &FuncMap,
+    funcs_ce: &CeMap,
+    cache: &mut SuspCache,
+    visited: &mut HashSet<String>,
+) -> bool {
+    funcs.get(key).is_some_and(|c| {
+        c.iter()
+            .any(|f| stmt_suspends_in(&f.body, funcs, funcs_ce, cache, visited))
+    }) || funcs_ce.get(key).is_some_and(|c| {
+        c.iter()
+            .any(|f| stmt_suspends_in(&f.body, funcs, funcs_ce, cache, visited))
+    })
+}
+
+fn stmt_suspends_in(
+    s: &Stmt,
+    funcs: &FuncMap,
+    funcs_ce: &CeMap,
+    cache: &mut SuspCache,
+    visited: &mut HashSet<String>,
+) -> bool {
+    match s {
+        Stmt::Wait { .. } | Stmt::WaitUntil { .. } | Stmt::Delay { .. } => true,
+        Stmt::Block(ss) => ss
+            .iter()
+            .any(|s| stmt_suspends_in(s, funcs, funcs_ce, cache, visited)),
+        Stmt::If { cond, then, els } => {
+            expr_suspends_in(cond, funcs, funcs_ce, cache, visited)
+                || stmt_suspends_in(then, funcs, funcs_ce, cache, visited)
+                || els
+                    .as_deref()
+                    .is_some_and(|e| stmt_suspends_in(e, funcs, funcs_ce, cache, visited))
+        }
+        Stmt::Case { items, default, .. } => {
+            items
+                .iter()
+                .any(|(_, s)| stmt_suspends_in(s, funcs, funcs_ce, cache, visited))
+                || default
+                    .as_deref()
+                    .is_some_and(|d| stmt_suspends_in(d, funcs, funcs_ce, cache, visited))
+        }
+        Stmt::Repeat { count, body } => {
+            expr_suspends_in(count, funcs, funcs_ce, cache, visited)
+                || stmt_suspends_in(body, funcs, funcs_ce, cache, visited)
+        }
+        Stmt::For {
+            init,
+            cond,
+            step,
+            body,
+        } => {
+            stmt_suspends_in(init, funcs, funcs_ce, cache, visited)
+                || expr_suspends_in(cond, funcs, funcs_ce, cache, visited)
+                || stmt_suspends_in(step, funcs, funcs_ce, cache, visited)
+                || stmt_suspends_in(body, funcs, funcs_ce, cache, visited)
+        }
+        _ => stmt_suspends_leaf(s, funcs, funcs_ce, cache, visited),
     }
+}
 
-    /// Whether a statement-position SysCall misexecutes when the runtime
-    /// evaluates the initializer's function body: a user procedure call
-    /// is skipped by the function-body executor (`FnRunner::exec`
-    /// handles only `$`-prefixed kernel ops — the call would be silently
-    /// dropped, its `inout`/`out` writes lost). `report`/`assert` are
-    /// deferrable: the kernel replays them during the deferred fold
-    /// (`FnRunner` latches, the pump reports; error/failure stops the run
-    /// exactly like the LRM's elaboration abort), so deferral never hides
-    /// a firing assert. Non-`$` names are user procedures (e.g. the
-    /// `math_real` randomizer) — structurally unrunnable at const-eval
-    /// time, so the refusal keeps the initializer from silently binding a
-    /// garbage value (W0401). `$`-prefixed kernel ops run normally.
-    fn syscall_suspends(&self, name: &str, _args: &[Expr]) -> bool {
-        match name {
-            "report" | "assert" => false,
-            // The IEEE math_real randomizer: the kernel executes it as a
-            // builtin on the frame slots (both the function runner and the
-            // process executor), so a `uniform`-seeded initializer folds.
-            n if n.eq_ignore_ascii_case("uniform") => false,
-            _ => !name.starts_with('$'),
+/// Tail arms of the statement walk (leaf/assign forms — split off to keep
+/// the dispatcher under the ratchet's function-size line).
+fn stmt_suspends_leaf(
+    s: &Stmt,
+    funcs: &FuncMap,
+    funcs_ce: &CeMap,
+    cache: &mut SuspCache,
+    visited: &mut HashSet<String>,
+) -> bool {
+    match s {
+        Stmt::SysCall { name, args, .. } => {
+            syscall_suspends(name)
+                || args
+                    .iter()
+                    .any(|a| expr_suspends_in(a, funcs, funcs_ce, cache, visited))
         }
+        Stmt::Assign { lhs, rhs, .. }
+        | Stmt::AssignDelayed { lhs, rhs, .. }
+        | Stmt::ProcContAssign { lhs, rhs } => {
+            expr_suspends_in(lhs, funcs, funcs_ce, cache, visited)
+                || expr_suspends_in(rhs, funcs, funcs_ce, cache, visited)
+        }
+        Stmt::ExprStmt(e) => expr_suspends_in(e, funcs, funcs_ce, cache, visited),
+        Stmt::Return(e) => expr_suspends_in(e, funcs, funcs_ce, cache, visited),
+        Stmt::Deassign { lhs } => expr_suspends_in(lhs, funcs, funcs_ce, cache, visited),
+        Stmt::Spanned { inner, .. } => stmt_suspends_in(inner, funcs, funcs_ce, cache, visited),
+        _ => false, // unreachable from the dispatcher; keeps the leaf exhaustive
+    }
+}
+
+/// Whether a statement-position SysCall misexecutes when the runtime
+/// evaluates the initializer's function body: a user procedure call is
+/// skipped by the function-body executor (`FnRunner::exec` handles only
+/// `$`-prefixed kernel ops — the call would be silently dropped, its
+/// `inout`/`out` writes lost). `report`/`assert` are deferrable: the
+/// kernel replays them during the deferred fold (`FnRunner` latches, the
+/// pump reports; error/failure stops the run exactly like the LRM's
+/// elaboration abort), so deferral never hides a firing assert. Non-`$`
+/// names are user procedures (e.g. the `math_real` randomizer) —
+/// structurally unrunnable at const-eval time, so the refusal keeps the
+/// initializer from silently binding a garbage value (W0401).
+/// `$`-prefixed kernel ops run normally.
+fn syscall_suspends(name: &str) -> bool {
+    match name {
+        "report" | "assert" => false,
+        n if n.eq_ignore_ascii_case("uniform") => false,
+        _ => !name.starts_with('$'),
     }
 }
