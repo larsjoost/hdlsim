@@ -7,6 +7,7 @@ use super::*;
 mod alias;
 mod const_runtime;
 mod constant;
+mod fn_constant;
 mod prot;
 mod signal;
 

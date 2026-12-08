@@ -227,6 +227,13 @@ impl<'a> Lower<'a> {
         }
         fd.slots.push((n.clone(), w));
         self.names.insert(n.clone(), id);
+        // Declare-time record typing (see `map_slot_records_one`): a later
+        // declarative item can select this local's fields before the map
+        // pass runs.
+        if let Some(tm) = &tmark {
+            let tn = self.kw(tm);
+            self.map_slot_records_one(id, &tn);
+        }
         self.sig_signed.insert(id, signed);
         self.sig_width.insert(id, w);
         self.record_obj_shape(id, tmark, constraint);
