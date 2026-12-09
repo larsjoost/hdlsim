@@ -11,6 +11,7 @@
 use super::stop;
 use super::{Ev, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
+use hdl_ir::elab::FlatSigId;
 use hdl_ir::fmt_time;
 use hdl_ir::{ProcKind, Sens};
 use hdl_syntax::source::Span;
@@ -441,6 +442,25 @@ impl Simulator {
                 list.push(ev);
                 v.insert(list);
             }
+        }
+    }
+
+    /// VHDL LRM 8.4 waveform update for a new delayed transaction from the
+    /// same driver (`sig` + `proc`) at `new_time` with delay `delay`:
+    /// delete all pending `Ev::Nba` events for that driver at or after
+    /// `new_time` (both inertial and transport), and for inertial also
+    /// delete pending transactions in the rejection window
+    /// `[new_time - delay, new_time)` (pulse rejection).
+    pub(super) fn delete_pending_nba(
+        &mut self,
+        sig: FlatSigId,
+        new_time: u64,
+        delay: u64,
+        proc: Option<u32>,
+    ) {
+        let window_start = new_time.saturating_sub(delay);
+        for (_t, evs) in self.time_events.range_mut(window_start..) {
+            evs.retain(|ev| !matches!(ev, Ev::Nba(s, _, p) if *s == sig && *p == proc));
         }
     }
 

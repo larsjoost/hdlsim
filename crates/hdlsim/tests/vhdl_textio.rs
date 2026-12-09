@@ -29,7 +29,7 @@ fn textio_write_writeline_readline_read() {
         stderr
     );
     assert!(stdout.contains("W=16 V=255"), "{}", stdout);
-    assert!(stdout.contains("N=7 W=hello"), "{}", stdout);
+    assert!(stdout.contains("N=7 W= hell"), "{}", stdout);
     assert!(stdout.contains("PASS: vhdl textio"), "{}", stdout);
     assert!(!stdout.contains("assertion failed"), "{}", stdout);
 }

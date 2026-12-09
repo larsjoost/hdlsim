@@ -200,11 +200,18 @@ impl<'a> Lower<'a> {
         if let Some(x) = self.array_size_call(&name) {
             return x;
         }
-        let args = kids[1..]
+        let args: Vec<Expr> = kids[1..]
             .iter()
             .filter(|k| is_expr_node(k.kind()))
             .map(|k| self.lower_expr(k, env))
             .collect();
+        // `$signed(x)` / `$unsigned(x)` are casts, not calls: wrap so the
+        // comparison/arithmetic path sees the signedness hint.
+        if name == "signed" {
+            if let [a] = args.as_slice() {
+                return Expr::Signed(Box::new(a.clone()));
+            }
+        }
         Expr::Call {
             name,
             args,

@@ -86,9 +86,9 @@ fn walk_stmt(s: &Stmt, driven: &mut HashSet<SigId>, reads: &mut HashSet<SigId>) 
         Stmt::ProcContAssign { lhs, rhs } => assign_reads(lhs, rhs, None, driven, reads),
         // `deassign` stops driving the target; it neither reads nor drives.
         Stmt::Deassign { .. } => {}
-        Stmt::AssignDelayed { lhs, rhs, delay } => {
-            assign_reads(lhs, rhs, Some(delay), driven, reads)
-        }
+        Stmt::AssignDelayed {
+            lhs, rhs, delay, ..
+        } => assign_reads(lhs, rhs, Some(delay), driven, reads),
         Stmt::Delay { stmt, .. } => walk_stmt(stmt, driven, reads),
         Stmt::Wait { sens, body } => {
             edge_reads(sens, reads);

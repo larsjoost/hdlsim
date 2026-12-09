@@ -61,7 +61,11 @@ impl Simulator {
         for h in hidden {
             let bind = shapes.iter().find(|b| b.formal == h.formal);
             let (lo, asc) = match bind {
-                Some(b) => (eval(&b.lo), eval(&b.asc)),
+                Some(b) => {
+                    let lo_v = eval(&b.lo);
+                    let asc_v = eval(&b.asc);
+                    (lo_v, asc_v)
+                }
                 None => (
                     Value::from_u64(32, h.fb_lo.max(0) as u64),
                     Value::from_u64(32, h.fb_asc as u64),

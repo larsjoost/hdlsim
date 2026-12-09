@@ -1,4 +1,4 @@
-//! Process and concurrent-assignment lowering: processes and their variables, sensitivity lists, concurrent asserts, waveform elements, and selected/conditional assignment.
+//! Process and concurrent-assignment lowering: processes, sensitivity, asserts, waveforms.
 
 use super::*;
 
@@ -21,7 +21,7 @@ impl<'a> Lower<'a> {
                 SyntaxKind::SensList => {
                     sens = self.lower_sens_list(k);
                 }
-                SyntaxKind::Function if self.subprogram_is_function(k) => {
+                SyntaxKind::Function => {
                     if let Some(stub) = self.subprogram_stub(k) {
                         self.register_unit_func(stub);
                     }
@@ -76,12 +76,12 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Process-local functions (`function prefix return string is ...`):
-    /// register them so bare parameterless calls (`prefix & "..."`) resolve.
+    /// Process-local subprograms: register them so call statements resolve.
     fn register_local_fns(&mut self, local_fns: &[SyntaxNode]) {
         for k in local_fns {
             if let Some(fi) = self.lower_function_node(k) {
-                self.register_unit_func(fi);
+                let renamed = self.register_unit_func(fi);
+                self.pending_funcs.push(renamed);
             }
         }
     }
@@ -154,13 +154,9 @@ impl<'a> Lower<'a> {
     pub(super) fn lower_sens_list(&mut self, s: &SyntaxNode) -> Sens {
         let mut edges = Vec::new();
         for c in real_children(s) {
-            // The parser wraps postfix indexing (`arr(i)`, `data(7 downto 0)`)
-            // in a Call/PartSelect node with the base Name nested first, so a
-            // bare `SyntaxKind::Name` check silently drops indexed entries —
-            // leaving the process with an empty sensitivity list, which the
-            // sim treats as a bare `always` (infinite zero-delay re-run).
-            // LRM 1076.4 puts the longest static prefix of each name in the
-            // sensitivity set: for `arr(i)` that is `arr` itself.
+            // The parser wraps postfix indexing in a Call/PartSelect with the
+            // base Name nested first; LRM 1076.4 puts the longest static
+            // prefix in the sensitivity set (for `arr(i)` that is `arr`).
             let name_node = match c.kind() {
                 SyntaxKind::Name => Some(c.clone()),
                 SyntaxKind::Call | SyntaxKind::PartSelect => real_children(&c)
@@ -225,11 +221,8 @@ impl<'a> Lower<'a> {
             }
         }
         // A condition without signals gives an empty sensitivity set: the
-        // equivalent passive process runs once at initialization and never
-        // re-fires. Lowering it as `Always` would make the kernel treat it
-        // like a bare Verilog `always` and re-activate it every delta cycle
-        // (generic-check asserts such as
-        // `ASSERT (is_power_of_two(G_SIZE)) ...` would loop).
+        // passive process runs once and never re-fires (lowering it as
+        // `Always` would re-activate it every delta cycle).
         let kind = if sigs.is_empty() {
             ProcKind::Initial
         } else {
@@ -260,10 +253,19 @@ impl<'a> Lower<'a> {
         n.kind() == SyntaxKind::Ident && self.kw(n) == "unaffected"
     }
 
+    /// Whether the waveform at `kids[start..]` carries a leading `transport`.
+    fn waveform_transport(&self, kids: &[SyntaxNode], start: usize) -> bool {
+        kids[start..]
+            .iter()
+            .take_while(|k| !is_expr_node(k.kind()))
+            .any(|k| self.kw(k) == "transport")
+    }
+
     /// One waveform element: `expr [after t] [when c]`.
     pub(super) fn waveform_elems(&self, kids: &[SyntaxNode], start: usize) -> Vec<WaveElem> {
         // Waveform elements: `expr [after t] [when c]`, comma-separated, or the
         // conditional form `expr when c else expr [when c]... [else expr]`.
+        let is_transport = self.waveform_transport(kids, start);
         let mut elems: Vec<WaveElem> = Vec::new();
         let mut cur: Option<WaveElem> = None;
         let mut i = start;
@@ -283,28 +285,29 @@ impl<'a> Lower<'a> {
                         &mut elems,
                         cur.take(),
                         kids.get(i + 1).filter(|e| is_expr_node(e.kind())),
+                        is_transport,
                     );
                     i += if cur.is_some() { 2 } else { 1 };
                 }
                 "unaffected" if k.kind() == SyntaxKind::Ident => {
-                    cur = self.flush_start_wave(&mut elems, cur.take(), Some(k));
+                    cur = self.flush_start_wave(&mut elems, cur.take(), Some(k), is_transport);
                     i += 1;
                 }
                 _ if is_expr_node(k.kind()) => {
-                    cur = self.flush_start_wave(&mut elems, cur.take(), Some(k));
+                    cur = self.flush_start_wave(&mut elems, cur.take(), Some(k), is_transport);
                     i += 1;
                 }
                 _ => i += 1,
             }
         }
-        if let Some(c) = cur {
+        if let Some(mut c) = cur {
+            c.transport = is_transport;
             elems.push(c);
         }
         elems
     }
 
-    /// Attach an `after t` (delay) or `when c` (condition) expression to the
-    /// element being built, if any.
+    /// Attach an `after t` / `when c` expression to the current element.
     fn attach_after_when(&self, cur: &mut Option<WaveElem>, after: bool, e: &SyntaxNode) {
         if let Some(c) = cur.as_mut() {
             if after {
@@ -315,13 +318,13 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Flush the element being built into `elems`, then start a new one
-    /// valued `val` (`None` = flush only, no new element).
+    /// Flush the current element into `elems`, start a new one valued `val`.
     fn flush_start_wave(
         &self,
         elems: &mut Vec<WaveElem>,
         cur: Option<WaveElem>,
         val: Option<&SyntaxNode>,
+        transport: bool,
     ) -> Option<WaveElem> {
         if let Some(c) = cur {
             elems.push(c);
@@ -330,6 +333,7 @@ impl<'a> Lower<'a> {
             val: v.clone(),
             delay: None,
             cond: None,
+            transport,
         })
     }
 
@@ -406,15 +410,10 @@ impl<'a> Lower<'a> {
         Some((targets, le_pos))
     }
 
-    /// assign per target name, taking the RHS value left-to-right. The
-    /// packed bit for positional slot `j` is `rhs_w - 1 - offset`: element
-    /// 0 of an ascending range and element N-1 of a descending one both
-    /// sit at the value's MSB, so one rule covers both directions.
-    /// `None` (statement dropped, as before) unless every target width
-    /// folds and the widths add up exactly — a function-call bound
-    /// (`fun(15) downto 1`) or a value wider than the target list (the
-    /// prefix consumption GHDL tolerates) stays a silent drop, not a
-    /// compile error.
+    /// assign per target name, left-to-right. The packed bit for positional
+    /// slot `j` is `rhs_w - 1 - offset` (element 0 of ascending and element
+    /// N-1 of descending both sit at the MSB). `None` unless every target
+    /// width folds and the widths add up exactly.
     fn lower_agg_target_assign(&mut self, kids: &[SyntaxNode]) -> Option<ConcOut> {
         let (targets, le_pos) = self.agg_target_names(kids)?;
         let elems = self.waveform_elems(kids, le_pos + 1);
@@ -458,12 +457,9 @@ impl<'a> Lower<'a> {
         Some(ConcOut::Assigns(assigns))
     }
 
-    /// Delayed waveform elements → `AssignDelayed` statements (one per
-    /// non-`unaffected` element) plus the signals the values read. VHDL
-    /// waveform: each element's delay is relative to the time the statement
-    /// executes; `v after t` schedules a transaction at now + t WITHOUT
-    /// suspending the process (LRM 11.3). `None` = every element
-    /// `unaffected`: no assignment.
+    /// Delayed waveform elements → `AssignDelayed` statements. Each element's
+    /// delay is relative to the time the statement executes; `v after t`
+    /// schedules at now + t without suspending (LRM 11.3).
     fn delayed_assign_stmts(
         &mut self,
         lhs_node: &SyntaxNode,
@@ -472,6 +468,12 @@ impl<'a> Lower<'a> {
     ) -> Option<(Vec<Stmt>, Vec<SigId>)> {
         let mut stmts = Vec::new();
         let mut rhs_sigs: Vec<SigId> = Vec::new();
+        // Multi-element waveforms skip pulse rejection between their elements.
+        let multi = elems
+            .iter()
+            .filter(|e| !self.is_unaffected_val(&e.val))
+            .count()
+            > 1;
         for e in elems {
             // `unaffected` element: schedules no transaction.
             if self.is_unaffected_val(&e.val) {
@@ -508,6 +510,7 @@ impl<'a> Lower<'a> {
                 lhs: lhs.clone(),
                 rhs: val,
                 delay: Expr::Lit(Value::from_u64(64, t_fs)),
+                transport: e.transport || multi,
             });
         }
         if stmts.is_empty() {
@@ -516,12 +519,9 @@ impl<'a> Lower<'a> {
         Some((stmts, rhs_sigs))
     }
 
-    /// Wrap the delayed assignments in a process: a single statement bare,
-    /// else a loop with a trailing `wait on <rhs signals>` so each RHS event
-    /// re-executes the assignment (`clk <= not clk after 10 ns;` keeps
-    /// ticking). The explicit Wait parks in `self.waiting`; no implicit
-    /// sens re-park (which would miss the process's own writes). A waveform
-    /// reading no signal schedules once, with no wake source.
+    /// Wrap delayed assignments in a process with a trailing `wait on <rhs>`
+    /// so each RHS event re-executes (`clk <= not clk after 10 ns;` keeps
+    /// ticking). A waveform reading no signal schedules once.
     fn delayed_proc(
         &self,
         stmts: Vec<Stmt>,

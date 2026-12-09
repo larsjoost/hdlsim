@@ -6,7 +6,7 @@
 //! bit encoding), signed integers sign-extend from their own width, and
 //! unknown stays visible as `x`.
 
-use hdl_ir::value::{Value, V0, V1, VDASH, VU, VZ};
+use hdl_ir::value::{Value, V0, V1, VDASH, VH, VL, VU, VW, VZ};
 
 /// Render a value the way `t'image` spells it. `real` selects the float
 /// rendering; `boolean` marks a `boolean'image` operand (1-bit values spell
@@ -46,6 +46,9 @@ pub(super) fn format_image(
             VZ => "Z".to_string(),
             VDASH => "-".to_string(),
             VU => "U".to_string(),
+            VW => "W".to_string(),
+            VL => "L".to_string(),
+            VH => "H".to_string(),
             _ => "X".to_string(),
         }
     } else if signed {

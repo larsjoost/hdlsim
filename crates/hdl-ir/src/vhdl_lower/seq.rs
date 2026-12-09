@@ -5,6 +5,7 @@
 use super::*;
 
 mod assert;
+mod case;
 
 impl<'a> Lower<'a> {
     /// Lower a run of sequential statements into a Block.
@@ -163,9 +164,8 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Lower `s <= v [after t], ... [when c] ...`: each element schedules a
-    /// transaction at now + its own delay (delays are relative to the
-    /// statement, not cumulative); the process is not suspended.
+    /// Lower `s <= v [after t], ...`: each element schedules a transaction
+    /// at now + its own delay; the process is not suspended.
     fn lower_waveform_assign(
         &mut self,
         kids: &[SyntaxNode],
@@ -200,6 +200,7 @@ impl<'a> Lower<'a> {
                             lhs: lhs_e.clone(),
                             rhs: val,
                             delay: dv.clone(),
+                            transport: e.transport || elems.len() > 1,
                         },
                     };
                     stmts.push(match &e.cond {
@@ -564,37 +565,5 @@ impl<'a> Lower<'a> {
             };
         }
         result
-    }
-
-    pub(super) fn lower_case(&mut self, s: &SyntaxNode) -> Stmt {
-        let kids = real_children(s);
-        let matching = kids.iter().any(|k| k.kind() == SyntaxKind::Matching);
-        let expr = kids.iter().find(|k| is_expr_node(k.kind()));
-        let expr = expr
-            .map(|k| self.lower_expr(k, &self.consts.clone()))
-            .unwrap_or_else(|| Expr::Lit(Value::x(1)));
-        let mut items: Vec<(Vec<Expr>, Stmt)> = Vec::new();
-        let mut default = None;
-        for item in kids.iter().filter(|k| k.kind() == SyntaxKind::CaseItem) {
-            let ik = real_children(item);
-            let is_others = ik.iter().any(|k| k.kind() == SyntaxKind::Others);
-            let conds: Vec<Expr> = ik
-                .iter()
-                .filter(|k| is_expr_node(k.kind()) && k.kind() != SyntaxKind::Others)
-                .map(|k| self.lower_expr(k, &self.consts.clone()))
-                .collect();
-            let body = self.lower_seq_block(item);
-            if is_others {
-                default = Some(Box::new(body));
-            } else {
-                items.push((conds, body));
-            }
-        }
-        Stmt::Case {
-            expr,
-            items,
-            default,
-            matching,
-        }
     }
 }

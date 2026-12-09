@@ -11,6 +11,80 @@
 use super::Simulator;
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
+use hdl_ir::value::{Value, VDASH, VH, VL, VU, VW};
+use hdl_ir::Expr;
+
+/// Per-bit std_ulogic resolution (LRM 4.3.2 / std_logic_1164 table).
+/// Symmetric in `a`/`b`. Value constants: V0=0 V1=1 VX=2 VZ=3 VW=4 VL=5 VH=6 VDASH=7 VU=8.
+fn resolve_std_ulogic_bit(a: u8, b: u8) -> u8 {
+    use hdl_ir::value::*;
+    // U dominates everything.
+    if a == VU || b == VU {
+        return VU;
+    }
+    // '-' is absorbed by everything except U (handled above).
+    if a == VDASH {
+        return b;
+    }
+    if b == VDASH {
+        return a;
+    }
+    // X propagates against anything except 0/1 (strong wins) and Z/W/L/H.
+    if a == VX {
+        return match b {
+            V0 | V1 => b,
+            _ => VX,
+        };
+    }
+    if b == VX {
+        return match a {
+            V0 | V1 => a,
+            _ => VX,
+        };
+    }
+    // Strong values dominate weak ones; 0 vs 1 -> X, same strong -> itself.
+    if a == V0 || a == V1 {
+        return if b == a {
+            a
+        } else if b == V0 || b == V1 {
+            VX
+        } else {
+            a
+        };
+    }
+    if b == V0 || b == V1 {
+        return b;
+    }
+    // Remaining: Z, W, L, H. Z is the identity for weak values.
+    if a == VZ {
+        return b;
+    }
+    if b == VZ {
+        return a;
+    }
+    // W is weaker than L/H; L vs H -> X.
+    if a == VW {
+        return b;
+    }
+    if b == VW {
+        return a;
+    }
+    if a == b {
+        return a;
+    }
+    VX
+}
+
+/// Resolve two driver values per bit for a multi-driven resolved signal.
+fn resolve_std_ulogic_vec(a: &Value, b: &Value) -> Value {
+    let w = a.width().max(b.width());
+    let a = a.resize(w);
+    let b = b.resize(w);
+    let bits: Vec<u8> = (0..w)
+        .map(|i| resolve_std_ulogic_bit(a.bit(i), b.bit(i)))
+        .collect();
+    Value::from_bits(bits)
+}
 
 /// Why the assign sweep stopped early: the runaway-call latch (whose
 /// report clears the sentinel proc id) or an external interrupt (whose
@@ -167,6 +241,40 @@ impl Simulator {
             self.assign_trace_eval(ai, &a.lhs, &a.rhs, &rhs);
         }
         let lhs = a.lhs.clone();
+        // Multi-driven (resolved-subtype) signal: store this driver's value
+        // in its slot, re-resolve all drivers, write the effective value.
+        let rhs = if let Expr::Sig(s) = &lhs {
+            let s = *s as usize;
+            if s < self.multi_driven.len() && self.multi_driven[s] {
+                if let Some(slot) = self.driver_assigns[s].iter().position(|&x| x == ai) {
+                    let w = self.driver_vals[s][slot].width();
+                    self.driver_vals[s][slot] = rhs.resize(w);
+                    // Only resolve when any driver carries a 9-state metavalue
+                    // (VHDL std_logic); pure 4-state Verilog nets keep
+                    // last-write-wins.
+                    let has_meta = self.driver_vals[s].iter().any(|v| {
+                        v.bits()
+                            .iter()
+                            .any(|&b| matches!(b, VW | VL | VH | VU | VDASH))
+                    });
+                    if has_meta {
+                        let mut acc = self.driver_vals[s][0].clone();
+                        for v in &self.driver_vals[s][1..] {
+                            acc = resolve_std_ulogic_vec(&acc, v);
+                        }
+                        acc
+                    } else {
+                        rhs
+                    }
+                } else {
+                    rhs
+                }
+            } else {
+                rhs
+            }
+        } else {
+            rhs
+        };
         if self.assign_to(&lhs, rhs, None) {
             *n_changed += 1;
             true

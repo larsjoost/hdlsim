@@ -198,16 +198,13 @@ pub struct Simulator {
     flat: Flat,
     vals: Vec<Value>,
     prev: Vec<Value>,
+    /// Per-signal value history (time, value) for 'delayed(T) — only
+    /// populated when a 'delayed attribute is used somewhere.
+    sig_history: Vec<Vec<(u64, Value)>>,
     /// Per-signal stamp of the pump iteration ("delta epoch") in which the
-    /// signal last changed, and the never-reset epoch counter. Edge tests
-    /// (`rising_edge`/`falling_edge`/`'event`) are true only while the change
-    /// is current: the kernel applies updates in one iteration and runs the
-    /// woken processes in the next (or the same one for same-iteration
-    /// wakes), so a stamp of `epoch` or `epoch - 1` counts as this delta.
-    /// `prev` alone holds the value before the signal's last change of ANY
-    /// delta — a clock's pre-edge value persists across the whole high
-    /// phase, which made `wait until rising_edge(clk) and ready` fire
-    /// mid-phase, one cycle before the handshake it guards.
+    /// signal last changed, and the never-reset epoch counter. Edge tests are
+    /// true only while the change is current (stamp of `epoch` or `epoch-1`).
+    /// `prev` holds the value before the last change of ANY delta.
     delta_epoch: u64,
     sig_evt: Vec<u64>,
     /// Per-signal precomputed "name's last segment starts with `__`" flag —
@@ -325,6 +322,8 @@ pub struct Simulator {
     /// Fast-path flag mirroring `fn_runaway.is_some()`: once latched, every
     /// function call unwinds with X instead of grinding on.
     fn_runaway_hit: std::cell::Cell<bool>,
+    /// Latched on integer div/mod/rem by zero (LRM 7.2.1 hard error).
+    math_fault: std::cell::Cell<bool>,
     /// Function index at call-tree depth 1 (the root of the current call
     /// tree) — reported with the runaway latch to identify the entry point.
     cur_root_fn: std::cell::Cell<Option<usize>>,
@@ -373,15 +372,9 @@ pub struct Simulator {
     parked: Vec<bool>,
     /// Inverse of the processes' CURRENT sensitivity: signal → (proc id,
     /// arm generation) pairs woken by a change on it. Generation 0 entries
-    /// are the declared sensitivity, pushed once at build and kept for the
-    /// process's whole life; `park` pushes the wait's signals with a fresh
-    /// generation, so entries from older parks turn stale and the compaction
-    /// in `schedule_sensitive` actually reclaims them — without the stamp,
-    /// a testbench re-parking on the same signal every `@(posedge clk)` would
-    /// grow the signal's list by one per wait and make the wake scan O(n²) in
-    /// the cycle count. `schedule_sensitive` resolves each candidate against
-    /// the process's live list (`cur_sens`) — scheduling a changed signal is
-    /// O(fanout) instead of scanning every process's sensitivity list.
+    /// are the declared sensitivity; `park` pushes fresh generations so stale
+    /// entries are reclaimed by compaction (without the stamp, re-parking on
+    /// the same signal every `@(posedge clk)` would grow the list O(n²)).
     sens_index: Vec<Vec<(u32, u64)>>,
     /// Per-process arm generation: which `sens_index` entries are live for
     /// it (0 = the declared list, restored by `unpark`/`park_declared`).
@@ -459,6 +452,11 @@ pub struct Simulator {
     sig_dependents: Vec<Vec<usize>>,
     assign_eager: Vec<usize>,
     assign_index_built: bool,
+    /// Multi-driven (resolved-subtype) signals: per-driver slots so the
+    /// fixpoint resolves values per bit instead of last-write-wins.
+    multi_driven: Vec<bool>,
+    driver_vals: Vec<Vec<Value>>,
+    driver_assigns: Vec<Vec<usize>>,
     /// Per-function dependence summaries (purity + global reads, see
     /// `sim/depend.rs`); classifies `Expr::Call` during worklist extraction.
     func_deps: Vec<depend::FuncDep>,

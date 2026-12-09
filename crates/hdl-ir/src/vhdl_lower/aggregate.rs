@@ -242,6 +242,7 @@ impl<'a> Lower<'a> {
         // characters with the baked 32-bit fallback — see `agg_target_w`).
         let saved_w = self.agg_target_w;
         let saved_str = self.str_ctx;
+        let saved_ty = self.expected_ret_ty.take();
         if let Some(id) = self.assign_target_sig(lhs) {
             if rhs.kind() == SyntaxKind::Aggregate && self.sig_elem.get(&id) == Some(&8) {
                 if let Some(w) = self.sig_width.get(&id) {
@@ -255,10 +256,14 @@ impl<'a> Lower<'a> {
             if tn == "string" || self.type_elem.get(&tn) == Some(&8) {
                 self.str_ctx = true;
             }
+            if !tn.is_empty() {
+                self.expected_ret_ty = Some(tn);
+            }
         }
         let ex = self.lower_expr(rhs, env);
         self.str_ctx = saved_str;
         self.agg_target_w = saved_w;
+        self.expected_ret_ty = saved_ty;
         ex
     }
 

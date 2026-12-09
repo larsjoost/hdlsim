@@ -43,6 +43,14 @@ impl Simulator {
         let new_bit = v.bit(0);
         let old = std::mem::replace(&mut self.vals[sig as usize], v);
         self.prev[sig as usize] = old.clone();
+        // Record the new value in the history ring for 'delayed(T).
+        if !self.sig_history.is_empty() && (sig as usize) < self.sig_history.len() {
+            let h = &mut self.sig_history[sig as usize];
+            h.push((self.time, self.vals[sig as usize].clone()));
+            if h.len() > 1024 {
+                h.remove(0);
+            }
+        }
         // Worklist seed: the assign fixpoint re-evaluates exactly the
         // assigns reading this signal (see sim/depend.rs).
         self.dirty_sigs.push(sig);

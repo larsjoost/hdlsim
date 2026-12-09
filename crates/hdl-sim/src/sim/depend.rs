@@ -24,6 +24,7 @@
 //! so nothing unproven is ever indexed.
 
 use super::Simulator;
+use hdl_ir::value::{Value, VZ};
 use hdl_ir::{Expr, ShapeBind, SigId};
 
 mod funcs;
@@ -76,6 +77,25 @@ impl Simulator {
         }
         self.sig_dependents = dependents;
         self.assign_eager = eager;
+        // Multi-driven signals: group continuous assigns per target signal
+        // so the fixpoint can resolve driver values instead of last-write-wins.
+        let mut assign_lists: Vec<Vec<usize>> = vec![Vec::new(); n_sig];
+        for (ai, a) in self.flat.assigns.iter().enumerate() {
+            if let Expr::Sig(s) = a.lhs {
+                let s = s as usize;
+                if s < n_sig {
+                    assign_lists[s].push(ai);
+                }
+            }
+        }
+        self.multi_driven = assign_lists.iter().map(|l| l.len() > 1).collect();
+        self.driver_assigns = assign_lists;
+        self.driver_vals = (0..n_sig)
+            .map(|s| {
+                let w = self.flat.signals[s].width.max(1);
+                vec![Value::from_bits(vec![VZ; w]); self.driver_assigns[s].len()]
+            })
+            .collect();
         self.assign_index_built = true;
     }
 

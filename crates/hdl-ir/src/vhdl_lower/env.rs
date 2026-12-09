@@ -301,6 +301,10 @@ pub(super) struct Lower<'a> {
     /// `x` characters X-poison the value and kill `'length` downstream. Set
     /// around initializer lowering only (see `string_typed`).
     pub(super) str_ctx: bool,
+    /// Expected type of the expression being lowered (from the assignment
+    /// target), used to disambiguate overloads that differ only in return
+    /// type (LRM 2.3/10.5). Set around RHS lowering, consulted by plain_call.
+    pub(super) expected_ret_ty: Option<String>,
     /// Enclosing function's return type is string-typed: `RETURN "0"` in a
     /// string-returning function is text, so the return expression lowers in
     /// the string context (set in `lower_fn_into_slots`, consulted by

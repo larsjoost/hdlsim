@@ -198,16 +198,7 @@ impl Simulator {
         // signal.
         if let Some(l) = locals {
             if sig < l.len() {
-                // A null-range actual keeps its zero width at the
-                // call boundary, so `'length` reports 0 (LRM 1076
-                // §16.2: 'length of a null range is 0).
-                let w = l[sig].width();
-                let v = match attr {
-                    "length" => w as u64,
-                    "high" | "left" => w.saturating_sub(1) as u64,
-                    _ => 0, // low | right
-                };
-                return Value::from_u64(32, v);
+                return self.eval_local_attr(sig, attr, l);
             }
         }
         // Element count: the live word count once words exist, the
@@ -230,6 +221,34 @@ impl Simulator {
             "length" => n as u64,
             "high" | "left" => (n as u64).saturating_sub(1),
             _ => 0, // low | right
+        };
+        Value::from_u64(32, v)
+    }
+
+    /// Attribute of a function-local slot (a formal): width-derived by
+    /// default, but an unconstrained formal adopts the actual's bounds
+    /// (LRM 2.3.1.1/3.2.1.1) — when the actual carried a non-default
+    /// descending low bound in the hidden shape slot, 'left/'right reflect it.
+    fn eval_local_attr(&self, sig: usize, attr: &str, l: &[Value]) -> Value {
+        let w = l[sig].width();
+        let lo = self
+            .cur_fn
+            .get()
+            .and_then(|fi| {
+                let f = &self.flat.functions[fi];
+                let formal = sig.checked_sub(1)?;
+                f.hidden
+                    .iter()
+                    .find(|h| h.formal == formal)
+                    .map(|h| l.get(h.lo as usize).and_then(|v| v.to_u64()).unwrap_or(0))
+            })
+            .unwrap_or(0);
+        let v = match attr {
+            "length" => w as u64,
+            "high" | "left" if lo > 0 => lo + w as u64 - 1,
+            "high" | "left" => w.saturating_sub(1) as u64,
+            "low" | "right" if lo > 0 => lo,
+            _ => 0,
         };
         Value::from_u64(32, v)
     }
@@ -285,6 +304,11 @@ impl Simulator {
         if ls || rs {
             return self.eval_bin_signed(op, &lv, &rv, ls, rs);
         }
+        if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem)
+            && rv.to_u64().map(|v| v == 0).unwrap_or(false)
+        {
+            self.math_fault.set(true);
+        }
         lv.binop(op, &rv)
     }
 
@@ -295,6 +319,29 @@ impl Simulator {
     /// zero-extend the unsigned side — sign-extending it (the old
     /// both-sides rule) turned a one-hot factor with its MSB set into a
     /// negative operand (the mirrored barrel's shift-by-0 negation).
+    /// Latch a math fault on integer div/mod/rem by zero (LRM 7.2.1).
+    fn check_div_zero(&self, op: BinOp, rv: &Value, w: usize) {
+        if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem) && rv.to_i128_signed(w) == Some(0) {
+            self.math_fault.set(true);
+        }
+    }
+
+    fn signed_cmp(&self, op: BinOp, l2: &Value, r2: &Value, w: usize) -> Value {
+        let to_i = |v: &Value| v.to_i128_signed(w);
+        match (to_i(l2), to_i(r2)) {
+            (Some(a), Some(b)) => Value::from_u64(
+                1,
+                match op {
+                    BinOp::Lt => a < b,
+                    BinOp::Le => a <= b,
+                    BinOp::Gt => a > b,
+                    _ => a >= b,
+                } as u64,
+            ),
+            _ => Value::x(1),
+        }
+    }
+
     pub(super) fn eval_bin_signed(
         &self,
         op: BinOp,
@@ -303,12 +350,7 @@ impl Simulator {
         ls: bool,
         rs: bool,
     ) -> Value {
-        // Shifts/rotates: the amount must not widen the result. `*` widens
-        // to the sum of the operand widths (numeric_std), so the operands
-        // must be sign-extended to that width — the two's-complement
-        // identity only holds mod 2ⁿ, and a product kept mod 2ⁿ⁺ᵐ with
-        // operands extended only to max(n, m) would leak the extension's
-        // high terms into the widened result.
+        // Shifts/rotates don't widen; `*` widens to the sum of operand widths.
         let w = if matches!(
             op,
             BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
@@ -321,36 +363,15 @@ impl Simulator {
         };
         let l2 = if ls { sign_extend(lv, w) } else { lv.resize(w) };
         let r2 = if rs { sign_extend(rv, w) } else { rv.resize(w) };
-        // Comparisons must be signed; arithmetic is two's
-        // complement so the unsigned binop is exact for it.
         if matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
-            let to_i = |v: &Value| v.to_i128_signed(w);
-            return match (to_i(&l2), to_i(&r2)) {
-                (Some(a), Some(b)) => Value::from_u64(
-                    1,
-                    match op {
-                        BinOp::Lt => a < b,
-                        BinOp::Le => a <= b,
-                        BinOp::Gt => a > b,
-                        _ => a >= b,
-                    } as u64,
-                ),
-                _ => Value::x(1),
-            };
+            return self.signed_cmp(op, &l2, &r2, w);
         }
-        // Multiplication, division and modulo are not two's-complement
-        // exact on the u64 readings once the widths grow: the signed
-        // product of two 32-bit operands widened to 64+64 by the binop's
-        // own `*` rule came back as a 128-bit cell holding only the low 64
-        // bits — zero-filled, so a negative product lost its sign bits and
-        // the divider tb's `b*q + r` invariant compared unequal to the
-        // dividend. Compute the result as i128 on the sign-extended
-        // operands and store its low w bits. VHDL `rem` truncates toward
-        // zero (the dividend's sign — Rust's i64 %), while `mod` carries
-        // the divisor's sign (LRM 7.2.5): add b when the trunc remainder
-        // and b disagree in sign.
+        // Mul/div/mod: compute as i128 on the sign-extended operands, store
+        // low w bits. `rem` truncates toward zero, `mod` carries the divisor's
+        // sign (LRM 7.2.5).
         if matches!(op, BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Rem) {
             let to_i = |v: &Value| v.to_i128_signed(w);
+            self.check_div_zero(op, &r2, w);
             return match (to_i(&l2), to_i(&r2)) {
                 (Some(a), Some(b)) if b != 0 || op == BinOp::Mul => {
                     let r = match op {

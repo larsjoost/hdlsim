@@ -159,6 +159,27 @@ impl Simulator {
     /// The system-function head of `eval_call`: `Some(value)` when `name`
     /// is a builtin, `None` to fall through to class constructs and user
     /// functions.
+    /// `s'delayed(T)`: the value of signal `s` at time (now - T).
+    fn eval_delayed(&self, sig_expr: &Expr, t_expr: &Expr, locals: Option<&Vec<Value>>) -> Value {
+        let sig = match sig_expr {
+            hdl_ir::Expr::Sig(s) => *s as usize,
+            _ => return Value::x(1),
+        };
+        let t = self.eval_expr(t_expr, locals).to_u64().unwrap_or(0);
+        let target = self.time.saturating_sub(t);
+        let mut result: Option<Value> = None;
+        if let Some(hist) = self.sig_history.get(sig) {
+            for &(ht, ref hv) in hist {
+                if ht <= target {
+                    result = Some(hv.clone());
+                } else {
+                    break;
+                }
+            }
+        }
+        result.unwrap_or_else(|| Value::x(1))
+    }
+
     fn eval_call_system(
         &self,
         name: &str,
@@ -172,6 +193,7 @@ impl Simulator {
         // runtime registry carries a bare fallback for qualified entries.
         let bare = name.rsplit('\u{1f}').next().unwrap_or(name);
         Some(match bare {
+            "$delayed" => return Some(self.eval_delayed(&args[0], &args[1], locals)),
             "clog2" => {
                 let v = self.eval_expr(&args[0], locals);
                 let n = v.to_u64().unwrap_or(1);

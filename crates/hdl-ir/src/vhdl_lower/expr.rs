@@ -19,6 +19,9 @@ mod name;
 mod operators;
 mod part_sel;
 
+/// A record-field select actual's shape bind: (low index, ascending, dims).
+type FieldShape = (Expr, Expr, Vec<(Expr, Expr)>);
+
 impl<'a> Lower<'a> {
     pub(super) fn lower_expr(&mut self, e: &SyntaxNode, env: &HashMap<String, Value>) -> Expr {
         match e.kind() {
@@ -117,10 +120,18 @@ impl<'a> Lower<'a> {
                 continue;
             };
             let node = nodes.get(p).and_then(|n| n.as_ref());
-            let Some((mut lo, asc)) = self.actual_shape(a, node) else {
+            let Some((mut lo, mut asc)) = self.actual_shape(a, node) else {
                 continue;
             };
             let mut dims = self.actual_dims(a, node);
+            // A record-field select actual binds the FIELD's own index
+            // convention: the select's bounds are bit offsets in the packed
+            // record, not index bounds (see `sel_field_shape`).
+            if let Some((flo, fasc, fdims)) = self.sel_field_shape(a) {
+                lo = flo;
+                asc = fasc;
+                dims = fdims;
+            }
             // A type-conversion actual (`std_ulogic_vector(y)`) dispatches
             // on the conversion's target mark (LRM 8.6): the lowering
             // passes the operand through bit-identically, so the walked
@@ -189,6 +200,13 @@ impl<'a> Lower<'a> {
     fn actual_dims(&self, a: &Expr, node: Option<&SyntaxNode>) -> Vec<(Expr, Expr)> {
         let dims = match a {
             Expr::Sig(s) => self.sig_dims.get(s).cloned(),
+            // A slice actual `s(msb downto lsb)` carries the slice's own
+            // bounds: dim = (lsb, msb - lsb + 1).
+            Expr::Sel { msb, lsb, .. } => {
+                let m = self.ce(msb).and_then(|v| v.to_u64()).unwrap_or(0);
+                let l = self.ce(lsb).and_then(|v| v.to_u64()).unwrap_or(0);
+                Some(vec![(l as i64, (m.max(l) - l.min(m) + 1) as usize)])
+            }
             Expr::Concat(_) | Expr::Lit(_) => {
                 let n = self.expr_width_est(a).max(1);
                 Some(vec![(0, n)])
@@ -291,6 +309,70 @@ impl<'a> Lower<'a> {
             }
         }
         cur_mark
+    }
+
+    /// Shape of a record-FIELD select actual (`data.a`): the select's
+    /// bounds are bit offsets in the packed record, not index bounds, so
+    /// the slice arm of `actual_shape` reports the field's bit offset as
+    /// the low index — `data.a` of an 8-bit field at offset 8 bound as
+    /// range 8 to 15, and every `data(i)` read in the callee fell outside
+    /// the formal and returned 0. A pure field-select chain (root is a
+    /// plain record, every select resolves a record field) carries the
+    /// field type's own index convention instead: the resolved mark's
+    /// array dims. Genuine vector slices (`v(15 downto 8)`, whose lsb IS
+    /// an index bound) and array-of-records roots keep the slice behavior.
+    fn sel_field_shape(&self, a: &Expr) -> Option<FieldShape> {
+        if !matches!(a, Expr::Sel { .. }) {
+            return None;
+        }
+        // Unwind the Sel chain to the root (outermost select first).
+        let mut sels: Vec<(&Expr, &Expr)> = Vec::new();
+        let mut cur = a;
+        let root = loop {
+            match cur {
+                Expr::Sel { e, msb, lsb } => {
+                    sels.push((msb.as_ref(), lsb.as_ref()));
+                    cur = e;
+                }
+                Expr::Sig(s) => break *s,
+                _ => return None,
+            }
+        };
+        // Only a plain record root makes every select a field select; an
+        // array-of-records root's first select is an array index.
+        let mut cur_mark = self.sig_rec.get(&root)?.clone();
+        for (msb, lsb) in &sels {
+            if !matches!(self.types.get(&cur_mark), Some(TypeInfo::Record { .. })) {
+                return None;
+            }
+            let (Expr::Lit(m), Expr::Lit(l)) = (*msb, *lsb) else {
+                return None;
+            };
+            let (Some(m), Some(l)) = (m.to_u64(), l.to_u64()) else {
+                return None;
+            };
+            cur_mark = self.record_field_ty_at_offset(&cur_mark, l, m)?;
+        }
+        // The field type's own index convention: array types carry their
+        // dims on the TypeInfo, vector subtypes (`vec_t is
+        // std_ulogic_vector(7 downto 0)`) in the type-level maps.
+        let (dims, asc) = match self.types.get(&cur_mark) {
+            Some(TypeInfo::Array { dims, asc, .. }) => (dims.clone(), asc.unwrap_or(false)),
+            _ => {
+                let d = self.type_dims.get(&cur_mark)?;
+                (
+                    d.clone(),
+                    self.type_asc.get(&cur_mark).copied().unwrap_or(false),
+                )
+            }
+        };
+        let &(lo, _) = dims.first()?;
+        let lit = |v: u64| Expr::Lit(Value::from_u64(32, v));
+        let dims_e = dims
+            .iter()
+            .map(|&(lo, n)| (lit(lo.max(0) as u64), lit(n.max(1) as u64)))
+            .collect();
+        Some((lit(lo.max(0) as u64), lit(asc as u64), dims_e))
     }
 
     /// A type-conversion argument's target mark (`std_ulogic_vector(y)`):

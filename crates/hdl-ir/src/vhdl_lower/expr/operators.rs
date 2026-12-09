@@ -177,7 +177,25 @@ impl<'a> Lower<'a> {
         let lt = self.operand_record_type(&ln);
         let rt = self.operand_record_type(&rn);
         if lt.is_none() && rt.is_none() {
-            return None;
+            // Both operands may be call results whose return marks are
+            // record types (the infix sibling of ambiguous_call_operand_mark):
+            // resolve each call operand's qualifying record mark and try again.
+            let lt2 = self.ambiguous_call_operand_mark_bin(&ln, &fname);
+            let rt2 = self.ambiguous_call_operand_mark_bin(&rn, &fname);
+            if lt2.is_none() && rt2.is_none() {
+                return None;
+            }
+            let takers = self.bodied_type_takers(&fname, lt2.as_deref(), rt2.as_deref());
+            return match takers.as_slice() {
+                [one] if lt2.is_some() && rt2.is_some() => Some(self.register_op_specialization(
+                    &fname,
+                    one,
+                    lt2.as_deref().unwrap_or_default(),
+                    rt2.as_deref().unwrap_or_default(),
+                )),
+                [] => None,
+                _ => Some(fname),
+            };
         }
         let takers = self.bodied_type_takers(&fname, lt.as_deref(), rt.as_deref());
         match takers.as_slice() {
@@ -383,6 +401,22 @@ impl<'a> Lower<'a> {
     /// qualifying mark means the call's record result has no overload
     /// to dispatch to.
     fn ambiguous_call_operand_mark(&self, n: &SyntaxNode, fname: &str) -> Option<String> {
+        self.ambiguous_call_operand_mark_arity(n, fname, 1)
+    }
+
+    /// Binary sibling of [`Self::ambiguous_call_operand_mark`]: the one
+    /// candidate return mark of a call operand that a bodied two-argument
+    /// overload of `fname` accepts positionally.
+    fn ambiguous_call_operand_mark_bin(&self, n: &SyntaxNode, fname: &str) -> Option<String> {
+        self.ambiguous_call_operand_mark_arity(n, fname, 2)
+    }
+
+    fn ambiguous_call_operand_mark_arity(
+        &self,
+        n: &SyntaxNode,
+        fname: &str,
+        arity: usize,
+    ) -> Option<String> {
         let t = self.text(n);
         let base = t
             .split(|c: char| c == '(' || c.is_whitespace())
@@ -400,7 +434,7 @@ impl<'a> Lower<'a> {
             let takes = self
                 .bodied_type_takers(fname, Some(&m), None)
                 .into_iter()
-                .filter(|f| f.args.len() == 1)
+                .filter(|f| f.args.len() == arity)
                 .count();
             if takes == 0 {
                 continue;

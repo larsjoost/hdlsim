@@ -156,6 +156,20 @@ impl<'a> Lower<'a> {
             "ascending" => Expr::Lit(Value::from_u64(1, 1)),
             // `sig'last_value` — value before the current delta.
             "last_value" => self.prev_attr(e, &bn, &attr),
+            // `sig'delayed(T)` — value at time T ago: a $delayed call.
+            "delayed" => {
+                let kids = real_children(e);
+                let arg = kids.iter().rev().find(|k| is_expr_node(k.kind())).cloned();
+                let t = arg
+                    .map(|a| self.lower_expr(&a, &self.consts.clone()))
+                    .unwrap_or_else(|| Expr::Lit(Value::from_u64(64, 0)));
+                let sig = self.sig_id(&bn).unwrap_or(0);
+                Expr::Call {
+                    name: "$delayed".into(),
+                    args: vec![Expr::Sig(sig), t],
+                    shapes: Vec::new(),
+                }
+            }
             // `sig'stable` — no event this delta: NOT (rising OR falling).
             "stable" => self.stable_attr(e, &bn, &attr),
             // `sig'event` — true on any value change of sig this delta:
@@ -478,6 +492,21 @@ impl<'a> Lower<'a> {
             "length" | "high" | "low" | "left" | "right" | "ascending"
         ) {
             return self.attr_dim_call(kids, ap, &ak, env, &attr_name);
+        }
+        // `s'delayed(T)` arrives as Call(Attr(Name s, 'delayed), T).
+        if attr_name == "delayed" {
+            let sig = self.sig_id(&prefix).unwrap_or(0);
+            let arg = kids
+                .iter()
+                .enumerate()
+                .find(|(i, k)| *i != ap && is_expr_node(k.kind()))
+                .map(|(_, k)| self.lower_expr(k, env));
+            let t = arg.unwrap_or_else(|| Expr::Lit(Value::from_u64(64, 0)));
+            return Some(Expr::Call {
+                name: "$delayed".into(),
+                args: vec![Expr::Sig(sig), t],
+                shapes: Vec::new(),
+            });
         }
         if attr_name == "image" {
             if let Some(arg) = kids

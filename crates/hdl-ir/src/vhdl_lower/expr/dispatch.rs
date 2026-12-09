@@ -363,7 +363,26 @@ impl<'a> Lower<'a> {
         // The emitted name must match the callee's flat-pool entry:
         // unit-local functions register under their unit-qualified key
         // (see `unit_fn_key`), everything else stays bare.
-        let key = self.resolved_fn_key(&fname);
+        let mut key = self.resolved_fn_key(&fname);
+        // Overloads differing only in return type (LRM 2.3/10.5): when the
+        // context expects a specific type and exactly one bodied candidate
+        // returns it, emit a specialization keyed to that candidate so
+        // runtime dispatch cannot land on the wrong-return overload.
+        if let Some(ety) = self.expected_ret_ty.clone() {
+            if let Some((ck, cands)) = self.func_cands(&fname) {
+                let matching: Vec<FuncIr> = cands
+                    .iter()
+                    .filter(|f| {
+                        !crate::ir::is_bodiless(&f.body) && f.ret_ty.eq_ignore_ascii_case(&ety)
+                    })
+                    .cloned()
+                    .collect();
+                if matching.len() == 1 {
+                    key = format!("{}#{}", ck, ety.to_ascii_lowercase());
+                    self.register_ret_specialization(&ck, &matching[0], &ety);
+                }
+            }
+        }
         if let Some((ordered, nodes)) = self.order_named_call_args(&key, &args, arg_nodes, named) {
             let shapes = self.call_shape_binds_opt(&key, &ordered, &nodes);
             return Expr::Call {
@@ -378,5 +397,25 @@ impl<'a> Lower<'a> {
             args,
             shapes,
         }
+    }
+
+    /// Register a clone of `taker` under `key#ret_ty` so runtime dispatch
+    /// lands on the return-type-matching overload (LRM 2.3/10.5).
+    fn register_ret_specialization(&mut self, key: &str, taker: &FuncIr, ret_ty: &str) {
+        let mangled = format!("{}#{}", key, ret_ty.to_ascii_lowercase());
+        if self.funcs.contains_key(&mangled) {
+            return;
+        }
+        let mut spec = taker.clone();
+        spec.name = mangled.clone();
+        self.pending_funcs.push(spec.clone());
+        self.funcs.entry(mangled.clone()).or_default().push(spec);
+        let mut ce_spec = taker.clone();
+        ce_spec.name = mangled.clone();
+        std::rc::Rc::make_mut(&mut self.funcs_ce)
+            .entry(mangled.clone())
+            .or_default()
+            .push(std::rc::Rc::new(ce_spec));
+        self.invalidate_suspends_for(&mangled);
     }
 }

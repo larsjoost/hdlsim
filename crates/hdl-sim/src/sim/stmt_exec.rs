@@ -41,7 +41,12 @@ impl Simulator {
                 matching,
                 ..
             } => self.stmt_case(pid, expr, items, *matching, meta),
-            Stmt::AssignDelayed { lhs, rhs, delay } => self.stmt_assign_delayed(lhs, rhs, delay),
+            Stmt::AssignDelayed {
+                lhs,
+                rhs,
+                delay,
+                transport,
+            } => self.stmt_assign_delayed(lhs, rhs, delay, *transport),
             Stmt::Assign { lhs, rhs, nba } => self.stmt_assign(lhs, rhs, *nba),
             // Procedural continuous assignment (LRM 9.2.2): one write now,
             // then keep driving in every fixpoint until a `deassign`.
@@ -133,6 +138,36 @@ impl Simulator {
         Control::Done
     }
 
+    /// If `c` is a `$case_range(lo, hi, asc)` choice, return whether `v`
+    /// falls inside the range. `None` when `c` is not a range choice.
+    pub(super) fn case_range_match(
+        &self,
+        c: &Expr,
+        v: &hdl_ir::value::Value,
+        locals: Option<&Vec<hdl_ir::value::Value>>,
+    ) -> Option<bool> {
+        if let Expr::Call { name, args, .. } = c {
+            if name == "$case_range" && args.len() == 3 {
+                let lo = self.eval_expr(&args[0], locals);
+                let hi = self.eval_expr(&args[1], locals);
+                let asc = self.eval_expr(&args[2], locals).to_u64().unwrap_or(1) != 0;
+                let (a, b) = if asc {
+                    (
+                        lo.to_i128_signed(64).unwrap_or(0),
+                        hi.to_i128_signed(64).unwrap_or(0),
+                    )
+                } else {
+                    (
+                        hi.to_i128_signed(64).unwrap_or(0),
+                        lo.to_i128_signed(64).unwrap_or(0),
+                    )
+                };
+                return Some(v.to_i128_signed(64).is_some_and(|x| x >= a && x <= b));
+            }
+        }
+        None
+    }
+
     fn stmt_case(
         &mut self,
         pid: u32,
@@ -152,11 +187,14 @@ impl Simulator {
         let mut chosen: Option<u32> = None;
         for (k, (conds, _body)) in items.iter().enumerate() {
             for c in conds {
+                if let Some(hit) = self.case_range_match(c, &v, None) {
+                    if hit {
+                        chosen = Some(lists[k]);
+                        break;
+                    }
+                    continue;
+                }
                 let cv = self.eval_expr(c, None);
-                // Case choices match bit-literally after zero-extending
-                // both sides to the wider width (X in the expression
-                // matches nothing); in a matching case (`case?`) choice
-                // bits of '-' are wildcards.
                 let hit = if matching {
                     v.matches_case(&cv)
                 } else {
@@ -179,7 +217,13 @@ impl Simulator {
         Control::Done
     }
 
-    fn stmt_assign_delayed(&mut self, lhs: &Expr, rhs: &Expr, delay: &Expr) -> Control {
+    fn stmt_assign_delayed(
+        &mut self,
+        lhs: &Expr,
+        rhs: &Expr,
+        delay: &Expr,
+        transport: bool,
+    ) -> Control {
         // VHDL `s <= v after t;`: evaluate now, schedule the update at
         // now + t on the time wheel without suspending the process.
         let v = self.eval_expr(rhs, None);
@@ -197,7 +241,15 @@ impl Simulator {
         } else if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
             let w = self.flat.signals[sig as usize].width;
             let v = self.convert_for_target(lhs, rhs, v, None);
-            self.push_time_event(self.time + t, Ev::Nba(sig, fit_width(v, w), self.cur_proc));
+            let new_time = self.time + t;
+            // VHDL LRM 8.4: a new transaction deletes pending transactions
+            // from the same driver at or after its time; the inertial
+            // rejection window [new_time - delay, new_time] also removes
+            // swallowed pulses (transport skips pulse rejection).
+            let reject = if transport { 0 } else { t };
+            self.delete_pending_nba(sig, new_time, reject, self.cur_proc);
+            let fv = fit_width(v, w);
+            self.push_time_event(new_time, Ev::Nba(sig, fv, self.cur_proc));
         } else {
             let lhs = self.concretize_target(lhs);
             self.push_time_event(self.time + t, Ev::NbaExpr(lhs, v, self.cur_proc));
