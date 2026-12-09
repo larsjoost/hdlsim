@@ -30,7 +30,7 @@ fn real_fixed_float_simulation() {
         stderr
     );
     assert!(
-        stdout.contains("r=26.5 i=27 f=6.75 b=3 fl=-2.5"),
+        stdout.contains("r=2.650000e+01 i=27 f=6.750000e+00 b=3.000000e+00 fl=-2.500000e+00"),
         "{}",
         stdout
     );

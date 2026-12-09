@@ -11,7 +11,7 @@ use hdl_syntax::source::{FileId, SourceDb, Span};
 use literals::pack_str;
 use pred::{is_expr_node, is_module_item, is_stmt_node};
 use std::collections::{HashMap, HashSet};
-use types::type_kw_width;
+use types::{type_kw_signed, type_kw_width};
 
 mod ce_call;
 mod ce_func;
@@ -106,6 +106,7 @@ fn lowerer_from_scope<'a>(
         time_unit_fs,
         names: HashMap::new(),
         sig_types: HashMap::new(),
+        sig_signed: HashMap::new(),
         types: scope.types.clone(),
         gconsts: scope.gconsts.clone(),
         packages: scope.packages.clone(),
@@ -244,6 +245,11 @@ struct Lower<'a> {
     names: HashMap<String, SigId>,
     /// Signal id → typedef name (struct field selects), current module.
     sig_types: HashMap<SigId, String>,
+    /// Signal id → declared signedness (signed keyword/typedef), used by the
+    /// binary-op signedness rule (IEEE 1800 §11.8.1). Kept out of
+    /// `SignalIr::signed`: the runtime's either-signed rule is VHDL's; Verilog
+    /// marks signed ops at lowering time instead.
+    sig_signed: HashMap<SigId, bool>,
     /// User typedefs: name → type info (`pkg::name` entries included).
     types: HashMap<String, TypeDef>,
     /// Global constants: enum labels, package params (`pkg::NAME`), imported names.

@@ -493,26 +493,19 @@ impl<'a> Lower<'a> {
         prefix: &str,
     ) -> Expr {
         let e = self.lower_expr(arg, env);
-        // `boolean'image` spells `true`/`false`, not the decimal bit value
-        // every `ToString` evaluator renders. Fold the constant case here;
-        // non-constant arguments render in the evaluator (`ToString`'s
-        // decimal fallback reads as -1/1/0). Only genuinely 1-bit values
-        // qualify — a wider operand under a `boolean` prefix (loose typing,
-        // e.g. a natural) keeps the decimal rendering.
-        if prefix.eq_ignore_ascii_case("boolean") {
-            if let Some(v) = self.ce(&e).filter(|v| v.width() == 1) {
-                let s = if v.to_u64().unwrap_or(0) & 1 == 1 {
-                    "true"
-                } else {
-                    "false"
-                };
-                return Expr::Lit(string_value(s));
-            }
-            return Expr::ToString {
-                e: Box::new(e),
-                boolean: true,
-                enum_lits: Vec::new(),
+        // `real'image` uses the LRM 14.1 exponent format ("2.500000e+00"),
+        // which differs from the plain stdout rendering the shared
+        // `ToString` path uses for `to_string(real)` and string `&` — route
+        // it to a dedicated builtin so only the attribute changes spelling.
+        if prefix.eq_ignore_ascii_case("real") {
+            return Expr::Call {
+                name: "$real_image".into(),
+                args: vec![e],
+                shapes: Vec::new(),
             };
+        }
+        if prefix.eq_ignore_ascii_case("boolean") {
+            return self.image_boolean(e);
         }
         // A character-literal enum's image is the literal spelling with
         // its quotes (`std_ulogic'image('1')` is "'1'", LRM 1076 §14.1) —
@@ -556,6 +549,28 @@ impl<'a> Lower<'a> {
         Expr::ToString {
             e: Box::new(e),
             boolean: false,
+            enum_lits: Vec::new(),
+        }
+    }
+
+    /// `boolean'image` spells `true`/`false`, not the decimal bit value
+    /// every `ToString` evaluator renders. Fold the constant case here;
+    /// non-constant arguments render in the evaluator (`ToString`'s
+    /// decimal fallback reads as -1/1/0). Only genuinely 1-bit values
+    /// qualify — a wider operand under a `boolean` prefix (loose typing,
+    /// e.g. a natural) keeps the decimal rendering.
+    fn image_boolean(&self, e: Expr) -> Expr {
+        if let Some(v) = self.ce(&e).filter(|v| v.width() == 1) {
+            let s = if v.to_u64().unwrap_or(0) & 1 == 1 {
+                "true"
+            } else {
+                "false"
+            };
+            return Expr::Lit(string_value(s));
+        }
+        Expr::ToString {
+            e: Box::new(e),
+            boolean: true,
             enum_lits: Vec::new(),
         }
     }

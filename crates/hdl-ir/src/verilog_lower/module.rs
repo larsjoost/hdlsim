@@ -377,6 +377,7 @@ impl<'a> Lower<'a> {
         if self.sig_id(&n).is_none() {
             let id = module.signals.len() as SigId;
             let (dims, mem) = self.unpacked_dims(dk, i, env);
+            self.sig_signed.insert(id, self.decl_signed(dk, tname));
             module.signals.push(SignalIr {
                 name: n.clone(),
                 width,

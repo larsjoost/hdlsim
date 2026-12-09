@@ -29,7 +29,7 @@ fn conv_integer_sign_extends_signed_operands() {
     );
     // The CORDIC shape: MATH_PI * (-107) / 512 over a signed formal.
     assert!(
-        stdout.contains("formal=-0.6565437772150544"),
+        stdout.contains("formal=-6.565438e-01"),
         "conv_integer over a signed formal must sign-extend: {}{}",
         stdout,
         stderr
