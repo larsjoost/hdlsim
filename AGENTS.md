@@ -56,6 +56,35 @@ pass/fail. This file is the map; follow it instead of rediscovering it.
   `docs/plan.md` (change history), `REVIEWING.md` (review conventions),
   `docs/coding-principles.md` (style recommendations), `docs/worldclass.md`.
 
+## Bug-spec workflow (bug hunting)
+
+When hunting hdlsim defects, the deliverable is a **bug spec, not fixes**:
+
+- **Ground truth first.** Prove every suspected defect differentially
+  against the designated reference simulator (see project config for which
+  tool and license) before calling it a bug. A passing reference run plus
+  a failing hdlsim run = an hdlsim defect; record both outputs verbatim.
+- **Encode as expected-red tests.** Each defect becomes a regression test
+  in `crates/hdlsim/tests/` asserting the CORRECT semantics (LRM/language
+  standard), with a header doc stating the rule, the reference output, and
+  the current wrong output. Name the rule in the test name.
+- **Probe code is written fresh from the standard.** Minimal shapes,
+  invented names — never copied or lightly renamed from `project/` designs
+  or existing fixtures.
+- **One PR, intentionally red.** Ship all red tests in one PR titled
+  `[EXPECTED-RED]`; CI failing on it is the deliverable, not a problem.
+  Do not fix the bugs in that PR — a separate session fixes against the
+  spec. Say "intentionally red" at the top of the PR body.
+- **The PR body is the fixing agent's worklist.** Include: a bug table
+  (rule, reference output, current output), suspected defect areas, a
+  suggested fix order (independent areas first), and a **verified-clean
+  list** of areas probed and found correct — so nobody "fixes" working
+  behavior.
+- **The fixer's loop.** The fixing session works test-by-test until the
+  spec PR's tests are green, runs the full suite (aggregating every
+  `test result` line, never `tail -3`), and re-runs the differential
+  battery against the reference simulator before reporting done.
+
 ## The debug loop (edit → simulate → diagnose)
 
 When a simulation or compile fails, run these in order — they are the fastest
