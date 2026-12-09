@@ -227,7 +227,12 @@ impl<'a> ProcRunner<'a> {
             Stmt::Continue { depth } => Control::Continue((*depth).max(1)),
             Stmt::ProcContAssign { lhs, rhs } => self.exec_proc_cont_assign(lhs, rhs),
             Stmt::Deassign { lhs } => self.exec_proc_deassign(lhs),
-            Stmt::AssignDelayed { lhs, rhs, delay, transport } => self.exec_assign_delayed(lhs, rhs, delay, *transport),
+            Stmt::AssignDelayed {
+                lhs,
+                rhs,
+                delay,
+                transport,
+            } => self.exec_assign_delayed(lhs, rhs, delay, *transport),
             Stmt::For {
                 init,
                 cond,
@@ -306,7 +311,13 @@ impl<'a> ProcRunner<'a> {
     /// Non-blocking / delayed assignment inside a procedure body: zero-delay
     /// delayed assigns collapse into the NBA region, longer delays schedule
     /// an `Ev::Nba`/`Ev::NbaExpr` at `now + t`.
-    fn exec_assign_delayed(&mut self, lhs: &Expr, rhs: &Expr, delay: &Expr, transport: bool) -> Control {
+    fn exec_assign_delayed(
+        &mut self,
+        lhs: &Expr,
+        rhs: &Expr,
+        delay: &Expr,
+        transport: bool,
+    ) -> Control {
         let v = self.sim.eval_assign_rhs(lhs, rhs, Some(self.locals));
         let t = self
             .sim
@@ -320,11 +331,10 @@ impl<'a> ProcRunner<'a> {
             let v = self.sim.convert_for_target(lhs, rhs, v, Some(self.locals));
             let new_time = self.sim.time + t;
             let reject = if transport { 0 } else { t };
-            self.sim.delete_pending_nba(sig, new_time, reject, self.sim.cur_proc);
-            self.sim.push_time_event(
-                new_time,
-                Ev::Nba(sig, fit_width(v, w), self.sim.cur_proc),
-            );
+            self.sim
+                .delete_pending_nba(sig, new_time, reject, self.sim.cur_proc);
+            self.sim
+                .push_time_event(new_time, Ev::Nba(sig, fit_width(v, w), self.sim.cur_proc));
         } else {
             let lhs = self.sim.concretize_target(lhs);
             self.sim

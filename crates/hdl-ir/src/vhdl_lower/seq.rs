@@ -163,9 +163,8 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Lower `s <= v [after t], ... [when c] ...`: each element schedules a
-    /// transaction at now + its own delay (delays are relative to the
-    /// statement, not cumulative); the process is not suspended.
+    /// Lower `s <= v [after t], ...`: each element schedules a transaction
+    /// at now + its own delay; the process is not suspended.
     fn lower_waveform_assign(
         &mut self,
         kids: &[SyntaxNode],
@@ -181,7 +180,6 @@ impl<'a> Lower<'a> {
                 .collect();
             if !elems.is_empty() {
                 let lhs_e = self.lower_expr(l, &self.consts.clone());
-                let multi = elems.len() > 1;
                 let mut stmts = Vec::new();
                 for e in &elems {
                     // The delay may be a runtime expression (evaluated at
@@ -201,7 +199,7 @@ impl<'a> Lower<'a> {
                             lhs: lhs_e.clone(),
                             rhs: val,
                             delay: dv.clone(),
-                            transport: e.transport || multi,
+                            transport: e.transport || elems.len() > 1,
                         },
                     };
                     stmts.push(match &e.cond {

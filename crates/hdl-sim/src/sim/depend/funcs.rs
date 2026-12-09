@@ -163,7 +163,9 @@ fn stmt_scan(s: &Stmt, calls: &mut Vec<String>, driven: &mut Vec<SigId>, impure:
         Stmt::Assign { lhs, rhs, .. } | Stmt::ProcContAssign { lhs, rhs } => {
             scan_assign(lhs, rhs, calls, driven)
         }
-        Stmt::AssignDelayed { lhs, rhs, delay, .. } => {
+        Stmt::AssignDelayed {
+            lhs, rhs, delay, ..
+        } => {
             lhs_root(lhs, driven, calls);
             expr_calls(rhs, calls);
             expr_calls(delay, calls);

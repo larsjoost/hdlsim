@@ -373,8 +373,7 @@ impl<'a> Lower<'a> {
                 let matching: Vec<FuncIr> = cands
                     .iter()
                     .filter(|f| {
-                        !crate::ir::is_bodiless(&f.body)
-                            && f.ret_ty.eq_ignore_ascii_case(&ety)
+                        !crate::ir::is_bodiless(&f.body) && f.ret_ty.eq_ignore_ascii_case(&ety)
                     })
                     .cloned()
                     .collect();

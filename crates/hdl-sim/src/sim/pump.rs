@@ -11,8 +11,8 @@
 use super::stop;
 use super::{Ev, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
-use hdl_ir::fmt_time;
 use hdl_ir::elab::FlatSigId;
+use hdl_ir::fmt_time;
 use hdl_ir::{ProcKind, Sens};
 use hdl_syntax::source::Span;
 

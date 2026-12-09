@@ -262,11 +262,9 @@ impl Use {
                 self.lhs(lhs);
                 self.expr(rhs);
             }
-            Stmt::AssignDelayed { lhs, rhs, delay, .. } => {
-                self.lhs(lhs);
-                self.expr(rhs);
-                self.expr(delay);
-            }
+            Stmt::AssignDelayed {
+                lhs, rhs, delay, ..
+            } => self.delayed(lhs, rhs, delay),
             Stmt::ProcContAssign { lhs, rhs } => {
                 self.side = true;
                 self.lhs(lhs);
@@ -307,6 +305,12 @@ impl Use {
             Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::Null => {}
             _ => {}
         }
+    }
+
+    fn delayed(&mut self, lhs: &Expr, rhs: &Expr, delay: &Expr) {
+        self.lhs(lhs);
+        self.expr(rhs);
+        self.expr(delay);
     }
 
     /// The nesting statements: if/case/block/loops/delay/span wrappers.

@@ -64,7 +64,7 @@ impl Simulator {
                 Some(b) => {
                     let lo_v = eval(&b.lo);
                     let asc_v = eval(&b.asc);
-                            (lo_v, asc_v)
+                    (lo_v, asc_v)
                 }
                 None => (
                     Value::from_u64(32, h.fb_lo.max(0) as u64),

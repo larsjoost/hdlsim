@@ -44,7 +44,13 @@ fn resolve_std_ulogic_bit(a: u8, b: u8) -> u8 {
     }
     // Strong values dominate weak ones; 0 vs 1 -> X, same strong -> itself.
     if a == V0 || a == V1 {
-        return if b == a { a } else if b == V0 || b == V1 { VX } else { a };
+        return if b == a {
+            a
+        } else if b == V0 || b == V1 {
+            VX
+        } else {
+            a
+        };
     }
     if b == V0 || b == V1 {
         return b;
@@ -246,9 +252,11 @@ impl Simulator {
                     // Only resolve when any driver carries a 9-state metavalue
                     // (VHDL std_logic); pure 4-state Verilog nets keep
                     // last-write-wins.
-                    let has_meta = self.driver_vals[s]
-                        .iter()
-                        .any(|v| v.bits().iter().any(|&b| matches!(b, VW | VL | VH | VU | VDASH)));
+                    let has_meta = self.driver_vals[s].iter().any(|v| {
+                        v.bits()
+                            .iter()
+                            .any(|&b| matches!(b, VW | VL | VH | VU | VDASH))
+                    });
                     if has_meta {
                         let mut acc = self.driver_vals[s][0].clone();
                         for v in &self.driver_vals[s][1..] {

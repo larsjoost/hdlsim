@@ -41,7 +41,12 @@ impl Simulator {
                 matching,
                 ..
             } => self.stmt_case(pid, expr, items, *matching, meta),
-            Stmt::AssignDelayed { lhs, rhs, delay, transport } => self.stmt_assign_delayed(lhs, rhs, delay, *transport),
+            Stmt::AssignDelayed {
+                lhs,
+                rhs,
+                delay,
+                transport,
+            } => self.stmt_assign_delayed(lhs, rhs, delay, *transport),
             Stmt::Assign { lhs, rhs, nba } => self.stmt_assign(lhs, rhs, *nba),
             // Procedural continuous assignment (LRM 9.2.2): one write now,
             // then keep driving in every fixpoint until a `deassign`.
@@ -179,7 +184,13 @@ impl Simulator {
         Control::Done
     }
 
-    fn stmt_assign_delayed(&mut self, lhs: &Expr, rhs: &Expr, delay: &Expr, transport: bool) -> Control {
+    fn stmt_assign_delayed(
+        &mut self,
+        lhs: &Expr,
+        rhs: &Expr,
+        delay: &Expr,
+        transport: bool,
+    ) -> Control {
         // VHDL `s <= v after t;`: evaluate now, schedule the update at
         // now + t on the time wheel without suspending the process.
         let v = self.eval_expr(rhs, None);
