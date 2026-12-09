@@ -207,9 +207,10 @@ impl<'a> Lower<'a> {
             .collect();
         // `$signed(x)` / `$unsigned(x)` are casts, not calls: wrap so the
         // comparison/arithmetic path sees the signedness hint.
-        if name == "signed" && args.len() == 1 {
-            let a: Expr = args.into_iter().next().unwrap();
-            return Expr::Signed(Box::new(a));
+        if name == "signed" {
+            if let [a] = args.as_slice() {
+                return Expr::Signed(Box::new(a.clone()));
+            }
         }
         Expr::Call {
             name,
