@@ -11,7 +11,7 @@
 use super::Simulator;
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
-use hdl_ir::value::{Value, V0, V1, VDASH, VH, VL, VU, VW, VX, VZ};
+use hdl_ir::value::{Value, VDASH, VH, VL, VU, VW};
 use hdl_ir::Expr;
 
 /// Per-bit std_ulogic resolution (LRM 4.3.2 / std_logic_1164 table).
