@@ -56,14 +56,21 @@ pass/fail. This file is the map; follow it instead of rediscovering it.
   `docs/plan.md` (change history), `REVIEWING.md` (review conventions),
   `docs/coding-principles.md` (style recommendations), `docs/worldclass.md`.
 
-## Bug-spec workflow (bug hunting)
+## Bug-spec workflow (defects found while simulating `project/` designs)
 
-When hunting hdlsim defects, the deliverable is a **bug spec, not fixes**:
+**Scope: `project/`-context defects only.** This workflow applies when
+simulating or verifying designs from `project/` exposes an hdlsim defect
+— the design behaves correctly in the designated reference simulator but
+misbehaves under hdlsim. Regressions caught by hdlsim's own test suite
+are NOT bug-spec material: fix those directly (fix + regression test in
+one change). For a `project/`-context defect, the deliverable is a **bug
+spec, not fixes**:
 
 - **Ground truth first.** Prove every suspected defect differentially
   against the designated reference simulator (see project config for which
-  tool and license) before calling it a bug. A passing reference run plus
-  a failing hdlsim run = an hdlsim defect; record both outputs verbatim.
+  tool and license): the same design/testbench must pass there and fail
+  under hdlsim. A passing reference run plus a failing hdlsim run = an
+  hdlsim defect; record both outputs verbatim.
 - **Encode as expected-red tests.** Each defect becomes a regression test
   in `crates/hdlsim/tests/` asserting the CORRECT semantics (LRM/language
   standard), with a header doc stating the rule, the reference output, and
