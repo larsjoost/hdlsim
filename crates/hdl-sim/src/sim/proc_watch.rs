@@ -40,41 +40,15 @@ impl Simulator {
     /// `--list-processes` and process resolution; not a hot path (armed
     /// once).
     pub fn process_entries(&self) -> Vec<(u32, String, &str)> {
-        // Per scope: the next anonymous ordinal and the labels used so far.
-        let mut ord: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-        let mut used: std::collections::HashMap<&str, std::collections::HashSet<String>> =
-            std::collections::HashMap::new();
+        // Names come from the shared `proc_display_names` (the same rule
+        // `--optimise` matches process watch patterns against).
+        let names = hdl_ir::optimise::proc_display_names(&self.flat.procs);
         self.flat
             .procs
             .iter()
             .enumerate()
-            .map(|(i, p)| {
-                let name = if p.label.is_empty() {
-                    let n = ord.entry(p.scope.as_str()).or_insert(1);
-                    let name = format!("p{n}");
-                    *n += 1;
-                    name
-                } else {
-                    let u = used.entry(p.scope.as_str()).or_default();
-                    if u.contains(&p.label) {
-                        // Duplicate label in one scope (illegal VHDL,
-                        // defensive): disambiguate by anonymous ordinal.
-                        let n = ord.entry(p.scope.as_str()).or_insert(1);
-                        let name = format!("{}_{}", p.label, *n + 1);
-                        *n += 1;
-                        name
-                    } else {
-                        u.insert(p.label.clone());
-                        p.label.clone()
-                    }
-                };
-                let full = if p.scope.is_empty() {
-                    name
-                } else {
-                    format!("{}.{}", p.scope, name)
-                };
-                (i as u32, full, p.origin.as_str())
-            })
+            .zip(names)
+            .map(|((i, p), name)| (i as u32, name, p.origin.as_str()))
             .collect()
     }
 

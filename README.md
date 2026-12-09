@@ -68,6 +68,14 @@ edit → simulate → diagnose cycle.
   cannot be split safely (shared RNG, cross-partition memories, same-timestamp
   cross-partition races) fall back to serial automatically; results are
   identical either way.
+
+- **Design optimisation.** `hdlsim run --optimise` prunes the elaborated
+  design before sim-init: signals nothing reads and the processes/assigns
+  that only drive those are removed, so the kernel allocates and schedules
+  less state and runs faster. Anything matched by `--watch`/`--when`/
+  `--examine`/`--trace-assign` (and internal `__` signals) is kept, and
+  observable results are unchanged. `--optimise-verbose` prints every
+  removed signal/process/assign to stderr.
 - **Graphical display.** `hdlsim run tb --live` opens a real-time wave window in the
   browser (built-in HTTP server + SSE, pause/step controls); `--wave out.html`
   writes a self-contained interactive viewer; `--vcd` for interchange; `--fst`
