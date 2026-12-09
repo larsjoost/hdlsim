@@ -50,6 +50,12 @@ pub(super) fn compile_and_elaborate(
         // failed to compile produces garbage results (or hangs).
         return Ok(None);
     }
+    // `--optimise`/`--optimise-verbose`: prune the elaborated design before
+    // it reaches sim-init (and the parallel dispatcher).
+    let mut flat = flat;
+    if a.optimise || a.optimise_verbose {
+        apply_optimise(&mut flat, a);
+    }
     Ok(Some((mgr, design, flat)))
 }
 
@@ -72,6 +78,69 @@ pub(super) fn elaborate_top(
         flat.signals.iter().filter_map(|s| s.mem).max().unwrap_or(0)
     ));
     Ok(flat)
+}
+
+/// `--optimise`/`--optimise-verbose`: prune the elaborated design of unread
+/// signals and of the processes/assigns that only drive them, keeping
+/// everything the probes watch. Prints the summary line — and with
+/// `--optimise-verbose` every removed item — to stderr.
+pub(super) fn apply_optimise(flat: &mut elab::Flat, a: &RunArgs) {
+    let report = hdl_ir::optimise::optimise(flat, &probe_patterns(a));
+    if a.optimise_verbose {
+        for name in &report.removed_signals {
+            eprintln!("hdlsim: optimise: removed signal {name}");
+        }
+        for name in &report.removed_procs {
+            eprintln!("hdlsim: optimise: removed process {name}");
+        }
+        for name in &report.removed_assigns {
+            eprintln!("hdlsim: optimise: removed assign {name}");
+        }
+    }
+    eprintln!(
+        "hdlsim: optimise: removed {} signal(s), {} process(es), {} assign(s) — kept {} signal(s), {} process(es)",
+        report.removed_signals.len(),
+        report.removed_procs.len(),
+        report.removed_assigns.len(),
+        report.kept_signals,
+        report.kept_procs
+    );
+}
+
+/// The probe name patterns that must survive `--optimise`: `--watch`
+/// (comma-separated names), `--when` (`name[=value][@T0-T1]`), `--examine`
+/// (`name[@T]`), and `--trace-assign` (names).
+fn probe_patterns(a: &RunArgs) -> Vec<String> {
+    let mut pats: Vec<String> = Vec::new();
+    if let Some(w) = &a.watch {
+        for s in w.split(',') {
+            push_pattern(&mut pats, s);
+        }
+    }
+    for spec in &a.when {
+        // The name is the part before the first '=' or '@'.
+        let name = spec.split(['@', '=']).next().unwrap_or(spec);
+        push_pattern(&mut pats, name);
+    }
+    for spec in &a.examine {
+        let name = match spec.rsplit_once('@') {
+            Some((n, _)) => n,
+            None => spec.as_str(),
+        };
+        push_pattern(&mut pats, name);
+    }
+    for spec in &a.trace_assign {
+        push_pattern(&mut pats, spec);
+    }
+    pats
+}
+
+/// Trim one probe name and keep it when non-empty.
+fn push_pattern(pats: &mut Vec<String>, name: &str) {
+    let n = name.trim();
+    if !n.is_empty() {
+        pats.push(n.to_string());
+    }
 }
 
 /// Restore from `--restore`, or build fresh after the allocation guard.

@@ -28,6 +28,7 @@ pub mod elab;
 pub mod gen;
 pub mod ir;
 pub mod math_real;
+pub mod optimise;
 pub mod value;
 pub mod verilog_lower;
 pub mod vhdl_lower;

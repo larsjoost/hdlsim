@@ -141,6 +141,14 @@ pub(super) struct RunArgs {
     /// Seed for random stimulus ($random, $urandom): same seed, same sequence.
     #[arg(long)]
     pub(super) seed: Option<u64>,
+    /// Prune the elaborated design before sim-init: signals nothing reads and
+    /// the processes/assigns that only drive those are removed (except what
+    /// --watch/--when/--examine/--trace-assign match). Results unchanged.
+    #[arg(long)]
+    pub(super) optimise: bool,
+    /// With --optimise: print every removed signal/process/assign to stderr.
+    #[arg(long)]
+    pub(super) optimise_verbose: bool,
     /// Source files.
     pub(super) files: Vec<PathBuf>,
 }

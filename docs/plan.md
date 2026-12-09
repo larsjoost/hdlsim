@@ -210,6 +210,8 @@ Merged PRs (main @ c7feea8, 2026-11-16):
 
 | PR | What |
 |---|---|
+| (direct) | `hdlsim run --optimise` / `--optimise-verbose`: post-elaboration dead-code elimination in new `hdl-ir::optimise` — a backward liveness fixpoint over the flat design removes signals nothing reads (except names matched by `--watch`/`--when`/`--examine`/`--trace-assign` and internal `__` signals) plus the processes/assigns that only drive them; side-effect processes (syscalls, procedural continuous assigns, task calls) always survive. Signal ids of the survivors are remapped; `--optimise-verbose` prints every removed signal/process/assign plus a summary on stderr. `proc_display_names` shared with the kernel process-name list. Tests: unit tests in `optimise/tests.rs` + e2e `crates/hdlsim/tests/optimise.rs` (identical transcript with/without, watch keeps, verbose listing) | 
+
 | #1 | workspace publish-ready (unique crate names, metadata) |
 | #2 | full Verilog + VHDL syntax in hdl-syntax, unit-tested |
 | #3 | on-disk stdlib `.vhd` files + persistent `.hdlsim-cache/` parse cache |
