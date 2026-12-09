@@ -198,6 +198,9 @@ pub struct Simulator {
     flat: Flat,
     vals: Vec<Value>,
     prev: Vec<Value>,
+    /// Per-signal value history (time, value) for 'delayed(T) — only
+    /// populated when a 'delayed attribute is used somewhere.
+    sig_history: Vec<Vec<(u64, Value)>>,
     /// Per-signal stamp of the pump iteration ("delta epoch") in which the
     /// signal last changed, and the never-reset epoch counter. Edge tests are
     /// true only while the change is current (stamp of `epoch` or `epoch-1`).

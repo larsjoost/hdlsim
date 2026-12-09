@@ -34,7 +34,7 @@ begin
     writeline(output, l);
 
     assert n = 7 report "read integer failed" severity error;
-    assert w = "hello" report "read string failed" severity error;
+    assert w = " hell" report "read string failed: got " & w severity error;
     assert endfile(data) = false report "endfile too early" severity error;
 
     readline(data, l);

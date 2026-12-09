@@ -139,6 +139,9 @@ impl Simulator {
         sim.init_design_tables();
         sim.init_scalar_defaults();
         sim.prev = sim.vals.clone();
+        sim.sig_history = (0..sim.vals.len())
+            .map(|i| vec![(0, sim.vals[i].clone())])
+            .collect();
         sim.init_func_registry();
         sim.init_proc_sensitivity();
         sim.build_stmt_arena();

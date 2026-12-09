@@ -113,7 +113,12 @@ impl Flat {
         map: &mut [FlatSigId],
     ) {
         for (i, port) in m.ports.iter().enumerate() {
-            match conn_for(conns, &m.ports, i) {
+            let conn = conn_for(conns, &m.ports, i);
+            // An explicit `open` actual (lowered to a 1-bit X literal) is an
+            // unassociated port: fall through to the default-init path.
+            let conn = conn
+                .filter(|e| !matches!(e, Expr::Lit(v) if v.width() == 1 && v.to_u64().is_none()));
+            match conn {
                 Some(expr) => {
                     let expr = expr.clone();
                     self.bind_connected_port(m, port, expr, scope, where_, map);

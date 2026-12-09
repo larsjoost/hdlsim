@@ -198,12 +198,23 @@ impl Simulator {
         if let (Some(ltarget), Some(vtarget)) = (args.first(), args.get(1)) {
             if matches!(ltarget, Expr::Sig(_)) && matches!(vtarget, Expr::Sig(_)) {
                 let content = string_of(&self.eval_expr(ltarget, locals.as_deref()));
-                let (tok, rest) = match content.find(char::is_whitespace) {
-                    Some(i) => (
-                        content[..i].to_string(),
-                        content[i..].trim_start().to_string(),
-                    ),
-                    None => (content.clone(), String::new()),
+                let vw_pre = self
+                    .width_of_target(vtarget, locals.as_deref())
+                    .unwrap_or(1)
+                    .max(1);
+                // String reads consume exactly the target's length in
+                // characters as-is (no whitespace skipping, std.textio);
+                // numeric reads take the first whitespace-delimited token.
+                // A string target is byte-multiple and wider than 32 (integer).
+                let is_str = vw_pre % 8 == 0 && vw_pre > 32;
+                let (tok, rest) = if is_str {
+                    let n = (vw_pre / 8).min(content.len());
+                    (content[..n].to_string(), content[n..].to_string())
+                } else {
+                    match content.find(char::is_whitespace) {
+                        Some(i) => (content[..i].to_string(), content[i..].to_string()),
+                        None => (content.clone(), String::new()),
+                    }
                 };
                 let lw = self
                     .width_of_target(ltarget, locals.as_deref())
