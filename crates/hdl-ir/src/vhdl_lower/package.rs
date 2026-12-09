@@ -9,24 +9,14 @@ mod merge;
 use super::*;
 
 impl<'a> Lower<'a> {
-    /// Merge a package's items into scope: all of them, or only `item`.
-    /// Built-in type marks win (`or_insert`), so e.g. `std_logic` keeps the
-    /// 1-bit scalar model even though ieee.std_logic_1164 declares it as a
-    /// resolved 9-state subtype.
-    /// With `force`, an instantiated package's items override existing ones
-    /// (e.g. the generic package's own defaults that leaked into scope while
-    /// it was lowered); otherwise built-ins and earlier bindings win.
     /// Register a lowered function/procedure. Overloads (same name, other
     /// signatures) coexist as separate candidates. A candidate with the same
     /// signature (formal count and widths) replaces the earlier one: package
     /// bodies follow specs and real bodies follow pre-registered stubs, and
     /// the body is the one that must execute.
     pub(super) fn register_func(&mut self, f: FuncIr) {
-        let cands = self.funcs.entry(f.name.to_ascii_lowercase()).or_default();
-        let sig = |c: &FuncIr| {
-            c.args.len() == f.args.len()
-                && c.args.iter().map(|a| a.1).eq(f.args.iter().map(|a| a.1))
-        };
+        let f_name_key = f.name.to_ascii_lowercase();
+        let cands = self.funcs.entry(f_name_key.clone()).or_default();
         let is_stub = |c: &FuncIr| crate::ir::is_bodiless(&c.body);
         // A spec stub followed by its body: the body replaces the stub and
         // inherits the spec's interface defaults (`w : natural := 8`); a
@@ -50,33 +40,55 @@ impl<'a> Lower<'a> {
         {
             return;
         }
-        if crate::debug::TRACE_OVERLOAD.load(std::sync::atomic::Ordering::Relaxed)
-            && !is_stub(&f)
-            && cands.iter().any(|c| sig(c) && !is_stub(c))
-        {
-            let span_of = |c: &FuncIr| match &c.body {
-                Stmt::Spanned { span, .. } => Some((span.file.0, span.start)),
-                _ => None,
-            };
-            eprintln!(
-                "overload {:?} arity={} widths {:?} spans {:?}",
-                f.name,
-                f.args.len(),
-                f.args.iter().map(|a| a.1).collect::<Vec<_>>(),
-                cands
-                    .iter()
-                    .filter(|c| sig(c) && !is_stub(c))
-                    .filter_map(span_of)
-                    .chain(span_of(&f))
-                    .collect::<Vec<_>>(),
-            );
+        Self::trace_overload_replacement(&f, cands);
+        Self::register_body_over_stub(f, cands);
+        // A body's suspension answer feeds the `call_suspends` memo; a
+        // stub→body replacement (or a new overload) can change it — drop
+        // exactly the answers that consulted this designator.
+        self.invalidate_suspends_for(&f_name_key);
+    }
+
+    /// Trace a real body arriving beside an equally-signatured real
+    /// overload (the width model cannot separate them) when overload
+    /// tracing is on.
+    fn trace_overload_replacement(f: &FuncIr, cands: &[FuncIr]) {
+        if !crate::debug::TRACE_OVERLOAD.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
         }
-        // Same placeholder-width rule for the replacement: find the stub by
-        // name + arity so the body takes over the spec's slot even when the
-        // resolved formal widths differ from the stub's placeholders.
+        let sig = |c: &FuncIr| {
+            c.args.len() == f.args.len()
+                && c.args.iter().map(|a| a.1).eq(f.args.iter().map(|a| a.1))
+        };
+        let is_stub = |c: &FuncIr| crate::ir::is_bodiless(&c.body);
+        if is_stub(f) || !cands.iter().any(|c| sig(c) && !is_stub(c)) {
+            return;
+        }
+        let span_of = |c: &FuncIr| match &c.body {
+            Stmt::Spanned { span, .. } => Some((span.file.0, span.start)),
+            _ => None,
+        };
+        eprintln!(
+            "overload {:?} arity={} widths {:?} spans {:?}",
+            f.name,
+            f.args.len(),
+            f.args.iter().map(|a| a.1).collect::<Vec<_>>(),
+            cands
+                .iter()
+                .filter(|c| sig(c) && !is_stub(c))
+                .filter_map(span_of)
+                .chain(span_of(f))
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    /// Take the registration slot: a spec stub is replaced by its body
+    /// (name + arity match — the stub's widths are placeholders), and the
+    /// body inherits the spec's interface defaults. Without a stub slot
+    /// the body is a new overload and is appended.
+    fn register_body_over_stub(f: FuncIr, cands: &mut Vec<FuncIr>) {
         match cands
             .iter()
-            .position(|c| c.args.len() == f.args.len() && is_stub(c))
+            .position(|c| c.args.len() == f.args.len() && crate::ir::is_bodiless(&c.body))
         {
             Some(i) => {
                 // The spec's interface carries the formals' defaults, the
@@ -92,11 +104,15 @@ impl<'a> Lower<'a> {
             }
             None => cands.push(f),
         }
-        // A body's suspension answer feeds the `call_suspends` memo; a
-        // stub→body replacement (or a new overload) can change it.
-        self.suspends_cache.clear();
     }
 
+    /// Merge a package's items into scope: all of them, or only `item`.
+    /// Built-in type marks win (`or_insert`), so e.g. `std_logic` keeps the
+    /// 1-bit scalar model even though ieee.std_logic_1164 declares it as a
+    /// resolved 9-state subtype.
+    /// With `force`, an instantiated package's items override existing ones
+    /// (e.g. the generic package's own defaults that leaked into scope while
+    /// it was lowered); otherwise built-ins and earlier bindings win.
     pub(super) fn merge_package(&mut self, p: &PackageIr, item: Option<&str>, force: bool) {
         let mut visited = std::mem::take(&mut self.merged_all);
         self.merge_package_rec(p, item, force, &mut visited);

@@ -94,7 +94,26 @@ impl<'a> Lower<'a> {
         let n = self.unparen_operand(n);
         let ot = self
             .operand_record_type(&n)
-            .or_else(|| self.selected_field_record_type(&n))?;
+            .or_else(|| self.selected_field_record_type(&n));
+        let Some(ot) = ot else {
+            // The operand is a call whose same-name overloads return
+            // several marks. The runtime executes one of them (its own
+            // dispatch); the operand's type is whichever mark a bodied
+            // unary taker of this operator accepts. Exactly one
+            // qualifying mark pins the specialization — without it the
+            // runtime dispatch is a same-width record roulette (a
+            // 128-bit complex read as a 128-bit float_t) or the
+            // predefined op mangles packed record bits.
+            if let Some(ot) = self.ambiguous_call_operand_mark(&n, &fname) {
+                let takers = self.bodied_type_takers(&fname, Some(&ot), None);
+                let takers: Vec<FuncIr> =
+                    takers.into_iter().filter(|f| f.args.len() == 1).collect();
+                if let [one] = takers.as_slice() {
+                    return Some(self.register_op_specialization(&fname, one, &ot, ""));
+                }
+            }
+            return None;
+        };
         let takers = self.bodied_type_takers(&fname, Some(&ot), None);
         // Unary overloads only: a two-argument overload of the same name
         // (e.g. a binary `-`) must not match a one-operand use.
@@ -246,7 +265,7 @@ impl<'a> Lower<'a> {
             .entry(mangled.clone())
             .or_default()
             .push(std::rc::Rc::new(ce_spec));
-        self.suspends_cache.clear();
+        self.invalidate_suspends_for(&mangled);
         mangled
     }
 
@@ -322,8 +341,23 @@ impl<'a> Lower<'a> {
     /// field map, which carries every record type the design's packages
     /// declared — not just the ones this unit's type table merged.
     fn call_record_return_type(&self, kind: SyntaxKind, base: &str) -> Option<String> {
-        if kind != SyntaxKind::Call {
+        let marks = self.call_return_marks(kind, base);
+        let [ret] = marks.as_slice() else {
             return None;
+        };
+        self.rec_field_ty
+            .keys()
+            .any(|(r, _)| r.eq_ignore_ascii_case(ret))
+            .then(|| ret.clone())
+    }
+
+    /// Distinct non-empty return marks of the same-name overloads a call
+    /// to `base` can bind from the current scope's candidate tables
+    /// (`func_cands` plus the design-wide `funcs_ce` mirror). Empty when
+    /// the node is not a call or no overload names a return type.
+    fn call_return_marks(&self, kind: SyntaxKind, base: &str) -> Vec<String> {
+        if kind != SyntaxKind::Call {
+            return Vec::new();
         }
         let mut cands: Vec<&FuncIr> = Vec::new();
         if let Some((_, c)) = self.func_cands(base) {
@@ -332,26 +366,51 @@ impl<'a> Lower<'a> {
         if let Some(c) = self.funcs_ce.get(base) {
             cands.extend(c.iter().map(|f| &**f));
         }
-        let mut ret: Option<String> = None;
-        let mut multi = false;
+        let mut marks: Vec<String> = Vec::new();
         for f in cands.iter() {
             let r = f.ret_ty.as_str();
-            if r.is_empty() || ret.as_deref() == Some(r) {
+            if !r.is_empty() && !marks.iter().any(|m| m == r) {
+                marks.push(r.to_string());
+            }
+        }
+        marks
+    }
+
+    /// The one candidate return mark of an ambiguous record-returning
+    /// call operand that a bodied one-argument overload of `fname`
+    /// accepts. Several qualifying marks (or none) leave the operand
+    /// unresolved: the wrong pick would hijack the operator, and no
+    /// qualifying mark means the call's record result has no overload
+    /// to dispatch to.
+    fn ambiguous_call_operand_mark(&self, n: &SyntaxNode, fname: &str) -> Option<String> {
+        let t = self.text(n);
+        let base = t
+            .split(|c: char| c == '(' || c.is_whitespace())
+            .next()?
+            .to_ascii_lowercase();
+        let mut qual: Option<String> = None;
+        for m in self.call_return_marks(n.kind(), &base) {
+            if !self
+                .rec_field_ty
+                .keys()
+                .any(|(r, _)| r.eq_ignore_ascii_case(&m))
+            {
                 continue;
             }
-            if ret.is_some() {
-                multi = true;
+            let takes = self
+                .bodied_type_takers(fname, Some(&m), None)
+                .into_iter()
+                .filter(|f| f.args.len() == 1)
+                .count();
+            if takes == 0 {
+                continue;
             }
-            ret = Some(r.to_string());
+            if qual.is_some() {
+                return None;
+            }
+            qual = Some(m);
         }
-        if multi {
-            return None;
-        }
-        let ret = ret?;
-        self.rec_field_ty
-            .keys()
-            .any(|(r, _)| r.eq_ignore_ascii_case(&ret))
-            .then_some(ret)
+        qual
     }
 
     pub(super) fn lower_unary_expr(

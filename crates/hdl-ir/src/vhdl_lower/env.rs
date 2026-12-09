@@ -284,10 +284,12 @@ pub(super) struct Lower<'a> {
     /// enclosing package's or module's function list.
     pub(super) pending_funcs: Vec<FuncIr>,
     /// Memoized `call_suspends` results (lowercase designator → whether any
-    /// overload suspends transitively). Valid only for path-free (top-level)
-    /// entries and cleared whenever a subprogram body registers — the answer
-    /// depends solely on the registry, which grows as bodies lower.
-    pub(super) suspends_cache: HashMap<String, bool>,
+    /// overload suspends transitively, plus the designators the producing
+    /// scan consulted). Valid only for path-free (top-level) entries;
+    /// `invalidate_suspends_for` drops exactly the entries a registry
+    /// mutation can change — the answer depends solely on the consulted
+    /// bodies, which register as lowering proceeds.
+    pub(super) suspends_cache: HashMap<String, crate::vhdl_lower::call_refs::SuspEntry>,
     /// Entity currently being lowered (variant override matching).
     pub(super) cur_entity: String,
     /// Scope label for `--dump-consts` records: the package name, or the
