@@ -208,14 +208,18 @@ impl<'a> Lower<'a> {
 ///
 /// Memoization note: the design's package bodies make the walk expensive
 /// (every call site re-walked every reachable body — the 106s→384s
-/// elaboration regression), so a top-level, path-free `call_suspends_in`
-/// result is cached with the set of designators whose bodies the scan
-/// consulted ([`SuspEntry`]) and the registry is scanned once per
-/// designator. Nested entries (inside a walk) stay uncached: in a call
-/// cycle the answer is path-dependent (`f→g→f` blocks the inner `f`), so
-/// only the outermost entry, whose answer depends solely on the registry,
-/// is memoized. `invalidate_suspends_for` drops exactly the entries whose
-/// consulted set contains a mutated designator.
+/// elaboration regression), so `call_suspends_in` results are cached with
+/// the set of designators whose bodies the producing scan consulted
+/// ([`SuspEntry`]). Hits happen at any nesting depth: a designator's
+/// answer is a pure function of the registry, and a memoized value was
+/// anchored at that designator's own outermost walk, so it is at least as
+/// complete as a re-scan from inside a cycle (a re-scan truncates at the
+/// *inner* copy of a cycle member and can miss a later suspending
+/// statement). A hit unions the entry's consulted set into the caller's
+/// ([`call_suspends_in`]) so the outer entry's dependence set stays
+/// transitive. Cycle back-edges never reach the cache — the `visited`
+/// guard returns first. `invalidate_suspends_for` drops exactly the
+/// entries whose consulted set contains a mutated designator.
 type FuncMap = HashMap<String, Vec<FuncIr>>;
 type CeMap = HashMap<String, Vec<std::rc::Rc<FuncIr>>>;
 type SuspCache = HashMap<String, SuspEntry>;
@@ -301,21 +305,25 @@ fn call_suspends_in(
         return false;
     }
     consulted.insert(key.clone());
-    let found = if visited.len() == 1 {
-        if let Some(e) = cache.get(&key) {
-            e.found
-        } else {
-            let f = call_suspends_scan_in(&key, funcs, funcs_ce, cache, visited, consulted);
-            let set = std::mem::take(consulted);
-            cache.insert(
-                key.clone(),
-                SuspEntry {
-                    found: f,
-                    consulted: set,
-                },
-            );
-            f
-        }
+    let found = if let Some(e) = cache.get(&key) {
+        // A memoized answer stands in for this designator's scan: its
+        // dependence set IS this query's dependence on those bodies.
+        // Without the union, a later registration that mutates a designator
+        // only the nested scan consulted would leave this entry's stale
+        // boolean in the cache.
+        consulted.extend(e.consulted.iter().cloned());
+        e.found
+    } else if visited.len() == 1 {
+        let f = call_suspends_scan_in(&key, funcs, funcs_ce, cache, visited, consulted);
+        let set = std::mem::take(consulted);
+        cache.insert(
+            key.clone(),
+            SuspEntry {
+                found: f,
+                consulted: set,
+            },
+        );
+        f
     } else {
         call_suspends_scan_in(&key, funcs, funcs_ce, cache, visited, consulted)
     };
