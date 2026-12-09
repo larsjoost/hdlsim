@@ -285,6 +285,11 @@ impl Simulator {
         if ls || rs {
             return self.eval_bin_signed(op, &lv, &rv, ls, rs);
         }
+        if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem)
+            && rv.to_u64().map(|v| v == 0).unwrap_or(false)
+        {
+            self.math_fault.set(true);
+        }
         lv.binop(op, &rv)
     }
 
@@ -351,6 +356,13 @@ impl Simulator {
         // and b disagree in sign.
         if matches!(op, BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Rem) {
             let to_i = |v: &Value| v.to_i128_signed(w);
+            if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem) {
+                if let Some(b) = to_i(&r2) {
+                    if b == 0 {
+                        self.math_fault.set(true);
+                    }
+                }
+            }
             return match (to_i(&l2), to_i(&r2)) {
                 (Some(a), Some(b)) if b != 0 || op == BinOp::Mul => {
                     let r = match op {

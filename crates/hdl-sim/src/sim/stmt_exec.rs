@@ -41,7 +41,7 @@ impl Simulator {
                 matching,
                 ..
             } => self.stmt_case(pid, expr, items, *matching, meta),
-            Stmt::AssignDelayed { lhs, rhs, delay } => self.stmt_assign_delayed(lhs, rhs, delay),
+            Stmt::AssignDelayed { lhs, rhs, delay, transport } => self.stmt_assign_delayed(lhs, rhs, delay, *transport),
             Stmt::Assign { lhs, rhs, nba } => self.stmt_assign(lhs, rhs, *nba),
             // Procedural continuous assignment (LRM 9.2.2): one write now,
             // then keep driving in every fixpoint until a `deassign`.
@@ -179,7 +179,7 @@ impl Simulator {
         Control::Done
     }
 
-    fn stmt_assign_delayed(&mut self, lhs: &Expr, rhs: &Expr, delay: &Expr) -> Control {
+    fn stmt_assign_delayed(&mut self, lhs: &Expr, rhs: &Expr, delay: &Expr, transport: bool) -> Control {
         // VHDL `s <= v after t;`: evaluate now, schedule the update at
         // now + t on the time wheel without suspending the process.
         let v = self.eval_expr(rhs, None);
@@ -197,7 +197,15 @@ impl Simulator {
         } else if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
             let w = self.flat.signals[sig as usize].width;
             let v = self.convert_for_target(lhs, rhs, v, None);
-            self.push_time_event(self.time + t, Ev::Nba(sig, fit_width(v, w), self.cur_proc));
+            let new_time = self.time + t;
+            // VHDL LRM 8.4: a new transaction deletes pending transactions
+            // from the same driver at or after its time; the inertial
+            // rejection window [new_time - delay, new_time] also removes
+            // swallowed pulses (transport skips pulse rejection).
+            let reject = if transport { 0 } else { t };
+            self.delete_pending_nba(sig, new_time, reject, self.cur_proc);
+            let fv = fit_width(v, w);
+            self.push_time_event(new_time, Ev::Nba(sig, fv, self.cur_proc));
         } else {
             let lhs = self.concretize_target(lhs);
             self.push_time_event(self.time + t, Ev::NbaExpr(lhs, v, self.cur_proc));

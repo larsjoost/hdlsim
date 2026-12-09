@@ -325,6 +325,9 @@ pub struct Simulator {
     /// Fast-path flag mirroring `fn_runaway.is_some()`: once latched, every
     /// function call unwinds with X instead of grinding on.
     fn_runaway_hit: std::cell::Cell<bool>,
+    /// Latched when an integer division/mod/rem by zero is evaluated
+    /// (LRM 7.2.1: a hard error). The pump reports it and stops the run.
+    math_fault: std::cell::Cell<bool>,
     /// Function index at call-tree depth 1 (the root of the current call
     /// tree) — reported with the runaway latch to identify the entry point.
     cur_root_fn: std::cell::Cell<Option<usize>>,
@@ -459,6 +462,14 @@ pub struct Simulator {
     sig_dependents: Vec<Vec<usize>>,
     assign_eager: Vec<usize>,
     assign_index_built: bool,
+    /// Signals with more than one continuous assign (VHDL resolved-subtype
+    /// drivers): their effective value is the per-bit std_ulogic resolution
+    /// of all driver values, not the last write. `driver_vals[sig]` holds
+    /// one slot per assign targeting that signal; `driver_assigns[sig]` maps
+    /// each slot back to its assign index.
+    multi_driven: Vec<bool>,
+    driver_vals: Vec<Vec<Value>>,
+    driver_assigns: Vec<Vec<usize>>,
     /// Per-function dependence summaries (purity + global reads, see
     /// `sim/depend.rs`); classifies `Expr::Call` during worklist extraction.
     func_deps: Vec<depend::FuncDep>,

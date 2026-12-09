@@ -181,6 +181,7 @@ impl<'a> Lower<'a> {
                 .collect();
             if !elems.is_empty() {
                 let lhs_e = self.lower_expr(l, &self.consts.clone());
+                let multi = elems.len() > 1;
                 let mut stmts = Vec::new();
                 for e in &elems {
                     // The delay may be a runtime expression (evaluated at
@@ -200,6 +201,7 @@ impl<'a> Lower<'a> {
                             lhs: lhs_e.clone(),
                             rhs: val,
                             delay: dv.clone(),
+                            transport: e.transport || multi,
                         },
                     };
                     stmts.push(match &e.cond {

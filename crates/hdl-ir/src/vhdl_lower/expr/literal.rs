@@ -162,7 +162,11 @@ impl<'a> Lower<'a> {
             b'1' => V1,
             b'z' => VZ,
             b'u' => VU,
-            b'-' | b'l' | b'h' | b'w' | b'x' => VX,
+            b'x' => VX,
+            b'w' => VW,
+            b'l' => VL,
+            b'h' => VH,
+            b'-' => VDASH,
             _ => {
                 return Some(Expr::Lit(Value::from_bits(
                     (0..8)

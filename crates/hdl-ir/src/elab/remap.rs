@@ -134,7 +134,7 @@ pub fn remap_stmt(s: &Stmt, map: &[FlatSigId]) -> Stmt {
         Stmt::Assign { lhs, rhs, nba } => remap_assign(lhs, rhs, *nba, map),
         Stmt::ProcContAssign { lhs, rhs } => remap_proc_cont_assign(lhs, rhs, map),
         Stmt::Deassign { lhs } => remap_deassign(lhs, map),
-        Stmt::AssignDelayed { lhs, rhs, delay } => remap_assign_delayed(lhs, rhs, delay, map),
+        Stmt::AssignDelayed { lhs, rhs, delay, transport } => remap_assign_delayed(lhs, rhs, delay, *transport, map),
         Stmt::Delay { time_fs, stmt } => remap_delay(*time_fs, stmt, map),
         Stmt::Wait { sens, body } => remap_wait(sens, body, map),
         Stmt::WaitUntil {
@@ -215,11 +215,12 @@ fn remap_deassign(lhs: &Expr, map: &[FlatSigId]) -> Stmt {
 }
 
 /// A delayed assignment remaps both sides and the delay expression.
-fn remap_assign_delayed(lhs: &Expr, rhs: &Expr, delay: &Expr, map: &[FlatSigId]) -> Stmt {
+fn remap_assign_delayed(lhs: &Expr, rhs: &Expr, delay: &Expr, transport: bool, map: &[FlatSigId]) -> Stmt {
     Stmt::AssignDelayed {
         lhs: remap_expr(lhs, map),
         rhs: remap_expr(rhs, map),
         delay: remap_expr(delay, map),
+        transport,
     }
 }
 

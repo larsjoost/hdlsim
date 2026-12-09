@@ -4,10 +4,10 @@
 library ieee;
 use ieee.std_logic_1164.all;
 
-entity tb_resolv is
+entity tb_resweak is
 end entity;
 
-architecture sim of tb_resolv is
+architecture sim of tb_resweak is
   signal d0 : std_logic;
   signal d1 : std_logic;
   signal dx : std_logic;

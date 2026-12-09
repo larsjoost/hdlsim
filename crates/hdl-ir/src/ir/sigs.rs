@@ -294,7 +294,7 @@ impl Stmt {
     /// loops. Split out to keep `collect_call_names` under the line limit.
     fn collect_call_names_rest(&self, out: &mut Vec<String>) {
         match self {
-            Stmt::AssignDelayed { lhs, rhs, delay } => {
+            Stmt::AssignDelayed { lhs, rhs, delay, .. } => {
                 lhs.collect_call_names(out);
                 rhs.collect_call_names(out);
                 delay.collect_call_names(out);

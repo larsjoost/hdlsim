@@ -205,6 +205,25 @@ impl Simulator {
                     self.proc_rt[pid as usize].frames.clear();
                     return Some(Control::Done);
                 }
+                // Integer div/mod/rem by zero (LRM 7.2.1 hard error):
+                // stop the run with a diagnostic.
+                if self.math_fault.get() {
+                    self.math_fault.set(false);
+                    self.proc_rt[pid as usize].frames.clear();
+                    self.emit(SimEvent::Message {
+                        scope: self.cur_scope(),
+                        text: format!(
+                            "error: integer division by zero at t={} — simulation stopped\n",
+                            fmt_time(self.time)
+                        ),
+                        time_fs: self.time,
+                        span: self.cur_span,
+                        severity: Some(MessageSeverity::Error),
+                    });
+                    self.stopped = true;
+                    self.error_stopped = true;
+                    return Some(Control::Done);
+                }
                 None
             }
             Control::Suspend(at) => Some(Control::Suspend(at)),

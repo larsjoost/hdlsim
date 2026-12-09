@@ -264,6 +264,11 @@ impl<'a> Lower<'a> {
     pub(super) fn waveform_elems(&self, kids: &[SyntaxNode], start: usize) -> Vec<WaveElem> {
         // Waveform elements: `expr [after t] [when c]`, comma-separated, or the
         // conditional form `expr when c else expr [when c]... [else expr]`.
+        // A leading `transport` keyword sets the transport flag on all elements.
+        let is_transport = kids[start..]
+            .iter()
+            .take_while(|k| !is_expr_node(k.kind()))
+            .any(|k| self.kw(k) == "transport");
         let mut elems: Vec<WaveElem> = Vec::new();
         let mut cur: Option<WaveElem> = None;
         let mut i = start;
@@ -283,21 +288,23 @@ impl<'a> Lower<'a> {
                         &mut elems,
                         cur.take(),
                         kids.get(i + 1).filter(|e| is_expr_node(e.kind())),
+                        is_transport,
                     );
                     i += if cur.is_some() { 2 } else { 1 };
                 }
                 "unaffected" if k.kind() == SyntaxKind::Ident => {
-                    cur = self.flush_start_wave(&mut elems, cur.take(), Some(k));
+                    cur = self.flush_start_wave(&mut elems, cur.take(), Some(k), is_transport);
                     i += 1;
                 }
                 _ if is_expr_node(k.kind()) => {
-                    cur = self.flush_start_wave(&mut elems, cur.take(), Some(k));
+                    cur = self.flush_start_wave(&mut elems, cur.take(), Some(k), is_transport);
                     i += 1;
                 }
                 _ => i += 1,
             }
         }
-        if let Some(c) = cur {
+        if let Some(mut c) = cur {
+            c.transport = is_transport;
             elems.push(c);
         }
         elems
@@ -322,6 +329,7 @@ impl<'a> Lower<'a> {
         elems: &mut Vec<WaveElem>,
         cur: Option<WaveElem>,
         val: Option<&SyntaxNode>,
+        transport: bool,
     ) -> Option<WaveElem> {
         if let Some(c) = cur {
             elems.push(c);
@@ -330,6 +338,7 @@ impl<'a> Lower<'a> {
             val: v.clone(),
             delay: None,
             cond: None,
+            transport,
         })
     }
 
@@ -472,6 +481,10 @@ impl<'a> Lower<'a> {
     ) -> Option<(Vec<Stmt>, Vec<SigId>)> {
         let mut stmts = Vec::new();
         let mut rhs_sigs: Vec<SigId> = Vec::new();
+        // A multi-element waveform's elements are part of one waveform: pulse
+        // rejection between them is suppressed (transport-like) — only
+        // at/after deletion applies.
+        let multi = elems.iter().filter(|e| !self.is_unaffected_val(&e.val)).count() > 1;
         for e in elems {
             // `unaffected` element: schedules no transaction.
             if self.is_unaffected_val(&e.val) {
@@ -508,6 +521,7 @@ impl<'a> Lower<'a> {
                 lhs: lhs.clone(),
                 rhs: val,
                 delay: Expr::Lit(Value::from_u64(64, t_fs)),
+                transport: e.transport || multi,
             });
         }
         if stmts.is_empty() {

@@ -3,10 +3,10 @@
 -- all. At t=8 ns a new '1'@12 ns must delete the pending '0'@15 ns on
 -- the inertial signal but NOT on the transport signal.
 -- Expected: P9=1 Q9=1 P14=1 Q14=1 P17=1 Q17=0
-entity tb_transport is
+entity tb_waveforms is
 end entity;
 
-architecture sim of tb_transport is
+architecture sim of tb_waveforms is
   signal p : bit := '0';
   signal q : bit := '0';
 begin

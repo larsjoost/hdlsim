@@ -262,7 +262,7 @@ impl Use {
                 self.lhs(lhs);
                 self.expr(rhs);
             }
-            Stmt::AssignDelayed { lhs, rhs, delay } => {
+            Stmt::AssignDelayed { lhs, rhs, delay, .. } => {
                 self.lhs(lhs);
                 self.expr(rhs);
                 self.expr(delay);

@@ -183,6 +183,7 @@ pub(super) struct WaveElem {
     pub(super) val: SyntaxNode,
     pub(super) delay: Option<SyntaxNode>,
     pub(super) cond: Option<SyntaxNode>,
+    pub(super) transport: bool,
 }
 
 /// A binding indication: `use entity lib.e(arch) [maps]` or

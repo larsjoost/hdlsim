@@ -386,6 +386,9 @@ pub enum Stmt {
         lhs: Expr,
         rhs: Expr,
         delay: Expr,
+        /// `transport` delay mechanism: skips inertial pulse rejection
+        /// (only deletes pending transactions at/after the new time).
+        transport: bool,
     },
     /// `#delay stmt` — delay in femtoseconds (timescale applied at lowering).
     Delay {
