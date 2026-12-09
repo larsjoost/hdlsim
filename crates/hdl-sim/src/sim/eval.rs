@@ -202,10 +202,37 @@ impl Simulator {
                 // call boundary, so `'length` reports 0 (LRM 1076
                 // §16.2: 'length of a null range is 0).
                 let w = l[sig].width();
+                // An unconstrained formal adopts the actual's bounds (LRM
+                // 2.3.1.1/3.2.1.1): when the actual carried a non-default
+                // descending low bound, 'left/'right reflect it.
+                let lo = self
+                    .cur_fn
+                    .get()
+                    .and_then(|fi| {
+                        let f = &self.flat.functions[fi];
+                        let formal = sig.checked_sub(1)?;
+                        f.hidden.iter().find(|h| h.formal == formal).map(|h| {
+                            l.get(h.lo as usize).and_then(|v| v.to_u64()).unwrap_or(0)
+                        })
+                    })
+                    .unwrap_or(0);
                 let v = match attr {
                     "length" => w as u64,
-                    "high" | "left" => w.saturating_sub(1) as u64,
-                    _ => 0, // low | right
+                    "high" | "left" => {
+                        if lo > 0 {
+                            lo + w as u64 - 1
+                        } else {
+                            w.saturating_sub(1) as u64
+                        }
+                    }
+                    "low" | "right" => {
+                        if lo > 0 {
+                            lo
+                        } else {
+                            0
+                        }
+                    }
+                    _ => 0,
                 };
                 return Value::from_u64(32, v);
             }

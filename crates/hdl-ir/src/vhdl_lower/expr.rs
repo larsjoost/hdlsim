@@ -189,6 +189,13 @@ impl<'a> Lower<'a> {
     fn actual_dims(&self, a: &Expr, node: Option<&SyntaxNode>) -> Vec<(Expr, Expr)> {
         let dims = match a {
             Expr::Sig(s) => self.sig_dims.get(s).cloned(),
+            // A slice actual `s(msb downto lsb)` carries the slice's own
+            // bounds: dim = (lsb, msb - lsb + 1).
+            Expr::Sel { msb, lsb, .. } => {
+                let m = self.ce(msb).and_then(|v| v.to_u64()).unwrap_or(0);
+                let l = self.ce(lsb).and_then(|v| v.to_u64()).unwrap_or(0);
+                Some(vec![(l as i64, (m.max(l) - l.min(m) + 1) as usize)])
+            }
             Expr::Concat(_) | Expr::Lit(_) => {
                 let n = self.expr_width_est(a).max(1);
                 Some(vec![(0, n)])
