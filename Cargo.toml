@@ -51,6 +51,10 @@ log = "0.4"
 # safe point (justification for leaving the vetted set in the PR description).
 ctrlc = { version = "3", features = ["termination"] }
 
+[profile.dev]
+opt-level = 2
+debug = 1
+
 [profile.release]
 opt-level = 3
 lto = true
