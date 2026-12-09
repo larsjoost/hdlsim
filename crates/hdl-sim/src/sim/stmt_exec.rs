@@ -138,6 +138,36 @@ impl Simulator {
         Control::Done
     }
 
+    /// If `c` is a `$case_range(lo, hi, asc)` choice, return whether `v`
+    /// falls inside the range. `None` when `c` is not a range choice.
+    pub(super) fn case_range_match(
+        &self,
+        c: &Expr,
+        v: &hdl_ir::value::Value,
+        locals: Option<&Vec<hdl_ir::value::Value>>,
+    ) -> Option<bool> {
+        if let Expr::Call { name, args, .. } = c {
+            if name == "$case_range" && args.len() == 3 {
+                let lo = self.eval_expr(&args[0], locals);
+                let hi = self.eval_expr(&args[1], locals);
+                let asc = self.eval_expr(&args[2], locals).to_u64().unwrap_or(1) != 0;
+                let (a, b) = if asc {
+                    (
+                        lo.to_i128_signed(64).unwrap_or(0),
+                        hi.to_i128_signed(64).unwrap_or(0),
+                    )
+                } else {
+                    (
+                        hi.to_i128_signed(64).unwrap_or(0),
+                        lo.to_i128_signed(64).unwrap_or(0),
+                    )
+                };
+                return Some(v.to_i128_signed(64).is_some_and(|x| x >= a && x <= b));
+            }
+        }
+        None
+    }
+
     fn stmt_case(
         &mut self,
         pid: u32,
@@ -157,11 +187,14 @@ impl Simulator {
         let mut chosen: Option<u32> = None;
         for (k, (conds, _body)) in items.iter().enumerate() {
             for c in conds {
+                if let Some(hit) = self.case_range_match(c, &v, None) {
+                    if hit {
+                        chosen = Some(lists[k]);
+                        break;
+                    }
+                    continue;
+                }
                 let cv = self.eval_expr(c, None);
-                // Case choices match bit-literally after zero-extending
-                // both sides to the wider width (X in the expression
-                // matches nothing); in a matching case (`case?`) choice
-                // bits of '-' are wildcards.
                 let hit = if matching {
                     v.matches_case(&cv)
                 } else {

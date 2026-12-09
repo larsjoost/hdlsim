@@ -133,6 +133,13 @@ impl<'a> FnRunner<'a> {
         let v = self.sim.eval_expr(expr, Some(self.locals));
         for (conds, body) in items {
             for c in conds {
+                if let Some(hit) = self.sim.case_range_match(c, &v, Some(self.locals)) {
+                    if hit {
+                        self.exec(body);
+                        return;
+                    }
+                    continue;
+                }
                 let cv = self.sim.eval_expr(c, Some(self.locals));
                 let hit = if matching {
                     v.matches_case(&cv)
@@ -291,6 +298,12 @@ impl<'a> ProcRunner<'a> {
         let v = self.sim.eval_expr(expr, Some(self.locals));
         for (conds, body) in items {
             for c in conds {
+                if let Some(hit) = self.sim.case_range_match(c, &v, Some(self.locals)) {
+                    if hit {
+                        return self.exec(body);
+                    }
+                    continue;
+                }
                 let cv = self.sim.eval_expr(c, Some(self.locals));
                 let hit = if matching {
                     v.matches_case(&cv)

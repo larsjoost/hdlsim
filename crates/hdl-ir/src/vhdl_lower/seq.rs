@@ -578,11 +578,36 @@ impl<'a> Lower<'a> {
         for item in kids.iter().filter(|k| k.kind() == SyntaxKind::CaseItem) {
             let ik = real_children(item);
             let is_others = ik.iter().any(|k| k.kind() == SyntaxKind::Others);
-            let conds: Vec<Expr> = ik
-                .iter()
-                .filter(|k| is_expr_node(k.kind()) && k.kind() != SyntaxKind::Others)
-                .map(|k| self.lower_expr(k, &self.consts.clone()))
-                .collect();
+            let mut conds: Vec<Expr> = Vec::new();
+            let mut i = 0;
+            while i < ik.len() {
+                let k = &ik[i];
+                // A range choice `when lo to hi` / `lo downto hi`: the parser
+                // emits the two bounds and the direction keyword as flat
+                // children of the CaseItem.
+                if i + 2 < ik.len()
+                    && is_expr_node(k.kind())
+                    && (self.kw(&ik[i + 1]) == "to" || self.kw(&ik[i + 1]) == "downto")
+                    && is_expr_node(ik[i + 2].kind())
+                {
+                    let asc = self.kw(&ik[i + 1]) == "to";
+                    conds.push(Expr::Call {
+                        name: "$case_range".into(),
+                        args: vec![
+                            self.lower_expr(k, &self.consts.clone()),
+                            self.lower_expr(&ik[i + 2], &self.consts.clone()),
+                            Expr::Lit(Value::from_u64(32, asc as u64)),
+                        ],
+                        shapes: Vec::new(),
+                    });
+                    i += 3;
+                } else if is_expr_node(k.kind()) && k.kind() != SyntaxKind::Others {
+                    conds.push(self.lower_expr(k, &self.consts.clone()));
+                    i += 1;
+                } else {
+                    i += 1;
+                }
+            }
             let body = self.lower_seq_block(item);
             if is_others {
                 default = Some(Box::new(body));

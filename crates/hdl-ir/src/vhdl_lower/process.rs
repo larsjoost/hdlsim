@@ -21,7 +21,7 @@ impl<'a> Lower<'a> {
                 SyntaxKind::SensList => {
                     sens = self.lower_sens_list(k);
                 }
-                SyntaxKind::Function if self.subprogram_is_function(k) => {
+                SyntaxKind::Function => {
                     if let Some(stub) = self.subprogram_stub(k) {
                         self.register_unit_func(stub);
                     }
@@ -76,12 +76,12 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Process-local functions (`function prefix return string is ...`):
-    /// register them so bare parameterless calls (`prefix & "..."`) resolve.
+    /// Process-local subprograms: register them so call statements resolve.
     fn register_local_fns(&mut self, local_fns: &[SyntaxNode]) {
         for k in local_fns {
             if let Some(fi) = self.lower_function_node(k) {
-                self.register_unit_func(fi);
+                let renamed = self.register_unit_func(fi);
+                self.pending_funcs.push(renamed);
             }
         }
     }
