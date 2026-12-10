@@ -232,6 +232,12 @@ fn ce_to_int(
         // runtime's conversion in sim/eval.rs.
         return Some(Value::from_u64(32, (f.round() as i64) as u64));
     }
+    // Signed operand (e.g. `conv_integer(signed(x))`): decode two's
+    // complement from the value's own width — mirrors the runtime's
+    // `eval_to_int` signed arm, so the fold and the runtime agree.
+    if ce_signed(e) {
+        return v.to_i64().map(|i| Value::from_u64(32, i as u64));
+    }
     v.to_u64().map(|n| Value::from_u64(32, n))
 }
 

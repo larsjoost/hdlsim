@@ -60,7 +60,7 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.type_convert_call(&fname, &args) {
             return ex;
         }
-        if let Some(ex) = self.operator_call(&fname, &args) {
+        if let Some(ex) = self.operator_call(&fname, &args, arg_nodes) {
             return ex;
         }
         if let Some(ex) = self.unary_op_call(&fname, &args, arg_nodes) {
@@ -267,11 +267,29 @@ impl<'a> Lower<'a> {
         })
     }
 
-    /// Operator-symbol call: `"<"(a, b)`, `"+"(x, y)`.
-    fn operator_call(&self, fname: &str, args: &[Expr]) -> Option<Expr> {
-        let op = vhdl_binop(fname.trim_matches('"'))?;
+    /// Operator-symbol call: `"<"(a, b)`, `"+"(x, y)`. A record-typed
+    /// operand diverts to the user's overload exactly like the infix form
+    /// (`lower_bin_expr`): the named and infix forms must agree — the
+    /// kernel's flat BinOp over packed record bits has no VHDL meaning.
+    fn operator_call(
+        &mut self,
+        fname: &str,
+        args: &[Expr],
+        arg_nodes: &[SyntaxNode],
+    ) -> Option<Expr> {
+        let op_text = fname.trim_matches('"');
+        let op = vhdl_binop(op_text)?;
         if args.len() != 2 {
             return None;
+        }
+        if arg_nodes.len() == 2 {
+            if let Some(cname) = self.record_op_call_name(op_text, &arg_nodes[0], &arg_nodes[1]) {
+                return Some(Expr::Call {
+                    name: cname,
+                    args: args.to_vec(),
+                    shapes: Vec::new(),
+                });
+            }
         }
         Some(self.mark_signed_compare(op, args[0].clone(), args[1].clone()))
     }
