@@ -185,6 +185,8 @@ impl Simulator {
         match e {
             // Leaves without signal reads.
             Expr::Lit(_) | Expr::Real(_) => true,
+            // Resolved to Sig at elaboration; conservative if one survives.
+            Expr::Hier(_) => false,
             // The one leaf that reads a signal — whole-signal, memory word,
             // or the flat mirror of a memory (all key on the same SigId, and
             // every memory write path marks that id dirty).

@@ -20,6 +20,7 @@ impl<'e, 'a> Exec<'e, 'a> {
             Expr::SigAttr { .. } => Err(
                 "prove: runtime sig'length/'high on unconstrained ports unsupported".to_string(),
             ),
+            Expr::Hier(_) => Err("prove: hierarchical references unsupported in BMC".to_string()),
             Expr::Real(_) => {
                 Err("prove: real-typed expressions are unsupported in BMC".to_string())
             }

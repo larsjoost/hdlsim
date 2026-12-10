@@ -26,6 +26,9 @@ impl Simulator {
             Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } => {
                 self.emit_leaf(e, p)
             }
+            // Resolved to Sig at elaboration; if one survives, abort the
+            // tree walk (interpreter fallback).
+            Expr::Hier(_) => false,
             Expr::Bin { .. } | Expr::Un { .. } => self.emit_arith(e, locals_len, p),
             Expr::Cond { .. } => self.emit_cond(e, locals_len, p),
             Expr::Concat(_) | Expr::Stream { .. } | Expr::Replicate { .. } => {

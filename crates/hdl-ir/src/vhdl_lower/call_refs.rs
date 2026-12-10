@@ -18,7 +18,9 @@ impl<'a> Lower<'a> {
             Expr::Call { name, args, .. } => {
                 self.has_function_body(name) || args.iter().any(|a| self.refs_design_call(a))
             }
-            Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } => false,
+            Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } | Expr::Hier(_) => {
+                false
+            }
             Expr::Bin { l, r, .. } => self.refs_design_call(l) || self.refs_design_call(r),
             Expr::Un { e, .. } | Expr::Signed(e) | Expr::ToInt(e) | Expr::ToString { e, .. } => {
                 self.refs_design_call(e)
@@ -73,7 +75,9 @@ impl<'a> Lower<'a> {
                 self.impure_fns.contains(&bare.to_ascii_lowercase())
                     || args.iter().any(|a| self.refs_impure_call(a))
             }
-            Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } => false,
+            Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } | Expr::Hier(_) => {
+                false
+            }
             Expr::Bin { l, r, .. } => self.refs_impure_call(l) || self.refs_impure_call(r),
             Expr::Un { e, .. } | Expr::Signed(e) | Expr::ToInt(e) | Expr::ToString { e, .. } => {
                 self.refs_impure_call(e)
@@ -123,7 +127,7 @@ impl<'a> Lower<'a> {
                     *signal = true;
                 }
             }
-            Expr::Lit(_) | Expr::Real(_) => {}
+            Expr::Lit(_) | Expr::Real(_) | Expr::Hier(_) => {}
             Expr::SigAttr { .. } => *signal = true,
             Expr::Call { args, .. } => {
                 for a in args {
@@ -250,7 +254,7 @@ fn expr_suspends_in(
                     .iter()
                     .any(|a| expr_suspends_in(a, funcs, funcs_ce, cache, visited, consulted))
         }
-        Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } => false,
+        Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } | Expr::Hier(_) => false,
         Expr::Bin { l, r, .. } => {
             expr_suspends_in(l, funcs, funcs_ce, cache, visited, consulted)
                 || expr_suspends_in(r, funcs, funcs_ce, cache, visited, consulted)

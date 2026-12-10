@@ -79,7 +79,7 @@ impl<'a> Lower<'a> {
     /// constant, and bodies suspend on waits, so a shared slot would let
     /// one loop's step clobber another's counter (the wires are flat, so
     /// this applies across processes too).
-    fn fresh_for_var(&mut self, var: &str) -> SigId {
+    pub(super) fn fresh_for_var(&mut self, var: &str) -> SigId {
         let id = (self.extra_base + self.extra_signals.len()) as SigId;
         self.extra_signals.push(SignalIr {
             name: format!("__for_{}", var),
@@ -145,7 +145,7 @@ impl<'a> Lower<'a> {
     /// object's dims, its type's dims, or its memory depth), or a bare
     /// `name'range` attribute. Unresolvable ranges yield (0, 0) — the
     /// loop body never executes.
-    fn for_range_bounds(&mut self, range: Option<&SyntaxNode>) -> (Expr, Expr, bool) {
+    pub(super) fn for_range_bounds(&mut self, range: Option<&SyntaxNode>) -> (Expr, Expr, bool) {
         match range.map(|r| r.kind()) {
             Some(SyntaxKind::Range) => {
                 let rk = real_children(expect_invariant!(

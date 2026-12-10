@@ -17,7 +17,7 @@ pub(super) fn sig_root(e: &Expr) -> Result<FlatSigId, String> {
 /// Does this expression contain a don't-care ('-') literal bit?
 pub(super) fn expr_has_dash(e: &Expr) -> bool {
     match e {
-        Expr::SigAttr { .. } => false,
+        Expr::SigAttr { .. } | Expr::Hier(_) => false,
         Expr::Lit(v) => v.bits().contains(&VDASH),
         Expr::Bin { l, r, .. } => expr_has_dash(l) || expr_has_dash(r),
         Expr::Un { e, .. } => expr_has_dash(e),

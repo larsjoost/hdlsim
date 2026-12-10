@@ -150,7 +150,7 @@ pub(crate) fn ce_impl(
     mut slots: Option<&mut Vec<Value>>,
 ) -> Option<Value> {
     match e {
-        Expr::Rising(_) | Expr::Falling(_) | Expr::Prev(_) => None,
+        Expr::Rising(_) | Expr::Falling(_) | Expr::Prev(_) | Expr::Hier(_) => None,
         Expr::ToInt(inner) => ce_to_int(inner, env, funcs, extras, slots.as_deref_mut()),
         Expr::ToString { .. } | Expr::Resize { .. } => ce_struct(e, env, funcs, extras, slots),
         Expr::Lit(v) => Some(v.clone()),

@@ -142,21 +142,26 @@ impl super::Parser<'_> {
         self.builder.finish_node();
     }
 
-    /// `release lhs;` — parsed and dropped (not simulated).
+    /// `release lhs;` — lowered to a `release` syscall statement (the kernel
+    /// clears the force; the value holds until the next assignment).
     fn parse_release(&mut self) {
+        self.builder.start_node(SyntaxKind::SysCall);
         self.bump();
         self.parse_expression();
         self.expect_punct(';', "to end the statement");
+        self.builder.finish_node();
     }
 
-    /// `force lhs = rhs;` — parsed and dropped (not simulated).
+    /// `force lhs = rhs;` — lowered to a `force` syscall statement with the
+    /// lhs and rhs as the two arguments.
     fn parse_force(&mut self) {
+        self.builder.start_node(SyntaxKind::SysCall);
         self.bump();
         self.parse_expression();
-        if self.eat_punct('=') {
-            self.parse_expression();
-        }
+        self.expect_punct('=', "in a force statement");
+        self.parse_expression();
         self.expect_punct(';', "to end the force statement");
+        self.builder.finish_node();
     }
 
     /// `begin [: name] stmts... end`.

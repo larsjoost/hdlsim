@@ -6,6 +6,7 @@ use super::*;
 
 mod assert;
 mod case;
+mod textio;
 
 impl<'a> Lower<'a> {
     /// Lower a run of sequential statements into a Block.
@@ -402,17 +403,27 @@ impl<'a> Lower<'a> {
         // `order_named_call_args`); a default-filled gap carries no node
         // and omits its shape bind. Unresolved names keep the positional
         // lowering and its shape binds.
-        let (args, shapes) = match self.order_named_call_args(&name, &args, &arg_nodes, &named) {
-            Some((ordered, nodes)) => {
-                let shapes = self.call_shape_binds_opt(&name, &ordered, &nodes);
-                (ordered, shapes)
-            }
-            None => {
-                // A user procedure's shape-bound formals take the actuals'
-                // ranges: bind what the actual's shape resolves to, omit
-                // the rest.
-                let shapes = self.call_shape_binds(&name, &args, &arg_nodes);
-                (args, shapes)
+        let (args, shapes) = if name == "$textio_write" {
+            // std.textio WRITE: bind its parameters to the LRM 16.4.1
+            // formal order (L, VALUE, JUSTIFIED, FIELD, UNIT) so the kernel
+            // sees a stable argument layout regardless of association style.
+            (
+                self.bind_textio_write_args(&args, &arg_nodes, &named),
+                Vec::new(),
+            )
+        } else {
+            match self.order_named_call_args(&name, &args, &arg_nodes, &named) {
+                Some((ordered, nodes)) => {
+                    let shapes = self.call_shape_binds_opt(&name, &ordered, &nodes);
+                    (ordered, shapes)
+                }
+                None => {
+                    // A user procedure's shape-bound formals take the actuals'
+                    // ranges: bind what the actual's shape resolves to, omit
+                    // the rest.
+                    let shapes = self.call_shape_binds(&name, &args, &arg_nodes);
+                    (args, shapes)
+                }
             }
         };
         Stmt::SysCall { name, args, shapes }

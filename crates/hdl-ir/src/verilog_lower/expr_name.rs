@@ -50,6 +50,10 @@ impl<'a> Lower<'a> {
                 {
                     return Some(ex.clone());
                 }
+                // Not a port connection: an internal signal of the instance
+                // — a hierarchical reference, resolved by path at elaboration
+                // (the flat child signal carries the same dotted name).
+                return Some(Expr::Hier(name.to_string()));
             }
         }
         let id = self.sig_id(root)?;

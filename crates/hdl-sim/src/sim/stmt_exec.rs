@@ -405,6 +405,7 @@ impl Simulator {
             Expr::Lit(v) => Expr::Lit(v.clone()),
             Expr::Real(x) => Expr::Real(*x),
             Expr::Sig(s) => Expr::Sig(*s),
+            Expr::Hier(_) => lhs.clone(),
             Expr::SigAttr { sig, attr } => Expr::SigAttr { sig: *sig, attr },
             Expr::Idx { e, i } => self.concretize_idx(e, i),
             Expr::Sel { e, msb, lsb } => self.concretize_sel(e, msb, lsb),
