@@ -432,12 +432,12 @@ impl<'a> Lower<'a> {
             .collect();
         let rhs_node = elems.last()?.val.clone();
         let rhs = self.lower_rhs(&targets[0], &rhs_node, &self.consts.clone());
-        let rhs_w = self.expr_width_est(&rhs);
+        let rhs_w = self.est_width_warn(&rhs, Some(rhs_node.span()));
         let mut assigns: Vec<AssignIr> = Vec::new();
         let mut offset = 0usize;
         for t in &targets {
             let te = self.lower_expr(t, &self.consts.clone());
-            let tw = self.expr_width_est(&te);
+            let tw = self.est_width_warn(&te, Some(t.span()));
             if offset + tw > rhs_w {
                 return None;
             }

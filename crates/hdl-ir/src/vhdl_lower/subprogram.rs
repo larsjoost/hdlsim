@@ -283,10 +283,11 @@ impl<'a> Lower<'a> {
     /// bit_vector` / `return string`): the widest returned expression. The
     /// declared width (fallback 32) seeds the max.
     fn unconstrained_ret_width(
-        &self,
+        &mut self,
         ret_mark: &Option<SyntaxNode>,
         body: &Stmt,
         ret_width: usize,
+        span: Option<Span>,
     ) -> usize {
         let is_uncon = ret_mark
             .as_ref()
@@ -300,7 +301,7 @@ impl<'a> Lower<'a> {
         collect_return_exprs(body, &mut rets);
         let mut w = ret_width;
         for r in &rets {
-            w = w.max(self.expr_width_est(r));
+            w = w.max(self.est_width_warn(r, span));
         }
         w
     }
@@ -376,7 +377,11 @@ impl<'a> Lower<'a> {
         let body = self.lower_fn_body_in_ret_ctx(ret_mark, stmt_nodes, &mut fd);
         self.names = self.names_stack.pop().unwrap_or_default();
         self.fn_scope -= 1;
-        let ret_width = self.unconstrained_ret_width(ret_mark, &body, ret_width);
+        let wspan = ret_mark
+            .as_ref()
+            .map(|n| n.span())
+            .or_else(|| stmt_nodes.first().map(|n| n.span()));
+        let ret_width = self.unconstrained_ret_width(ret_mark, &body, ret_width, wspan);
         // Reset the slot-id record mappings to their entry state (see
         // `FnSlotScope`): this runs after the return-width fixup above,
         // which still reads the function's own slot mappings.

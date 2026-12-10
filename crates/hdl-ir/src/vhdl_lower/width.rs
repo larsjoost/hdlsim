@@ -400,61 +400,6 @@ impl<'a> Lower<'a> {
         let w = self.sig_width.get(&sid).copied().unwrap_or(0).max(1) as u64;
         Expr::Lit(Value::from_u64(32, w))
     }
-
-    /// Estimated bit width of a lowered expression (lowerer-side; used to give
-    /// unconstrained return types the width of what is actually returned).
-    pub(super) fn expr_width_est(&self, e: &Expr) -> usize {
-        match e {
-            Expr::Lit(v) => v.width(),
-            Expr::Real(_) => 64,
-            Expr::Sig(s) => {
-                if self.sig_dynw.contains_key(s) {
-                    // A dynamic-width subprogram local's registration width
-                    // is a fallback, not a bound: the unconstrained-return
-                    // fixup must keep the historical 32-slot convention
-                    // (the real width is per-call, `FuncIr.dyn_locals`).
-                    32
-                } else {
-                    self.sig_width.get(s).copied().unwrap_or(32).max(1)
-                }
-            }
-            Expr::Bin { l, r, .. } => self.expr_width_est(l).max(self.expr_width_est(r)),
-            Expr::Un { e, .. } => self.expr_width_est(e),
-            Expr::Cond { t, e, .. } => self.expr_width_est(t).max(self.expr_width_est(e)),
-            Expr::Concat(parts) => parts
-                .iter()
-                .map(|p| self.expr_width_est(p))
-                .sum::<usize>()
-                .max(1),
-            Expr::Sel { msb, lsb, .. } => {
-                let a = self.ce(msb).and_then(|v| v.to_u64()).unwrap_or(0) as usize;
-                let b = self.ce(lsb).and_then(|v| v.to_u64()).unwrap_or(0) as usize;
-                a.abs_diff(b) + 1
-            }
-            Expr::Idx { e, .. } => self.expr_width_est(e),
-            Expr::Call { name, args, .. } => self
-                .funcs
-                .get(&name.to_ascii_lowercase())
-                .and_then(|c| {
-                    // Overloads: prefer the candidate with this call's
-                    // formal count (ret_width only depends on the body).
-                    c.iter()
-                        .find(|f| f.args.len() == args.len())
-                        .or_else(|| c.first())
-                })
-                .map(|f| f.ret_width)
-                .unwrap_or(32)
-                .max(1),
-            Expr::Replicate { count, e } => {
-                self.ce(count).and_then(|v| v.to_u64()).unwrap_or(1) as usize
-                    * self.expr_width_est(e)
-            }
-            Expr::Resize { width, .. } => *width,
-            Expr::Signed(e) => self.expr_width_est(e),
-            Expr::ToString { .. } => 8 * 12,
-            _ => 32,
-        }
-    }
 }
 
 /// Value-bit `(msb, lsb)` slice bounds for element-index bounds over a flat
