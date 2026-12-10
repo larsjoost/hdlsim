@@ -162,7 +162,7 @@ impl<'a> Lower<'a> {
     /// width tie-break). With several type-matching overloads the bare
     /// name keeps runtime width arbitration; with none the predefined
     /// binop stands.
-    fn record_op_call_name(
+    pub(super) fn record_op_call_name(
         &mut self,
         op: &str,
         ln: &SyntaxNode,
@@ -319,7 +319,12 @@ impl<'a> Lower<'a> {
         }
         let t = self.text(n);
         if t.contains('.') {
-            return None;
+            // A field select of an INDEXED object (`C_V(0).a`, `arr(0).f`):
+            // the element's record type, then the field's own type when
+            // that is itself a record. Plain `sig.field` stays None here —
+            // the field's scalar type must keep the predefined binop (the
+            // unary path resolves field types via selected_field_record_type).
+            return self.indexed_field_record_type(&t);
         }
         let base = t
             .split(|c: char| c == '(' || c.is_whitespace())
@@ -356,6 +361,34 @@ impl<'a> Lower<'a> {
                 }
             })
             .or_else(|| self.call_record_return_type(n.kind(), &base))
+    }
+
+    /// Record type of `base(i).field` where `base` is an array-of-records
+    /// constant or signal: the element record type, then the field's own
+    /// type mark when that is a record. `C_V(0).a` with `C_V : tvs_t` and
+    /// `tv_t.a : cplx` yields `cplx` — the operand record type of a user
+    /// record operator over constant array-element field selects.
+    fn indexed_field_record_type(&self, t: &str) -> Option<String> {
+        let (head, field) = t.rsplit_once('.')?;
+        if !head.contains('(') {
+            return None;
+        }
+        let hbase = head
+            .split(|c: char| c == '(' || c.is_whitespace())
+            .next()?
+            .to_ascii_lowercase();
+        if hbase.is_empty() {
+            return None;
+        }
+        let rec = if let Some(id) = self.sig_id(&hbase) {
+            self.sig_elem_rec.get(&id).cloned()
+        } else {
+            self.const_types
+                .get(&hbase)
+                .and_then(|ty| self.as_elem_record(ty))
+        }?;
+        let fty = self.rec_field_ty.get(&(rec, field.to_string()))?;
+        self.as_record(fty)
     }
 
     /// Record type of a function-call operand: the callee's return type
