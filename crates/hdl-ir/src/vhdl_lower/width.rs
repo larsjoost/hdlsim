@@ -424,12 +424,15 @@ impl<'a> Lower<'a> {
             Expr::Concat(parts) => parts
                 .iter()
                 .map(|p| self.expr_width_est(p))
-                .sum::<usize>()
+                // Saturating: a concat/replicate whose estimated widths sum
+                // past usize::MAX panicked here in debug (and silently
+                // wrapped in release) — aborting the whole group compile.
+                .fold(0usize, |a, b| a.saturating_add(b))
                 .max(1),
             Expr::Sel { msb, lsb, .. } => {
                 let a = self.ce(msb).and_then(|v| v.to_u64()).unwrap_or(0) as usize;
                 let b = self.ce(lsb).and_then(|v| v.to_u64()).unwrap_or(0) as usize;
-                a.abs_diff(b) + 1
+                a.abs_diff(b).saturating_add(1)
             }
             Expr::Idx { e, .. } => self.expr_width_est(e),
             Expr::Call { name, args, .. } => self
@@ -445,10 +448,9 @@ impl<'a> Lower<'a> {
                 .map(|f| f.ret_width)
                 .unwrap_or(32)
                 .max(1),
-            Expr::Replicate { count, e } => {
-                self.ce(count).and_then(|v| v.to_u64()).unwrap_or(1) as usize
-                    * self.expr_width_est(e)
-            }
+            Expr::Replicate { count, e } => (self.ce(count).and_then(|v| v.to_u64()).unwrap_or(1)
+                as usize)
+                .saturating_mul(self.expr_width_est(e)),
             Expr::Resize { width, .. } => *width,
             Expr::Signed(e) => self.expr_width_est(e),
             Expr::ToString { .. } => 8 * 12,

@@ -205,7 +205,10 @@ impl<'a> Lower<'a> {
             Expr::Sel { msb, lsb, .. } => {
                 let m = self.ce(msb).and_then(|v| v.to_u64()).unwrap_or(0);
                 let l = self.ce(lsb).and_then(|v| v.to_u64()).unwrap_or(0);
-                Some(vec![(l as i64, (m.max(l) - l.min(m) + 1) as usize)])
+                Some(vec![(
+                    l as i64,
+                    (m.max(l) - l.min(m)).saturating_add(1) as usize,
+                )])
             }
             Expr::Concat(_) | Expr::Lit(_) => {
                 let n = self.expr_width_est(a).max(1);
