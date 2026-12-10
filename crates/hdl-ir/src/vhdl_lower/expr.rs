@@ -207,7 +207,9 @@ impl<'a> Lower<'a> {
                 let l = self.ce(lsb).and_then(|v| v.to_u64()).unwrap_or(0);
                 Some(vec![(
                     l as i64,
-                    (m.max(l) - l.min(m)).saturating_add(1) as usize,
+                    (m.max(l) - l.min(m))
+                        .saturating_add(1)
+                        .min(super::est_width::MAX_EST_WIDTH as u64) as usize,
                 )])
             }
             Expr::Concat(_) | Expr::Lit(_) => {

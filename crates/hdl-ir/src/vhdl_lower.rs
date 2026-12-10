@@ -94,6 +94,7 @@ mod types;
 mod units;
 pub use units::{Binding, BlockCfg, ConfigIr, Lowered, ObjClass, ObjDims, PackageIr, PendingArch};
 use units::{ConcOut, VariantSpec, WaveElem};
+mod est_width;
 mod variant;
 mod width;
 use expr::call_args::NamedArgs;
