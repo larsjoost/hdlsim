@@ -40,6 +40,7 @@ struct SubtypeExports {
     type_elem: Vec<(String, usize)>,
     type_dims: DimList,
     type_asc: Vec<(String, bool)>,
+    subtype_resfn: Vec<(String, String)>,
 }
 
 /// Typed-constant tables of the package's constants (record-typed constant
@@ -74,41 +75,24 @@ impl<'a> Lower<'a> {
         root: &SyntaxNode,
         overrides: &HashMap<String, Value>,
     ) -> PackageIr {
-        // Package name: the first ident that is not a keyword — `package NAME
-        // is …` and `package body NAME is …` both yield NAME (a naive nth(1)
-        // would return "body" for package bodies).
+        // `package NAME is …` / `package body NAME is …` both yield NAME.
         let name = package_decl_name(p, self.db);
         self.cur_scope = name.to_ascii_lowercase();
         let kids0 = real_children(p);
         self.seed_package_body(&kids0, &name);
         let types_before: std::collections::HashMap<String, TypeInfo> = self.types.clone();
         let consts_before = self.consts.clone();
-        // Snapshot so the package body's protected-type entry (which gains
-        // state fields + initializers over the declaration's) is exported too.
+        // Snapshot so the body's protected-type entry is exported too.
         let prot_before = self.prot_types.clone();
         let generics = self.package_generics(p, overrides);
         let mut items = PkgItems::new(self.db, root, &name.to_ascii_lowercase());
         self.lower_package_items(p, &mut items);
         let mut functions = items.functions;
-        // Protected-type methods + generated ctors lowered inside type bodies.
-        functions.append(&mut self.pending_funcs);
+        functions.append(&mut self.pending_funcs); // prot-type methods + ctors
         let types = self.exported_types(&types_before);
         let consts = self.exported_consts(&consts_before);
-        let RecProtExports {
-            rec_field_tys,
-            rec_field_dims,
-            prot_tys,
-        } = self.pkg_rec_prot_exports(&types, &prot_before);
-        let SubtypeExports {
-            type_widths,
-            type_elem,
-            type_dims,
-            type_asc,
-        } = self.pkg_subtype_tables(&types);
-        let ConstExports {
-            const_tys,
-            const_dims,
-        } = self.pkg_const_exports(&consts);
+        let (rec_prot, subtypes, consts_exp) =
+            self.pkg_export_tables(&types, &prot_before, &consts);
         PackageIr {
             name,
             types,
@@ -116,22 +100,38 @@ impl<'a> Lower<'a> {
             functions,
             generics,
             type_actuals: Vec::new(),
-            rec_field_tys,
-            rec_field_dims,
-            prot_tys,
+            rec_field_tys: rec_prot.rec_field_tys,
+            rec_field_dims: rec_prot.rec_field_dims,
+            prot_tys: rec_prot.prot_tys,
             sig_types: items.sig_types,
             sig_widths: items.sig_widths,
-            const_tys,
-            type_widths,
-            type_dims,
-            type_elem,
-            type_asc,
-            const_dims,
+            const_tys: consts_exp.const_tys,
+            type_widths: subtypes.type_widths,
+            type_dims: subtypes.type_dims,
+            type_elem: subtypes.type_elem,
+            type_asc: subtypes.type_asc,
+            subtype_resfn: subtypes.subtype_resfn,
+            const_dims: consts_exp.const_dims,
             decl: Some(p.clone()),
             src: Some(root.clone()),
             uses: items.uses,
             attr_decls: items.attr_decls,
         }
+    }
+
+    /// The three export tables of a package (record/protected, subtype,
+    /// constants), split out of `lower_package` for the line budget.
+    fn pkg_export_tables(
+        &self,
+        types: &[(String, TypeInfo)],
+        prot_before: &HashMap<String, ProtType>,
+        consts: &[(String, Value)],
+    ) -> (RecProtExports, SubtypeExports, ConstExports) {
+        (
+            self.pkg_rec_prot_exports(types, prot_before),
+            self.pkg_subtype_tables(types),
+            self.pkg_const_exports(consts),
+        )
     }
 
     /// A package body sees the package declaration's items, even when the
@@ -397,11 +397,17 @@ impl<'a> Lower<'a> {
             .filter(|(_, t)| matches!(t, TypeInfo::Vector { .. }))
             .filter_map(|(n, _)| self.type_asc.get(n.as_str()).map(|a| (n.clone(), *a)))
             .collect();
+        let subtype_resfn = self
+            .subtype_resfn
+            .iter()
+            .map(|(n, f)| (n.clone(), f.clone()))
+            .collect();
         SubtypeExports {
             type_widths,
             type_elem,
             type_dims,
             type_asc,
+            subtype_resfn,
         }
     }
 

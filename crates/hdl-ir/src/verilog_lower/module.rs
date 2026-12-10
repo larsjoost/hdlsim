@@ -80,6 +80,7 @@ impl<'a> Lower<'a> {
             functions: Vec::new(),
             instances: Vec::new(),
             time_unit_fs: self.time_unit_fs,
+            time_precision_fs: self.time_precision_fs,
             is_vhdl: false,
             real_ranges: HashMap::new(),
             sig_dims_debug: None,
@@ -230,6 +231,7 @@ impl<'a> Lower<'a> {
                     init: None,
                     mem: None,
                     signed: false,
+                    res_fn: None,
                 });
                 module.ports.push(PortIr {
                     name: n,
@@ -392,6 +394,7 @@ impl<'a> Lower<'a> {
                     .as_ref()
                     .and_then(|t| self.types.get(t))
                     .is_some_and(|t| t.signed),
+                res_fn: None,
             });
             if let Some(t) = &tname {
                 self.sig_types.insert(id, t.clone());

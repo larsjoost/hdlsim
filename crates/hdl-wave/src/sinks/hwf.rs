@@ -159,6 +159,7 @@ fn read_signal_table(r: &mut R, v1: bool, n_sig: usize) -> Result<Vec<FlatSig>, 
             scope: 0,
             signed: false,
             real_ranges: Vec::new(),
+            res_fn: None,
         });
     }
     Ok(signals)
@@ -231,6 +232,7 @@ pub fn read_hwf(bytes: &[u8]) -> Result<(Flat, Vec<SimEvent>), String> {
         functions: Vec::new(),
         scopes: Vec::new(),
         top_scope: 0,
+        time_precision_fs: 1_000_000,
     };
     Ok((flat, events))
 }
@@ -253,6 +255,7 @@ mod tests {
                     scope: 0,
                     signed: false,
                     real_ranges: Vec::new(),
+                    res_fn: None,
                 },
                 FlatSig {
                     name: "q".to_string(),
@@ -263,6 +266,7 @@ mod tests {
                     scope: 0,
                     signed: false,
                     real_ranges: Vec::new(),
+                    res_fn: None,
                 },
             ],
             procs: Vec::new(),
@@ -270,6 +274,7 @@ mod tests {
             functions: Vec::new(),
             scopes: Vec::new(),
             top_scope: 0,
+            time_precision_fs: 1_000_000,
         }
     }
 

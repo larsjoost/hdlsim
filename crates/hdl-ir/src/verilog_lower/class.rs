@@ -152,6 +152,7 @@ impl<'a> Lower<'a> {
             init: None,
             mem: None,
             signed: false,
+            res_fn: None,
         });
         self.names.insert(name, id);
         id
@@ -171,6 +172,7 @@ impl<'a> Lower<'a> {
             init: None,
             mem: Some(0), // dynamic: one word per object
             signed: false,
+            res_fn: None,
         });
         self.sig_is_mem.insert(id);
         self.class_mems.insert(cn.to_string(), id);

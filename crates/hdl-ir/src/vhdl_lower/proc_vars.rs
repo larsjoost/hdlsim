@@ -12,6 +12,18 @@ impl<'a> Lower<'a> {
     /// 1076, process declarative part), and a leaked binding would silently
     /// redirect a later process's reference to an architecture-level object
     /// of the same name into this process's private slot.
+    /// The initializer follows `:=` and may be a bare name (constant or
+    /// parameterless call) — see `lower_signal_decl`.
+    fn init_expr_node(&self, after: &[SyntaxNode]) -> Option<SyntaxNode> {
+        let e = after
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "=")?;
+        after[e + 1..]
+            .iter()
+            .find(|k| is_expr_node(k.kind()))
+            .cloned()
+    }
+
     pub(super) fn lower_process_var(
         &mut self,
         module: &mut ModuleIr,
@@ -29,43 +41,22 @@ impl<'a> Lower<'a> {
             .filter(|k| k.kind() == SyntaxKind::Name)
             .map(|k| self.text(k))
             .collect();
-        let type_mark = kids[colon + 1..]
-            .iter()
-            .find(|k| k.kind() == SyntaxKind::Name);
-        let constraint = kids[colon + 1..]
-            .iter()
-            .find(|k| k.kind() == SyntaxKind::Range);
-        // The initializer follows `:=` and may be a bare name (constant or
-        // parameterless call) — see `lower_signal_decl`.
-        let init = kids[colon + 1..]
-            .iter()
-            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "=")
-            .and_then(|e| {
-                kids[colon + 1 + e + 1..]
-                    .iter()
-                    .find(|k| is_expr_node(k.kind()))
-                    .cloned()
-            });
+        let after = &kids[colon + 1..];
+        let type_mark = after.iter().find(|k| k.kind() == SyntaxKind::Name);
+        let constraint = after.iter().find(|k| k.kind() == SyntaxKind::Range);
+        let init = self.init_expr_node(after);
         let span = d.span();
         let type_name = type_mark.map(|tm| self.text(tm).to_ascii_lowercase());
         let (width, signed, _, real) = match type_mark {
             Some(tm) => self.resolve_type(tm, constraint, span),
             None => (32, false, None, false),
         };
-        let init_v = init.as_ref().and_then(|e| {
-            // A string-typed variable's initializer lowers alphabet literals
-            // as text — see `lower_fn_local_init`.
-            let saved_str = self.str_ctx;
-            self.str_ctx = type_mark.as_ref().is_some_and(|tm| self.string_typed(tm));
-            let v = self.lower_const_object_init(e, width);
-            self.str_ctx = saved_str;
-            v
-        });
+        let init_v = init
+            .as_ref()
+            .and_then(|e| self.var_init_value(e, width, type_mark));
         for n in &names {
             let id = module.signals.len() as SigId;
-            // Key the elab real-range map by the flat signal name, never the
-            // source name (`ModuleIr::real_ranges` is read back by
-            // `SignalIr::name`).
+            // Key the elab real-range map by the flat signal name.
             let flat = format!("__p{}_var_{}", proc_idx, n);
             module.signals.push(SignalIr {
                 name: flat.clone(),
@@ -74,6 +65,7 @@ impl<'a> Lower<'a> {
                 init: init_v.clone(),
                 mem: None,
                 signed,
+                res_fn: None,
             });
             self.sig_signed.insert(id, signed);
             self.sig_width.insert(id, width);
@@ -81,6 +73,22 @@ impl<'a> Lower<'a> {
             self.record_var_object_shape(module, id, &flat, type_name.as_ref(), constraint);
             bound.push((n.clone(), self.names.insert(n.clone(), id)));
         }
+    }
+
+    /// A process variable's `:=` initializer, const-evaled. A string-typed
+    /// variable's initializer lowers alphabet literals as text — see
+    /// `lower_fn_local_init`.
+    fn var_init_value(
+        &mut self,
+        e: &SyntaxNode,
+        width: usize,
+        type_mark: Option<&SyntaxNode>,
+    ) -> Option<Value> {
+        let saved_str = self.str_ctx;
+        self.str_ctx = type_mark.is_some_and(|tm| self.string_typed(tm));
+        let v = self.lower_const_object_init(e, width);
+        self.str_ctx = saved_str;
+        v
     }
 
     /// Lower a constant object's initializer (`:= expr`) and const-eval it,

@@ -243,12 +243,14 @@ mod tests {
                 scope: 0,
                 signed: false,
                 real_ranges: Vec::new(),
+                res_fn: None,
             }],
             procs: Vec::new(),
             assigns: Vec::new(),
             functions: Vec::new(),
             scopes: Vec::new(),
             top_scope: 0,
+            time_precision_fs: 1_000_000,
         };
         Simulator::new(flat)
     }

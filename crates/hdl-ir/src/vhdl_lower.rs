@@ -189,6 +189,7 @@ impl<'a> Lower<'a> {
             type_elem: HashMap::new(),
             type_dims: HashMap::new(),
             type_asc: HashMap::new(),
+            subtype_resfn: HashMap::new(),
             type_elem_asc: HashMap::new(),
             sig_elem_asc: HashMap::new(),
             names: HashMap::new(),

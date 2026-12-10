@@ -331,6 +331,7 @@ mod tests {
                 scope: 0,
                 signed: false,
                 real_ranges: Vec::new(),
+                res_fn: None,
             }],
             procs: vec![],
             assigns: vec![],
@@ -340,6 +341,7 @@ mod tests {
                 parent: None,
             }],
             top_scope: 0,
+            time_precision_fs: 1_000_000,
         }
     }
 

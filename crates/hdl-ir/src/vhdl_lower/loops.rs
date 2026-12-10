@@ -93,6 +93,7 @@ impl<'a> Lower<'a> {
             // reads 4294967295 and the loop guard stays true for
             // ~2^31 iterations).
             signed: true,
+            res_fn: None,
         });
         id
     }
@@ -518,7 +519,7 @@ impl<'a> Lower<'a> {
                 None
             }
         });
-        edges.or_else(|| cond.and_then(|c| edges_from_cond(c, self)))
+        edges.or_else(|| cond.and_then(edges_from_cond))
     }
 
     /// A pure timed wait (`wait for T;` with no until/on clauses): a

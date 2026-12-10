@@ -132,10 +132,12 @@ impl Simulator {
     /// guard), then the function registry and the initial sensitivity
     /// index.
     pub fn new(flat: Flat) -> Simulator {
+        let time_precision_fs = flat.time_precision_fs.max(1);
         let mut sim = Simulator {
             flat,
             ..Simulator::default()
         };
+        sim.time_precision_fs = time_precision_fs;
         sim.init_design_tables();
         sim.init_scalar_defaults();
         sim.prev = sim.vals.clone();
@@ -364,6 +366,7 @@ mod tests {
                     scope: 0,
                     signed: false,
                     real_ranges: Vec::new(),
+                    res_fn: None,
                 })
                 .collect(),
             procs: Vec::new(),
@@ -371,6 +374,7 @@ mod tests {
             functions: Vec::new(),
             scopes: Vec::new(),
             top_scope: 0,
+            time_precision_fs: 1_000_000,
         }
     }
 

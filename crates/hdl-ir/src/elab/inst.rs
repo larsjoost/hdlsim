@@ -91,7 +91,15 @@ impl Flat {
             } else {
                 format!("{}.{}", prefix, s.name)
             };
-            let id = self.new_sig(name, s.width, s.kind, s.init.clone(), scope, s.signed);
+            let id = self.new_sig(
+                name,
+                s.width,
+                s.kind,
+                s.init.clone(),
+                scope,
+                s.signed,
+                s.res_fn.clone(),
+            );
             self.signals[id as usize].mem = s.mem;
             // Real-typed record fields decode as IEEE-754 in the simulator.
             if let Some(r) = m.real_ranges.get(&s.name) {
@@ -145,6 +153,7 @@ impl Flat {
                         psig.init.clone(),
                         scope,
                         psig.signed,
+                        psig.res_fn.clone(),
                     );
                     self.signals[imp as usize].mem = psig.mem;
                     map[port.sig as usize] = imp;
@@ -216,7 +225,15 @@ impl Flat {
                 // clobbering the field's LRM default init before the
                 // child's driver settles (designs assert on that transient).
                 let init = self.slice_actual_init(&expr, psig.width.max(1));
-                let imp = self.new_sig(imp_name, psig.width.max(1), kind, init, scope, psig.signed);
+                let imp = self.new_sig(
+                    imp_name,
+                    psig.width.max(1),
+                    kind,
+                    init,
+                    scope,
+                    psig.signed,
+                    psig.res_fn.clone(),
+                );
                 // Record-typed port bridged by an expression: keep
                 // the real-field layout for field selects.
                 if let Some(r) = m.real_ranges.get(&m.signals[port.sig as usize].name) {

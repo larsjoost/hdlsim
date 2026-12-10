@@ -73,6 +73,10 @@ pub struct ModuleIr {
     pub instances: Vec<InstIr>,
     /// Timescale unit in femtoseconds (from `` `timescale ``), default 1 ns.
     pub time_unit_fs: u64,
+    /// Timescale PRECISION in femtoseconds (`1ns/1ps` → 1000): `%t` prints
+    /// time scaled to the precision. Defaults to the unit.
+    #[serde(default = "default_time_precision_fs")]
+    pub time_precision_fs: u64,
     /// Source language: VHDL modules can be re-lowered as elaboration
     /// variants (generic-map overrides); Verilog modules cannot.
     pub is_vhdl: bool,
@@ -88,6 +92,11 @@ pub struct ModuleIr {
     pub sig_dims_debug: Option<HashMap<u32, Vec<(i64, usize)>>>,
 }
 
+#[allow(dead_code)]
+fn default_time_precision_fs() -> u64 {
+    1_000_000
+}
+
 impl Default for ModuleIr {
     fn default() -> Self {
         ModuleIr {
@@ -100,6 +109,7 @@ impl Default for ModuleIr {
             functions: Vec::new(),
             instances: Vec::new(),
             time_unit_fs: 1_000_000,
+            time_precision_fs: 1_000_000,
             is_vhdl: false,
             real_ranges: HashMap::new(),
             sig_dims_debug: None,
@@ -144,6 +154,10 @@ pub struct SignalIr {
     /// VHDL `signed` types (and Verilog `signed` regs): arithmetic/comparisons
     /// sign-extend instead of zero-extend.
     pub signed: bool,
+    /// User resolution function of a resolved subtype (`subtype s is f t`):
+    /// multi-driven signals of this subtype resolve through `f`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub res_fn: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]

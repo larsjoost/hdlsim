@@ -18,9 +18,7 @@ impl<'a> Lower<'a> {
         let mut bound_vars: Vec<(String, Option<SigId>)> = Vec::new();
         for k in &kids {
             match k.kind() {
-                SyntaxKind::SensList => {
-                    sens = self.lower_sens_list(k);
-                }
+                SyntaxKind::SensList => sens = self.lower_sens_list(k),
                 SyntaxKind::Function => {
                     if let Some(stub) = self.subprogram_stub(k) {
                         self.register_unit_func(stub);
@@ -33,10 +31,8 @@ impl<'a> Lower<'a> {
                 | SyntaxKind::TypeDecl
                 | SyntaxKind::SubtypeDecl
                 | SyntaxKind::AliasDecl
-                | SyntaxKind::AttrDecl => {
-                    // Process-local declarations.
-                    self.lower_process_decl(module, k, idx, &mut bound_vars);
-                }
+                // Process-local declarations.
+                | SyntaxKind::AttrDecl => self.lower_process_decl(module, k, idx, &mut bound_vars),
                 SyntaxKind::UseClause => self.merge_use_clause(k),
                 SyntaxKind::PackageInst => self.register_package_inst(k),
                 SyntaxKind::FileDecl => self.lower_file_decl(k),

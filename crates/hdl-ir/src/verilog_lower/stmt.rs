@@ -45,6 +45,7 @@ impl<'a> Lower<'a> {
                         init: None,
                         mem: None,
                         signed: false,
+                        res_fn: None,
                     });
                     self.names.insert(n, id);
                 }
@@ -223,6 +224,7 @@ impl<'a> Lower<'a> {
                 init: None,
                 mem,
                 signed: false,
+                res_fn: None,
             });
             if mem.is_some() {
                 self.sig_is_mem.insert(id);
@@ -275,6 +277,22 @@ impl<'a> Lower<'a> {
     fn lower_wait(&mut self, s: &SyntaxNode, env: &HashMap<String, Value>) -> Stmt {
         let kids = real_children(s);
         let sens_node = kids.iter().find(|k| k.kind() == SyntaxKind::SensList);
+        // `wait (expr)` (IEEE 1800 9.4.4) — a condition, not a sensitivity
+        // list: block until the expression evaluates true.
+        if sens_node.is_none() {
+            if let Some(e) = kids.iter().find(|k| is_expr_node(k.kind())) {
+                let cond = self.lower_expr(e, env);
+                // Wake on any edge of the condition's signals (the VHDL
+                // `wait until` edge derivation); the condition itself is
+                // re-evaluated at each wake.
+                let sens = crate::vhdl_lower::edges_from_cond(&cond).unwrap_or_default();
+                return Stmt::WaitUntil {
+                    cond: Some(cond),
+                    sens,
+                    timeout: None,
+                };
+            }
+        }
         let body = kids
             .iter()
             .find(|k| is_stmt_node(k.kind()) && k.kind() != SyntaxKind::SensList);

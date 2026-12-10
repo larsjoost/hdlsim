@@ -299,6 +299,10 @@ impl<'a> Lower<'a> {
         // names from it, and a bare name would make every iteration's
         // block-local signal one shared signal.
         let module_name = self.module_sig_name(n);
+        let res_fn = s
+            .type_name
+            .as_ref()
+            .and_then(|tn| self.subtype_resfn.get(tn).cloned());
         module.signals.push(SignalIr {
             name: module_name.clone(),
             width: s.width,
@@ -306,6 +310,7 @@ impl<'a> Lower<'a> {
             init: s.init.clone(),
             mem: s.mem,
             signed: s.signed,
+            res_fn,
         });
         if let Some(d) = s.mem {
             self.mems.insert(id, d);

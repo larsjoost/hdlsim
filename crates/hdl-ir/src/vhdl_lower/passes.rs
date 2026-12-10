@@ -93,6 +93,7 @@ fn context_decl_package(lx: &mut Lower, decl: &SyntaxNode, root: &SyntaxNode) ->
         type_dims: Vec::new(),
         type_elem: Vec::new(),
         type_asc: Vec::new(),
+        subtype_resfn: Vec::new(),
         decl: Some(decl.clone()),
         src: Some(root.clone()),
         uses,

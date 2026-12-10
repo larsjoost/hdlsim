@@ -31,6 +31,8 @@ mod proc;
 mod stmt;
 mod stream;
 mod sva;
+mod timescale;
+pub use timescale::{timescale_precision_fs, timescale_to_fs};
 mod types;
 mod udp;
 
@@ -40,26 +42,6 @@ pub struct ParsedFile {
     pub diags: Vec<Diagnostic>,
     /// Raw text of the `` `timescale `` directive, if present.
     pub timescale: Option<String>,
-}
-
-/// Parse a `` `timescale `` argument into the time unit in fs (default 1 ns).
-pub fn timescale_to_fs(text: &str) -> u64 {
-    let unit = text.split('/').next().unwrap_or(text).trim();
-    let (num, u) = unit
-        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .map(|i| (&unit[..i], &unit[i..]))
-        .unwrap_or((unit, "ns"));
-    let v: f64 = num.parse().unwrap_or(1.0);
-    let mult: f64 = match u {
-        "fs" => 1.0,
-        "ps" => 1e3,
-        "ns" => 1e6,
-        "us" | "µs" => 1e9,
-        "ms" => 1e12,
-        "s" => 1e15,
-        _ => 1e6,
-    };
-    (v * mult).max(1.0) as u64
 }
 
 /// Lex + parse one (already preprocessed) file.

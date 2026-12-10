@@ -375,6 +375,10 @@ fn compile_verilog(
         .as_deref()
         .map(parser::timescale_to_fs)
         .unwrap_or(1_000_000); // LRM default: 1 ns
+    let time_precision_fs = timescale
+        .as_deref()
+        .map(parser::timescale_precision_fs)
+        .unwrap_or(1_000_000);
     let mut lower_diags = Vec::new();
     let modules = verilog_lower::lower_file_with_time_scoped(
         id,
@@ -382,6 +386,7 @@ fn compile_verilog(
         db,
         &mut lower_diags,
         time_unit_fs,
+        time_precision_fs,
         verilog_scope,
     );
     diags.extend(lower_diags);

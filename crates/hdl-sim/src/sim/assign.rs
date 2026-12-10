@@ -67,7 +67,17 @@ impl Simulator {
             self.mem_distribute(sig as usize, v)
         } else {
             let w = self.flat.signals[sig as usize].width.max(1);
-            self.set_sig(sig, super::fit_width(v, w))
+            let v = super::fit_width(v, w);
+            // A procedural/NBA write to a resolved-subtype signal is one
+            // more driver: record it, re-resolve over all drivers through
+            // the user resolution function, and install the result (via
+            // `set_sig_force` — this write IS the resolution, not a driver).
+            if let Some(rf) = self.flat.signals[sig as usize].res_fn.clone() {
+                self.proc_driver[sig as usize] = Some(v.clone());
+                let resolved = self.resolve_with_user_fn(sig as usize, &rf).unwrap_or(v);
+                return self.set_sig_force(sig, resolved);
+            }
+            self.set_sig(sig, v)
         }
     }
 
@@ -367,6 +377,7 @@ mod tests {
             scope,
             signed: false,
             real_ranges: Vec::new(),
+            res_fn: None,
         };
         let flat = Flat {
             signals: vec![

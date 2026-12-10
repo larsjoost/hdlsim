@@ -265,6 +265,7 @@ impl<'a> Lower<'a> {
             init: None,
             mem: None,
             signed,
+            res_fn: None,
         });
     }
 }

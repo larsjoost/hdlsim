@@ -88,7 +88,24 @@ impl Simulator {
                 }
             }
         }
-        self.multi_driven = assign_lists.iter().map(|l| l.len() > 1).collect();
+        // A signal whose subtype carries a user resolution function is
+        // resolved even with a single continuous assign (a procedural
+        // driver may also write it), so it counts as multi-driven.
+        self.init_driver_tables(assign_lists, n_sig);
+        self.assign_index_built = true;
+    }
+
+    /// Per-signal driver bookkeeping for multi-driven (resolved-subtype)
+    /// signals: assign-slot lists, initial Z driver values, written flags,
+    /// and the procedural-driver slot. A signal whose subtype carries a
+    /// user resolution function counts as multi-driven even with one
+    /// continuous assign (a process may also drive it).
+    fn init_driver_tables(&mut self, assign_lists: Vec<Vec<usize>>, n_sig: usize) {
+        self.multi_driven = assign_lists
+            .iter()
+            .enumerate()
+            .map(|(s, l)| l.len() > 1 || self.flat.signals[s].res_fn.is_some())
+            .collect();
         self.driver_assigns = assign_lists;
         self.driver_vals = (0..n_sig)
             .map(|s| {
@@ -96,7 +113,12 @@ impl Simulator {
                 vec![Value::from_bits(vec![VZ; w]); self.driver_assigns[s].len()]
             })
             .collect();
-        self.assign_index_built = true;
+        self.driver_written = self
+            .driver_assigns
+            .iter()
+            .map(|l| vec![false; l.len()])
+            .collect();
+        self.proc_driver = vec![None; n_sig];
     }
 
     /// Fill `out` with the assign indexes to evaluate next, ascending and
@@ -282,6 +304,7 @@ mod tests {
             scope: 0,
             signed: false,
             real_ranges: Vec::new(),
+            res_fn: None,
         }
     }
 
@@ -314,6 +337,7 @@ mod tests {
                 parent: None,
             }],
             top_scope: 0,
+            time_precision_fs: 1_000_000,
         };
         Simulator::new(flat)
     }

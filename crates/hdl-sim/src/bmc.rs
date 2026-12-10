@@ -220,6 +220,7 @@ pub fn wrap_top(design: &mut hdl_ir::Design, top: &str) -> Result<(), String> {
             init: None,
             mem: None,
             signed: ps.signed,
+            res_fn: None,
         });
         conns.push(Conn::Named(
             port.name.clone(),
@@ -242,6 +243,7 @@ pub fn wrap_top(design: &mut hdl_ir::Design, top: &str) -> Result<(), String> {
             config: None,
         }],
         time_unit_fs: m.time_unit_fs,
+        time_precision_fs: m.time_precision_fs,
         is_vhdl: m.is_vhdl,
         // The DUT's own real-field layout drives its signals' flat ranges.
         real_ranges: m.real_ranges.clone(),

@@ -33,9 +33,7 @@ use params::{bind_param_variants, resolve_positional_params};
 pub use remap::{remap_expr, remap_stmt, resolve_hier_in_flat};
 pub use resolve_targets::{unresolved_instance_targets, MissingUnit};
 
-/// Field-level serializer for `FlatFunc::body` (`Arc<Stmt>`): serde needs the
-/// `rc` feature for `Arc<T>`, which this crate does not enable — serialize
-/// through the inner `Stmt` instead.
+/// Field-level serializer for `FlatFunc::body` (`Arc<Stmt>`): serde needs the `rc` feature for `Arc<T>`, which this crate does not enable — serialize through the inner `Stmt` instead.
 pub mod serde_arc {
     use super::Stmt;
     use serde::{Serialize, Serializer};
@@ -66,6 +64,10 @@ pub struct FlatSig {
     pub scope: ScopeId,
     /// Signed arithmetic/comparison (VHDL `signed`, Verilog `signed`).
     pub signed: bool,
+    /// User resolution function of a resolved subtype (VHDL): multi-driven
+    /// signals resolve through this function instead of last-write-wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub res_fn: Option<String>,
     /// Inclusive bit ranges of real-typed record fields: the simulator
     /// decodes those slices as IEEE-754 (see `ModuleIr::real_ranges`).
     pub real_ranges: Vec<(u32, u32)>,
@@ -106,37 +108,19 @@ pub struct FlatFunc {
     pub arity: usize,
     /// Width of each slot; slot ids in the body index this vector.
     pub slots: Vec<usize>,
-    /// Lowercase declared type name per formal (`""` = unknown). Same-width
-    /// unconstrained overloads (`signed` vs `unsigned` vs
-    /// `std_ulogic_vector`, all w1) are distinguished by this at dispatch —
-    /// widths alone cannot separate them, and a wrong pick lets the
-    /// delegating overload bodies recurse to the depth guard.
+    /// Lowercase declared type name per formal (`""` = unknown). Same-width unconstrained overloads (`signed` vs `unsigned` vs `std_ulogic_vector`, all w1) are distinguished by this at dispatch — widths alone cannot separate them, and a wrong pick lets the delegating overload bodies recurse to the depth guard.
     pub formal_types: Vec<String>,
-    /// Per-formal real-field bit ranges for record formals whose fields
-    /// include IEEE-754 reals (parallel to the formals, empty elsewhere),
-    /// carried from `FuncIr::arg_real_ranges`: frame slots have no type
-    /// registry, so the simulator decodes those slices as IEEE-754.
+    /// Per-formal real-field bit ranges for record formals whose fields include IEEE-754 reals (parallel to the formals, empty elsewhere), carried from `FuncIr::arg_real_ranges`: frame slots have no type registry, so the simulator decodes those slices as IEEE-754.
     pub arg_real_ranges: Vec<Vec<(u32, u32)>>,
-    /// Real-field bit ranges of record-typed local variables:
-    /// (slot id, ranges), carried from `FuncIr::local_real_ranges` — a
-    /// field write splices raw bits into the slot, so the runtime decodes
-    /// those slices as IEEE-754 on read.
+    /// Real-field bit ranges of record-typed local variables: (slot id, ranges), carried from `FuncIr::local_real_ranges` — a field write splices raw bits into the slot, so the runtime decodes those slices as IEEE-754 on read.
     pub local_real_ranges: Vec<(SigId, Vec<(u32, u32)>)>,
-    /// Recorded interface defaults, one per formal (`None` where the formal
-    /// has none). A call may omit trailing actuals whose entries are `Some`;
-    /// empty means no formal carries a default.
+    /// Recorded interface defaults, one per formal (`None` where the formal has none). A call may omit trailing actuals whose entries are `Some`; empty means no formal carries a default.
     pub defaults: Vec<Option<Value>>,
-    /// Per-formal mode (LRM 1076 §4.3), parallel to the formals. The kernel
-    /// copies `inout`/`out` procedure formals' final values back to the
-    /// caller's variable actual on return.
+    /// Per-formal mode (LRM 1076 §4.3), parallel to the formals. The kernel copies `inout`/`out` procedure formals' final values back to the caller's variable actual on return.
     pub modes: Vec<ArgMode>,
-    /// Shape-bound (unconstrained 1-D) formals, carried from
-    /// [`FuncIr::hidden`] — the hidden slots their bodies address through
-    /// and the fallback binding when a call node carries none.
+    /// Shape-bound (unconstrained 1-D) formals, carried from [`FuncIr::hidden`] — the hidden slots their bodies address through and the fallback binding when a call node carries none.
     pub hidden: Vec<FormalShape>,
-    /// Locals whose constraint reads formals (`string(1 to size)`): the
-    /// recorded bit-width expressions, re-folded per call by the kernel and
-    /// by const-eval (see [`FuncIr::dyn_locals`], which this carries).
+    /// Locals whose constraint reads formals (`string(1 to size)`): the recorded bit-width expressions, re-folded per call by the kernel and by const-eval (see [`FuncIr::dyn_locals`], which this carries).
     pub dyn_locals: Vec<(SigId, Expr)>,
     /// Shared handle: the kernel can execute a body while mutably borrowing
     /// the simulator (procedure calls re-enter), and cloning stays cheap.
@@ -148,6 +132,10 @@ pub struct FlatFunc {
 /// assigns, and package/function bodies — what the kernel executes.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Flat {
+    /// Timescale precision in fs (top module's `` `timescale ``): `%t`
+    /// prints time scaled to this. Default 1 ns.
+    #[serde(default = "default_flat_precision")]
+    pub time_precision_fs: u64,
     pub signals: Vec<FlatSig>,
     pub procs: Vec<FlatProc>,
     pub assigns: Vec<FlatAssign>,
@@ -156,21 +144,10 @@ pub struct Flat {
     pub top_scope: ScopeId,
 }
 
-/// Elaborate `design` with `top` as the root. Params use defaults (overrides are
-/// applied per-instance during instantiation by the lowerer).
-/// Resolution seam: when elaboration meets a design unit that is not in the
-/// `Design` yet, it asks the resolver to compile/load it into `design`
-/// (e.g. by searching libraries). Returns `Ok(true)` if the unit is now
-/// available and elaboration should retry.
+/// Elaborate `design` with `top` as the root. Params use defaults (overrides are applied per-instance during instantiation by the lowerer). Resolution seam: when elaboration meets a design unit that is not in the `Design` yet, it asks the resolver to compile/load it into `design` (e.g. by searching libraries). Returns `Ok(true)` if the unit is now available and elaboration should retry.
 pub trait UnitResolver {
     fn resolve(&mut self, design: &mut Design, name: &str) -> Result<bool, String>;
-    /// Produce (or reuse) a variant of `unit` (a module name, possibly
-    /// `entity/arch`) re-lowered with the constant `params` overrides from an
-    /// instantiation's `generic map` / `#(...)`; returns the variant module
-    /// name, or `None` when unsupported (elaboration then falls back to the
-    /// default-generics module). `bound` is the design-modules index of the
-    /// module the instantiation resolved to — its source file disambiguates
-    /// same-named entities from different files.
+    /// Produce (or reuse) a variant of `unit` (a module name, possibly `entity/arch`) re-lowered with the constant `params` overrides from an instantiation's `generic map` / `#(...)`; returns the variant module name, or `None` when unsupported (elaboration then falls back to the default-generics module). `bound` is the design-modules index of the module the instantiation resolved to — its source file disambiguates same-named entities from different files.
     fn resolve_variant(
         &mut self,
         _design: &mut Design,
@@ -205,10 +182,7 @@ pub fn elaborate_with(
     elaborate_with_opts(design, top, resolver, true, &[])
 }
 
-/// Like [`elaborate_with`], but `register_pkg_funcs = false` skips copying all
-/// package function bodies into the result — used by `check`, which elaborates
-/// every module as a candidate top only to surface unresolved units, so the
-/// per-top O(all package bodies) clone is pure waste there.
+/// Like [`elaborate_with`], but `register_pkg_funcs = false` skips copying all package function bodies into the result — used by `check`, which elaborates every module as a candidate top only to surface unresolved units, so the per-top O(all package bodies) clone is pure waste there.
 pub fn elaborate_with_opts(
     design: &mut Design,
     top: &str,
@@ -265,12 +239,7 @@ pub fn elaborate_with_opts(
     }
 }
 
-/// Resolve every instance target referenced by any module but absent from
-/// `design.modules`, repeating to a fixpoint (resolved modules bring their
-/// own instances). Resolution failures are skipped without aborting: the
-/// flatten re-reports any unit it actually reaches through the same
-/// `UnknownUnit` path as before, so only units that were never going to be
-/// instantiated lose their error.
+/// Resolve every instance target referenced by any module but absent from `design.modules`, repeating to a fixpoint (resolved modules bring their own instances). Resolution failures are skipped without aborting: the flatten re-reports any unit it actually reaches through the same `UnknownUnit` path as before, so only units that were never going to be instantiated lose their error.
 fn resolve_missing_instance_targets(
     design: &mut Design,
     resolver: &mut dyn UnitResolver,
@@ -298,20 +267,7 @@ fn resolve_missing_instance_targets(
     }
 }
 
-/// Rewrite instance module references to generic-map variants: for every
-/// instance with constant `param_overrides` whose target module declares
-/// params, ask the resolver for a variant module re-lowered with those
-/// overrides and point the instance at it. Repeats to a fixpoint (variants
-/// may carry their own instances with overrides).
-/// Bind positional generic-map actuals (`generic map (v1, v2, …)`) by name:
-/// the k-th positional actual maps to the target module's k-th parameter in
-/// next pass round; config bindings applied during instantiation resolve in
-/// `instantiate`, which has the final child module at hand.
-/// Resolve an instantiation's target module by name. VHDL identifiers are
-/// case-insensitive (LRM 1076 §13.2): an entity declared in one file as
-/// `foo_dut` may be instantiated from another as `FOO_DUT`, so an exact miss
-/// falls back to a case-insensitive match. Exact matches win so same-named
-/// entities from different files keep their existing (first-slot) binding.
+/// Rewrite instance module references to generic-map variants: for every instance with constant `param_overrides` whose target module declares params, ask the resolver for a variant module re-lowered with those overrides and point the instance at it. Repeats to a fixpoint (variants may carry their own instances with overrides). Bind positional generic-map actuals (`generic map (v1, v2, …)`) by name: the k-th positional actual maps to the target module's k-th parameter in next pass round; config bindings applied during instantiation resolve in `instantiate`, which has the final child module at hand. Resolve an instantiation's target module by name. VHDL identifiers are case-insensitive (LRM 1076 §13.2): an entity declared in one file as `foo_dut` may be instantiated from another as `FOO_DUT`, so an exact miss falls back to a case-insensitive match. Exact matches win so same-named entities from different files keep their existing (first-slot) binding.
 fn find_instance_target(modules: &[ModuleIr], name: &str) -> Option<usize> {
     if let Some(pos) = modules.iter().position(|m| m.name == name) {
         return Some(pos);
@@ -353,6 +309,7 @@ fn try_elaborate(design: &Design, top: &str, register_pkg_funcs: bool) -> Result
         &[],
         top_cfg.as_deref(),
     )?;
+    f.time_precision_fs = design.modules[top_id].time_precision_fs;
     resolve_hier_in_flat(&mut f);
     if !register_pkg_funcs {
         dedup_functions(&mut f);
@@ -361,6 +318,11 @@ fn try_elaborate(design: &Design, top: &str, register_pkg_funcs: bool) -> Result
     register_pkg_func_bodies(design, &mut f);
     dedup_functions(&mut f);
     Ok(f)
+}
+
+#[allow(dead_code)]
+fn default_flat_precision() -> u64 {
+    1_000_000
 }
 
 impl Flat {
@@ -373,9 +335,7 @@ impl Flat {
         id
     }
 
-    /// Instance path of a process: the enclosing module's instance prefix and
-    /// the process's generate-block path (`lane_gen(0)`), dot-joined; either
-    /// part may be empty.
+    /// Instance path of a process: the enclosing module's instance prefix and the process's generate-block path (`lane_gen(0)`), dot-joined; either part may be empty.
     fn proc_scope(prefix: &str, gen_scope: &str) -> String {
         match (prefix.is_empty(), gen_scope.is_empty()) {
             (true, true) => String::new(),
@@ -385,6 +345,7 @@ impl Flat {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_sig(
         &mut self,
         name: String,
@@ -393,6 +354,7 @@ impl Flat {
         init: Option<Value>,
         scope: ScopeId,
         signed: bool,
+        res_fn: Option<String>,
     ) -> FlatSigId {
         let id = self.signals.len() as FlatSigId;
         self.signals.push(FlatSig {
@@ -402,6 +364,7 @@ impl Flat {
             init,
             mem: None,
             signed,
+            res_fn,
             scope,
             real_ranges: Vec::new(),
         });
@@ -421,6 +384,7 @@ mod tests {
             init: None,
             mem: None,
             signed: false,
+            res_fn: None,
         }
     }
 
@@ -428,21 +392,13 @@ mod tests {
     fn two_module_design() -> Design {
         let mut child = ModuleIr {
             name: "child".into(),
-            params: vec![],
             ports: vec![PortIr {
                 name: "q".into(),
                 dir: Dir::Out,
                 sig: 0,
             }],
             signals: vec![sig("q", 8, SigKind::Output)],
-            assigns: vec![],
-            processes: vec![],
-            functions: vec![],
-            instances: vec![],
-            time_unit_fs: 1000,
-            is_vhdl: false,
-            real_ranges: HashMap::new(),
-            sig_dims_debug: None,
+            ..Default::default()
         };
         child.assigns.push(AssignIr {
             lhs: Expr::Sig(0),
@@ -450,12 +406,7 @@ mod tests {
         });
         let top = ModuleIr {
             name: "top".into(),
-            params: vec![],
-            ports: vec![],
             signals: vec![sig("w", 8, SigKind::Wire)],
-            assigns: vec![],
-            processes: vec![],
-            functions: vec![],
             instances: vec![InstIr {
                 module: "child".into(),
                 name: "u0".into(),
@@ -463,10 +414,7 @@ mod tests {
                 conns: vec![Conn::Named("q".into(), Expr::Sig(0))],
                 config: None,
             }],
-            time_unit_fs: 1000,
-            is_vhdl: false,
-            real_ranges: HashMap::new(),
-            sig_dims_debug: None,
+            ..Default::default()
         };
         Design {
             modules: vec![top, child],
@@ -497,6 +445,7 @@ mod tests {
             is_vhdl: false,
             real_ranges: HashMap::new(),
             sig_dims_debug: None,
+            time_precision_fs: 1_000_000,
         };
         other.assigns.push(AssignIr {
             lhs: Expr::Sig(0),

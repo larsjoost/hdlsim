@@ -243,44 +243,107 @@ impl Simulator {
         let lhs = a.lhs.clone();
         // Multi-driven (resolved-subtype) signal: store this driver's value
         // in its slot, re-resolve all drivers, write the effective value.
-        let rhs = if let Expr::Sig(s) = &lhs {
-            let s = *s as usize;
-            if s < self.multi_driven.len() && self.multi_driven[s] {
-                if let Some(slot) = self.driver_assigns[s].iter().position(|&x| x == ai) {
-                    let w = self.driver_vals[s][slot].width();
-                    self.driver_vals[s][slot] = rhs.resize(w);
-                    // Only resolve when any driver carries a 9-state metavalue
-                    // (VHDL std_logic); pure 4-state Verilog nets keep
-                    // last-write-wins.
-                    let has_meta = self.driver_vals[s].iter().any(|v| {
-                        v.bits()
-                            .iter()
-                            .any(|&b| matches!(b, VW | VL | VH | VU | VDASH))
-                    });
-                    if has_meta {
-                        let mut acc = self.driver_vals[s][0].clone();
-                        for v in &self.driver_vals[s][1..] {
-                            acc = resolve_std_ulogic_vec(&acc, v);
-                        }
-                        acc
-                    } else {
-                        rhs
-                    }
-                } else {
-                    rhs
-                }
+        let rhs = match &lhs {
+            Expr::Sig(s) => self.resolve_multi_driver(ai, *s as usize, rhs),
+            _ => rhs,
+        };
+        // A user-resolved signal is written with the RESOLVED value via
+        // `set_sig_force` — routing it through `assign_to` would re-enter
+        // the procedural-driver interception in `apply_whole_assign`.
+        let changed = if let Expr::Sig(s) = &lhs {
+            if self.flat.signals[*s as usize].res_fn.is_some() {
+                self.set_sig_force(*s, rhs)
             } else {
-                rhs
+                self.assign_to(&lhs, rhs, None)
             }
         } else {
-            rhs
+            self.assign_to(&lhs, rhs, None)
         };
-        if self.assign_to(&lhs, rhs, None) {
+        if changed {
             *n_changed += 1;
             true
         } else {
             false
         }
+    }
+
+    /// Multi-driven (resolved-subtype) signal: store this assign's value in
+    /// its driver slot and re-resolve. A USER resolution function gets all
+    /// driver values; otherwise 9-state metavalue drivers resolve through
+    /// std_logic's table and pure 4-state nets keep last-write-wins.
+    fn resolve_multi_driver(&mut self, ai: usize, s: usize, rhs: Value) -> Value {
+        if s >= self.multi_driven.len() || !self.multi_driven[s] {
+            return rhs;
+        }
+        let Some(slot) = self.driver_assigns[s].iter().position(|&x| x == ai) else {
+            return rhs;
+        };
+        let w = self.driver_vals[s][slot].width();
+        self.driver_vals[s][slot] = rhs.resize(w);
+        if let Some(rf) = self.flat.signals[s].res_fn.clone() {
+            self.driver_written[s][slot] = true;
+            // A user fn that cannot be invoked (e.g. the ieee `resolved`
+            // table, whose unconstrained-array formal the packed literal
+            // does not match) falls through to the built-in 9-state table.
+            if let Some(v) = self.resolve_with_user_fn(s, &rf) {
+                return v;
+            }
+        }
+        let has_meta = self.driver_vals[s].iter().any(|v| {
+            v.bits()
+                .iter()
+                .any(|&b| matches!(b, VW | VL | VH | VU | VDASH))
+        });
+        if has_meta {
+            let mut acc = self.driver_vals[s][0].clone();
+            for v in &self.driver_vals[s][1..] {
+                acc = resolve_std_ulogic_vec(&acc, v);
+            }
+            acc
+        } else {
+            rhs
+        }
+    }
+
+    /// Resolve a multi-driven signal through its user resolution function:
+    /// pack every driver's current value into one array literal (element 0
+    /// at the LSB end, matching the shape bind's ascending 0 to n-1 range)
+    /// and run the function; its return value is the resolved value.
+    pub(super) fn resolve_with_user_fn(&mut self, s: usize, fname: &str) -> Option<Value> {
+        // Drivers: every continuous-assign slot that has written, plus the
+        // latest procedural write, in that order.
+        let mut vals: Vec<Value> = (0..self.driver_vals[s].len())
+            .filter(|&i| self.driver_written[s].get(i).copied().unwrap_or(false))
+            .map(|i| self.driver_vals[s][i].clone())
+            .collect();
+        if let Some(pv) = &self.proc_driver[s] {
+            vals.push(pv.clone());
+        }
+        let n = vals.len();
+        if n == 0 {
+            return None;
+        }
+        let ew = vals[0].width().max(1);
+        let mut bits: Vec<_> = Vec::with_capacity(n * ew);
+        for v in &vals {
+            bits.extend(v.bits().iter().copied());
+        }
+        let packed = Value::from_bits(bits);
+        let zero = Expr::Lit(Value::from_u64(32, 0));
+        let size = Expr::Lit(Value::from_u64(32, n as u64));
+        let one = Expr::Lit(Value::from_u64(32, 1));
+        let shapes = vec![hdl_ir::ShapeBind {
+            formal: 0,
+            lo: zero,
+            asc: one,
+            dims: vec![(Expr::Lit(Value::from_u64(32, 0)), size)],
+            ty: String::new(),
+        }];
+        let args = vec![Expr::Lit(packed)];
+        let fi = self.func_match(fname, &args, None)?;
+        let r = self.run_func(fi, &args, &shapes, None);
+        let w = self.flat.signals[s].width.max(1);
+        Some(r.resize(w))
     }
 
     /// Mid-sweep budget/interrupt guard (checked every 64 assigns): the
