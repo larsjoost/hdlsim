@@ -156,6 +156,7 @@ impl Simulator {
         let np = self.flat.procs.len();
         self.vals = init_vals(&self.flat);
         self.sig_evt = vec![0; n];
+        self.forced = vec![None; n];
         self.sig_internal = self
             .flat
             .signals

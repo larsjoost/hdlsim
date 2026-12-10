@@ -23,8 +23,8 @@ impl Simulator {
     /// procedure-local `variable l : line`) — those grow to fit,
     /// matching VHDL's unconstrained line/string semantics.
     pub(super) fn textio_write(&mut self, args: &[Expr], locals: &mut Locals<'_>) {
-        if let (Some(target), Some(v)) = (args.first(), args.get(1)) {
-            let text = self.fmt_text_value(&self.eval_expr(v, locals.as_deref()));
+        if let (Some(target), Some(_)) = (args.first(), args.get(1)) {
+            let text = self.write_value_text(args, locals.as_deref());
             let is_slot = matches!(target, Expr::Sig(s) if (*s as usize)
                 < locals.as_deref().map_or(0, Vec::len));
             let (w, add) = if is_slot {
@@ -63,6 +63,55 @@ impl Simulator {
             }
             self.store_value(target, Value::from_bits(nb), locals.as_deref_mut());
         }
+    }
+
+    /// Format the VALUE argument of a `write` call per LRM 16.4.1:
+    /// args = [line, value, justified, field, unit?] (bound by the lowerer).
+    /// `justified` is a SIDE literal (LEFT=0, RIGHT=1); `field` pads the
+    /// value to that width — right-justified by default, left when JUSTIFIED
+    /// is LEFT; `unit` scales a TIME value ("5 ns" for `5 ns, unit => ns`).
+    fn write_value_text(&self, args: &[Expr], locals: Option<&Vec<Value>>) -> String {
+        let justified_left = args
+            .get(2)
+            .map(|e| self.eval_expr(e, locals).to_u64() == Some(0))
+            .unwrap_or(false);
+        let field = args
+            .get(3)
+            .map(|e| self.eval_expr(e, locals).to_u64().unwrap_or(0))
+            .unwrap_or(0) as usize;
+        let unit = args
+            .get(4)
+            .map(|e| self.eval_expr(e, locals).to_u64().unwrap_or(0))
+            .unwrap_or(0);
+        let v = self.eval_expr(&args[1], locals);
+        let mut text = if v.width() == 64 && !v.real && unit > 0 {
+            // TIME value written with `unit => ns`: print the value scaled
+            // to that unit, not raw femtoseconds.
+            let fs = v.to_u64().unwrap_or(0);
+            let mut num = if fs % unit == 0 {
+                (fs / unit).to_string()
+            } else {
+                format!("{}", fs as f64 / unit as f64)
+            };
+            while num.contains('.') && num.ends_with('0') {
+                num.pop();
+            }
+            if num.ends_with('.') {
+                num.pop();
+            }
+            format!("{} {}", num, time_unit_name(unit))
+        } else {
+            self.fmt_text_value(&v)
+        };
+        if field > text.len() {
+            let pad = " ".repeat(field - text.len());
+            if justified_left {
+                text.push_str(&pad);
+            } else {
+                text = format!("{pad}{text}");
+            }
+        }
+        text
     }
 
     /// `writeline(f, l)` — print the line (stdout) or append to the file.
@@ -324,5 +373,19 @@ impl Simulator {
             Some(n) => format!("0x{:x}", n),
             None => "X".to_string(),
         }
+    }
+}
+
+/// Name of a TIME unit given in femtoseconds (`unit => ns` arrives as
+/// 1_000_000): the LRM 16.4.1 unit label for the scaled write.
+fn time_unit_name(fs: u64) -> &'static str {
+    match fs {
+        1 => "fs",
+        1_000 => "ps",
+        1_000_000 => "ns",
+        1_000_000_000 => "us",
+        1_000_000_000_000 => "ms",
+        1_000_000_000_000_000 => "s",
+        _ => "fs",
     }
 }

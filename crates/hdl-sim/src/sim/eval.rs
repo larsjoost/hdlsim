@@ -110,6 +110,7 @@ impl Simulator {
             Expr::Real(x) => Value::from_f64(*x),
             Expr::SigAttr { sig, attr } => self.eval_sig_attr(*sig, attr, locals),
             Expr::Sig(s) => self.eval_sig_read(*s, locals),
+            Expr::Hier(_) => Value::x(1), // resolved at elaboration
             Expr::Bin { op, l, r } => self.eval_bin(*op, l, r, locals),
             Expr::Rising(e) => self.eval_edge(e, locals, true),
             Expr::Falling(e) => self.eval_edge(e, locals, false),
@@ -133,9 +134,7 @@ impl Simulator {
                 let vals: Vec<Value> = parts.iter().map(|p| self.eval_tree(p, locals)).collect();
                 Value::concat(&vals)
             }
-            // SV streaming operator `{<<W{e}}` (LRM 11.4.14): the operand's
-            // value re-streamed in W-wide chunks (`>>` folded away at lower
-            // time).
+            // SV streaming operator `{<<W{e}}` (LRM 11.4.14).
             Expr::Stream { e, slice } => {
                 let v = self.eval_tree(e, locals);
                 stream_reverse(&v, *slice)
@@ -145,18 +144,27 @@ impl Simulator {
                 let v = self.eval_tree(e, locals);
                 Value::concat(&vec![v; n])
             }
-            Expr::Resize { e, width, signed } => {
-                let v = self.eval_tree(e, locals);
-                if *signed && v.width() < *width {
-                    sign_extend(&v, *width)
-                } else {
-                    v.resize(*width)
-                }
-            }
+            Expr::Resize { e, width, signed } => self.eval_resize(e, *width, *signed, locals),
             Expr::Signed(e) => self.eval_tree(e, locals),
             Expr::Sel { e, msb, lsb } => self.eval_sel(e, msb, lsb, locals),
             Expr::Idx { e, i } => self.eval_idx(e, i, locals),
             Expr::Call { name, args, shapes } => self.eval_call(e, name, args, shapes, locals),
+        }
+    }
+
+    /// `resize(x, n)` — zero/sign-extend or truncate to `width`.
+    fn eval_resize(
+        &self,
+        e: &Expr,
+        width: usize,
+        signed: bool,
+        locals: Option<&Vec<Value>>,
+    ) -> Value {
+        let v = self.eval_tree(e, locals);
+        if signed && v.width() < width {
+            sign_extend(&v, width)
+        } else {
+            v.resize(width)
         }
     }
 
@@ -541,7 +549,7 @@ impl Simulator {
         match e {
             Expr::Lit(v) => v.width(),
             Expr::Real(_) => 64,
-            Expr::SigAttr { .. } => 32,
+            Expr::SigAttr { .. } | Expr::Hier(_) => 32,
             Expr::Sig(s) => {
                 if let Some(l) = locals {
                     if (*s as usize) < l.len() {

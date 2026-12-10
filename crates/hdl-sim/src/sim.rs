@@ -32,6 +32,7 @@ mod eval_call;
 mod fixpoint;
 mod fmtargs;
 mod fn_syscall;
+mod force;
 mod func_match;
 mod funcs;
 mod guards;
@@ -204,9 +205,10 @@ pub struct Simulator {
     /// Per-signal stamp of the pump iteration ("delta epoch") in which the
     /// signal last changed, and the never-reset epoch counter. Edge tests are
     /// true only while the change is current (stamp of `epoch` or `epoch-1`).
-    /// `prev` holds the value before the last change of ANY delta.
     delta_epoch: u64,
     sig_evt: Vec<u64>,
+    /// Verilog `force`: while `Some` the value is held; `release` clears it.
+    forced: Vec<Option<Value>>,
     /// Per-signal precomputed "name's last segment starts with `__`" flag —
     /// lowering-internal mirrors never wake processes (see
     /// `schedule_sensitive`); the check runs on every signal change.

@@ -43,7 +43,7 @@ impl<'a> Lower<'a> {
     /// Label a for-generate iteration's scope element is built from: the
     /// generate's label, falling back to the loop variable's name when the
     /// generate is unlabeled (`lane_gen`, `i`).
-    fn gen_label(&self, s: &SyntaxNode, var: Option<&str>) -> String {
+    pub(super) fn gen_label(&self, s: &SyntaxNode, var: Option<&str>) -> String {
         self.stmt_label(s)
             .or_else(|| var.map(str::to_string))
             .unwrap_or_else(|| "gen".to_string())
@@ -161,6 +161,12 @@ impl<'a> Lower<'a> {
         let Some((lo, hi, downto)) =
             self.resolve_gen_bounds(s, attr_bounds, downto, &exprs, &env, &range_nodes)
         else {
+            // A for-generate whose range hangs on an unconstrained port is
+            // sized by the actual only at elaboration — unroll it as a
+            // runtime loop inside an implicit process instead of skipping.
+            if self.lower_deferred_gen_for(module, s, proc_idx) {
+                return;
+            }
             return;
         };
         let (decls, body) = self.gen_body(&kids[gen_pos + 1..]);
@@ -196,7 +202,7 @@ impl<'a> Lower<'a> {
     /// For-generate header scan: loop variable, the `generate` keyword
     /// position (where the body starts), the `in` keyword position (where
     /// the range expressions start), and the range direction.
-    fn gen_for_vars(&self, kids: &[SyntaxNode]) -> (Option<String>, usize, usize, bool) {
+    pub(super) fn gen_for_vars(&self, kids: &[SyntaxNode]) -> (Option<String>, usize, usize, bool) {
         let var = kids
             .iter()
             .find(|k| k.kind() == SyntaxKind::Name)

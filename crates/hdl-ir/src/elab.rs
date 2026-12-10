@@ -30,7 +30,7 @@ mod resolve_targets;
 pub use error::ElabError;
 use funcs::{dedup_functions, register_pkg_func_bodies};
 use params::{bind_param_variants, resolve_positional_params};
-pub use remap::{remap_expr, remap_stmt};
+pub use remap::{remap_expr, remap_stmt, resolve_hier_in_flat};
 pub use resolve_targets::{unresolved_instance_targets, MissingUnit};
 
 /// Field-level serializer for `FlatFunc::body` (`Arc<Stmt>`): serde needs the
@@ -353,6 +353,7 @@ fn try_elaborate(design: &Design, top: &str, register_pkg_funcs: bool) -> Result
         &[],
         top_cfg.as_deref(),
     )?;
+    resolve_hier_in_flat(&mut f);
     if !register_pkg_funcs {
         dedup_functions(&mut f);
         return Ok(f);

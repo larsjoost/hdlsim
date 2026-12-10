@@ -9,7 +9,7 @@ impl Expr {
     /// All signal ids referenced by this expression (for `@*` sensitivity).
     pub fn collect_sigs(&self, out: &mut Vec<SigId>) {
         match self {
-            Expr::Lit(_) | Expr::Real(_) => {}
+            Expr::Lit(_) | Expr::Real(_) | Expr::Hier(_) => {}
             Expr::SigAttr { sig, .. } => out.push(*sig),
             Expr::Sig(s) => out.push(*s),
             Expr::Bin { l, r, .. } => {
@@ -200,7 +200,7 @@ impl Expr {
     /// checks (`$random`, `$time`, …) without evaluating anything.
     pub fn collect_call_names(&self, out: &mut Vec<String>) {
         match self {
-            Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } => {}
+            Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } | Expr::Hier(_) => {}
             Expr::Bin { l, r, .. } => {
                 l.collect_call_names(out);
                 r.collect_call_names(out);

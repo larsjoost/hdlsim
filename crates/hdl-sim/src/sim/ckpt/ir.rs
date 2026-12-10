@@ -58,6 +58,8 @@ pub(super) fn w_expr(w: &mut W, e: &Expr) {
         Expr::Signed(e) => w_expr_signed(w, e),
         Expr::Real(x) => w_expr_real(w, *x),
         Expr::SigAttr { sig, attr } => w_expr_sig_attr(w, *sig, attr),
+        // Resolved to Sig at elaboration — unreachable in checkpointed trees.
+        Expr::Hier(_) => w_expr_lit(w, &Value::x(1)),
     }
 }
 

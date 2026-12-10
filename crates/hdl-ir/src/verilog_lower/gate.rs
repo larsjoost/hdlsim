@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use super::netres::{is_strength_text, NetKind};
 use super::{real_children, Lower};
-use crate::ir::{AssignIr, Conn, Expr, ModuleIr, SigId};
+use crate::ir::{AssignIr, Conn, Expr, ModuleIr, SigId, SigKind};
 use crate::value::{BinOp, UnOp, Value, V0, V1, VX, VZ};
 use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::kinds::SyntaxKind;
@@ -454,15 +454,37 @@ impl<'a> Lower<'a> {
     /// assigns (rare); drivers arriving through instance ports are not
     /// visible here and keep last-write-wins semantics.
     pub(super) fn merge_resolved_nets(&mut self, module: &mut ModuleIr) {
-        if self.netres.resolved_nets.is_empty() {
-            return;
-        }
         let mut entries: Vec<(SigId, NetKind)> = self
             .netres
             .resolved_nets
             .iter()
             .map(|(k, v)| (*k, *v))
             .collect();
+        // Implicit resolved nets: a plain `wire` driven by more than one
+        // whole-signal continuous assign resolves like `tri` (IEEE 1364
+        // §5.4/§7.1 — multiple drivers on an implicit net).
+        let mut wire_drivers: HashMap<SigId, usize> = HashMap::new();
+        for a in &module.assigns {
+            if let Expr::Sig(s) = &a.lhs {
+                if matches!(
+                    module.signals.get(*s as usize).map(|x| x.kind),
+                    Some(SigKind::Wire)
+                ) {
+                    *wire_drivers.entry(*s).or_insert(0) += 1;
+                }
+            }
+        }
+        for (sig, n) in wire_drivers {
+            if n > 1
+                && !self.netres.resolved_nets.contains_key(&sig)
+                && !self.netres.switch_nets.contains(&sig)
+            {
+                entries.push((sig, NetKind::Tri));
+            }
+        }
+        if entries.is_empty() {
+            return;
+        }
         entries.sort_unstable();
         for (sig, kind) in entries {
             if self.netres.switch_nets.contains(&sig) {

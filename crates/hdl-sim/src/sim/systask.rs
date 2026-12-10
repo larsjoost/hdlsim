@@ -48,6 +48,9 @@ impl Simulator {
             "monitor" => self.systask_monitor(args, locals.as_deref()),
             "assert" => self.systask_assert(args, locals.as_deref()),
             "report" => self.systask_report(args, locals.as_deref()),
+            // Verilog `force`/`release` (IEEE 1364 §11.5/10.4): a driver
+            // class that overrides all drivers until released.
+            "force" | "release" => self.sys_force_release(name, args, locals.as_deref()),
             "sva_assert" => self.systask_sva_assert(args, locals.as_deref()),
             "error" | "fatal" => self.systask_error_fatal(name, args, locals.as_deref()),
             "warning" | "info" => self.systask_warning_info(name, args, locals.as_deref()),

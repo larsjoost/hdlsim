@@ -77,7 +77,7 @@ fn func_dep_reads(f: &FlatFunc) -> FuncDep {
 /// Call names referenced by an expression.
 fn expr_calls(e: &Expr, out: &mut Vec<String>) {
     match e {
-        Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } => {}
+        Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } | Expr::Hier(_) => {}
         Expr::Bin { l, r, .. } => {
             expr_calls(l, out);
             expr_calls(r, out);

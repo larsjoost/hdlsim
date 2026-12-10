@@ -3,6 +3,7 @@
 //! Extracted verbatim from vhdl_lower.rs (pure move, no logic changes).
 
 mod gen;
+mod gen_defer;
 
 use super::*;
 

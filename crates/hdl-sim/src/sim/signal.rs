@@ -29,8 +29,19 @@ impl Simulator {
         self.delta_epoch.saturating_sub(evt) <= 1
     }
 
-    /// Returns true if the signal actually changed.
+    /// Returns true if the signal actually changed. Writes to a `force`d
+    /// signal are dropped — the forced value holds until `release`
+    /// (IEEE 1364 §11.5); the force itself writes through `set_sig_force`.
     pub(super) fn set_sig(&mut self, sig: FlatSigId, v: Value) -> bool {
+        if self.forced.get(sig as usize).is_some_and(|f| f.is_some()) {
+            return false;
+        }
+        self.set_sig_force(sig, v)
+    }
+
+    /// The write path bypassing the force check — used by the `force`
+    /// statement itself to install the forced value.
+    pub(super) fn set_sig_force(&mut self, sig: FlatSigId, v: Value) -> bool {
         // No-change is the common case: compare by reference, clone nothing.
         if self.vals[sig as usize] == v {
             return false;

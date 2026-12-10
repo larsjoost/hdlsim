@@ -556,6 +556,10 @@ pub enum Expr {
         sig: SigId,
         attr: &'static str,
     },
+    /// Hierarchical reference by path (`dut.cnt`): lowered from Verilog
+    /// `inst.signal` names; elaboration's remap resolves the dotted path to
+    /// the flat instance signal of the same name (`Expr::Sig`).
+    Hier(String),
 }
 
 mod sigs;
