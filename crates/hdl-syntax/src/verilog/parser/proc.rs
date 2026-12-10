@@ -49,7 +49,13 @@ impl super::Parser<'_> {
             self.expect_punct(')', "to close the sensitivity list");
             self.builder.finish_node();
         } else if self.at_punct('*') {
+            // `@*` (no parens) is the same SensList as `@(*)` — wrap it so
+            // lowering sees the node and maps it to `Sens::All`; unwrapped,
+            // `always @*` would lower as a bare `always` (empty list) and
+            // re-run its body every delta — a zero-delay loop.
+            self.builder.start_node(SyntaxKind::SensList);
             self.bump();
+            self.builder.finish_node();
         } else {
             // `@sig` — single signal.
             self.parse_expression();

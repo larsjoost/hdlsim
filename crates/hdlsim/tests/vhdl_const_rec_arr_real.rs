@@ -32,9 +32,9 @@ fn const_record_array_field_stays_real() {
         out.status.success(),
         "const record-array real fields must keep the real marker, run said:\n{stdout}"
     );
-    assert!(stdout.contains("x=0.404"), "{stdout}");
-    assert!(stdout.contains("sub=0.006"), "{stdout}");
-    assert!(stdout.contains("mul=40.4"), "{stdout}");
+    assert!(stdout.contains("x=4.040000e-01"), "{stdout}");
+    assert!(stdout.contains("sub=6.000000e-03"), "{stdout}");
+    assert!(stdout.contains("mul=4.040000e+01"), "{stdout}");
     assert!(stdout.contains("match"), "{stdout}");
     // The unmarked defect spells raw bits.
     assert!(!stdout.contains("4600949436915736"), "{stdout}");

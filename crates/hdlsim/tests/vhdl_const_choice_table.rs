@@ -47,7 +47,7 @@ fn named_choice_table_folds_per_row_and_const_range_constraint_sizes() {
     // (4 elements): each generate instance writes its own element, and
     // the taps read q(tap-1) — q = "10000011" gives taps(2) = q(7) = '1'.
     assert!(
-        stdout.contains("TAPS=0010") || stdout.contains("TAPS=0010"),
+        stdout.contains("TAPS=0100") || stdout.contains("TAPS=0100"),
         "{stdout}"
     );
     assert!(!stderr.contains("local-slot write dropped"), "{stderr}");

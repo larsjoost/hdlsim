@@ -83,7 +83,11 @@ fn vhdl_real_signals() {
         .expect("runs");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{}", stdout);
-    assert!(stdout.contains("r=2.75 s=5.5"), "{}", stdout);
+    assert!(
+        stdout.contains("r=2.750000e+00 s=5.500000e+00"),
+        "{}",
+        stdout
+    );
     assert!(stdout.contains("PASS"), "{}", stdout);
     let _ = std::fs::remove_file(&f);
 }

@@ -173,6 +173,18 @@ impl<'a> Lower<'a> {
             .unwrap_or(1)
     }
 
+    /// Whether a declaration's type is signed: a user typedef's `signed`
+    /// flag, or a signed type keyword (`integer i;` — IEEE 1800 §4.2.2).
+    pub(super) fn decl_signed(&self, dk: &[SyntaxNode], tname: &Option<String>) -> bool {
+        if let Some(t) = tname {
+            if let Some(td) = self.types.get(t) {
+                return td.signed;
+            }
+        }
+        dk.iter()
+            .any(|k| k.kind() == SyntaxKind::Ident && type_kw_signed(&self.text(k)))
+    }
+
     /// The declared type name of a Decl node when it is a user type
     /// (`word_t w;` → `word_t`), else None.
     pub(super) fn decl_type_name(&self, kids: &[SyntaxNode]) -> Option<String> {

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use super::const_eval::const_eval;
 use super::{is_expr_node, is_stmt_node, real_children, type_kw_width, Lower};
 use crate::ir::{Expr, Sens, SigId, SigKind, SignalIr, Stmt};
-use crate::value::{UnOp, Value};
+use crate::value::{UnOp, Value, VDASH, VX, VZ};
 use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::diagnostic::Diagnostic;
 use hdl_syntax::kinds::SyntaxKind;
@@ -290,6 +290,17 @@ impl<'a> Lower<'a> {
 
     fn lower_case(&mut self, s: &SyntaxNode, env: &HashMap<String, Value>) -> Stmt {
         let kids = real_children(s);
+        // casex: x AND z bits in the case ITEMS are don't-cares; casez: z
+        // only (IEEE 1800 §12.5.1). Translated to VDASH wildcard bits in the
+        // item literals, which the matching-case evaluator already honors.
+        let head = self.text(s);
+        let wildcard = if head.starts_with("casex") {
+            Some(true)
+        } else if head.starts_with("casez") {
+            Some(false)
+        } else {
+            None
+        };
         let expr = kids
             .iter()
             .find(|k| is_expr_node(k.kind()))
@@ -306,6 +317,10 @@ impl<'a> Lower<'a> {
                 .iter()
                 .filter(|k| is_expr_node(k.kind()))
                 .map(|k| self.lower_expr(k, env))
+                .map(|c| match wildcard {
+                    Some(include_x) => wildcard_case_lit(&c, include_x),
+                    None => c,
+                })
                 .collect::<Vec<_>>();
             let body = ik
                 .iter()
@@ -322,7 +337,7 @@ impl<'a> Lower<'a> {
             expr,
             items,
             default,
-            matching: false,
+            matching: wildcard.is_some(),
         }
     }
 
@@ -343,4 +358,21 @@ impl<'a> Lower<'a> {
             shapes: Vec::new(),
         }
     }
+}
+
+/// casex/casez item literal: x bits (casex only) and z bits become VDASH
+/// don't-care markers, which the matching-case evaluator treats as
+/// wildcards. Non-literal item expressions pass through unchanged.
+fn wildcard_case_lit(e: &Expr, include_x: bool) -> Expr {
+    let Expr::Lit(v) = e else {
+        return e.clone();
+    };
+    let mut w = v.clone();
+    for i in 0..w.width() {
+        let b = w.bit(i);
+        if b == VZ || (include_x && b == VX) {
+            w.set_bit(i, VDASH);
+        }
+    }
+    Expr::Lit(w)
 }

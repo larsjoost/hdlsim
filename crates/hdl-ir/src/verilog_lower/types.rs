@@ -247,3 +247,13 @@ pub(super) fn type_kw_width(t: &str) -> Option<usize> {
         _ => return None,
     })
 }
+
+/// Whether a Verilog type keyword denotes a SIGNED type (IEEE 1800 §4.2.2):
+/// the integer-family types and `time` are signed; reg/wire/logic/bit and
+/// `real` are not.
+pub(super) fn type_kw_signed(t: &str) -> bool {
+    matches!(
+        t,
+        "integer" | "int" | "longint" | "shortint" | "byte" | "time"
+    )
+}

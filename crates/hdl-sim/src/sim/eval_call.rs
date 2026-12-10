@@ -213,6 +213,10 @@ impl Simulator {
                 }
             }
             "$val" if !args.is_empty() => self.eval_expr(&args[0], locals),
+            // `real'image(x)`: LRM 14.1 exponent format, unlike the plain
+            // rendering of `to_string(real)` / string `&` (see
+            // `attr_image_expr` in the VHDL lowerer).
+            "$real_image" if !args.is_empty() => self.eval_real_image(&args[0], locals),
             "unsigned" | "signed" => self.eval_expr(&args[0], locals),
             // std.standard `now` — current simulation time in fs.
             "$now" => Value::from_u64(64, self.time),
@@ -260,6 +264,15 @@ impl Simulator {
     /// in the embedded spec) — evaluated natively so expressions fold
     /// like a real simulator. Integer operands convert numerically; an
     /// unknown operand or an out-of-domain result reads X.
+    /// `$real_image(x)` (`real'image`): LRM 14.1 exponent format.
+    fn eval_real_image(&self, arg: &Expr, locals: Option<&Vec<Value>>) -> Value {
+        let v = self.eval_expr(arg, locals);
+        match v.to_f64() {
+            Some(f) => pack_str_value(&super::image::format_real_image(f)),
+            None => pack_str_value("x"),
+        }
+    }
+
     fn eval_math_real(&self, op: &str, args: &[Expr], locals: Option<&Vec<Value>>) -> Value {
         let xs: Vec<Option<f64>> = args
             .iter()
@@ -379,8 +392,11 @@ impl Simulator {
                         _ => "X".to_string(),
                     }
                 } else {
+                    // Bits are stored LSB-first; to_string spells them
+                    // MSB-first (LRM 16.6.2: to_string(x"AB") is "10101011").
                     v.bits()
                         .iter()
+                        .rev()
                         .map(|&b| match b {
                             V0 => '0',
                             V1 => '1',

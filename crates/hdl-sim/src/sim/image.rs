@@ -8,6 +8,26 @@
 
 use hdl_ir::value::{Value, V0, V1, VDASH, VH, VL, VU, VW, VZ};
 
+/// LRM 14.1 real image format: one digit before the decimal point, six
+/// after, and an explicit two-digit signed exponent (`real'image(2.5)` is
+/// "2.500000e+00", `real'image(0.5)` is "5.000000e-01").
+pub(super) fn format_real_image(f: f64) -> String {
+    if f == 0.0 {
+        return "0.000000e+00".to_string();
+    }
+    // Rust's `{:.6e}` spells "2.500000e0" / "5.000000e-1"; normalize the
+    // exponent to a signed two-digit field.
+    let s = format!("{f:.6e}");
+    match s.split_once('e') {
+        Some((mant, exp)) => {
+            let e: i32 = exp.parse().unwrap_or(0);
+            let sign = if e < 0 { "-" } else { "+" };
+            format!("{mant}e{sign}{:02}", e.unsigned_abs())
+        }
+        None => s,
+    }
+}
+
 /// Render a value the way `t'image` spells it. `real` selects the float
 /// rendering; `boolean` marks a `boolean'image` operand (1-bit values spell
 /// `true`/`false`, wider operands keep the decimal rendering — loose typing
@@ -89,6 +109,15 @@ mod tests {
         assert_eq!(format_image(&Value::x(1), false, false, true, &[]), "x");
         let f = Value::from_f64(1.5);
         assert_eq!(format_image(&f, true, false, false, &[]), "1.5");
+    }
+
+    #[test]
+    fn real_image_uses_lrm_exponent_format() {
+        assert_eq!(format_real_image(2.5), "2.500000e+00");
+        assert_eq!(format_real_image(0.5), "5.000000e-01");
+        assert_eq!(format_real_image(-1.5), "-1.500000e+00");
+        assert_eq!(format_real_image(0.0), "0.000000e+00");
+        assert_eq!(format_real_image(150.0), "1.500000e+02");
     }
 
     #[test]

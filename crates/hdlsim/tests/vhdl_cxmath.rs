@@ -40,19 +40,19 @@ fn math_complex_operators_compute() {
     assert!(ok, "expected exit 0\n{}{}", stdout, stderr);
     // Binary operators on `complex` constants (positionally constructed).
     assert!(
-        stdout.contains("mul=(300, -400)"),
+        stdout.contains("mul=(3.000000e+02, -4.000000e+02)"),
         "complex `*` must compute the full product\n{}{}",
         stdout,
         stderr
     );
     assert!(
-        stdout.contains("add=(0, 0)"),
+        stdout.contains("add=(0.000000e+00, 0.000000e+00)"),
         "complex `+` must compute per-field sums\n{}{}",
         stdout,
         stderr
     );
     assert!(
-        stdout.contains("div=(-1, 0)"),
+        stdout.contains("div=(-1.000000e+00, 0.000000e+00)"),
         "complex `/` must compute the quotient\n{}{}",
         stdout,
         stderr
@@ -60,33 +60,33 @@ fn math_complex_operators_compute() {
     // Unary minus over a record constant (the `-literal` fold must not
     // two's-complement the packed fields).
     assert!(
-        stdout.contains("neg=(10, 20)"),
+        stdout.contains("neg=(1.000000e+01, 2.000000e+01)"),
         "unary `-` over a record constant must negate per field\n{}{}",
         stdout,
         stderr
     );
     // abs over a record and the operator-designator call form.
     assert!(
-        stdout.contains("abs=22.3606797"),
+        stdout.contains("abs=2.236068e+01"),
         "abs over a record must run the overload\n{}{}",
         stdout,
         stderr
     );
     assert!(
-        stdout.contains("desig=(-10, -20)"),
+        stdout.contains("desig=(-1.000000e+01, -2.000000e+01)"),
         "\"ABS\"(z) operator-designator call must dispatch the overload\n{}{}",
         stdout,
         stderr
     );
     // Transcendentals that route through internal operator calls.
     assert!(
-        stdout.contains("sqrt=(4.0224793"),
+        stdout.contains("sqrt=(4.022479e+00"),
         "complex sqrt must compute\n{}{}",
         stdout,
         stderr
     );
     assert!(
-        stdout.contains("log=(3.1073040"),
+        stdout.contains("log=(3.107304e+00"),
         "complex log must compute\n{}{}",
         stdout,
         stderr
@@ -102,13 +102,13 @@ fn real_constant_negation_folds_f64() {
     let (stdout, stderr, ok) = run_tb("vhdl_cxmath_tb.vhd", "tb_cxmath");
     assert!(ok, "expected exit 0\n{}{}", stdout, stderr);
     assert!(
-        stdout.contains("negpi=-3.14159265358979"),
+        stdout.contains("negpi=-3.141593e+00"),
         "-MATH_PI must fold to the negated f64\n{}{}",
         stdout,
         stderr
     );
     assert!(
-        stdout.contains("neghalfpi=-1.570796326794897"),
+        stdout.contains("neghalfpi=-1.570796e+00"),
         "-MATH_PI_OVER_2 must fold to the negated f64\n{}{}",
         stdout,
         stderr
@@ -116,19 +116,19 @@ fn real_constant_negation_folds_f64() {
     // The angle-reduction walk: in-range early-returns; out-of-range
     // walks ±2π into (-pi, pi]. 10.0 → 10 - 4π; -10.0 → -10 + 4π.
     assert!(
-        stdout.contains("gpv_in=1.7433"),
+        stdout.contains("gpv_in=1.743300e+00"),
         "GET_PRINCIPAL_VALUE of an in-range angle must early-return\n{}{}",
         stdout,
         stderr
     );
     assert!(
-        stdout.contains("gpv_up=-2.56637061435917"),
+        stdout.contains("gpv_up=-2.566371e+00"),
         "GET_PRINCIPAL_VALUE must walk -2π into (-pi, pi]\n{}{}",
         stdout,
         stderr
     );
     assert!(
-        stdout.contains("gpv_down=2.566370614359172"),
+        stdout.contains("gpv_down=2.566371e+00"),
         "GET_PRINCIPAL_VALUE must walk +2π into (-pi, pi]\n{}{}",
         stdout,
         stderr

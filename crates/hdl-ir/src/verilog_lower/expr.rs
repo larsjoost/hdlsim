@@ -110,13 +110,43 @@ impl<'a> Lower<'a> {
             return Expr::Lit(Value::x(1));
         };
         if expr_nodes.len() == 2 {
+            let l = self.lower_expr(expr_nodes[0], env);
+            let r = self.lower_expr(expr_nodes[1], env);
+            return self.verilog_signed_bin(op, l, r);
+        }
+        Expr::Lit(Value::x(1))
+    }
+
+    /// Verilog signedness rule (IEEE 1800 §11.8.1): a binary op is signed
+    /// only when ALL operands are signed — any unsigned operand makes the
+    /// whole op unsigned. When both operands are signed-typed, wrap each in
+    /// `Signed` so the runtime sign-extends both sides and compares as
+    /// i128; otherwise leave them bare (plain unsigned binop).
+    fn verilog_signed_bin(&self, op: BinOp, l: Expr, r: Expr) -> Expr {
+        if self.verilog_expr_signed(&l) && self.verilog_expr_signed(&r) {
             Expr::Bin {
                 op,
-                l: Box::new(self.lower_expr(expr_nodes[0], env)),
-                r: Box::new(self.lower_expr(expr_nodes[1], env)),
+                l: Box::new(Expr::Signed(Box::new(l))),
+                r: Box::new(Expr::Signed(Box::new(r))),
             }
         } else {
-            Expr::Lit(Value::x(1))
+            Expr::Bin {
+                op,
+                l: Box::new(l),
+                r: Box::new(r),
+            }
+        }
+    }
+
+    /// Whether a lowered operand is signed under Verilog rules: an explicit
+    /// signed cast, a signed-typed signal, or a 32-bit literal (unsized
+    /// decimal literals are signed integers, IEEE 1800 §5.7.1).
+    fn verilog_expr_signed(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Signed(_) => true,
+            Expr::Sig(s) => self.sig_signed.get(s).copied().unwrap_or(false),
+            Expr::Lit(v) => v.width() == 32,
+            _ => false,
         }
     }
 

@@ -65,7 +65,7 @@ fn uniform_seed_initializer_folds_without_warning() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(out.status.success(), "run failed:\n{all}");
-    assert!(all.contains("c_r=0.1467369331385192"), "{all}");
+    assert!(all.contains("c_r=1.467369e-01"), "{all}");
     assert!(!all.contains("W0401"), "{all}");
     assert!(!all.contains("=x"), "{all}");
 }

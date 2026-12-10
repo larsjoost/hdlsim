@@ -34,7 +34,12 @@ fn run_tb(fixture: &str, top: &str) -> (String, String, bool) {
 fn record_const_real_field_folds_as_real() {
     let (stdout, stderr, ok) = run_tb("vhdl_realfield_tb.vhd", "tb_realfield");
     assert!(ok, "expected exit 0\n{}{}", stdout, stderr);
-    for line in ["A=0.022", "B=0.022", "M=0.044", "N=0.05"] {
+    for line in [
+        "A=2.200000e-02",
+        "B=2.200000e-02",
+        "M=4.400000e-02",
+        "N=5.000000e-02",
+    ] {
         assert!(
             stdout.contains(line),
             "expected '{line}' in output\n{}{}",
