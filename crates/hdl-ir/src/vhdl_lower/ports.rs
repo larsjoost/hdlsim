@@ -46,6 +46,7 @@ impl<'a> Lower<'a> {
                     init: init_v.clone(),
                     mem,
                     signed,
+                    res_fn: None,
                 });
                 if let Some(d) = mem {
                     self.mems.insert(id, d);

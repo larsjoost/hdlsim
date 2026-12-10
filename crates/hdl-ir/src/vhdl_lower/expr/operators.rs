@@ -308,6 +308,15 @@ impl<'a> Lower<'a> {
     fn operand_record_type(&self, n: &SyntaxNode) -> Option<String> {
         let indexed = n.kind() == SyntaxKind::Call;
         let sliced = n.kind() == SyntaxKind::PartSelect;
+        // A qualified aggregate `complex'(1.5, -2.0)` has the qualified
+        // type mark as its own type — resolve the mark, not an object name.
+        if n.kind() == SyntaxKind::Qualified {
+            let tm = real_children(n)
+                .iter()
+                .find(|c| c.kind() == SyntaxKind::Name)
+                .map(|c| self.text(c).to_ascii_lowercase());
+            return tm.and_then(|tn| self.as_record(&tn));
+        }
         let t = self.text(n);
         if t.contains('.') {
             return None;
@@ -337,7 +346,15 @@ impl<'a> Lower<'a> {
         }
         self.const_types
             .get(&base)
-            .and_then(|ty| self.as_record(ty))
+            .and_then(|ty| {
+                // An indexed CONSTANT (`C_VECT(0)`) is an element of a
+                // constant array — its type is the array's ELEMENT record.
+                if indexed {
+                    self.as_elem_record(ty)
+                } else {
+                    self.as_record(ty)
+                }
+            })
             .or_else(|| self.call_record_return_type(n.kind(), &base))
     }
 

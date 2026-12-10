@@ -27,6 +27,7 @@ mod gate;
 mod generate;
 mod inst;
 mod items;
+mod items_decl_init;
 mod literals;
 mod module;
 mod netres;
@@ -54,7 +55,7 @@ pub fn lower_file(
     db: &SourceDb,
     diags: &mut Vec<Diagnostic>,
 ) -> Vec<ModuleIr> {
-    lower_file_with_time(file, root, db, diags, 1_000_000) // 1 ns in fs
+    lower_file_with_time(file, root, db, diags, 1_000_000, 1_000_000) // 1 ns in fs
 }
 
 /// Cross-file Verilog library state: packages and their `pkg::`-qualified
@@ -78,6 +79,7 @@ pub fn lower_file_with_time(
     db: &SourceDb,
     diags: &mut Vec<Diagnostic>,
     time_unit_fs: u64,
+    time_precision_fs: u64,
 ) -> Vec<ModuleIr> {
     lower_file_with_time_scoped(
         file,
@@ -85,6 +87,7 @@ pub fn lower_file_with_time(
         db,
         diags,
         time_unit_fs,
+        time_precision_fs,
         &mut VerilogScope::default(),
     )
 }
@@ -98,12 +101,14 @@ fn lowerer_from_scope<'a>(
     db: &'a SourceDb,
     diags: &'a mut Vec<Diagnostic>,
     time_unit_fs: u64,
+    time_precision_fs: u64,
     scope: &VerilogScope,
 ) -> Lower<'a> {
     Lower {
         db,
         diags,
         time_unit_fs,
+        time_precision_fs,
         names: HashMap::new(),
         sig_types: HashMap::new(),
         sig_signed: HashMap::new(),
@@ -184,10 +189,11 @@ pub fn lower_file_with_time_scoped(
     db: &SourceDb,
     diags: &mut Vec<Diagnostic>,
     time_unit_fs: u64,
+    time_precision_fs: u64,
     scope: &mut VerilogScope,
 ) -> Vec<ModuleIr> {
     let _ = file; // spans on nodes already carry the file id
-    let mut lx = lowerer_from_scope(db, diags, time_unit_fs, scope);
+    let mut lx = lowerer_from_scope(db, diags, time_unit_fs, time_precision_fs, scope);
     // Classes first (modules may reference them), then packages, then modules.
     // UDPs register here too: a module later in the file may instantiate one.
     let children = real_children(root);
@@ -241,6 +247,8 @@ struct Lower<'a> {
     db: &'a SourceDb,
     diags: &'a mut Vec<Diagnostic>,
     time_unit_fs: u64,
+    /// Timescale precision in fs (`1ns/1ps` → 1000): `%t` scales to this.
+    time_precision_fs: u64,
     /// Current scope's name → signal id map (module signals, or function slots).
     names: HashMap<String, SigId>,
     /// Signal id → typedef name (struct field selects), current module.

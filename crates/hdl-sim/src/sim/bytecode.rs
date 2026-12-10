@@ -151,6 +151,7 @@ mod tests {
                     scope: 0,
                     signed: *sgn,
                     real_ranges: Vec::new(),
+                    res_fn: None,
                 })
                 .collect(),
             procs: Vec::new(),
@@ -161,6 +162,7 @@ mod tests {
                 parent: None,
             }],
             top_scope: 0,
+            time_precision_fs: 1_000_000,
         };
         Simulator::new(flat)
     }

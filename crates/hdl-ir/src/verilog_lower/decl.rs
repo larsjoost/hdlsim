@@ -140,6 +140,7 @@ impl<'a> Lower<'a> {
             init: None,
             mem: None,
             signed: false,
+            res_fn: None,
         });
         module.ports.push(PortIr { name, dir, sig: id });
     }

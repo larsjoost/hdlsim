@@ -485,6 +485,7 @@ mod tests {
             signed: false,
             scope: 0,
             real_ranges: Vec::new(),
+            res_fn: None,
         }
     }
 
@@ -526,6 +527,7 @@ mod tests {
                 parent: None,
             }],
             top_scope: 0,
+            time_precision_fs: 1_000_000,
         }
     }
 

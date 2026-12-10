@@ -10,39 +10,32 @@ use hdl_ir::elab::{Flat, FlatSig, Scope};
 use hdl_ir::value::{Value, V0, V1, VX};
 use hdl_ir::SigKind;
 
+fn sig(name: &str, width: usize, kind: SigKind, init: Option<Value>, scope: u32) -> FlatSig {
+    FlatSig {
+        name: name.to_string(),
+        width,
+        kind,
+        init,
+        mem: None,
+        scope,
+        signed: false,
+        real_ranges: Vec::new(),
+        res_fn: None,
+    }
+}
+
 fn flat() -> Flat {
     Flat {
         signals: vec![
-            FlatSig {
-                name: "tb.clk".to_string(),
-                width: 1,
-                kind: SigKind::Wire,
-                init: Some(Value::from_bit(V0)),
-                mem: None,
-                scope: 0,
-                signed: false,
-                real_ranges: Vec::new(),
-            },
-            FlatSig {
-                name: "tb.dut.q".to_string(),
-                width: 8,
-                kind: SigKind::Reg,
-                init: Some(Value::x(8)),
-                mem: None,
-                scope: 1,
-                signed: false,
-                real_ranges: Vec::new(),
-            },
-            FlatSig {
-                name: "tb.dut.busy".to_string(),
-                width: 1,
-                kind: SigKind::Output,
-                init: Some(Value::from_bit(V1)),
-                mem: None,
-                scope: 1,
-                signed: false,
-                real_ranges: Vec::new(),
-            },
+            sig("tb.clk", 1, SigKind::Wire, Some(Value::from_bit(V0)), 0),
+            sig("tb.dut.q", 8, SigKind::Reg, Some(Value::x(8)), 1),
+            sig(
+                "tb.dut.busy",
+                1,
+                SigKind::Output,
+                Some(Value::from_bit(V1)),
+                1,
+            ),
         ],
         procs: Vec::new(),
         assigns: Vec::new(),
@@ -58,6 +51,7 @@ fn flat() -> Flat {
             },
         ],
         top_scope: 0,
+        time_precision_fs: 1_000_000,
     }
 }
 
@@ -173,16 +167,13 @@ fn fst_roundtrip_events() {
 /// The roundtrip flat with an extra 64-bit real `tb.v` at flat index 3.
 fn real_flat() -> Flat {
     let mut f = flat();
-    f.signals.push(FlatSig {
-        name: "tb.v".to_string(),
-        width: 64,
-        kind: SigKind::Real,
-        init: Some(Value::from_f64(1.5)),
-        mem: None,
-        scope: 0,
-        signed: false,
-        real_ranges: Vec::new(),
-    });
+    f.signals.push(sig(
+        "tb.v",
+        64,
+        SigKind::Real,
+        Some(Value::from_f64(1.5)),
+        0,
+    ));
     f
 }
 

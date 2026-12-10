@@ -267,6 +267,7 @@ mod tests {
             init: None,
             mem: None,
             signed: false,
+            res_fn: None,
         }
     }
 
@@ -304,6 +305,7 @@ mod tests {
             is_vhdl: false,
             real_ranges: HashMap::new(),
             sig_dims_debug: None,
+            time_precision_fs: 1_000_000,
         }
     }
 

@@ -229,5 +229,12 @@ impl<'a> Lower<'a> {
                 self.type_asc.entry(n.clone()).or_insert(*a);
             }
         }
+        for (n, f) in &p.subtype_resfn {
+            if item.is_none_or(|i| i == n) {
+                self.subtype_resfn
+                    .entry(n.clone())
+                    .or_insert_with(|| f.clone());
+            }
+        }
     }
 }

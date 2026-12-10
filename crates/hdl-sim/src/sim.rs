@@ -78,9 +78,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 enum Ev {
     /// Resume a suspended process at a time.
     Resume(u32),
-    /// `wait until ... for T` timeout: pop the process's `WaitUntilCheck`
-    /// frame and resume it — but only if the frame's wake token matches
-    /// (`gen`); stale timeouts after an identical earlier wait are ignored.
+    /// `wait until ... for T` timeout: pop the process's `WaitUntilCheck` frame and resume it — but only if the frame's wake token matches (`gen`); stale timeouts after an identical earlier wait are ignored.
     WaitTimeout(u32, u64),
     /// A delayed signal transaction (VHDL `s <= v after t;`) landing at a
     /// time: applied in that time's NBA region.
@@ -89,19 +87,14 @@ enum Ev {
     NbaExpr(Expr, Value, Option<u32>),
 }
 
-/// One interned statement list of the statement arena (`sim/stmt_arena.rs`):
-/// the statements plus, per statement, the arena ids of its child lists
-/// (branch bodies, loop parts). Built once from `flat`; immutable after, so
-/// frames can hold `Rc` handles and execute statements by reference.
+/// One interned statement list of the statement arena (`sim/stmt_arena.rs`): the statements plus, per statement, the arena ids of its child lists (branch bodies, loop parts). Built once from `flat`; immutable after, so frames can hold `Rc` handles and execute statements by reference.
 #[derive(Clone, Debug)]
 pub(super) struct StmtList {
     stmts: Rc<[Stmt]>,
     meta: Rc<[StmtMeta]>,
 }
 
-/// Per-statement child-list ids for one arena slot (see [`StmtList`]).
-/// `Spanned` wrappers are flattened: the inner statement shares the slot,
-/// so its meta is the inner statement's.
+/// Per-statement child-list ids for one arena slot (see [`StmtList`]). `Spanned` wrappers are flattened: the inner statement shares the slot, so its meta is the inner statement's.
 #[derive(Clone, Debug)]
 pub(super) enum StmtMeta {
     /// Childless statement (assignments, syscalls, `wait until`, control).
@@ -126,11 +119,7 @@ pub(super) enum StmtMeta {
     Wait { body: u32 },
 }
 
-/// One frame of a running process's explicit continuation stack: a
-/// statement-arena list id + program counter, or a loop/wait marker.
-/// Frames own no statement trees — entering a block, branch, or loop
-/// iteration is an integer push (the arena owns the statements; see
-/// `sim/stmt_arena.rs`).
+/// One frame of a running process's explicit continuation stack: a statement-arena list id + program counter, or a loop/wait marker. Frames own no statement trees — entering a block, branch, or loop iteration is an integer push (the arena owns the statements; see `sim/stmt_arena.rs`).
 #[derive(Clone, Debug)]
 enum Frame {
     /// A statement list + program counter.
@@ -459,6 +448,11 @@ pub struct Simulator {
     multi_driven: Vec<bool>,
     driver_vals: Vec<Vec<Value>>,
     driver_assigns: Vec<Vec<usize>>,
+    /// Per-assign-slot "driver has written" flags (resolved-subtype
+    /// signals only) and the latest procedural write (NBA/process) to a
+    /// resolved signal — both feed the user resolution function.
+    driver_written: Vec<Vec<bool>>,
+    proc_driver: Vec<Option<Value>>,
     /// Per-function dependence summaries (purity + global reads, see
     /// `sim/depend.rs`); classifies `Expr::Call` during worklist extraction.
     func_deps: Vec<depend::FuncDep>,
@@ -483,6 +477,9 @@ pub struct Simulator {
     /// stable node addresses for memo keys; `run_procedure` borrows the body
     /// with a cheap `Arc` clone instead of deep-cloning `FlatFunc` per call.
     fn_bodies: Vec<std::sync::Arc<Stmt>>,
+    /// Timescale precision in femtoseconds (top `` `timescale ``): `%t`
+    /// prints the time scaled to this.
+    pub(super) time_precision_fs: u64,
     /// Call-site overload-resolution memo (`sim/eval_call.rs`); stable trees only.
     call_target: std::cell::RefCell<std::collections::HashMap<eval_call::CallKey, Option<usize>>>,
     /// Watched signals (`--watch`): (sig id, display name); see `observe.rs`.

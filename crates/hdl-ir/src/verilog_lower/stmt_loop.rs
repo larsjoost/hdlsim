@@ -35,6 +35,7 @@ impl<'a> Lower<'a> {
                 init: None,
                 mem: None,
                 signed: false,
+                res_fn: None,
             });
             self.names.insert(n.clone(), id);
             idxs.push(id);

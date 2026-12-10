@@ -438,6 +438,7 @@ mod tests {
             functions: Vec::new(),
             scopes: Vec::new(),
             top_scope: 0,
+            time_precision_fs: 1_000_000,
         }
     }
 

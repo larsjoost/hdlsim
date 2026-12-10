@@ -136,6 +136,7 @@ impl<'a> Lower<'a> {
                         init: None,
                         mem: None,
                         signed: false,
+                        res_fn: None,
                     });
                     slots.push((n, width));
                 }

@@ -398,6 +398,7 @@ fn build_signals(
             scope,
             signed: false,
             real_ranges: Vec::new(),
+            res_fn: None,
         });
     }
     signals
@@ -497,6 +498,7 @@ pub fn read_fst(bytes: &[u8]) -> Result<(Flat, Vec<SimEvent>), String> {
         functions: Vec::new(),
         scopes,
         top_scope: 0,
+        time_precision_fs: 1_000_000,
     };
     Ok((flat, events))
 }

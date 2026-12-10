@@ -177,6 +177,7 @@ impl<'a> Lower<'a> {
                 init: None,
                 mem: None,
                 signed: shape.signed,
+                res_fn: None,
             });
             // Not bound in `consts`: expression uses resolve through
             // `names` to the runtime slot (consts are checked first in

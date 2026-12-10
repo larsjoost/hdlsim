@@ -239,6 +239,7 @@ mod tests {
                 is_vhdl: false,
                 real_ranges: HashMap::new(),
                 sig_dims_debug: None,
+                time_precision_fs: 1_000_000,
             }],
         }
     }

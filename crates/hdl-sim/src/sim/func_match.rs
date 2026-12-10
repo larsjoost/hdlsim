@@ -84,6 +84,18 @@ impl Simulator {
             return Some(cands_map[0]);
         }
         let cands = self.func_ordered_candidates(cands_map, last_resort)?;
+        // A math_real builtin called with all-real actuals resolves to the
+        // real interface stub (evaluated natively by `eval_call`), unless a
+        // bodied candidate takes a real formal — a user `sqrt(real)`
+        // shadows the builtin, same as it suppresses the lowerer's
+        // `$mathreal::` rewrite. Without this, a bodied complex overload
+        // (math_complex's SQRT) wins the width tie and reads the 64-bit
+        // real argument as a packed complex.
+        if last_resort {
+            if let Some(i) = self.math_real_stub_pick(name, nargs, args, locals) {
+                return Some(i);
+            }
+        }
         let fitting: Vec<usize> = cands
             .iter()
             .copied()
@@ -115,6 +127,74 @@ impl Simulator {
             self.func_trace_dispatch(name, nargs, picked, &cands, args, locals);
         }
         Some(picked)
+    }
+
+    /// Pick the bodiless math_real stub for `name` when the call is a
+    /// math_real builtin whose actuals are all real values and no bodied
+    /// overload takes a `real` formal (a user overload shadows the
+    /// builtin). `None` leaves ordinary width-first resolution in charge.
+    /// The stub is searched in the whole flat pool: the name registry drops
+    /// a stub when a bodied same-arity overload exists, so the complex
+    /// SQRT would otherwise hide the real one.
+    fn math_real_stub_pick(
+        &self,
+        name: &str,
+        nargs: usize,
+        args: &[Expr],
+        locals: Option<&Vec<Value>>,
+    ) -> Option<usize> {
+        let op = name.to_ascii_lowercase();
+        let arity = match op.as_str() {
+            "arctan" => 1..=2,
+            "sqrt" | "log" | "log2" | "log10" | "exp" | "sin" | "cos" | "tan" | "arcsin"
+            | "arccos" | "floor" | "ceil" => 1..=1,
+            _ => return None,
+        };
+        if !arity.contains(&nargs) || args.is_empty() {
+            return None;
+        }
+        // All actuals must be real values. Frame slots carry no static type
+        // metadata, so evaluate call-free argument trees and read the
+        // value's real flag (a call argument keeps the static query —
+        // evaluating it twice would double side effects like $random).
+        let all_real = args.iter().all(|a| {
+            if matches!(a, Expr::Real(_)) {
+                return true;
+            }
+            let mut calls = Vec::new();
+            a.collect_call_names(&mut calls);
+            if !calls.is_empty() {
+                return self.expr_real(a, locals);
+            }
+            let v = self.eval_expr(a, locals);
+            v.real && v.width() == 64
+        });
+        if !all_real {
+            return None;
+        }
+        let same_name = |i: usize| {
+            self.flat.functions[i]
+                .name
+                .to_ascii_lowercase()
+                .rsplit('\u{1f}')
+                .next()
+                == Some(op.as_str())
+        };
+        let formal_real = |i: usize| {
+            self.flat.functions[i]
+                .formal_types
+                .first()
+                .is_some_and(|t| t == "real")
+        };
+        // A user body taking a real formal shadows the builtin.
+        if (0..self.flat.functions.len()).any(|i| {
+            same_name(i) && !hdl_ir::is_bodiless(&self.flat.functions[i].body) && formal_real(i)
+        }) {
+            return None;
+        }
+        (0..self.flat.functions.len()).find(|&i| {
+            same_name(i) && hdl_ir::is_bodiless(&self.flat.functions[i].body) && formal_real(i)
+        })
     }
 
     /// Candidate pool after the stub rules: real bodies first, interface

@@ -261,18 +261,35 @@ impl<'a> Lower<'a> {
             .iter()
             .position(|k| k.kind() == SyntaxKind::Ident && self.kw(k) == "is");
         let Some(is_pos) = is_pos else { return };
-        let base = kids[is_pos + 1..]
-            .iter()
-            .find(|k| k.kind() == SyntaxKind::Name)
-            .cloned();
+        // `subtype s is res_fn base` — a resolved subtype: two name-like
+        // tokens after `is` before any constraint, the first an Ident (the
+        // resolution function) and the second a Name (the base type mark).
+        // `subtype s is base range …` has one (`range` is an Ident but not
+        // followed by a Name as a direct sibling pair).
+        let mut toks: Vec<&SyntaxNode> = Vec::new();
+        for k in &kids[is_pos + 1..] {
+            if k.kind() == SyntaxKind::Range
+                || (k.kind() == SyntaxKind::Ident && self.kw(k) == "range")
+            {
+                break;
+            }
+            if matches!(k.kind(), SyntaxKind::Ident | SyntaxKind::Name) {
+                toks.push(k);
+            }
+        }
+        if toks.len() >= 2 && toks[1].kind() == SyntaxKind::Name {
+            self.subtype_resfn
+                .insert(name.to_ascii_lowercase(), self.kw(toks[0]));
+        }
+        let base = toks.iter().find(|k| k.kind() == SyntaxKind::Name).cloned();
         let constraint = kids[is_pos + 1..]
             .iter()
             .find(|k| k.kind() == SyntaxKind::Range)
             .cloned();
         if let Some(base) = base {
             let span = d.span();
-            let base_name = self.kw(&base);
-            let (w, signed, _, is_real) = self.resolve_type(&base, constraint.as_ref(), span);
+            let base_name = self.kw(base);
+            let (w, signed, _, is_real) = self.resolve_type(base, constraint.as_ref(), span);
             self.register_subtype_type(name, &base_name, constraint.as_ref(), w, signed, is_real);
         }
     }

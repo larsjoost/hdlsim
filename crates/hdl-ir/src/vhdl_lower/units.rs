@@ -135,6 +135,10 @@ pub struct PackageIr {
     /// typed signal or record field maps indices to the right end in
     /// files that `use` the package.
     pub type_asc: Vec<(String, bool)>,
+    /// Resolved subtypes `(name, resolution function)` — `subtype s is f t`
+    /// crosses files with [`PackageIr::type_asc`] so signals declared with
+    /// the subtype resolve multi-driver values through `f`.
+    pub subtype_resfn: Vec<(String, String)>,
     /// Array-typed constant dims `(name, [(low, size), …])` from the
     /// constant's decl constraint — lets `'length(d)`/`'high(d)` on an
     /// imported multidimensional constant fold in files that `use` the

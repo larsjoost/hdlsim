@@ -269,7 +269,7 @@ pub(super) fn vhdl_unop(op: &str) -> Option<UnOp> {
 
 /// Extract edge sensitivities from a wait-until condition: rising_edge(s) →
 /// Pos edge on s; anything else → Any edge on every signal in the condition.
-pub(super) fn edges_from_cond(c: &Expr, lx: &Lower) -> Option<Vec<Edge>> {
+pub(crate) fn edges_from_cond(c: &Expr) -> Option<Vec<Edge>> {
     match c {
         Expr::Rising(inner) | Expr::Falling(inner) => {
             if let Expr::Sig(s) = &**inner {
@@ -288,7 +288,6 @@ pub(super) fn edges_from_cond(c: &Expr, lx: &Lower) -> Option<Vec<Edge>> {
         _ => {
             let mut sigs = Vec::new();
             c.collect_sigs(&mut sigs);
-            let _ = lx;
             if sigs.is_empty() {
                 None
             } else {

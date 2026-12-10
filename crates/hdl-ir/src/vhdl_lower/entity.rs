@@ -47,6 +47,7 @@ impl<'a> Lower<'a> {
             functions: Vec::new(),
             instances: Vec::new(),
             time_unit_fs: 1_000_000,
+            time_precision_fs: 1_000_000,
             is_vhdl: true,
             real_ranges: HashMap::new(),
             sig_dims_debug: None,

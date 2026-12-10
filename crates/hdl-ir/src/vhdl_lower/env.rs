@@ -60,6 +60,10 @@ pub(super) struct Lower<'a> {
     /// descending and reads element 0 from the wrong end. Exported via
     /// [`PackageIr::type_asc`] for cross-file folds.
     pub(super) type_asc: HashMap<String, bool>,
+    /// Subtype name -> user resolution function (`subtype s is f t`):
+    /// signals declared with the subtype resolve multi-driver values
+    /// through `f` (LRM 1076 resolution).
+    pub(super) subtype_resfn: HashMap<String, String>,
     /// Array type name → (element low bound, element direction, element's
     /// own element width) for arrays whose element is a constrained vector
     /// (`array (natural range <>) of std_ulogic_vector(0 to W-1)`). A slice
