@@ -35,10 +35,12 @@ impl<'a> Lower<'a> {
             // meaning (and X data fields poison every bit — see the
             // decimal_t `+`/`*` pipeline case).
             if let Some(cname) = self.record_op_call_name(&op_text, exprs[0], exprs[1]) {
+                let nodes: Vec<SyntaxNode> = exprs.iter().map(|n| (*n).clone()).collect();
+                let shapes = self.call_shape_binds(&cname, &[le.clone(), re.clone()], &nodes);
                 return Expr::Call {
                     name: cname,
                     args: vec![le, re],
-                    shapes: Vec::new(),
+                    shapes,
                 };
             }
             self.mark_signed_compare(op, le, re)
@@ -381,7 +383,10 @@ impl<'a> Lower<'a> {
                 if indexed {
                     self.as_elem_record(ty)
                 } else {
-                    self.as_record(ty)
+                    // A bare constant keeps its own type mark: a record, or
+                    // an array-of-records (the array mark, mirroring the
+                    // signal path's `sig_arr_type` arm).
+                    self.as_record(ty).or_else(|| self.as_array_mark(ty))
                 }
             })
             .or_else(|| self.call_record_return_type(n.kind(), &base))
@@ -551,10 +556,13 @@ impl<'a> Lower<'a> {
                 // a record CONSTANT lowers to a literal, and folding
                 // `-lit` two's-complements the packed fields.
                 if let Some(cname) = self.record_unary_op_call_name(&op_text, o) {
+                    let arg_nodes = [o.clone()];
+                    let shapes =
+                        self.call_shape_binds(&cname, std::slice::from_ref(&oe), &arg_nodes);
                     return Expr::Call {
                         name: cname,
                         args: vec![oe],
-                        shapes: Vec::new(),
+                        shapes,
                     };
                 }
                 // `-literal` is a signed universal integer: fold to a
