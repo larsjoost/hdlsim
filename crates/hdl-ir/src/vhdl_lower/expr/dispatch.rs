@@ -217,7 +217,14 @@ impl<'a> Lower<'a> {
     fn shift_call(&self, fname: &str, args: &[Expr]) -> Option<Expr> {
         let op = match fname {
             "shift_left" | "sll" | "sla" if args.len() == 2 => BinOp::Shl,
-            "shift_right" | "srl" if args.len() == 2 => BinOp::Shr,
+            "shift_right" if args.len() == 2 => {
+                if self.expr_is_signed(&args[0]) {
+                    BinOp::Sar
+                } else {
+                    BinOp::Shr
+                }
+            }
+            "srl" if args.len() == 2 => BinOp::Shr,
             "sra" if args.len() == 2 => BinOp::Sar,
             "rotate_left" | "rol" if args.len() == 2 => BinOp::Rol,
             "rotate_right" | "ror" if args.len() == 2 => BinOp::Ror,
@@ -259,6 +266,8 @@ impl<'a> Lower<'a> {
         Some(Expr::Bin {
             op: if fname == "shl" {
                 BinOp::Shl
+            } else if self.expr_is_signed(&args[0]) {
+                BinOp::Sar
             } else {
                 BinOp::Shr
             },
@@ -424,19 +433,18 @@ impl<'a> Lower<'a> {
     /// lands on the return-type-matching overload (LRM 2.3/10.5).
     fn register_ret_specialization(&mut self, key: &str, taker: &FuncIr, ret_ty: &str) {
         let mangled = format!("{}#{}", key, ret_ty.to_ascii_lowercase());
-        if self.funcs.contains_key(&mangled) {
-            return;
-        }
         let mut spec = taker.clone();
         spec.name = mangled.clone();
         self.pending_funcs.push(spec.clone());
-        self.funcs.entry(mangled.clone()).or_default().push(spec);
-        let mut ce_spec = taker.clone();
-        ce_spec.name = mangled.clone();
-        std::rc::Rc::make_mut(&mut self.funcs_ce)
-            .entry(mangled.clone())
-            .or_default()
-            .push(std::rc::Rc::new(ce_spec));
-        self.invalidate_suspends_for(&mangled);
+        if !self.funcs.contains_key(&mangled) {
+            self.funcs.entry(mangled.clone()).or_default().push(spec);
+            let mut ce_spec = taker.clone();
+            ce_spec.name = mangled.clone();
+            std::rc::Rc::make_mut(&mut self.funcs_ce)
+                .entry(mangled.clone())
+                .or_default()
+                .push(std::rc::Rc::new(ce_spec));
+            self.invalidate_suspends_for(&mangled);
+        }
     }
 }

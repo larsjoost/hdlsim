@@ -209,14 +209,8 @@ impl Simulator {
                 return self.eval_local_attr(sig, attr, l);
             }
         }
-        // Element count: the live word count once words exist, the
-        // declared depth before the first write (`sig'length` on an
-        // array signal must not collapse to the element width), the
-        // flat bit width for plain vector signals. `mems` holds an
-        // entry for every signal (empty for non-memories), so the
-        // declared-depth fallback must be gated on `is_mem` — a
-        // connected unconstrained formal resized to a plain vector
-        // (flat width N, mem None) would otherwise report 1.
+        // Element count: live word count once words exist, declared depth
+        // before the first write, or flat bit width for plain vectors.
         let n = if self.is_mem[sig] {
             match self.mems.get(sig) {
                 Some(m) if !m.is_empty() => m.len().max(1),
@@ -233,29 +227,32 @@ impl Simulator {
         Value::from_u64(32, v)
     }
 
-    /// Attribute of a function-local slot (a formal): width-derived by
-    /// default, but an unconstrained formal adopts the actual's bounds
-    /// (LRM 2.3.1.1/3.2.1.1) — when the actual carried a non-default
-    /// descending low bound in the hidden shape slot, 'left/'right reflect it.
+    /// Attribute of a function-local slot (a formal): an unconstrained
+    /// formal adopts the actual's bounds and direction from the shape slots.
     fn eval_local_attr(&self, sig: usize, attr: &str, l: &[Value]) -> Value {
         let w = l[sig].width();
-        let lo = self
+        let rd = |id: u32| l.get(id as usize).and_then(|v| v.to_u64()).unwrap_or(0);
+        let (lo, asc) = self
             .cur_fn
             .get()
             .and_then(|fi| {
-                let f = &self.flat.functions[fi];
                 let formal = sig.checked_sub(1)?;
-                f.hidden
+                self.flat.functions[fi]
+                    .hidden
                     .iter()
                     .find(|h| h.formal == formal)
-                    .map(|h| l.get(h.lo as usize).and_then(|v| v.to_u64()).unwrap_or(0))
+                    .map(|h| (rd(h.lo), rd(h.asc) != 0))
             })
-            .unwrap_or(0);
+            .unwrap_or((0, false));
+        let hi = lo + w as u64 - 1;
         let v = match attr {
             "length" => w as u64,
-            "high" | "left" if lo > 0 => lo + w as u64 - 1,
-            "high" | "left" => w.saturating_sub(1) as u64,
-            "low" | "right" if lo > 0 => lo,
+            "high" => hi,
+            "low" => lo,
+            "left" if asc => lo,
+            "left" => hi,
+            "right" if asc => hi,
+            "right" => lo,
             _ => 0,
         };
         Value::from_u64(32, v)
