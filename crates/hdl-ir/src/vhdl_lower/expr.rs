@@ -425,7 +425,7 @@ impl<'a> Lower<'a> {
         if nargs == 1
             && matches!(
                 fname.as_str(),
-                "std_logic_vector" | "std_ulogic_vector" | "unsigned" | "bit_vector"
+                "std_logic_vector" | "std_ulogic_vector" | "unsigned" | "signed" | "bit_vector"
             )
         {
             return fname;
