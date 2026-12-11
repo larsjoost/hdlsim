@@ -245,18 +245,11 @@ impl Simulator {
             .and_then(|fi| {
                 let f = &self.flat.functions[fi];
                 let formal = sig.checked_sub(1)?;
-                f.hidden
-                    .iter()
-                    .find(|h| h.formal == formal)
-                    .map(|h| {
-                        let lo = l.get(h.lo as usize).and_then(|v| v.to_u64()).unwrap_or(0);
-                        let asc = l
-                            .get(h.asc as usize)
-                            .and_then(|v| v.to_u64())
-                            .unwrap_or(0)
-                            != 0;
-                        (lo, asc)
-                    })
+                f.hidden.iter().find(|h| h.formal == formal).map(|h| {
+                    let lo = l.get(h.lo as usize).and_then(|v| v.to_u64()).unwrap_or(0);
+                    let asc = l.get(h.asc as usize).and_then(|v| v.to_u64()).unwrap_or(0) != 0;
+                    (lo, asc)
+                })
             })
             .unwrap_or((0, false));
         let hi = lo + w as u64 - 1;
