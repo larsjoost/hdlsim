@@ -108,30 +108,14 @@ impl<'a> Lower<'a> {
         let Some((_, cands)) = self.func_cands(fname) else {
             return Vec::new();
         };
-        let mut positions: Vec<usize> = cands
-            .iter()
-            .flat_map(|f| f.hidden.iter().map(|h| h.formal))
-            .collect();
-        positions.sort_unstable();
-        positions.dedup();
+        let max_args = cands.iter().map(|f| f.args.len()).max().unwrap_or(0);
+        let positions: Vec<usize> = (0..max_args).collect();
         let mut binds = Vec::new();
         for p in positions {
             let Some(a) = args.get(p) else {
                 continue;
             };
             let node = nodes.get(p).and_then(|n| n.as_ref());
-            let Some((mut lo, mut asc)) = self.actual_shape(a, node) else {
-                continue;
-            };
-            let mut dims = self.actual_dims(a, node);
-            // A record-field select actual binds the FIELD's own index
-            // convention: the select's bounds are bit offsets in the packed
-            // record, not index bounds (see `sel_field_shape`).
-            if let Some((flo, fasc, fdims)) = self.sel_field_shape(a) {
-                lo = flo;
-                asc = fasc;
-                dims = fdims;
-            }
             // A type-conversion actual (`std_ulogic_vector(y)`) dispatches
             // on the conversion's target mark (LRM 8.6): the lowering
             // passes the operand through bit-identically, so the walked
@@ -146,22 +130,46 @@ impl<'a> Lower<'a> {
             } else {
                 conv
             };
-            // A concat/literal actual's LRM low index follows the formal's
-            // recorded convention: a string formal indexes 1-based
-            // ("abc" has range 1 to 3), every other array formal 0-based.
-            // The generic (0, ascending) bind shifted all string-formal
-            // addressing one element down (`head4`'s `arg(1 to 4)` of
-            // "abcdef" read "bcde").
-            if matches!(a, Expr::Concat(_) | Expr::Lit(_)) {
-                self.rebind_concat_lo(cands, p, &mut lo, &mut dims);
+            let shape = self.actual_shape(a, node);
+            if let Some((mut lo, mut asc)) = shape {
+                let mut dims = self.actual_dims(a, node);
+                // A record-field select actual binds the FIELD's own index
+                // convention: the select's bounds are bit offsets in the packed
+                // record, not index bounds (see `sel_field_shape`).
+                if let Some((flo, fasc, fdims)) = self.sel_field_shape(a) {
+                    lo = flo;
+                    asc = fasc;
+                    dims = fdims;
+                }
+                // A concat/literal actual's LRM low index follows the formal's
+                // recorded convention: a string formal indexes 1-based
+                // ("abc" has range 1 to 3), every other array formal 0-based.
+                // The generic (0, ascending) bind shifted all string-formal
+                // addressing one element down (`head4`'s `arg(1 to 4)` of
+                // "abcdef" read "bcde").
+                if matches!(a, Expr::Concat(_) | Expr::Lit(_)) {
+                    self.rebind_concat_lo(cands, p, &mut lo, &mut dims);
+                }
+                binds.push(ShapeBind {
+                    formal: p,
+                    lo,
+                    asc,
+                    dims,
+                    ty,
+                });
+            } else if !ty.is_empty() {
+                // No shape to bind, but the actual carries a type mark:
+                // emit a type-only bind so the runtime type filter can
+                // distinguish same-width overloads by formal type mark
+                // (LRM 12.5.2 per-formal matching).
+                binds.push(ShapeBind {
+                    formal: p,
+                    lo: Expr::Lit(Value::from_u64(32, 0)),
+                    asc: Expr::Lit(Value::from_u64(32, 1)),
+                    dims: Vec::new(),
+                    ty,
+                });
             }
-            binds.push(ShapeBind {
-                formal: p,
-                lo,
-                asc,
-                dims,
-                ty,
-            });
         }
         binds
     }

@@ -284,10 +284,11 @@ impl<'a> Lower<'a> {
         }
         if arg_nodes.len() == 2 {
             if let Some(cname) = self.record_op_call_name(op_text, &arg_nodes[0], &arg_nodes[1]) {
+                let shapes = self.call_shape_binds(&cname, args, arg_nodes);
                 return Some(Expr::Call {
                     name: cname,
                     args: args.to_vec(),
-                    shapes: Vec::new(),
+                    shapes,
                 });
             }
         }
@@ -314,10 +315,11 @@ impl<'a> Lower<'a> {
         let op = fname.trim_matches('"');
         vhdl_unop(op)?;
         if let Some(cname) = self.record_unary_op_call_name(op, &arg_nodes[0]) {
+            let shapes = self.call_shape_binds(&cname, args, arg_nodes);
             return Some(Expr::Call {
                 name: cname,
                 args: args.to_vec(),
-                shapes: Vec::new(),
+                shapes,
             });
         }
         // No lowering-time overload match — e.g. the matching body lowers
@@ -331,10 +333,11 @@ impl<'a> Lower<'a> {
         // Only when some visible function carries the name; otherwise the
         // quoted name keeps its existing (predefined/fallback) lowering.
         if self.has_visible_fn(op) || self.funcs_ce.contains_key(op) {
+            let shapes = self.call_shape_binds(op, args, arg_nodes);
             return Some(Expr::Call {
                 name: op.to_string(),
                 args: args.to_vec(),
-                shapes: Vec::new(),
+                shapes,
             });
         }
         None
