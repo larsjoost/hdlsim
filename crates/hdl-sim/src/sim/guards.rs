@@ -288,7 +288,7 @@ impl Simulator {
                 MessageSeverity::Note
             });
         let text = if is_assert {
-            format!("assertion failed at t={}: {}\n", self.time, msg)
+            format!("assertion failed at t={}: {}\n", fmt_time(self.time), msg)
         } else {
             format!("{}{}\n", if msg.is_empty() { "" } else { ": " }, msg)
         };
