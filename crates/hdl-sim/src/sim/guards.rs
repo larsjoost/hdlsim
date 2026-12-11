@@ -15,6 +15,35 @@ use hdl_ir::fmt_time;
 use hdl_ir::{Expr, Value};
 
 impl Simulator {
+    /// Severity-failure abort gate. Default: emit the abort diagnostic and
+    /// stop the run (`stopped` + stop ledger). With `--no-abort-on-failure`
+    /// the failure was already recorded via `fail` (the run still exits 1
+    /// through the FAILED summary), so only a continuing note is emitted and
+    /// the census run keeps going.
+    pub(super) fn abort_on_severity_failure(&mut self, what: String) {
+        if self.no_abort_on_failure {
+            self.emit_severity_message(
+                format!(
+                    "severity failure at t={} recorded; continuing (--no-abort-on-failure)\n",
+                    fmt_time(self.time)
+                ),
+                self.cur_span,
+                MessageSeverity::Warning,
+            );
+            return;
+        }
+        self.emit_severity_message(
+            format!(
+                "error: severity failure at t={}; simulation aborted\n",
+                fmt_time(self.time)
+            ),
+            self.cur_span,
+            MessageSeverity::Error,
+        );
+        self.stopped = true;
+        self.note_stop(stop::StopReason::SeverityFailure(what));
+    }
+
     /// Report a latched function-recursion stop (latched by
     /// `run_func`/`run_procedure`, which only unwind with X): emits the
     /// diagnostic and flags the run as error-stopped. Returns true when a
@@ -297,21 +326,34 @@ impl Simulator {
                 self.fail(text.trim_end().to_string());
             }
             if severity == MessageSeverity::Failure {
-                self.emit(SimEvent::Message {
-                    scope: self.cur_scope(),
-                    text: format!(
-                        "error: severity failure at t={}; simulation stopped\n",
-                        fmt_time(self.time)
-                    ),
-                    time_fs: self.time,
-                    span: self.cur_span,
-                    severity: Some(MessageSeverity::Error),
-                });
-                self.stopped = true;
-                self.note_stop(stop::StopReason::SeverityFailure(
-                    text.trim_end().to_string(),
-                ));
-                abort = true;
+                if self.no_abort_on_failure {
+                    self.emit(SimEvent::Message {
+                        scope: self.cur_scope(),
+                        text: format!(
+                            "severity failure at t={} recorded; continuing (--no-abort-on-failure)\n",
+                            fmt_time(self.time)
+                        ),
+                        time_fs: self.time,
+                        span: self.cur_span,
+                        severity: Some(MessageSeverity::Warning),
+                    });
+                } else {
+                    self.emit(SimEvent::Message {
+                        scope: self.cur_scope(),
+                        text: format!(
+                            "error: severity failure at t={}; simulation stopped\n",
+                            fmt_time(self.time)
+                        ),
+                        time_fs: self.time,
+                        span: self.cur_span,
+                        severity: Some(MessageSeverity::Error),
+                    });
+                    self.stopped = true;
+                    self.note_stop(stop::StopReason::SeverityFailure(
+                        text.trim_end().to_string(),
+                    ));
+                    abort = true;
+                }
             }
         }
         abort

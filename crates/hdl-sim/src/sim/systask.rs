@@ -263,18 +263,7 @@ impl Simulator {
                 );
             }
             if severity == Some(MessageSeverity::Failure) {
-                self.emit_severity_message(
-                    format!(
-                        "error: severity failure at t={}; simulation aborted\n",
-                        self.time
-                    ),
-                    self.cur_span,
-                    MessageSeverity::Error,
-                );
-                self.stopped = true;
-                self.note_stop(stop::StopReason::SeverityFailure(format!(
-                    "assertion failed: {msg}"
-                )));
+                self.abort_on_severity_failure(format!("assertion failed: {msg}"));
             }
         }
     }
@@ -303,16 +292,7 @@ impl Simulator {
             ));
         }
         if severity == Some(MessageSeverity::Failure) {
-            self.emit_severity_message(
-                format!(
-                    "error: severity failure at t={}; simulation aborted\n",
-                    self.time
-                ),
-                self.cur_span,
-                MessageSeverity::Error,
-            );
-            self.stopped = true;
-            self.note_stop(stop::StopReason::SeverityFailure(format!("report: {msg}")));
+            self.abort_on_severity_failure(format!("report: {msg}"));
         }
     }
 
@@ -351,8 +331,7 @@ impl Simulator {
         });
         self.fail(format!("${} at t={}: {}", name, self.time, text));
         if name == "fatal" {
-            self.stopped = true;
-            self.note_stop(stop::StopReason::SeverityFailure(format!("$fatal: {text}")));
+            self.abort_on_severity_failure(format!("$fatal: {text}"));
         }
     }
 

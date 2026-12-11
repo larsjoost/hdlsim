@@ -36,6 +36,7 @@ pub mod report;
 mod run;
 mod run_build;
 mod run_par;
+mod run_query;
 mod transcript;
 mod wave;
 

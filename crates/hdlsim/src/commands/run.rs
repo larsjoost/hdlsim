@@ -2,6 +2,7 @@
 
 use super::run_build;
 use super::run_par;
+use super::run_query::{list_processes_exit, list_signals_exit};
 use super::transcript::Transcript;
 use super::{parse_time, parse_with, Command, CommonArgs, CommonOpts};
 use clap::Parser;
@@ -149,6 +150,11 @@ pub(super) struct RunArgs {
     /// With --optimise: print every removed signal/process/assign to stderr.
     #[arg(long)]
     pub(super) optimise_verbose: bool,
+    /// Record severity failures but keep simulating past them, so one
+    /// census run reports every failing assert instead of only the first.
+    /// The run still exits 1 via the FAILED summary when any test failed.
+    #[arg(long)]
+    pub(super) no_abort_on_failure: bool,
     /// Source files.
     pub(super) files: Vec<PathBuf>,
 }
@@ -189,7 +195,7 @@ impl Command for Run {
         if let Some(code) = list_processes_exit(&sim, a.list_processes.as_ref()) {
             return Ok(code);
         }
-        configure_sim(&mut sim, &opts, a.seed, mgr.db());
+        configure_sim(&mut sim, &opts, a.seed, a.no_abort_on_failure, mgr.db());
         let cov = if a.coverage {
             attach_coverage(&mut sim, &design)
         } else {
@@ -218,10 +224,6 @@ impl Command for Run {
     }
 }
 
-/// `--list-signals`: a query, not a run — print the (optionally filtered)
-/// signal names and exit before any simulation. The names come from the same
-/// flat list `--watch` matches against, so a copied name always watches.
-/// Matches go to stdout (grep-able), the count to stderr.
 /// `--max-time` / `--max-wall` parsed to femtoseconds / seconds.
 fn time_budgets(a: &RunArgs) -> anyhow::Result<(u64, Option<f64>)> {
     let max_time_fs = match &a.max_time {
@@ -235,51 +237,6 @@ fn time_budgets(a: &RunArgs) -> anyhow::Result<(u64, Option<f64>)> {
     Ok((max_time_fs, max_wall))
 }
 
-fn list_signals_exit(sim: &Simulator, pattern: Option<&String>) -> Option<i32> {
-    let pattern = pattern?;
-    let mut names = sim.signal_names();
-    if !pattern.is_empty() {
-        let p = pattern.to_ascii_lowercase();
-        names.retain(|n| n.to_ascii_lowercase().contains(&p));
-    }
-    for n in &names {
-        println!("{n}");
-    }
-    if pattern.is_empty() {
-        eprintln!("hdlsim: {} signal(s)", names.len());
-    } else {
-        eprintln!("hdlsim: {} signal(s) matching '{}'", names.len(), pattern);
-    }
-    Some(0)
-}
-
-/// `--list-processes`: a query, not a run — print the (optionally filtered)
-/// process names and their source origins, then exit before any
-/// simulation. The names come from the same list `--watch` matches
-/// processes against, so a copied name always watches. The name is the
-/// first column (grep-able); the origin follows after two spaces.
-fn list_processes_exit(sim: &Simulator, pattern: Option<&String>) -> Option<i32> {
-    let pattern = pattern?;
-    let mut entries = sim.process_names();
-    if !pattern.is_empty() {
-        let p = pattern.to_ascii_lowercase();
-        entries.retain(|(n, _)| n.to_ascii_lowercase().contains(&p));
-    }
-    for (n, origin) in &entries {
-        println!("{n}  {origin}");
-    }
-    if pattern.is_empty() {
-        eprintln!("hdlsim: {} process(es)", entries.len());
-    } else {
-        eprintln!(
-            "hdlsim: {} process(es) matching '{}'",
-            entries.len(),
-            pattern
-        );
-    }
-    Some(0)
-}
-
 /// Kernel-side traces and guard overrides (`apply_global_args` armed the
 /// process-global knobs; these are Simulator fields, so they follow the
 /// (possibly restored) instance), the seed, `--progress` ticks, and the
@@ -288,6 +245,7 @@ fn configure_sim(
     sim: &mut Simulator,
     opts: &CommonOpts,
     seed: Option<u64>,
+    no_abort_on_failure: bool,
     db: &hdl_syntax::source::SourceDb,
 ) {
     let ro = crate::commands::run_options();
@@ -313,6 +271,7 @@ fn configure_sim(
     if let Some(s) = seed {
         sim.set_seed(s);
     }
+    sim.set_no_abort_on_failure(no_abort_on_failure);
     if opts.progress {
         // `--progress` also ticks in-simulation: decile lines against
         // --max-time on stderr (see hdl_sim's progress module).
