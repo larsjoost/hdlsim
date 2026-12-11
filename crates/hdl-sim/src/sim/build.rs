@@ -307,10 +307,20 @@ impl Simulator {
 }
 
 /// Initial signal values: the elaborated init or X at the signal width.
+/// A `Real` signal's value carries the real marker even without an
+/// elaborated init — `Value::slice` clears the marker, and a 64-bit
+/// element/field slice of an unmarked real blob would read as its raw
+/// bit pattern instead of the f64 (dynamic `arr(j)` reads in loops).
 fn init_vals(flat: &Flat) -> Vec<Value> {
     flat.signals
         .iter()
-        .map(|s| s.init.clone().unwrap_or_else(|| Value::x(s.width.max(1))))
+        .map(|s| {
+            let mut v = s.init.clone().unwrap_or_else(|| Value::x(s.width.max(1)));
+            if s.kind == hdl_ir::SigKind::Real {
+                v.real = true;
+            }
+            v
+        })
         .collect()
 }
 
@@ -325,11 +335,24 @@ fn init_mems(flat: &Flat) -> Vec<Vec<Value>> {
                 Some(v) if v.width() >= s.width.max(1) * depth => {
                     let w = s.width.max(1);
                     let total = v.width();
+                    let real = s.kind == hdl_ir::SigKind::Real;
                     (0..depth)
-                        .map(|i| v.slice(total - 1 - i * w, total - (i + 1) * w))
+                        .map(|i| {
+                            let mut word = v.slice(total - 1 - i * w, total - (i + 1) * w);
+                            if real {
+                                word.real = true;
+                            }
+                            word
+                        })
                         .collect()
                 }
-                _ => vec![Value::x(s.width.max(1)); depth],
+                _ => {
+                    let mut x = Value::x(s.width.max(1));
+                    if s.kind == hdl_ir::SigKind::Real {
+                        x.real = true;
+                    }
+                    vec![x; depth]
+                }
             },
             None => Vec::new(),
         })

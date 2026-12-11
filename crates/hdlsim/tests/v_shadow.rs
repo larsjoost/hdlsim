@@ -34,19 +34,19 @@ fn run_tb() -> (String, String) {
 fn local_declarations_shadow_use_visible_homographs() {
     let (stdout, stderr) = run_tb();
     assert!(
-        stdout.contains("EPS=0.25"),
+        stdout.contains("EPS=2.500000e-01"),
         "local real variable named like an array constant must keep its own value\n{}{}",
         stdout,
         stderr
     );
     assert!(
-        stdout.contains("TAU=2"),
+        stdout.contains("TAU=2.000000e+00"),
         "local real variable named like a real constant must keep its own value\n{}{}",
         stdout,
         stderr
     );
     assert!(
-        stdout.contains("ACC=2.25"),
+        stdout.contains("ACC=2.250000e+00"),
         "expression over shadowed locals must use the locals' values\n{}{}",
         stdout,
         stderr

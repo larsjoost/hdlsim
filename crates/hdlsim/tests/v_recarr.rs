@@ -34,6 +34,18 @@ fn stdout_with_report_lines() -> String {
     stdout
 }
 
+/// The report line starting with `tag` must contain `want`.
+fn expect_report(stdout: &str, tag: &str, want: &str) {
+    let line = stdout
+        .lines()
+        .find(|l| l.contains(tag))
+        .unwrap_or_else(|| panic!("{tag} report present"));
+    assert!(
+        line.contains(want),
+        "{tag} must contain {want}, got: {line}"
+    );
+}
+
 #[test]
 fn record_array_element_access_addresses_each_element() {
     let stdout = stdout_with_report_lines();
@@ -58,39 +70,8 @@ fn record_array_element_access_addresses_each_element() {
         );
     }
 
-    let e2 = stdout
-        .lines()
-        .find(|l| l.contains("E2 "))
-        .expect("E2 report present");
-    assert!(
-        e2.contains("add=3.000000e+00,0.000000e+00"),
-        "element reads as infix operands must add to 3.0, got: {e2}"
-    );
-
-    let e3 = stdout
-        .lines()
-        .find(|l| l.contains("E3 "))
-        .expect("E3 report present");
-    assert!(
-        e3.contains("sum=1.000000e+01"),
-        "loop field-sum over stored elements must be 10.0, got: {e3}"
-    );
-
-    let e4 = stdout
-        .lines()
-        .find(|l| l.contains("E4 "))
-        .expect("E4 report present");
-    assert!(
-        e4.contains("last=4.000000e+00,0.000000e+00"),
-        "whole-element param read must return the last element, got: {e4}"
-    );
-
-    let e5 = stdout
-        .lines()
-        .find(|l| l.contains("E5 "))
-        .expect("E5 report present");
-    assert!(
-        e5.contains("acc=1.000000e+01,0.000000e+00"),
-        "loop accumulate over element*aggregate must be 10.0, got: {e5}"
-    );
+    expect_report(&stdout, "E2 ", "add=3.000000e+00,0.000000e+00");
+    expect_report(&stdout, "E3 ", "sum=1.000000e+01");
+    expect_report(&stdout, "E4 ", "last=4.000000e+00,0.000000e+00");
+    expect_report(&stdout, "E5 ", "acc=1.000000e+01,0.000000e+00");
 }
