@@ -53,7 +53,7 @@ impl<'a> Lower<'a> {
         };
         let init_v = init
             .as_ref()
-            .and_then(|e| self.var_init_value(e, width, type_mark));
+            .and_then(|e| self.var_init_value(e, width, type_mark, constraint, span));
         for n in &names {
             let id = module.signals.len() as SigId;
             // Key the elab real-range map by the flat signal name.
@@ -83,10 +83,12 @@ impl<'a> Lower<'a> {
         e: &SyntaxNode,
         width: usize,
         type_mark: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+        span: Span,
     ) -> Option<Value> {
         let saved_str = self.str_ctx;
         self.str_ctx = type_mark.is_some_and(|tm| self.string_typed(tm));
-        let v = self.lower_const_object_init(e, width);
+        let v = self.lower_const_object_init(e, width, type_mark, constraint, span);
         self.str_ctx = saved_str;
         v
     }
@@ -95,13 +97,29 @@ impl<'a> Lower<'a> {
     /// with the target aggregate context armed: an `(others => x)`
     /// replicate must cover the whole object (`count = width / element
     /// width` — see `agg_target_w`; widened from string-typed targets to
-    /// every aggregate for the same reason as `signal_init`).
-    fn lower_const_object_init(&mut self, e: &SyntaxNode, width: usize) -> Option<Value> {
+    /// every aggregate for the same reason as `signal_init`). An aggregate
+    /// with a type mark takes the type-driven fold (named index choices
+    /// placed over the decl constraint) — the generic path replicates
+    /// `others` across the whole width and drops index choices, so
+    /// `(2 => '1', others => '0')` initialized all-'0'.
+    fn lower_const_object_init(
+        &mut self,
+        e: &SyntaxNode,
+        width: usize,
+        type_mark: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+        span: Span,
+    ) -> Option<Value> {
         let saved_w = self.agg_target_w;
-        if e.kind() == SyntaxKind::Aggregate {
+        let ex = if e.kind() == SyntaxKind::Aggregate {
             self.agg_target_w = Some(width);
-        }
-        let ex = self.lower_expr(e, &self.consts.clone());
+            match type_mark {
+                Some(tm) => self.const_agg_expr(e, tm, constraint, &self.consts.clone(), span),
+                None => self.lower_expr(e, &self.consts.clone()),
+            }
+        } else {
+            self.lower_expr(e, &self.consts.clone())
+        };
         self.agg_target_w = saved_w;
         self.ce(&ex)
     }

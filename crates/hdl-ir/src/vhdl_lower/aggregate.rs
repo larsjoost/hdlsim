@@ -51,15 +51,20 @@ impl<'a> Lower<'a> {
             (*self.sig_width.get(&id)?).max(1).saturating_div(n)
         };
         let elem_rec = self.sig_elem_rec.get(&id).cloned();
+        // Flat (non-memory) vectors store element `lo` at the MSB end, so a
+        // descending range mirrors the source order — mem-backed arrays
+        // keep word-per-index order regardless of direction.
+        let dir_down = if self.mems.contains_key(&id) {
+            false
+        } else {
+            self.sig_asc.get(&id).map(|&(_, asc)| !asc).unwrap_or(false)
+        };
         self.lower_array_aggregate_specs(
             e,
             n,
             ew.max(1),
             elem_rec,
-            super::expr::aggregate::AggRange {
-                lo,
-                dir_down: false,
-            },
+            super::expr::aggregate::AggRange { lo, dir_down },
             env,
         )
     }
