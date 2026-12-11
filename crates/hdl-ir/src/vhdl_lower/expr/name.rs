@@ -272,28 +272,24 @@ impl<'a> Lower<'a> {
         Expr::Lit(Value::x(1))
     }
 
-    /// Local scope (env: loop vars, params) first, then signals, then
-    /// constants — so an enum literal from a `use`d package (e.g. 'U'
-    /// from std_logic_1164) cannot shadow a signal named `u`.
-    /// Inside a function body `names` holds exactly the
-    /// formals/locals, so a formal shadowing an outer constant that
-    /// reached the env snapshot wins (LRM 10.3 inner visibility):
-    /// an architecture constant `C_DATA` must not override a
-    /// formal `C_DATA` in the body.
+    /// Signals bound in `names` (process variables, loop parameters,
+    /// subprogram formals/locals) have direct visibility and hide any
+    /// same-named constant imported by a use clause or carried in the
+    /// const env (LRM 10.4/11.2): a local `epsilon` shadows a package
+    /// constant EPSILON whatever the constant's type, and an enum
+    /// literal from a `use`d package (e.g. 'U' from std_logic_1164)
+    /// cannot shadow a signal named `u`. Inside a function body `names`
+    /// holds exactly the formals/locals, so a formal shadowing an outer
+    /// constant that reached the env snapshot wins (LRM 10.3 inner
+    /// visibility): an architecture constant `C_DATA` must not override
+    /// a formal `C_DATA` in the body. `sig_id` is case-insensitive;
+    /// `names` keys keep the source case.
     fn scope_name(&self, base: &str, key: &str, env: &HashMap<String, Value>) -> Option<Expr> {
-        if let Some(v) = env.get(key) {
-            // Inside a function body `names` holds exactly the
-            // formals/locals, so a formal shadowing an outer constant
-            // that reached the env snapshot wins (LRM 10.3 inner
-            // visibility): an architecture constant `C_DATA` must not
-            // override a formal `C_DATA` in the body. `sig_id` is
-            // case-insensitive; `names` keys keep the source case.
-            if self.fn_scope == 0 || self.sig_id(base).is_none() {
-                return Some(self.const_use(key, v.clone()));
-            }
-        }
         if let Some(id) = self.sig_id(base) {
             return Some(Expr::Sig(id));
+        }
+        if let Some(v) = env.get(key) {
+            return Some(self.const_use(key, v.clone()));
         }
         if let Some(v) = self.consts.get(key) {
             return Some(self.const_use(key, v.clone()));
