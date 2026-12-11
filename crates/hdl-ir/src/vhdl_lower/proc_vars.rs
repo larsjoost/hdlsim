@@ -48,7 +48,7 @@ impl<'a> Lower<'a> {
         let span = d.span();
         let type_name = type_mark.map(|tm| self.text(tm).to_ascii_lowercase());
         let (width, signed, _, real) = match type_mark {
-            Some(tm) => self.resolve_type(tm, constraint, span),
+            Some(tm) => self.proc_var_shape(tm, constraint, span),
             None => (32, false, None, false),
         };
         let init_v = init
@@ -106,6 +106,68 @@ impl<'a> Lower<'a> {
         self.ce(&ex)
     }
 
+    /// A process variable's resolved (width, signed, mem, real): an
+    /// unconstrained array mark with a static object constraint
+    /// (`variable arr : cpx_arr_t(0 TO 3)`) spans every element —
+    /// resolve_type returns the bare element width, so multiply in the
+    /// constraint's element count (the same rule subprogram locals
+    /// follow, resolve_fn_local_width).
+    fn proc_var_shape(
+        &mut self,
+        tm: &SyntaxNode,
+        constraint: Option<&SyntaxNode>,
+        span: Span,
+    ) -> (usize, bool, Option<usize>, bool) {
+        let (w, s, m, r) = self.resolve_type(tm, constraint, span);
+        let w = match constraint {
+            Some(c)
+                if matches!(
+                    self.types.get(&self.kw(tm)),
+                    Some(TypeInfo::Array { dims, .. }) if dims.is_empty()
+                ) && !self.text(c).contains("<>")
+                    && self.constraint_folds(c) =>
+            {
+                w.max(1) * self.constraint_width(c).max(1)
+            }
+            _ => w,
+        };
+        (w, s, m, r)
+    }
+
+    /// An array-of-records whose every field is a 64-bit real: the flat
+    /// slot is an all-f64 blob. Give it a real-marked default init
+    /// (Value::slice clears the marker, and a dynamic `arr(j).field` read
+    /// then decodes f64 via the 64-bit-slice-of-a-real-blob rule —
+    /// without the marker it reads the raw bit pattern as an integer).
+    fn mark_all_real_record_array_init(&self, module: &mut ModuleIr, id: SigId, en: &str) {
+        if !self.record_all_real_fields(en) {
+            return;
+        }
+        let sig = &mut module.signals[id as usize];
+        if sig.init.is_none() {
+            let mut x = Value::x(sig.width.max(1));
+            x.real = true;
+            sig.init = Some(x);
+        }
+    }
+
+    /// Whether every field of record type `tn` is a 64-bit real.
+    fn record_all_real_fields(&self, tn: &str) -> bool {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
+            return false;
+        };
+        !fields.is_empty()
+            && fields.iter().all(|(fn_, w, _)| {
+                *w == 64
+                    && self
+                        .rec_field_ty
+                        .get(&(tn.to_string(), fn_.clone()))
+                        .is_some_and(|ft| {
+                            ft == "real" || matches!(self.types.get(ft), Some(TypeInfo::Real))
+                        })
+            })
+    }
+
     /// Record a process-local variable slot's type-derived maps: record
     /// element type, element-record, protected handle, and array dims.
     fn record_var_object_shape(
@@ -147,8 +209,9 @@ impl<'a> Lower<'a> {
                 }
             }
             if let Some(en) = self.as_elem_record(tn) {
-                self.sig_elem_rec.insert(id, en);
+                self.sig_elem_rec.insert(id, en.clone());
                 self.sig_arr_type.insert(id, tn.clone());
+                self.mark_all_real_record_array_init(module, id, &en);
             }
             // Protected-type object local: member selects placeholder.
             if matches!(self.types.get(tn), Some(TypeInfo::Handle)) {

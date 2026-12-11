@@ -193,7 +193,7 @@ impl<'a> Lower<'a> {
                     lt2.as_deref().unwrap_or_default(),
                     rt2.as_deref().unwrap_or_default(),
                 )),
-                [] => None,
+                [] => self.stub_fallback(&fname, lt2.as_deref(), rt2.as_deref()),
                 _ => Some(fname),
             };
         }
@@ -205,9 +205,33 @@ impl<'a> Lower<'a> {
                 lt.as_deref().unwrap_or_default(),
                 rt.as_deref().unwrap_or_default(),
             )),
-            [] => None,
+            [] => self.stub_fallback(&fname, lt.as_deref(), rt.as_deref()),
             _ => Some(fname),
         }
+    }
+
+    /// No bodied overload is visible yet, but a spec-declared bodiless
+    /// stub with matching formal type marks proves a user overload exists
+    /// (a package body lowers its subprograms in order, so a function
+    /// declared before the operator's body only sees the spec stub). Emit
+    /// the bare operator call — runtime dispatch sees every registered
+    /// body — instead of a native BinOp over packed record bits.
+    fn stub_fallback(&self, fname: &str, lt: Option<&str>, rt: Option<&str>) -> Option<String> {
+        let takes = |f: &FuncIr, pos: usize, ty: Option<&str>| match ty {
+            None => true,
+            Some(t) => f.args.get(pos).is_some_and(|a| !a.2.is_empty() && a.2 == t),
+        };
+        let mut cands: Vec<&FuncIr> = Vec::new();
+        if let Some((_, c)) = self.func_cands(fname) {
+            cands.extend(c.iter());
+        }
+        if let Some(c) = self.funcs_ce.get(fname) {
+            cands.extend(c.iter().map(|f| &**f));
+        }
+        let found = cands
+            .iter()
+            .any(|f| crate::ir::is_bodiless(&f.body) && takes(f, 0, lt) && takes(f, 1, rt));
+        found.then(|| fname.to_string())
     }
 
     /// Visible bodied overloads whose declared formal type marks accept
