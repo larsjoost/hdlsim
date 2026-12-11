@@ -184,6 +184,7 @@ impl<'a> Lower<'a> {
     pub(in crate::vhdl_lower) fn refs_misexecuted_calls(&mut self, ex: &Expr) -> bool {
         let mut visited = HashSet::new();
         let mut consulted = HashSet::new();
+        let mut dfs = DfsPath::default();
         expr_suspends_in(
             ex,
             &self.funcs,
@@ -191,6 +192,7 @@ impl<'a> Lower<'a> {
             &mut self.suspends_cache,
             &mut visited,
             &mut consulted,
+            &mut dfs,
         )
     }
 
@@ -214,19 +216,34 @@ impl<'a> Lower<'a> {
 /// (every call site re-walked every reachable body — the 106s→384s
 /// elaboration regression), so `call_suspends_in` results are cached with
 /// the set of designators whose bodies the producing scan consulted
-/// ([`SuspEntry`]). Hits happen at any nesting depth: a designator's
-/// answer is a pure function of the registry, and a memoized value was
-/// anchored at that designator's own outermost walk, so it is at least as
-/// complete as a re-scan from inside a cycle (a re-scan truncates at the
-/// *inner* copy of a cycle member and can miss a later suspending
-/// statement). A hit unions the entry's consulted set into the caller's
-/// ([`call_suspends_in`]) so the outer entry's dependence set stays
-/// transitive. Cycle back-edges never reach the cache — the `visited`
-/// guard returns first. `invalidate_suspends_for` drops exactly the
+/// ([`SuspEntry`]). A sub-walk's answer is memoized only when it is
+/// provably complete: a scan truncated at a call-cycle back-edge may have
+/// missed the target's remaining successors (they are explored later, by
+/// the target's own frame — after the truncated sub-walk has ended), so
+/// every open frame strictly below the back-edge target is tainted and
+/// stays uncached ([`DfsPath`]). Untainted frames memoize — including the
+/// outermost walk (no ancestors to be truncated against) and self- or
+/// mutually-recursive designators whose back-edges target only their own
+/// frames — so a second walk over the same call web hits the cache at
+/// every depth instead of re-walking it. A hit unions the entry's
+/// consulted set into the caller's ([`call_suspends_in`]) so dependence
+/// sets stay transitive. `invalidate_suspends_for` drops exactly the
 /// entries whose consulted set contains a mutated designator.
 type FuncMap = HashMap<String, Vec<FuncIr>>;
 type CeMap = HashMap<String, Vec<std::rc::Rc<FuncIr>>>;
 type SuspCache = HashMap<String, SuspEntry>;
+
+/// Per-scan DFS state beside the registry maps: the on-stack call path in
+/// insertion order (`visited` carries membership only) and the taint log —
+/// designators whose computed answer may be incomplete because a back-edge
+/// truncated a path through one of their proper ancestors. A designator is
+/// appended only while its own frame is open, so a frame detects its taints
+/// by scanning the log slice appended during its sub-walk.
+#[derive(Default)]
+struct DfsPath {
+    path: Vec<String>,
+    tainted: Vec<String>,
+}
 
 /// A memoized top-level suspend answer plus its dependence set: every
 /// designator whose bodies the producing scan entered (including cycle
@@ -246,46 +263,49 @@ fn expr_suspends_in(
     cache: &mut SuspCache,
     visited: &mut HashSet<String>,
     consulted: &mut HashSet<String>,
+    dfs: &mut DfsPath,
 ) -> bool {
     match ex {
         Expr::Call { name, args, .. } => {
-            call_suspends_in(name, funcs, funcs_ce, cache, visited, consulted)
+            call_suspends_in(name, funcs, funcs_ce, cache, visited, consulted, dfs)
                 || args
                     .iter()
-                    .any(|a| expr_suspends_in(a, funcs, funcs_ce, cache, visited, consulted))
+                    .any(|a| expr_suspends_in(a, funcs, funcs_ce, cache, visited, consulted, dfs))
         }
         Expr::Lit(_) | Expr::Real(_) | Expr::Sig(_) | Expr::SigAttr { .. } | Expr::Hier(_) => false,
         Expr::Bin { l, r, .. } => {
-            expr_suspends_in(l, funcs, funcs_ce, cache, visited, consulted)
-                || expr_suspends_in(r, funcs, funcs_ce, cache, visited, consulted)
+            expr_suspends_in(l, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || expr_suspends_in(r, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
         Expr::Un { e, .. } | Expr::Signed(e) | Expr::ToInt(e) | Expr::ToString { e, .. } => {
-            expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted)
+            expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
         Expr::Cond { c, t, e } => {
-            expr_suspends_in(c, funcs, funcs_ce, cache, visited, consulted)
-                || expr_suspends_in(t, funcs, funcs_ce, cache, visited, consulted)
-                || expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted)
+            expr_suspends_in(c, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || expr_suspends_in(t, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
         Expr::Concat(v) => v
             .iter()
-            .any(|e| expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted)),
-        Expr::Stream { e, .. } => expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted),
+            .any(|e| expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs)),
+        Expr::Stream { e, .. } => {
+            expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs)
+        }
         Expr::Replicate { count, e } => {
-            expr_suspends_in(count, funcs, funcs_ce, cache, visited, consulted)
-                || expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted)
+            expr_suspends_in(count, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
         Expr::Sel { e, msb, lsb } => {
-            expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted)
-                || expr_suspends_in(msb, funcs, funcs_ce, cache, visited, consulted)
-                || expr_suspends_in(lsb, funcs, funcs_ce, cache, visited, consulted)
+            expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || expr_suspends_in(msb, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || expr_suspends_in(lsb, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
         Expr::Idx { e, i } => {
-            expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted)
-                || expr_suspends_in(i, funcs, funcs_ce, cache, visited, consulted)
+            expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || expr_suspends_in(i, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
         Expr::Rising(e) | Expr::Falling(e) | Expr::Prev(e) | Expr::Resize { e, .. } => {
-            expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted)
+            expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
     }
 }
@@ -302,13 +322,24 @@ fn call_suspends_in(
     cache: &mut SuspCache,
     visited: &mut HashSet<String>,
     consulted: &mut HashSet<String>,
+    dfs: &mut DfsPath,
 ) -> bool {
     let key = name.to_ascii_lowercase();
     if !visited.insert(key.clone()) {
-        consulted.insert(key);
+        consulted.insert(key.clone());
+        // Back-edge: the path exploration through every open frame strictly
+        // below the target is truncated — their answers may miss the
+        // target's remaining successors, which the target's own frame only
+        // explores later. Taint them so they are not memoized.
+        if let Some(i) = dfs.path.iter().position(|n| *n == key) {
+            dfs.tainted.extend_from_slice(&dfs.path[i + 1..]);
+        }
         return false;
     }
+    // The caller's dependence on this designator's bodies.
     consulted.insert(key.clone());
+    dfs.path.push(key.clone());
+    let mark = dfs.tainted.len();
     let found = if let Some(e) = cache.get(&key) {
         // A memoized answer stands in for this designator's scan: its
         // dependence set IS this query's dependence on those bodies.
@@ -317,20 +348,29 @@ fn call_suspends_in(
         // boolean in the cache.
         consulted.extend(e.consulted.iter().cloned());
         e.found
-    } else if visited.len() == 1 {
-        let f = call_suspends_scan_in(&key, funcs, funcs_ce, cache, visited, consulted);
-        let set = std::mem::take(consulted);
-        cache.insert(
-            key.clone(),
-            SuspEntry {
-                found: f,
-                consulted: set,
-            },
-        );
-        f
     } else {
-        call_suspends_scan_in(&key, funcs, funcs_ce, cache, visited, consulted)
+        // A fresh set for this frame only: the entry must record exactly
+        // the designators this sub-walk consulted, not the parent's.
+        let mut my = HashSet::new();
+        my.insert(key.clone());
+        let f = call_suspends_scan_in(&key, funcs, funcs_ce, cache, visited, &mut my, dfs);
+        if dfs.tainted[mark..].iter().any(|n| n == &key) {
+            // Tainted during this sub-walk: the answer may be incomplete —
+            // merge the dependence set up, memoize nothing.
+            consulted.extend(my);
+        } else {
+            consulted.extend(my.iter().cloned());
+            cache.insert(
+                key.clone(),
+                SuspEntry {
+                    found: f,
+                    consulted: my,
+                },
+            );
+        }
+        f
     };
+    dfs.path.pop();
     visited.remove(&key);
     found
 }
@@ -344,13 +384,14 @@ fn call_suspends_scan_in(
     cache: &mut SuspCache,
     visited: &mut HashSet<String>,
     consulted: &mut HashSet<String>,
+    dfs: &mut DfsPath,
 ) -> bool {
     funcs.get(key).is_some_and(|c| {
         c.iter()
-            .any(|f| stmt_suspends_in(&f.body, funcs, funcs_ce, cache, visited, consulted))
+            .any(|f| stmt_suspends_in(&f.body, funcs, funcs_ce, cache, visited, consulted, dfs))
     }) || funcs_ce.get(key).is_some_and(|c| {
         c.iter()
-            .any(|f| stmt_suspends_in(&f.body, funcs, funcs_ce, cache, visited, consulted))
+            .any(|f| stmt_suspends_in(&f.body, funcs, funcs_ce, cache, visited, consulted, dfs))
     })
 }
 
@@ -361,30 +402,31 @@ fn stmt_suspends_in(
     cache: &mut SuspCache,
     visited: &mut HashSet<String>,
     consulted: &mut HashSet<String>,
+    dfs: &mut DfsPath,
 ) -> bool {
     match s {
         Stmt::Wait { .. } | Stmt::WaitUntil { .. } | Stmt::Delay { .. } => true,
         Stmt::Block(ss) => ss
             .iter()
-            .any(|s| stmt_suspends_in(s, funcs, funcs_ce, cache, visited, consulted)),
+            .any(|s| stmt_suspends_in(s, funcs, funcs_ce, cache, visited, consulted, dfs)),
         Stmt::If { cond, then, els } => {
-            expr_suspends_in(cond, funcs, funcs_ce, cache, visited, consulted)
-                || stmt_suspends_in(then, funcs, funcs_ce, cache, visited, consulted)
+            expr_suspends_in(cond, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || stmt_suspends_in(then, funcs, funcs_ce, cache, visited, consulted, dfs)
                 || els.as_deref().is_some_and(|e| {
-                    stmt_suspends_in(e, funcs, funcs_ce, cache, visited, consulted)
+                    stmt_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs)
                 })
         }
         Stmt::Case { items, default, .. } => {
             items
                 .iter()
-                .any(|(_, s)| stmt_suspends_in(s, funcs, funcs_ce, cache, visited, consulted))
+                .any(|(_, s)| stmt_suspends_in(s, funcs, funcs_ce, cache, visited, consulted, dfs))
                 || default.as_deref().is_some_and(|d| {
-                    stmt_suspends_in(d, funcs, funcs_ce, cache, visited, consulted)
+                    stmt_suspends_in(d, funcs, funcs_ce, cache, visited, consulted, dfs)
                 })
         }
         Stmt::Repeat { count, body } => {
-            expr_suspends_in(count, funcs, funcs_ce, cache, visited, consulted)
-                || stmt_suspends_in(body, funcs, funcs_ce, cache, visited, consulted)
+            expr_suspends_in(count, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || stmt_suspends_in(body, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
         Stmt::For {
             init,
@@ -392,12 +434,12 @@ fn stmt_suspends_in(
             step,
             body,
         } => {
-            stmt_suspends_in(init, funcs, funcs_ce, cache, visited, consulted)
-                || expr_suspends_in(cond, funcs, funcs_ce, cache, visited, consulted)
-                || stmt_suspends_in(step, funcs, funcs_ce, cache, visited, consulted)
-                || stmt_suspends_in(body, funcs, funcs_ce, cache, visited, consulted)
+            stmt_suspends_in(init, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || expr_suspends_in(cond, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || stmt_suspends_in(step, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || stmt_suspends_in(body, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
-        _ => stmt_suspends_leaf(s, funcs, funcs_ce, cache, visited, consulted),
+        _ => stmt_suspends_leaf(s, funcs, funcs_ce, cache, visited, consulted, dfs),
     }
 }
 
@@ -410,25 +452,28 @@ fn stmt_suspends_leaf(
     cache: &mut SuspCache,
     visited: &mut HashSet<String>,
     consulted: &mut HashSet<String>,
+    dfs: &mut DfsPath,
 ) -> bool {
     match s {
         Stmt::SysCall { name, args, .. } => {
             syscall_suspends(name)
                 || args
                     .iter()
-                    .any(|a| expr_suspends_in(a, funcs, funcs_ce, cache, visited, consulted))
+                    .any(|a| expr_suspends_in(a, funcs, funcs_ce, cache, visited, consulted, dfs))
         }
         Stmt::Assign { lhs, rhs, .. }
         | Stmt::AssignDelayed { lhs, rhs, .. }
         | Stmt::ProcContAssign { lhs, rhs } => {
-            expr_suspends_in(lhs, funcs, funcs_ce, cache, visited, consulted)
-                || expr_suspends_in(rhs, funcs, funcs_ce, cache, visited, consulted)
+            expr_suspends_in(lhs, funcs, funcs_ce, cache, visited, consulted, dfs)
+                || expr_suspends_in(rhs, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
-        Stmt::ExprStmt(e) => expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted),
-        Stmt::Return(e) => expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted),
-        Stmt::Deassign { lhs } => expr_suspends_in(lhs, funcs, funcs_ce, cache, visited, consulted),
+        Stmt::ExprStmt(e) => expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs),
+        Stmt::Return(e) => expr_suspends_in(e, funcs, funcs_ce, cache, visited, consulted, dfs),
+        Stmt::Deassign { lhs } => {
+            expr_suspends_in(lhs, funcs, funcs_ce, cache, visited, consulted, dfs)
+        }
         Stmt::Spanned { inner, .. } => {
-            stmt_suspends_in(inner, funcs, funcs_ce, cache, visited, consulted)
+            stmt_suspends_in(inner, funcs, funcs_ce, cache, visited, consulted, dfs)
         }
         _ => false, // unreachable from the dispatcher; keeps the leaf exhaustive
     }
@@ -453,3 +498,6 @@ fn syscall_suspends(name: &str) -> bool {
         _ => !name.starts_with('$'),
     }
 }
+
+#[cfg(test)]
+mod tests;
