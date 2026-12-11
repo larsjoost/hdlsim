@@ -78,16 +78,22 @@ fn ce_real(e: &Expr) -> bool {
     }
 }
 
-/// Const-eval one operand of a real-typed binop as f64.
+/// Const-eval one operand of a real-typed expression as f64. Mirrors the
+/// simulator's `operand_f64_flagged`: a real-typed operand (the
+/// expression's realness or the value's own marker) decodes its IEEE-754
+/// bit pattern; any other operand converts its integer VALUE. The marker
+/// gate matters: `Value::to_f64` bit-decodes any known 64-bit value, so a
+/// 64-bit integer result — e.g. the widened product `r * i` inside a
+/// const-evaluated callee — would otherwise transmute into the f64 whose
+/// bit pattern is that integer (`real(fact(1))` folded to 4.940656e-324).
 ///
 /// Non-real integer operands decode SIGNED at their own width, mirroring
-/// the simulator's `operand_f64_flagged`: without it the zero-extended
-/// bits made `real(-2)` read as 4294967294.0, `LDEXP(x, -M)` fold to inf,
-/// and the disk library's LOG/LOG2 const-eval abort (the ROM-populate
-/// garbage class).
-fn ce_f64(v: &Value) -> Option<f64> {
-    if let Some(x) = v.to_f64() {
-        return Some(x);
+/// the simulator: without it the zero-extended bits made `real(-2)` read
+/// as 4294967294.0, `LDEXP(x, -M)` fold to inf, and the disk library's
+/// LOG/LOG2 const-eval abort (the ROM-populate garbage class).
+fn ce_f64_flagged(v: &Value, real: bool) -> Option<f64> {
+    if real {
+        return v.to_f64();
     }
     let n = v.to_u64()?;
     let w = v.width();
@@ -225,7 +231,7 @@ fn ce_to_int(
     // read via `to_u64` yields e.g. 0x1E1E1E1E for 1/17 — the low
     // half of the f64 bits).
     if ce_real(e) || v.real {
-        let f = ce_f64(&v)?;
+        let f = ce_f64_flagged(&v, true)?;
         // Cast through i64 so a negative rounded real wraps to its
         // two's-complement encoding (`integer(floor(-0.801))` is -1);
         // a direct `as u64` saturates negatives to 0. Mirrors the
@@ -259,7 +265,7 @@ fn ce_to_string(
         return Some(crate::vhdl_lower::string_value(enum_lits.get(p as usize)?));
     }
     let s = if ce_real(e) || v.real {
-        ce_f64(&v).map(|f| format!("{}", f))?
+        ce_f64_flagged(&v, true).map(|f| format!("{}", f))?
     } else if ce_signed(e) {
         // Signed integer image: sign-extend from the value's own
         // width (`integer'image(-1)` is "-1", not 4294967295).
@@ -303,7 +309,7 @@ fn ce_bin(
     // `x * y` of two slot-held reals must multiply numbers, not the
     // f64 bit patterns.
     if ce_real(l) || ce_real(r) || lv.real || rv.real {
-        return ce_bin_real(*op, &lv, &rv);
+        return ce_bin_real(*op, l, r, &lv, &rv);
     }
     // Const-eval convention (same as the BMC encoding): div/mod by
     // zero yields 0, so a default like `depth = N/width` with
@@ -355,10 +361,13 @@ fn ce_bin(
     Some(lv.binop(*op, &rv))
 }
 
-/// Real-typed binop: both operands as f64 numbers.
-fn ce_bin_real(op: BinOp, lv: &Value, rv: &Value) -> Option<Value> {
-    let a = ce_f64(lv);
-    let b = ce_f64(rv);
+/// Real-typed binop: both operands as f64 numbers. Each operand decodes
+/// per its own realness (`ce_real` of the expression or the value's
+/// marker), mirroring the simulator's `eval_bin_real` — a call result is
+/// not expression-real, so an integer-returning callee converts by value.
+fn ce_bin_real(op: BinOp, l: &Expr, r: &Expr, lv: &Value, rv: &Value) -> Option<Value> {
+    let a = ce_f64_flagged(lv, ce_real(l) || lv.real);
+    let b = ce_f64_flagged(rv, ce_real(r) || rv.real);
     match (a, b) {
         (Some(x), Some(y)) => Some(match op {
             BinOp::Add => Value::from_f64(x + y),
@@ -407,7 +416,7 @@ fn ce_un(
 ) -> Option<Value> {
     let v = ce_impl(e, env, funcs, extras, slots)?;
     if ce_real(e) || v.real {
-        return match (op, ce_f64(&v)) {
+        return match (op, ce_f64_flagged(&v, true)) {
             (UnOp::Neg, Some(x)) => Some(Value::from_f64(-x)),
             (UnOp::Pos, Some(x)) => Some(Value::from_f64(x)),
             (UnOp::Abs, Some(x)) => Some(Value::from_f64(x.abs())),
