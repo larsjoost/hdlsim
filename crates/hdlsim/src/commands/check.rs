@@ -151,9 +151,11 @@ fn compile_and_check(
         // No simulation follows, so package function bodies need not be
         // copied into each elaboration (O(all bodies) per top otherwise).
         let t0 = std::time::Instant::now();
+        mgr.set_stage(&format!("elaborating design {t}"));
         let _ = elab::elaborate_with_opts(design, t, mgr, false, &[]);
         slowest.push((t0.elapsed(), t.clone()));
     }
+    mgr.set_stage("");
     slowest.sort_unstable_by_key(|e| std::cmp::Reverse(e.0));
     slowest.truncate(5);
     elab_phase.done(format!(

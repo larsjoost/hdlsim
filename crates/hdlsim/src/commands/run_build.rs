@@ -68,6 +68,7 @@ pub(super) fn elaborate_top(
     generics: &[(String, String)],
 ) -> anyhow::Result<elab::Flat> {
     let elab_phase = crate::phase::Phase::start("elaborate");
+    mgr.set_stage(&format!("elaborating design {top_name}"));
     let flat = elab::elaborate_with_opts(design, top_name, mgr, true, generics)
         .map_err(|e| anyhow::anyhow!("elaboration error: {}", e))?;
     elab_phase.done(format!(
@@ -77,6 +78,7 @@ pub(super) fn elaborate_top(
         flat.assigns.len(),
         flat.signals.iter().filter_map(|s| s.mem).max().unwrap_or(0)
     ));
+    mgr.set_stage("");
     Ok(flat)
 }
 

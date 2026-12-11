@@ -157,6 +157,12 @@ pub trait UnitResolver {
     ) -> Result<Option<String>, String> {
         Ok(None)
     }
+    /// Note a long-running stage for the compile watchdog between the
+    /// resolver's own compile steps: one `try_elaborate` call can lower
+    /// instances for minutes at census scale, and after the last on-demand
+    /// compile cleared the resolver's stage the run would look silent.
+    /// Default: no-op (resolvers without a watchdog).
+    fn note_stage(&self, _what: &str) {}
 }
 
 /// Resolver that never loads anything (all units must be compiled up front).
@@ -207,8 +213,12 @@ pub fn elaborate_with_opts(
     loop {
         resolve_positional_params(design)?;
         bind_param_variants(design, resolver).map_err(ElabError::Message)?;
+        resolver.note_stage(&format!("elaborating design {top}"));
         match try_elaborate(design, &top, register_pkg_funcs) {
-            Ok(f) => return Ok(f),
+            Ok(f) => {
+                resolver.note_stage("");
+                return Ok(f);
+            }
             Err(ElabError::UnknownUnit { name, .. }) => {
                 if tried.contains(&name) {
                     return Err(ElabError::Message(format!(

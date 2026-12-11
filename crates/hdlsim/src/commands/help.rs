@@ -68,9 +68,11 @@ fn print_common_flags() {
     println!("              --config FILE  library config (default: ./hdlsim.ini if present)");
     println!("              -I DIR         add an `include search directory");
     println!("              -S DIR         add DIR to the on-demand project search roots");
+    println!("              --progress     show library indexing / resolution / simulation progress on stderr");
     println!(
-        "              --progress     show library indexing / resolution / simulation progress on stderr"
+        "                             plus a compile/elaborate watchdog heartbeat (5 s cadence;"
     );
+    println!("                             --progress-sec overrides)");
     println!("              --lib-root DIR treat each subdir of DIR as a library named after it");
     println!(
         "                             (Xilinx auto-detect: HDLSIM_XILINX_LIBS, XILINX_VIVADO,"

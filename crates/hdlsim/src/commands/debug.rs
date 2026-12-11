@@ -146,6 +146,7 @@ fn compile_and_elaborate(
         return Ok(None);
     }
     let elab_phase = crate::phase::Phase::start("elaborate");
+    mgr.set_stage(&format!("elaborating design {top}"));
     let flat = elab::elaborate_with(&mut design, top, mgr)
         .map_err(|e| anyhow::anyhow!("elaboration error: {}", e))?;
     elab_phase.done(format!(
@@ -154,6 +155,7 @@ fn compile_and_elaborate(
         flat.procs.len(),
         flat.assigns.len()
     ));
+    mgr.set_stage("");
     if !mgr.diags().is_empty() {
         emit_diags(mgr.diags(), mgr.db());
     }

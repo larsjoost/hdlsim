@@ -47,7 +47,7 @@ use hdl_syntax::source::SourceDb;
 use providers::{DirProvider, UnitProvider};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use watch::CompileWatch;
+use watch::{watchdog_interval, CompileWatch};
 
 /// The library manager: providers (search path) + compile pipeline + cache.
 pub struct LibraryManager {
@@ -328,9 +328,29 @@ impl LibraryManager {
         self.providers.iter().chain(self.builtins.iter())
     }
 
-    /// Enable/disable `--progress` output on stderr.
+    /// Enable/disable `--progress` output on stderr. Arming it also starts
+    /// the compile watchdog (the "still lowering <file> for Ns" heartbeat,
+    /// [`CompileWatch`]) at the `--progress-sec` interval when given, else at
+    /// the 5 s default: a run whose compile/elaborate phases go quiet for
+    /// minutes must say what it is lowering instead of looking hung. The
+    /// watchdog runs whenever an interval is armed — including an explicit
+    /// `--progress-sec` without `--progress` (per-unit progress lines stay
+    /// off then; only the heartbeat prints).
     pub fn set_progress(&mut self, on: bool) {
         self.progress = on;
+        if let Some(mut w) = self.watch.take() {
+            w.end();
+        }
+        self.watch = CompileWatch::start(watchdog_interval(on));
+    }
+
+    /// Note a long-running stage for the compile watchdog between the
+    /// manager's own marked steps ("elaborating design <top>"); an empty
+    /// string clears the note. No-op without an armed watchdog.
+    pub fn set_stage(&self, what: &str) {
+        if let Some(w) = &self.watch {
+            w.mark(what.to_string());
+        }
     }
 
     /// Canonical paths of all files compiled this session, sorted — the
@@ -364,7 +384,6 @@ impl LibraryManager {
         // pending architectures against incomplete provenance (later files
         // may declare another same-named entity).
         self.batch = true;
-        let watch = CompileWatch::start();
         let (pkgs, rest) = scope::package_files_first(paths);
         for p in pkgs.into_iter().chain(rest) {
             // The directory of an explicitly compiled file is a project root
@@ -373,9 +392,6 @@ impl LibraryManager {
                 if !parent.as_os_str().is_empty() {
                     self.add_search_root(parent.to_path_buf());
                 }
-            }
-            if let Some(w) = &watch {
-                w.mark(format!("compiling {}", p.display()));
             }
             if let Err(e) = self.compile_file(design, p) {
                 self.diags.push(Diagnostic::error(
@@ -388,9 +404,6 @@ impl LibraryManager {
         self.batch = false;
         self.retry_pending_architectures(design, true);
         self.warn_unresolved_context_units(design);
-        if let Some(mut w) = watch {
-            w.end();
-        }
     }
 
     /// Warn about `use`d library units that could not be resolved anywhere.
@@ -421,6 +434,15 @@ impl LibraryManager {
         let pending = std::mem::take(&mut self.pending_archs);
         let mut lower_diags = Vec::new();
         let mut bound_sources: Vec<(usize, PathBuf)> = Vec::new();
+        // This re-lowering path bypasses `compile_text`'s stage marks, and a
+        // pending body can lower for minutes at census scale — it needs the
+        // watchdog's "what is the pipeline doing" note like every other stage.
+        if let Some(w) = &self.watch {
+            w.mark(format!(
+                "lowering {} pending architecture(s)",
+                pending.len()
+            ));
+        }
         let still = hdl_ir::vhdl_lower::lower_pending_architectures(
             &self.db,
             &mut lower_diags,
@@ -451,6 +473,9 @@ impl LibraryManager {
             self.module_source.insert(i, path);
         }
         self.pending_archs = still;
+        if let Some(w) = &self.watch {
+            w.clear();
+        }
     }
 
     /// Stamp pending architectures whose source file is `path` with the
@@ -479,9 +504,21 @@ impl Default for LibraryManager {
     }
 }
 
+impl Drop for LibraryManager {
+    fn drop(&mut self) {
+        if let Some(mut w) = self.watch.take() {
+            w.end();
+        }
+    }
+}
+
 /// On-demand dependency resolution for elaboration: find the unit in the
 /// indexed libraries, compile its file, and report what was searched on a miss.
 impl UnitResolver for LibraryManager {
+    fn note_stage(&self, what: &str) {
+        self.set_stage(what);
+    }
+
     /// VHDL `generic map` variant: re-lower the entity (and its architectures,
     /// including ones split into sibling `*_behavior.vhd`/`*_rtl.vhd` files)
     /// with the constant overrides applied, registered as `<entity>#<k=v,...>`

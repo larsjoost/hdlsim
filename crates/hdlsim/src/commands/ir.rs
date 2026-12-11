@@ -74,6 +74,7 @@ impl Command for Ir {
         let top = pick_top(&design, a.top.as_deref())?;
         let elab_phase = crate::phase::Phase::start("elaborate");
         let generics = super::parse_generics(&a.generic)?;
+        mgr.set_stage(&format!("elaborating design {top}"));
         let flat = elab::elaborate_with_opts(&mut design, &top, &mut mgr, true, &generics)
             .with_context(|| format!("elaborating '{top}'"))?;
         elab_phase.done(format!(
@@ -82,6 +83,7 @@ impl Command for Ir {
             flat.procs.len(),
             flat.functions.len()
         ));
+        mgr.set_stage("");
         // `--dump-maps` wraps the flat IR with the lower-side diagnosis
         // maps — one JSON document either way, so consumers never have to
         // split concatenated documents.

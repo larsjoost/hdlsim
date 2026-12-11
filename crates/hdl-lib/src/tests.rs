@@ -343,3 +343,18 @@ fn file_deps_tracks_instance_and_context_clause_edges() {
     assert!(deps[&pkg].is_empty(), "{:?}", deps);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn progress_arms_and_disarms_the_compile_watchdog() {
+    let mut mgr = LibraryManager::new();
+    assert!(mgr.watch.is_none(), "fresh manager: no watchdog");
+    mgr.set_progress(true);
+    assert!(
+        mgr.watch.is_some(),
+        "--progress must arm the compile watchdog"
+    );
+    mgr.set_stage("elaborating design tb");
+    mgr.set_stage("");
+    mgr.set_progress(false);
+    assert!(mgr.watch.is_none(), "disarming must stop the watchdog");
+}
