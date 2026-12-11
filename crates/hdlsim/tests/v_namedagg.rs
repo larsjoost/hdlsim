@@ -30,14 +30,20 @@ fn run_tb_stdout() -> String {
 fn named_choice_aggregates_address_the_chosen_element() {
     let stdout = run_tb_stdout();
 
-    let want = "('0','1','0','0')";
-    for tag in ["V1 dn=", "V2 to=", "V3 slv="] {
+    // V1/V3 print a downto range as (3,2,1,0); V2 prints a to-range as
+    // (0,1,2,3) — element 2 is the second resp. third printed element.
+    for (tag, want) in [
+        ("V1 dn=", "('0','1','0','0')"),
+        ("V2 to=", "('0','0','1','0')"),
+        ("V3 slv=", "('0','1','0','0')"),
+    ] {
         let line = stdout
             .lines()
             .find(|l| l.contains(tag))
             .unwrap_or_else(|| panic!("{tag} report present"));
+        let pos = line.find(tag).expect("tag in line");
         assert_eq!(
-            line[tag.len()..].trim(),
+            line[pos + tag.len()..].trim(),
             want,
             "{tag}named-choice initializer must set element 2"
         );
@@ -60,9 +66,11 @@ fn named_choice_aggregates_address_the_chosen_element() {
         .lines()
         .find(|l| l.contains("G1 "))
         .expect("G1 report present");
+    let g1_tag = "G1 pos=";
+    let g1_pos = g1.find(g1_tag).expect("tag in line");
     assert_eq!(
-        g1["G1 pos=".len()..].trim(),
-        want,
+        g1[g1_pos + g1_tag.len()..].trim(),
+        "('0','1','0','0')",
         "guard: positional initializer must stay correct"
     );
     let g2 = stdout

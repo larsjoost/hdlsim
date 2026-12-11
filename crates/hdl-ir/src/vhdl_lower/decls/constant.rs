@@ -156,7 +156,7 @@ impl<'a> Lower<'a> {
     /// Lower an aggregate initializer according to the constant's type
     /// mark: record fields ordered by the record, named/others choices
     /// placed over the decl constraint for array and builtin vector types.
-    pub(super) fn const_agg_expr(
+    pub(in crate::vhdl_lower) fn const_agg_expr(
         &mut self,
         init: &SyntaxNode,
         tm: &SyntaxNode,
