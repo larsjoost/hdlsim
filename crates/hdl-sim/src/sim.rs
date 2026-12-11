@@ -245,8 +245,6 @@ pub struct Simulator {
     /// Overloads share a bare name, so lookups with several candidates
     /// resolve by formal count (`func_match`).
     funcs: HashMap<String, Vec<usize>>,
-    /// Memoized math_real stub resolution, keyed by the lowercased builtin
-    /// name (pool is fixed once sim starts — see `math_real_stub_cached`).
     math_stub_cache: std::cell::RefCell<HashMap<String, Option<usize>>>,
     observers: Vec<Box<dyn Observer>>,
     /// Whether any observer consumes [`SimEvent::StmtExec`] (see
