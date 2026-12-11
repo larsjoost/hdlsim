@@ -239,7 +239,7 @@ impl Simulator {
     /// descending low bound in the hidden shape slot, 'left/'right reflect it.
     fn eval_local_attr(&self, sig: usize, attr: &str, l: &[Value]) -> Value {
         let w = l[sig].width();
-        let lo = self
+        let (lo, asc) = self
             .cur_fn
             .get()
             .and_then(|fi| {
@@ -248,14 +248,26 @@ impl Simulator {
                 f.hidden
                     .iter()
                     .find(|h| h.formal == formal)
-                    .map(|h| l.get(h.lo as usize).and_then(|v| v.to_u64()).unwrap_or(0))
+                    .map(|h| {
+                        let lo = l.get(h.lo as usize).and_then(|v| v.to_u64()).unwrap_or(0);
+                        let asc = l
+                            .get(h.asc as usize)
+                            .and_then(|v| v.to_u64())
+                            .unwrap_or(0)
+                            != 0;
+                        (lo, asc)
+                    })
             })
-            .unwrap_or(0);
+            .unwrap_or((0, false));
+        let hi = lo + w as u64 - 1;
         let v = match attr {
             "length" => w as u64,
-            "high" | "left" if lo > 0 => lo + w as u64 - 1,
-            "high" | "left" => w.saturating_sub(1) as u64,
-            "low" | "right" if lo > 0 => lo,
+            "high" => hi,
+            "low" => lo,
+            "left" if asc => lo,
+            "left" => hi,
+            "right" if asc => hi,
+            "right" => lo,
             _ => 0,
         };
         Value::from_u64(32, v)
