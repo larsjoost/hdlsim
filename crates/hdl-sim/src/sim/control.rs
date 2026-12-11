@@ -64,6 +64,12 @@ impl Simulator {
         self.max_fn_calls = n;
     }
 
+    /// `--no-abort-on-failure`: severity failures are recorded (and fail
+    /// the run's exit code) but no longer stop the simulation.
+    pub fn set_no_abort_on_failure(&mut self, on: bool) {
+        self.no_abort_on_failure = on;
+    }
+
     /// (reason, exit code) when the run ended via signal or wall budget.
     pub fn interrupt_info(&self) -> Option<(String, i32)> {
         self.interrupt_info.clone()

@@ -111,6 +111,15 @@ path from "something is wrong" to "here is the line":
 4. On a test failure, the transcript line now carries a `file:line:` prefix
    (e.g. `tb.vhd:42: assertion failed at t=...`) and the summary prints
    `hdlsim: FAILED — N test failure(s) (first at tb.vhd:42)` — jump there.
+   A severity **failure** normally aborts the run at the first one; add
+   `--no-abort-on-failure` to record every failing assert in one pass
+   (exit code stays 1 via the FAILED summary) — that is the census mode:
+   one run over a design lists all divergences instead of just the first.
+   To find divergences in bulk, `scripts/diff-fuzz.sh OUTDIR --area
+   arith|ctrl|conv --count N [--seed S] [--ref-cmd 'vsim -c -do "run 10us;
+   quit -f" tb']` generates seeded random fixtures, runs hdlsim and the
+   reference simulator over them, and diffs the normalized transcripts
+   (without `--ref-cmd` it self-checks hdlsim against itself).
 5. To see why a signal is wrong: `hdlsim run --top tb --list-signals=PATTERN`
    to get exact hierarchical names, then `--watch sig --watch-x` (first
    x/z source), `--when 'sig=value@t0-t1'` / `--examine 'sig@T'` (filtered
