@@ -42,7 +42,14 @@ impl<'a> Lower<'a> {
         // shape a `signed(x)` type conversion lowers to; flat signals keep
         // their recorded signedness, so this only restores what the tree
         // already knew in process contexts.
-        if arg_nodes.first().is_some_and(|n| self.int_arg_signed(n)) {
+        // A record-field selected name (`r.field`, optionally sliced) carries
+        // the field's declared subtype mark at the call: a `signed` field
+        // must convert as signed. `int_arg_signed` skips dotted names, so the
+        // lowered argument's field window answers instead.
+        let field_signed = args
+            .first()
+            .is_some_and(|e| self.sel_field_signed(e) == Some(true));
+        if field_signed || arg_nodes.first().is_some_and(|n| self.int_arg_signed(n)) {
             return Some(Expr::ToInt(Box::new(Expr::Signed(Box::new(
                 args[0].clone(),
             )))));
