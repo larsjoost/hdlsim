@@ -91,7 +91,8 @@ pub struct CommonOpts {
     pub lib_roots: Vec<PathBuf>,
     /// `-S DIR`: extra on-demand project search roots (no library name).
     pub search_dirs: Vec<PathBuf>,
-    /// Print indexing/resolution progress to stderr (run/debug: also sim ticks).
+    /// Print indexing/resolution progress to stderr (run/debug: also sim ticks,
+    /// and the compile/elaborate watchdog heartbeat).
     pub progress: bool,
     /// `--bundle repro.tar`: extract this reproducer bundle to a temp dir and
     /// resolve the whole project (config, libraries, include dirs) from there.
@@ -120,7 +121,8 @@ pub struct CommonArgs {
     /// Repeatable.
     #[arg(long, short = 'S', value_name = "DIR")]
     pub search_dir: Vec<PathBuf>,
-    /// Print library indexing / unit-resolution / simulation progress to stderr.
+    /// Print library indexing / unit-resolution / simulation progress to stderr,
+    /// plus a compile/elaborate watchdog heartbeat (--progress-sec sets its cadence).
     #[arg(long)]
     pub progress: bool,
     /// Read the whole project from a reproducer .tar.

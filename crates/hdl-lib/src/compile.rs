@@ -56,7 +56,7 @@ impl LibraryManager {
         if let Some(w) = &self.watch {
             w.mark(format!("lowering {}", path.display()));
         }
-        compile_one(
+        let r = compile_one(
             path,
             text,
             &self.incdirs,
@@ -74,7 +74,14 @@ impl LibraryManager {
             &mut self.entity_module_by_stem,
             &mut self.module_source,
             &mut self.verilog_scope,
-        )
+        );
+        // The stage note ends with the lowering: a long quiet stretch that
+        // follows (e.g. elaboration's own walks) must not print as
+        // "still lowering <file>".
+        if let Some(w) = &self.watch {
+            w.clear();
+        }
+        r
     }
 
     /// The VHDL context-clause pre-pass of `compile_text`: resolve the units

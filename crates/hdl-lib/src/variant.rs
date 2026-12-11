@@ -296,7 +296,13 @@ pub(crate) fn resolve_variant(
         return Ok(None);
     };
     let arch_roots = mgr.variant_arch_roots(&epath, &arch_files);
+    // One variant re-lowering can lower minutes' worth of architecture
+    // bodies at census scale (every constant initializer re-scanned for
+    // suspending calls), off every other marked compile path — give the
+    // watchdog a stage for it.
+    mgr.set_stage(&format!("re-lowering {unit} (generic-map variant)"));
     let modules = mgr.lower_variant(design, &epath, etext, arch_roots, &key, params);
+    mgr.set_stage("");
     if modules.is_empty() {
         return Ok(None);
     }
