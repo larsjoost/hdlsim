@@ -54,6 +54,8 @@ fn concurrent_assert_overlap_fails_and_exits_1() {
     assert_eq!(out.status.code(), Some(1));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("assertion failed"), "{}", stdout);
+    // The failure timestamp carries time units, not a raw fs integer.
+    assert!(stdout.contains("assertion failed at t=25ns"), "{}", stdout);
     assert!(stdout.contains("FAILED"), "{}", stdout);
     let _ = std::fs::remove_file(&f);
 }

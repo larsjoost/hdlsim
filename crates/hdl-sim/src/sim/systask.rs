@@ -13,6 +13,7 @@ use super::{truthy, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
 use crate::rand;
 use hdl_ir::elab::FlatSigId;
+use hdl_ir::fmt_time;
 use hdl_ir::value::Value;
 use hdl_ir::{Expr, ShapeBind, SigId};
 use hdl_syntax::expect_invariant;
@@ -246,11 +247,15 @@ impl Simulator {
                 Some(MessageSeverity::Error | MessageSeverity::Failure)
             ) {
                 self.emit_severity_message(
-                    format!("assertion failed at t={}: {}\n", self.time, msg),
+                    format!("assertion failed at t={}: {}\n", fmt_time(self.time), msg),
                     self.cur_span,
                     expect_invariant!(severity, "matched Error/Failure above"),
                 );
-                self.fail(format!("assertion failed at t={}: {}", self.time, msg));
+                self.fail(format!(
+                    "assertion failed at t={}: {}",
+                    fmt_time(self.time),
+                    msg
+                ));
             } else {
                 // Note/warning severity reports the message without
                 // failing (LRM 10.2 severity levels) — `assert false
@@ -310,12 +315,16 @@ impl Simulator {
             };
             self.emit(SimEvent::Message {
                 scope: self.cur_scope(),
-                text: format!("assertion failed at t={}: {}\n", self.time, text),
+                text: format!("assertion failed at t={}: {}\n", fmt_time(self.time), text),
                 time_fs: self.time,
                 span: self.cur_span,
                 severity: Some(MessageSeverity::Error),
             });
-            self.fail(format!("sva assertion failed at t={}: {}", self.time, text));
+            self.fail(format!(
+                "sva assertion failed at t={}: {}",
+                fmt_time(self.time),
+                text
+            ));
         }
     }
 
@@ -329,7 +338,7 @@ impl Simulator {
             span: self.cur_span,
             severity: Some(MessageSeverity::Error),
         });
-        self.fail(format!("${} at t={}: {}", name, self.time, text));
+        self.fail(format!("${} at t={}: {}", name, fmt_time(self.time), text));
         if name == "fatal" {
             self.abort_on_severity_failure(format!("$fatal: {text}"));
         }
@@ -395,7 +404,11 @@ impl Simulator {
             Err(msg) => {
                 self.emit(SimEvent::Message {
                     scope: self.cur_scope(),
-                    text: format!("warning: $rand_solve at t={}: {}\n", self.time, msg),
+                    text: format!(
+                        "warning: $rand_solve at t={}: {}\n",
+                        fmt_time(self.time),
+                        msg
+                    ),
                     time_fs: self.time,
                     span: self.cur_span,
                     severity: Some(MessageSeverity::Warning),
@@ -423,7 +436,8 @@ impl Simulator {
                     scope: self.cur_scope(),
                     text: format!(
                         "warning: $rand_solve: '{}' is not in the spec at t={}\n",
-                        name, self.time
+                        name,
+                        fmt_time(self.time)
                     ),
                     time_fs: self.time,
                     span: self.cur_span,
@@ -437,7 +451,7 @@ impl Simulator {
                 scope: self.cur_scope(),
                 text: format!(
                     "warning: $rand_solve: dangling argument at t={}\n",
-                    self.time
+                    fmt_time(self.time)
                 ),
                 time_fs: self.time,
                 span: self.cur_span,
@@ -469,7 +483,8 @@ impl Simulator {
                 scope: self.cur_scope(),
                 text: format!(
                     "warning: unsupported system task ${} at t={}",
-                    name, self.time
+                    name,
+                    fmt_time(self.time)
                 ),
                 time_fs: self.time,
                 span: self.cur_span,
