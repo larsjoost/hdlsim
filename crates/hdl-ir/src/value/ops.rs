@@ -241,6 +241,9 @@ impl Value {
     /// operands are known.
     fn arith(&self, op: BinOp, rhs: &Value, w: usize) -> Value {
         use BinOp::*;
+        if matches!(op, Shl | Shr | Sar) && w > 64 {
+            return self.arith_wide_shift(op, rhs, w);
+        }
         let a = self.to_u64();
         let b = rhs.to_u64();
         match (a, b) {
@@ -263,6 +266,43 @@ impl Value {
             }
             _ => Value::x(w),
         }
+    }
+
+    /// Shift of a vector wider than 64 bits: the u64 fast path truncates
+    /// at the payload boundary, so slide the full element sequence bit by
+    /// bit. Logical (Shr) zero-fills, arithmetic (Sar) sign-fills, Shl
+    /// zero-fills on the right. X/Z bits propagate.
+    fn arith_wide_shift(&self, op: BinOp, rhs: &Value, w: usize) -> Value {
+        use BinOp::*;
+        let Some(count) = rhs.to_u64() else {
+            return Value::x(w);
+        };
+        let count = count as usize;
+        let fill = if matches!(op, Sar) {
+            self.bit(w - 1)
+        } else {
+            V0
+        };
+        let src = |i: usize| -> u8 {
+            match op {
+                Shr | Sar => {
+                    if i + count < w {
+                        self.bit(i + count)
+                    } else {
+                        fill
+                    }
+                }
+                Shl => {
+                    if i >= count {
+                        self.bit(i - count)
+                    } else {
+                        V0
+                    }
+                }
+                _ => unreachable!(),
+            }
+        };
+        Value::from_bits((0..w).map(src).collect())
     }
 
     pub fn unop(&self, op: UnOp) -> Value {
