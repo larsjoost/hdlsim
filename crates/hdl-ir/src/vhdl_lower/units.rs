@@ -59,6 +59,18 @@ pub struct PendingArch {
     pub lib: Option<String>,
 }
 
+impl PendingArch {
+    /// The entity name the architecture binds to (`OF <name>`), as written;
+    /// empty when the parse shape is unexpected. Nameable because `hdl-lib`
+    /// resolves pending entities on demand before the final design-wide
+    /// re-bind.
+    pub fn entity_name(&self, db: &SourceDb) -> String {
+        super::variant::arch_entity(&self.arch, db)
+            .map(|(_, s)| s)
+            .unwrap_or_default()
+    }
+}
+
 /// Elaboration variant spec: re-lower `entity` with `overrides` applied to its
 /// generic clause; modules are named `<entity><suffix>` / `<entity><suffix>/<arch>`.
 pub(super) struct VariantSpec {

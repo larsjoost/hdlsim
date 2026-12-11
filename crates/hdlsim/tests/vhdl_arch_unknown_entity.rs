@@ -128,3 +128,22 @@ fn cross_file_architecture_binds_in_either_order() {
         assert!(!stderr.contains("E0401"), "order {:?}: {}", args, stderr);
     }
 }
+
+#[test]
+fn entity_in_unnamed_tree_file_resolves_on_demand() {
+    // The architecture's entity lives in a sibling file that is NOT named on
+    // the command line (the design tree's `_entity.vhd`/`_behavior.vhd`
+    // split): the named file's directory is a search root, so the pending
+    // architecture's entity must be resolved on demand — the way
+    // elaboration-resolved instances are — instead of reporting E0401.
+    let rtl = fixture("arch_split/scaler_rtl.vhd");
+    let out = hdlsim().arg("check").arg(&rtl).output().expect("runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "expected exit 0\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        stderr
+    );
+    assert!(!stderr.contains("E0401"), "{}", stderr);
+}

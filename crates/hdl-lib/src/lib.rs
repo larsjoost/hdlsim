@@ -402,6 +402,13 @@ impl LibraryManager {
             }
         }
         self.batch = false;
+        // A pending architecture's entity may live in a tree file that was
+        // never named on the command line (the split `_entity.vhd`/
+        // `_behavior.vhd` testbench convention): resolve the pending
+        // entities through the same on-demand lookup elaboration uses, so
+        // the re-bind below can bind them. A miss leaves the architecture
+        // pending for the re-bind to report with the E0401 caret.
+        self.resolve_pending_arch_entities(design);
         self.retry_pending_architectures(design, true);
         self.warn_unresolved_context_units(design);
     }
@@ -421,6 +428,29 @@ impl LibraryManager {
                 None,
                 format!("`use` of unresolved library unit '{unit}' has no effect: {msg}"),
             ));
+        }
+    }
+
+    /// Resolve the entities of still-pending architectures through the
+    /// on-demand unit lookup ([`UnitResolver::resolve`]), so an architecture
+    /// whose entity lives in an unnamed tree file binds the way an
+    /// elaboration-resolved instance does.
+    fn resolve_pending_arch_entities(&mut self, design: &mut Design) {
+        if self.pending_archs.is_empty() {
+            return;
+        }
+        let mut names: Vec<String> = Vec::new();
+        for p in &self.pending_archs {
+            let name = p.entity_name(&self.db);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        for name in names {
+            // A miss is not an error here: the caller's re-bind reports the
+            // still-unknown entity with the E0401 caret, and resolve's own
+            // not-found string would only duplicate it.
+            let _ = self.resolve(design, &name);
         }
     }
 
