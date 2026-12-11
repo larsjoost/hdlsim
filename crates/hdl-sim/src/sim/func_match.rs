@@ -172,29 +172,46 @@ impl Simulator {
         if !all_real {
             return None;
         }
-        let same_name = |i: usize| {
-            self.flat.functions[i]
+        self.math_real_stub_cached(&op)
+    }
+
+    /// The pool-derived half of [`Self::math_real_stub_pick`], memoized per
+    /// lowercased name in `math_stub_cache` (`flat.functions` is fixed once
+    /// simulation starts): `Some(stub fn id)` when a bodiless math_real
+    /// interface stub with a real formal exists and no bodied same-name
+    /// overload takes a real formal, `None` otherwise. Rescanning the whole
+    /// pool with a heap lowercase per name on every call measured ~30% of
+    /// census sim time in string traffic; a user body taking a real formal
+    /// shadows the builtin.
+    fn math_real_stub_cached(&self, op: &str) -> Option<usize> {
+        if let Some(hit) = self.math_stub_cache.borrow().get(op) {
+            return *hit;
+        }
+        let mut stub = None;
+        let mut shadowed = false;
+        for (i, f) in self.flat.functions.iter().enumerate() {
+            if !f
                 .name
-                .to_ascii_lowercase()
                 .rsplit('\u{1f}')
                 .next()
-                == Some(op.as_str())
-        };
-        let formal_real = |i: usize| {
-            self.flat.functions[i]
-                .formal_types
-                .first()
-                .is_some_and(|t| t == "real")
-        };
-        // A user body taking a real formal shadows the builtin.
-        if (0..self.flat.functions.len()).any(|i| {
-            same_name(i) && !hdl_ir::is_bodiless(&self.flat.functions[i].body) && formal_real(i)
-        }) {
-            return None;
+                .is_some_and(|seg| seg.eq_ignore_ascii_case(op))
+                || !f.formal_types.first().is_some_and(|t| t == "real")
+            {
+                continue;
+            }
+            if hdl_ir::is_bodiless(&f.body) {
+                if stub.is_none() {
+                    stub = Some(i);
+                }
+            } else {
+                shadowed = true;
+            }
         }
-        (0..self.flat.functions.len()).find(|&i| {
-            same_name(i) && hdl_ir::is_bodiless(&self.flat.functions[i].body) && formal_real(i)
-        })
+        let pick = if shadowed { None } else { stub };
+        self.math_stub_cache
+            .borrow_mut()
+            .insert(op.to_string(), pick);
+        pick
     }
 
     /// Candidate pool after the stub rules: real bodies first, interface

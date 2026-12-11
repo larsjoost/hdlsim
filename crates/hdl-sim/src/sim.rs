@@ -245,6 +245,7 @@ pub struct Simulator {
     /// Overloads share a bare name, so lookups with several candidates
     /// resolve by formal count (`func_match`).
     funcs: HashMap<String, Vec<usize>>,
+    math_stub_cache: std::cell::RefCell<HashMap<String, Option<usize>>>,
     observers: Vec<Box<dyn Observer>>,
     /// Whether any observer consumes [`SimEvent::StmtExec`] (see
     /// `Observer::wants_stmt_exec`); recomputed in `add_observer` and

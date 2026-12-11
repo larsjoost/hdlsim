@@ -91,9 +91,9 @@ pub(super) fn run_parallel_or_serial(
             idx,
         );
     };
+    let sim_phase = crate::phase::Phase::start("simulate");
     match hdl_sim::sim::par::run_parallel(&flat, jobs, max_time_fs, observers, &setup) {
         Ok(primary) => {
-            let sim_phase = crate::phase::Phase::start("simulate");
             sim_phase.done(format!("t={}", hdl_ir::fmt_time(primary.time())));
             let mut line = format!(
                 "hdlsim: simulation stopped at t={} ({} signals, {} processes, {} partitions)",
