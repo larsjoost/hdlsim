@@ -37,6 +37,14 @@ impl<'a> Lower<'a> {
         None
     }
 
+    /// If `tn` is an array type mark, return the bare type name: a bare
+    /// constant of an array-of-records type keeps its array mark so an
+    /// infix operator call on it dispatches to the array overload.
+    pub(super) fn as_array_mark(&self, tn: &str) -> Option<String> {
+        let tn = tn.rsplit('.').next().unwrap_or(tn);
+        matches!(self.types.get(tn), Some(TypeInfo::Array { .. })).then(|| tn.to_string())
+    }
+
     /// If `tn` is (or is an access to) an array-of-records, return the element
     /// record type name (for `arr(i).field`).
     pub(super) fn as_elem_record(&self, tn: &str) -> Option<String> {

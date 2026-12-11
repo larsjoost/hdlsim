@@ -383,16 +383,10 @@ impl<'a> Lower<'a> {
                 if indexed {
                     self.as_elem_record(ty)
                 } else {
-                    // A bare constant name keeps its own type mark: a record
-                    // (via `as_record`) or an array-of-records (the array
-                    // type mark itself, mirroring the signal path's
-                    // `sig_arr_type` arm, so an infix call on a constant
-                    // array dispatches to the array overload).
-                    self.as_record(ty).or_else(|| {
-                        let tn = ty.rsplit('.').next().unwrap_or(ty);
-                        matches!(self.types.get(tn), Some(TypeInfo::Array { .. }))
-                            .then(|| tn.to_string())
-                    })
+                    // A bare constant keeps its own type mark: a record, or
+                    // an array-of-records (the array mark, mirroring the
+                    // signal path's `sig_arr_type` arm).
+                    self.as_record(ty).or_else(|| self.as_array_mark(ty))
                 }
             })
             .or_else(|| self.call_record_return_type(n.kind(), &base))
@@ -563,7 +557,8 @@ impl<'a> Lower<'a> {
                 // `-lit` two's-complements the packed fields.
                 if let Some(cname) = self.record_unary_op_call_name(&op_text, o) {
                     let arg_nodes = [o.clone()];
-                    let shapes = self.call_shape_binds(&cname, std::slice::from_ref(&oe), &arg_nodes);
+                    let shapes =
+                        self.call_shape_binds(&cname, std::slice::from_ref(&oe), &arg_nodes);
                     return Expr::Call {
                         name: cname,
                         args: vec![oe],
