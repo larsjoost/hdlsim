@@ -127,7 +127,7 @@ impl Simulator {
         let arity = match name.to_ascii_lowercase().as_str() {
             "arctan" => 1..=2,
             "sqrt" | "log" | "log2" | "log10" | "exp" | "sin" | "cos" | "tan" | "arcsin"
-            | "arccos" | "floor" | "ceil" => 1..=1,
+            | "arccos" | "arctanh" | "floor" | "ceil" | "round" | "trunc" => 1..=1,
             _ => return false,
         };
         arity.contains(&nargs)

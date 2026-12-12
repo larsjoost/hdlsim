@@ -37,7 +37,10 @@ package math_real is
     function arcsin(x : real) return real;
     function arccos(x : real) return real;
     function arctan(y : real; x : real := 1.0) return real;
+    function arctanh(x : real) return real;
     function floor (x : real) return real;
     function ceil  (x : real) return real;
+    function round (x : real) return real;
+    function trunc (x : real) return real;
 
 end package math_real;
