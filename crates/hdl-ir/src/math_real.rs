@@ -26,8 +26,14 @@ pub fn math_real_call(op: &str, xs: &[Option<f64>]) -> Option<f64> {
         // (the spec's recorded default).
         ("arctan", [Some(y)]) => y.atan2(1.0),
         ("arctan", [Some(y), Some(x)]) => y.atan2(*x),
+        // `arctanh(x)` = 0.5*ln((1+x)/(1-x)) for |x| < 1; f64::atanh
+        // returns NaN outside that domain, folded to None below.
+        ("arctanh", [Some(x)]) => x.atanh(),
         ("floor", [Some(x)]) => x.floor(),
         ("ceil", [Some(x)]) => x.ceil(),
+        // `round` is half away from zero; `trunc` is toward zero.
+        ("round", [Some(x)]) => x.round(),
+        ("trunc", [Some(x)]) => x.trunc(),
         _ => return None,
     };
     r.is_finite().then_some(r)
@@ -46,6 +52,11 @@ mod tests {
         assert!((math_real_call("sqrt", &one(2.0)).unwrap() - 2f64.sqrt()).abs() < 1e-12);
         assert!((math_real_call("log2", &one(8.0)).unwrap() - 3.0).abs() < 1e-12);
         assert!((math_real_call("arctan", &one(1.0)).unwrap() - (1f64).atan2(1.0)).abs() < 1e-12);
+        assert!((math_real_call("arctanh", &one(0.5)).unwrap() - 0.5493061443340548).abs() < 1e-12);
+        assert_eq!(math_real_call("round", &one(2.5)), Some(3.0));
+        assert_eq!(math_real_call("round", &one(-2.5)), Some(-3.0));
+        assert_eq!(math_real_call("trunc", &one(2.9)), Some(2.0));
+        assert_eq!(math_real_call("trunc", &one(-2.9)), Some(-2.0));
         assert_eq!(math_real_call("nope", &one(1.0)), None);
         assert_eq!(math_real_call("sqrt", &[None]), None);
     }
@@ -54,5 +65,6 @@ mod tests {
     fn out_of_domain_folds_to_none() {
         assert_eq!(math_real_call("sqrt", &one(-1.0)), None);
         assert_eq!(math_real_call("log", &one(0.0)), None);
+        assert_eq!(math_real_call("arctanh", &one(1.5)), None);
     }
 }
