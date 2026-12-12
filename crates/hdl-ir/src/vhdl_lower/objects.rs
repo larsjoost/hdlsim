@@ -373,6 +373,57 @@ impl<'a> Lower<'a> {
         })
     }
 
+    /// Shape bind `(lo, asc)` of a folded constant actual: the recorded
+    /// decl-constraint shape (`obj_dims`/`obj_asc`) under the actual
+    /// node's bare name. A `signed(18 downto 0)` constant folded to a
+    /// literal and bound as the generic (0, ascending) convention would
+    /// mis-address every element in the callee. `None` for unrecorded
+    /// names (true literals, concats).
+    pub(super) fn const_actual_shape(&self, node: Option<&SyntaxNode>) -> Option<(Expr, Expr)> {
+        let key = self.obj_name(node);
+        let &(lo, _) = self.obj_dims.get(&key).and_then(|d| d.first())?;
+        let asc = self
+            .obj_asc
+            .get(&key)
+            .and_then(|d| d.first().copied())
+            .unwrap_or(false);
+        Some((
+            Expr::Lit(Value::from_u64(32, lo.max(0) as u64)),
+            Expr::Lit(Value::from_u64(32, asc as u64)),
+        ))
+    }
+
+    /// `'range`/`'reverse_range` bounds of a constant/generic from its
+    /// recorded decl-constraint shape (`obj_dims`/`obj_asc`, keyed by the
+    /// lowercased object name). Vector-typed constants are not
+    /// materialized as hidden signals, so the id-keyed lookups miss them —
+    /// `'range` must still yield the subtype's discrete range, in the
+    /// subtype's own direction (`'range` of a descending subtype is a
+    /// downto range; `reverse` flips it). `dim_idx` is the 0-based
+    /// dimension.
+    pub(super) fn const_obj_range_bounds(
+        &self,
+        bn: &str,
+        reverse: bool,
+        dim_idx: usize,
+    ) -> Option<(Expr, Expr, bool)> {
+        let blc = bn.to_ascii_lowercase();
+        let &(lo, n) = self.obj_dims.get(&blc)?.get(dim_idx)?;
+        let hi = lo + n as i64 - 1;
+        let asc = self
+            .obj_asc
+            .get(&blc)
+            .and_then(|v| v.get(dim_idx).copied())
+            .unwrap_or(false);
+        let dt = asc == reverse;
+        let (a, b) = if dt { (hi, lo) } else { (lo, hi) };
+        Some((
+            Expr::Lit(Value::from_u64(32, a as u64)),
+            Expr::Lit(Value::from_u64(32, b as u64)),
+            dt,
+        ))
+    }
+
     /// std_logic_arith comparison class of a declared object from its type
     /// mark: `unsigned`/`signed` are the array classes whose mixed
     /// comparisons with integers wrap the integer operand to the array's
