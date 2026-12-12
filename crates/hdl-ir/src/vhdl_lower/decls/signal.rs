@@ -14,6 +14,7 @@ struct SigShape<'m> {
     type_name: Option<String>,
     type_mark: Option<&'m SyntaxNode>,
     constraint: Option<&'m SyntaxNode>,
+    total_width: usize,
 }
 
 impl<'a> Lower<'a> {
@@ -63,6 +64,7 @@ impl<'a> Lower<'a> {
             type_name,
             type_mark: type_mark.as_ref(),
             constraint: constraint.as_ref(),
+            total_width,
         };
         for n in &names {
             self.register_signal(module, n, &shape);
@@ -319,34 +321,82 @@ impl<'a> Lower<'a> {
         self.sig_width.insert(id, s.width);
         self.record_obj_shape(id, s.type_mark, s.constraint);
         if let Some(tn) = &s.type_name {
-            if let Some(rn) = self.as_record(tn) {
-                self.sig_rec.insert(id, rn.clone());
-                module
-                    .real_ranges
-                    .insert(module_name, self.record_real_ranges(&rn));
-            }
-            // Array: remember the element record type for
-            // `arr(i).field` selects (arrays of records), and the
-            // dims from the signal's own constraint if present, else
-            // from the array type declaration.
-            if let Some(en) = self.as_elem_record(tn) {
-                self.sig_elem_rec.insert(id, en);
-                self.sig_arr_type.insert(id, tn.clone());
-            } else if let Some(en) = self.as_elem_array(tn) {
-                // Array-of-arrays root: the structural chain walker steps
-                // to the row type after the first index.
-                self.sig_arr_type.insert(id, tn.clone());
-                self.sig_elem_arr.insert(id, en);
-            } else if let Some(&(elo, easc, eew)) = self.type_elem_asc.get(tn) {
-                // Array of a constrained builtin vector: the element's own
-                // direction rides here (`as_elem_array` only matches
-                // array-of-array types), for memory-element slice remaps.
-                self.sig_elem_asc.insert(id, (elo, easc, eew));
-            }
-            self.sig_array_dims(id, n, tn, s.constraint);
-            self.sig_prot_object(module, id, n, tn);
+            self.register_signal_type_shape(module, id, n, tn, &module_name, s);
         }
         self.names.insert(n.to_string(), id);
+    }
+
+    /// Type-shape bookkeeping of one registered signal: record selects,
+    /// array element types, real-field ranges, dims, protected objects.
+    fn register_signal_type_shape(
+        &mut self,
+        module: &mut ModuleIr,
+        id: SigId,
+        n: &str,
+        tn: &str,
+        module_name: &str,
+        s: &SigShape,
+    ) {
+        if let Some(rn) = self.as_record(tn) {
+            self.sig_rec.insert(id, rn.clone());
+            module
+                .real_ranges
+                .insert(module_name.to_string(), self.record_real_ranges(&rn));
+        }
+        // Array: remember the element record type for
+        // `arr(i).field` selects (arrays of records), and the
+        // dims from the signal's own constraint if present, else
+        // from the array type declaration.
+        if let Some(en) = self.as_elem_record(tn) {
+            self.register_array_elem_real_ranges(module, module_name, &en, s.total_width);
+            self.sig_elem_rec.insert(id, en);
+            self.sig_arr_type.insert(id, tn.to_string());
+        } else if let Some(en) = self.as_elem_array(tn) {
+            // Array-of-arrays root: the structural chain walker steps
+            // to the row type after the first index.
+            self.sig_arr_type.insert(id, tn.to_string());
+            self.sig_elem_arr.insert(id, en);
+        } else if let Some(&(elo, easc, eew)) = self.type_elem_asc.get(tn) {
+            // Array of a constrained builtin vector: the element's own
+            // direction rides here (`as_elem_array` only matches
+            // array-of-array types), for memory-element slice remaps.
+            self.sig_elem_asc.insert(id, (elo, easc, eew));
+        }
+        self.sig_array_dims(id, n, tn, s.constraint);
+        self.sig_prot_object(module, id, n, tn);
+    }
+
+    /// Per-element real-field ranges for an array-of-records signal:
+    /// `arr(i).real_field` selects a 64-bit slice out of element i's
+    /// record — register every element's real-field bit ranges
+    /// (absolute, in the flat blob) so the runtime's `sel_real_len`
+    /// can match them.
+    fn register_array_elem_real_ranges(
+        &self,
+        module: &mut ModuleIr,
+        module_name: &str,
+        elem_rec: &str,
+        total_width: usize,
+    ) {
+        let elem_rr = self.record_real_ranges(elem_rec);
+        if elem_rr.is_empty() {
+            return;
+        }
+        let elem_w = self
+            .record_fields_of_type(elem_rec)
+            .iter()
+            .map(|f| f.2)
+            .sum::<usize>()
+            .max(1);
+        let n_elem = total_width.max(1) / elem_w;
+        let mut rr = Vec::with_capacity(elem_rr.len() * n_elem);
+        for i in 0..n_elem {
+            let base = i * elem_w;
+            for &(lo, hi) in &elem_rr {
+                rr.push((base as u32 + lo, base as u32 + hi));
+            }
+        }
+        module.real_ranges.insert(module_name.to_string(), rr);
     }
 
     /// Create the module-level runtime slot backing a constant whose
@@ -370,6 +420,7 @@ impl<'a> Lower<'a> {
             Some(tm) => self.resolve_type(tm, constraint, span),
             None => (1, false, None, false),
         };
+        let total_width = width;
         let width = self.mem_row_width(type_mark, width);
         let shape = SigShape {
             width,
@@ -380,6 +431,7 @@ impl<'a> Lower<'a> {
             type_name: type_mark.map(|tm| self.text(tm).to_ascii_lowercase()),
             type_mark,
             constraint,
+            total_width,
         };
         let id = module.signals.len() as SigId;
         self.register_signal(module, n, &shape);

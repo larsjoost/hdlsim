@@ -104,19 +104,9 @@ fn ce_builtin(
     // reads lower to this call. Same semantics as the simulator's
     // eval_call arm.
     if name == "$const_idx" && args.len() == 3 {
-        let v = ce_impl(&args[0], env, funcs, extras, slots.as_deref_mut())?;
-        let a = ce_impl(&args[1], env, funcs, extras, slots.as_deref_mut())?.to_u64()? as usize;
-        let w = ce_impl(&args[2], env, funcs, extras, slots.as_deref_mut())?
-            .to_u64()?
-            .max(1) as usize;
-        let total = v.width();
-        // An out-of-range field index yields X (the runtime arm's
-        // behavior) instead of aborting on the slice arithmetic.
-        return Some(Some(if total >= (a + 1) * w && a * w < total {
-            v.slice(total - 1 - a * w, total - (a + 1) * w)
-        } else {
-            Value::x(w)
-        }));
+        return Some(ce_const_idx(
+            &args[0], &args[1], &args[2], env, funcs, extras, slots,
+        ));
     }
     // VHDL `type'val(x)` / `type'pos(x)`. 'pos zero-extends to the 32-bit
     // integer result (positions are non-negative — a narrow enum's bits
@@ -134,6 +124,37 @@ fn ce_builtin(
         return Some(ce_impl(&args[0], env, funcs, extras, slots));
     }
     None
+}
+
+/// `$const_idx(val, i, w)` fold: element `i` (MSB-first) of a flat array
+/// value with element width `w`. A 64-bit element sliced out of a
+/// real-marked array (a REAL table like a function-local
+/// `CONSTANT … OF real`) keeps the real marker: `Value::slice` clears
+/// it, and without the marker downstream arithmetic reads the f64 bits
+/// as an integer. An out-of-range index yields X (the runtime arm's
+/// behavior) instead of aborting on the slice arithmetic.
+fn ce_const_idx(
+    v_expr: &Expr,
+    i_expr: &Expr,
+    w_expr: &Expr,
+    env: &HashMap<String, Value>,
+    funcs: &HashMap<String, Vec<FuncIr>>,
+    extras: &HashMap<String, Vec<Rc<FuncIr>>>,
+    mut slots: Option<&mut Vec<Value>>,
+) -> Option<Value> {
+    let v = ce_impl(v_expr, env, funcs, extras, slots.as_deref_mut())?;
+    let a = ce_impl(i_expr, env, funcs, extras, slots.as_deref_mut())?.to_u64()? as usize;
+    let w = ce_impl(w_expr, env, funcs, extras, slots)?.to_u64()?.max(1) as usize;
+    let total = v.width();
+    Some(if total >= (a + 1) * w && a * w < total {
+        let mut e = v.slice(total - 1 - a * w, total - (a + 1) * w);
+        if v.real && e.width() == 64 {
+            e.real = true;
+        }
+        e
+    } else {
+        Value::x(w)
+    })
 }
 
 /// Candidate function bodies for `name`: the directly visible table first,
