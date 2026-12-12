@@ -258,7 +258,10 @@ impl Simulator {
     /// Root signal and absolute bit range of a constant record-field select
     /// chain: each level's bounds index its base span's value (bit 0 = the
     /// span's LSB end), so a level over a span starting at `bl` shifts by
-    /// `bl`. Non-constant or non-Sig-rooted chains report `None` and keep
+    /// `bl`. A `$const_idx(sig, idx, w)` base contributes `idx * w`, and an
+    /// `Idx` over a memory signal contributes `idx * row_width`, so
+    /// `arr(i).real_field` resolves to the absolute range within the flat
+    /// blob. Non-constant or non-Sig-rooted chains report `None` and keep
     /// the unflagged (bit-pattern) read.
     fn const_sel_chain<'a>(&self, base: &'a Expr, m: u32, l: u32) -> Option<(&'a Expr, u32, u32)> {
         match base {
@@ -271,6 +274,23 @@ impl Simulator {
                 let (root, _, bl) =
                     self.const_sel_chain(inner, self.const_bound(m1)?, self.const_bound(l1)?)?;
                 Some((root, bl + m, bl + l))
+            }
+            Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
+                let Expr::Sig(_) = &args[0] else { return None };
+                let idx = self.const_bound(&args[1])?;
+                let w = self.const_bound(&args[2])?.max(1);
+                Some((&args[0], idx * w + m, idx * w + l))
+            }
+            Expr::Idx { e, i } => {
+                let Expr::Sig(s) = &**e else { return None };
+                let idx = self.const_bound(i)?;
+                let row_w = self
+                    .flat
+                    .signals
+                    .get(*s as usize)
+                    .map(|sig| sig.width.max(1) as u32)
+                    .unwrap_or(1);
+                Some((&**e, idx * row_w + m, idx * row_w + l))
             }
             _ => None,
         }
