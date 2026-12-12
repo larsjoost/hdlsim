@@ -43,6 +43,8 @@ impl<'a> Lower<'a> {
                     shapes,
                 };
             }
+            // Arithmetic operands of signed static type carry the flag (convert.rs).
+            let (le, re) = self.mark_arith_operands(op, le, re);
             self.mark_signed_compare(op, le, re)
         } else {
             Expr::Lit(Value::x(1))
