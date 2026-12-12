@@ -185,6 +185,28 @@ impl<'a> Lower<'a> {
         None
     }
 
+    /// Mark arithmetic operands of signed static type with the `Signed`
+    /// flag: the kernel's expression-flag walk reports a `Sel` operand
+    /// unsigned, so a record-field select of a `signed` field used as e.g.
+    /// the left operand of `*` (`l.data * r.data` inside a record overload)
+    /// would otherwise fold the product unsigned.
+    pub(super) fn mark_arith_operands(&self, op: BinOp, l: Expr, r: Expr) -> (Expr, Expr) {
+        if !matches!(
+            op,
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Rem
+        ) {
+            return (l, r);
+        }
+        let mark = |e: Expr| {
+            if !matches!(e, Expr::Signed(_)) && self.sel_field_signed(&e) == Some(true) {
+                Expr::Signed(Box::new(e))
+            } else {
+                e
+            }
+        };
+        (mark(l), mark(r))
+    }
+
     /// The signedness of a record-field select argument (`r.field`,
     /// optionally sliced): the innermost `Sel` directly over a record `Sig`
     /// identifies the field by its exact bit window (fields are packed

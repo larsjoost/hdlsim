@@ -167,8 +167,30 @@ impl Simulator {
             // are re-ordered, not re-typed (`{>>{e}}` folds to `e` at lower
             // time, so only `<<` reaches the IR).
             Expr::Stream { e, .. } => self.compute_expr_flags_len(e, locals_len),
+            // A user-function call's signedness is its declared return
+            // type — see `call_ret_signed`.
+            Expr::Call { name, args, .. } => (false, self.call_ret_signed(name, args.len())),
             _ => (false, false),
         }
+    }
+
+    /// Whether a user-function call is signed by its declared return
+    /// type: a return value crosses the frame as raw bits with no signal
+    /// metadata, so without this a `signed`-returning call used as a
+    /// multiply operand (`phase_code(x) * b`) folds the operand unsigned.
+    /// All same-name/same-arity overloads must agree on a `signed` return
+    /// for the flag to hold.
+    fn call_ret_signed(&self, name: &str, nargs: usize) -> bool {
+        self.funcs
+            .get(&name.to_ascii_lowercase())
+            .is_some_and(|cands| {
+                let rets: Vec<&str> = cands
+                    .iter()
+                    .filter(|&&fi| self.flat.functions[fi].arity == nargs)
+                    .map(|&fi| self.flat.functions[fi].ret_ty.as_str())
+                    .collect();
+                !rets.is_empty() && rets.iter().all(|&t| t == "signed")
+            })
     }
 
     #[inline]
