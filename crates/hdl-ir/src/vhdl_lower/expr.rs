@@ -466,16 +466,21 @@ impl<'a> Lower<'a> {
                 })
             }
             // Concat / literal: the element order is statically known, no
-            // recorded object needed. The (0, ascending) bind matches the
+            // recorded object needed — the (0, ascending) bind matches the
             // recorded ascending-signal convention the callee addresses
-            // with. Omitting the bind left the callee's shape slots
-            // unfilled — `'range` loops ran empty and fixed offsets read
-            // raw low-aligned (reversed) — so a
-            // `to_bitvector(std_ulogic_vector'(a & b))` actual returned X.
-            Expr::Concat(_) | Expr::Lit(_) => Some((
-                Expr::Lit(Value::from_u64(32, 0)),
-                Expr::Lit(Value::from_u64(32, 1)),
-            )),
+            // with (omitting the bind left `'range` loops empty and fixed
+            // offsets raw low-aligned, so a
+            // `to_bitvector(std_ulogic_vector'(a & b))` actual returned X).
+            // A named constant folds to a literal but keeps its declared
+            // shape via `const_actual_shape` — see objects.rs.
+            Expr::Concat(_) | Expr::Lit(_) => {
+                Some(self.const_actual_shape(node).unwrap_or_else(|| {
+                    (
+                        Expr::Lit(Value::from_u64(32, 0)),
+                        Expr::Lit(Value::from_u64(32, 1)),
+                    )
+                }))
+            }
             // A slice actual's index range is its own window: the low bound
             // is the slice's lsb and the direction follows the prefix's
             // convention. See `slice_actual_shape`.
@@ -531,7 +536,7 @@ impl<'a> Lower<'a> {
     /// The recorded-shape lookup key of an actual node: the node's full
     /// (lowercased) text, falling back to its last dotted segment —
     /// `obj_dims`/`obj_asc` are keyed by bare object name.
-    fn obj_name(&self, n: Option<&SyntaxNode>) -> String {
+    pub(super) fn obj_name(&self, n: Option<&SyntaxNode>) -> String {
         let Some(n) = n else {
             return String::new();
         };

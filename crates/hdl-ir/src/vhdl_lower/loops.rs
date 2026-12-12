@@ -300,24 +300,30 @@ impl<'a> Lower<'a> {
                 false,
             ));
         }
-        None
+        // Constant/generic with a recorded decl shape (objects.rs).
+        self.const_obj_range_bounds(bn, reverse, dim_idx)
     }
 
     /// Bounds of a bare `name'range` attribute on an array signal: the
     /// memory depth of a materialized array constant, else flat-slot
-    /// runtime bounds. `None` degenerates to a never-executing loop.
+    /// runtime bounds, else a constant/generic's recorded decl shape.
+    /// `None` degenerates to a never-executing loop.
     fn for_bare_attr_bounds(&self, bn: &str) -> Option<(Expr, Expr, bool)> {
-        let id = self.object_id(bn)?;
-        if let Some(depth) = self.mems.get(&id).copied() {
-            return Some((
-                self.zero_lit(),
-                Expr::Lit(Value::from_u64(32, depth as u64 - 1)),
-                false,
-            ));
+        if let Some(id) = self.object_id(bn) {
+            if let Some(depth) = self.mems.get(&id).copied() {
+                return Some((
+                    self.zero_lit(),
+                    Expr::Lit(Value::from_u64(32, depth as u64 - 1)),
+                    false,
+                ));
+            }
+            // Flat slot (function formal, unsized signal): the element count
+            // comes from the bound value at runtime / const-eval (`SigAttr`).
+            if let Some((lo, hi)) = self.flat_slot_range(id) {
+                return Some((lo, hi, false));
+            }
         }
-        // Flat slot (function formal, unsized signal): the element count
-        // comes from the bound value at runtime / const-eval (`SigAttr`).
-        self.flat_slot_range(id).map(|(lo, hi)| (lo, hi, false))
+        self.const_obj_range_bounds(bn, false, 0)
     }
 
     /// The `s'range` / `s'reverse_range` callee of a for-loop range, with a
