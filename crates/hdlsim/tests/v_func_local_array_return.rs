@@ -39,24 +39,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-fn run_tb() -> (String, String) {
-    let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/v_func_local_array_return/func_local_array_return.vhd");
-    let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
-        .arg("--no-cache")
-        .args(["run", "--top", "func_local_array_return_probe"])
-        .arg(&f)
-        .output()
-        .expect("runs");
-    (
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-/// The red rows: the expected transcript line and the rule it pins (see
-/// the module docs for the full bug-spec context). R8 is the control's.
-const READBACK_ROWS: [(&str, &str); 8] = [
+/// The expected transcript rows and the rule each one pins. Kept as a
+/// table so the test body stays a thin loop over the spec.
+const ROWS: &[(&str, &str)] = &[
     (
         "R1: true",
         "a function-local array variable with an explicit range must \
@@ -99,10 +84,25 @@ const READBACK_ROWS: [(&str, &str); 8] = [
     ),
 ];
 
+fn run_tb() -> (String, String) {
+    let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/v_func_local_array_return/func_local_array_return.vhd");
+    let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+        .arg("--no-cache")
+        .args(["run", "--top", "func_local_array_return_probe"])
+        .arg(&f)
+        .output()
+        .expect("runs");
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
 #[test]
 fn func_local_array_return_copies_exactly() {
     let (stdout, stderr) = run_tb();
-    for (row, why) in READBACK_ROWS {
+    for (row, why) in ROWS {
         assert!(
             stdout.contains(row),
             "a subprogram-local array variable must map indexes per its \

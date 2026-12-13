@@ -442,23 +442,47 @@ impl<'a> Lower<'a> {
     }
 
     /// Real-field ranges for slot 0 (the return value) when the return
-    /// type is an array of real: f64 element words, `(hi-64, hi-1)` per
-    /// element. Registering them marks the ret value real at runtime, so
-    /// element reads over the call result (`F(a)(i)`) decode f64 instead
-    /// of raw bit patterns.
+    /// type is an array whose elements are entirely f64 words: an array
+    /// of real, or an array of a record whose every field is real (the
+    /// record's f64 words replicate per element). Registering them marks
+    /// the ret value real at runtime, so element and field reads over
+    /// the call result (`F(a)(i)`, `F(a)(i).field`) decode f64 instead
+    /// of raw bit patterns. A mixed record must not register: the
+    /// whole-value real mark would mislabel its non-real fields.
     fn ret_slot_real_ranges(
         &self,
         ret_ty: &str,
         ret_width: usize,
     ) -> Option<(u32, Vec<(u32, u32)>)> {
-        if !self.ret_is_real_array(ret_ty) {
+        let TypeInfo::Array {
+            elem,
+            elem_name: Some(en),
+            ..
+        } = self.types.get(ret_ty)?
+        else {
+            return None;
+        };
+        let ew = (*elem).max(1) as u32;
+        let is_real_elem = matches!(self.types.get(en), Some(TypeInfo::Real));
+        let rec = self.as_record(en).filter(|rn| self.record_all_real(rn));
+        if !is_real_elem && rec.is_none() {
             return None;
         }
+        // The element's f64 words: one whole element for `real`, else the
+        // record's own real-field ranges.
+        let per_elem: Vec<(u32, u32)> = if is_real_elem {
+            vec![(0, ew - 1)]
+        } else {
+            let rn = rec.unwrap_or_default();
+            self.record_real_ranges(&rn)
+        };
+        let count = (ret_width.max(ew as usize) / ew as usize).max(1) as u32;
         let mut rr = Vec::new();
-        let mut hi = ret_width.max(64) as u32;
-        while hi >= 64 {
-            rr.push((hi - 64, hi - 1));
-            hi -= 64;
+        for k in 0..count {
+            let hi = (k + 1) * ew;
+            for (l, h) in &per_elem {
+                rr.push((hi - ew + l, hi - ew + h));
+            }
         }
         Some((0, rr))
     }

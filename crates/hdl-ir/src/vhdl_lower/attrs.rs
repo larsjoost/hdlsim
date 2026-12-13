@@ -199,8 +199,16 @@ impl<'a> Lower<'a> {
         let (root, rest) = name.split_once('.')?;
         let path: Vec<String> = rest.split('.').map(|s| s.to_ascii_lowercase()).collect();
         let last = path.last()?.clone();
-        let id = self.sig_id(root)?;
-        let mut ty = self.sig_rec.get(&id)?.clone();
+        let mut ty = match self.sig_id(root) {
+            Some(id) => self.sig_rec.get(&id)?.clone(),
+            // Record-typed constant/generic root (`C_WIDE.tag(1 to 5)`):
+            // the same field-shape walk over the constant's type mark.
+            None => {
+                let lc = root.rsplit('.').next().unwrap_or(root).to_ascii_lowercase();
+                let tn = self.const_types.get(&lc)?.clone();
+                matches!(self.types.get(&tn), Some(TypeInfo::Record { .. })).then_some(tn)?
+            }
+        };
         for seg in &path[..path.len() - 1] {
             ty = self.rec_field_ty.get(&(ty.clone(), seg.clone()))?.clone();
         }

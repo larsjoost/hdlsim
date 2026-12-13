@@ -93,6 +93,7 @@ impl<'a> Lower<'a> {
         self.sig_is_mem.clear();
         self.class_mems.clear();
         self.inst_conns.clear();
+        self.iface_insts.clear();
         self.netres.clear();
         self.gconsts
             .insert("null".to_string(), Value::from_u64(64, u64::MAX));

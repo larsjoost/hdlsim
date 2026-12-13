@@ -149,7 +149,9 @@ impl<'a> Lower<'a> {
                 .get(id)
                 .or_else(|| self.sig_elem_rec.get(id))
                 .cloned(),
-            Expr::Call { name, .. } if name == "$const_idx" => self.const_idx_elem_rec(&call),
+            Expr::Call { name, .. } if name == "$const_idx" => {
+                self.const_idx_elem_rec(&base, &call)
+            }
             _ => None,
         };
         let Some(tn) = rec_name else {
@@ -160,29 +162,63 @@ impl<'a> Lower<'a> {
         self.indexed_field_sel(base, &tn, &field)
     }
 
-    /// `const_arr(i).field` lowered via `$const_idx`: the
-    /// element record type comes from the constant's type.
-    fn const_idx_elem_rec(&self, call: &SyntaxNode) -> Option<String> {
-        let ck = real_children(call);
-        let cn = ck
-            .iter()
-            .find(|k| k.kind() == SyntaxKind::Name)
-            .map(|k| self.text(k))
-            .unwrap_or_default();
-        let cn = cn
-            .rsplit('.')
-            .next()
-            .unwrap_or(cn.as_str())
-            .to_ascii_lowercase();
-        self.const_types
-            .get(&cn)
-            .and_then(|tn| match self.types.get(tn) {
-                Some(TypeInfo::Array {
-                    elem_name: Some(en),
-                    ..
-                }) => Some(en.clone()),
-                _ => None,
-            })
+    /// `const_arr(i).field` lowered via `$const_idx`: the element record
+    /// type comes from the constant's type. A call result base
+    /// (`F(a)(i).field`) resolves from the callee's array return type —
+    /// all overloads must agree and carry a body, so a stub does not
+    /// drive the field slicing. The designator is read from the LOWERED
+    /// base: a postfix call nests its callee one Call level deeper, so a
+    /// syntax-node first-Name lookup finds nothing.
+    fn const_idx_elem_rec(&self, base: &Expr, call: &SyntaxNode) -> Option<String> {
+        let Expr::Call { args, .. } = base else {
+            return None;
+        };
+        let elem_ty = match args.first()? {
+            // `F(a)(i).field`: the element type of the callee's array
+            // return type.
+            Expr::Call { name, .. } if name != "$const_idx" => {
+                let fname = name.rsplit('.').next().unwrap_or(name).to_ascii_lowercase();
+                let fis = self.func_cands(&fname)?.1;
+                if fis.is_empty() || fis.iter().any(|f| crate::ir::is_bodiless(&f.body)) {
+                    return None;
+                }
+                let ret_ty = &fis[0].ret_ty;
+                if fis.iter().any(|f| &f.ret_ty != ret_ty) {
+                    return None;
+                }
+                self.array_elem_name(ret_ty)?
+            }
+            // `const_arr(i).field`: the constant's declared element type
+            // (the syntax node's designator names the constant).
+            _ => {
+                let ck = real_children(call);
+                let cn = ck
+                    .iter()
+                    .find(|k| k.kind() == SyntaxKind::Name)
+                    .map(|k| self.text(k))
+                    .unwrap_or_default();
+                let cn = cn
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or(cn.as_str())
+                    .to_ascii_lowercase();
+                let tn = self.const_types.get(&cn)?;
+                self.array_elem_name(tn)?
+            }
+        };
+        Some(elem_ty)
+    }
+
+    /// The element record type of an array type mark, when its element is
+    /// a record.
+    fn array_elem_name(&self, tn: &str) -> Option<String> {
+        match self.types.get(tn) {
+            Some(TypeInfo::Array {
+                elem_name: Some(en),
+                ..
+            }) => Some(en.clone()),
+            _ => None,
+        }
     }
 
     /// Field select on the indexed element: first matching record field
