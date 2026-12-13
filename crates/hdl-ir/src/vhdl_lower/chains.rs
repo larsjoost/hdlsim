@@ -394,6 +394,18 @@ impl<'a> Lower<'a> {
             });
             if let Some(ew) = elem_rec_w {
                 let idx = self.lower_expr(&args[0], env);
+                // Flat slots address record elements the way the kernel
+                // already does per index form: a literal index folds to a
+                // mirrored `Sel` window (element 0 at the MSB end), a
+                // dynamic index stays `$const_idx`, whose evaluation
+                // resolves the mirrored window. Raw `$const_idx` for a
+                // literal would rely on the assign-side element write, and
+                // a nested dynamic `Sel` reads unmarked bits.
+                if self.sig_elem.get(&sid).copied() == Some(ew) && matches!(idx, Expr::Lit(_)) {
+                    if let Some(se) = self.elem_sel(sid, &idx) {
+                        return Some((se, root_ty.take()));
+                    }
+                }
                 return Some((
                     Expr::Call {
                         name: "$const_idx".into(),
