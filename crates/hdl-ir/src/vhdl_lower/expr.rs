@@ -8,6 +8,7 @@
 use super::*;
 
 pub(super) mod aggregate;
+mod attr_bounds;
 mod attr_expr;
 mod attr_pos;
 mod call;

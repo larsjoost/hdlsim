@@ -11,7 +11,7 @@
 use super::image;
 use super::value_util::{pack_str_value, sign_extend, truthy};
 use super::Simulator;
-use hdl_ir::value::{Value, V0, V1, VX};
+use hdl_ir::value::Value;
 use hdl_ir::verilog_lower::stream_reverse;
 use hdl_ir::{BinOp, Expr, SigId, SigKind, UnOp};
 
@@ -68,11 +68,16 @@ impl Simulator {
                         None => Value::from_f64(0.0),
                     };
                 }
-                if !target_real && src_real && v.width() == 64 {
+                if !target_real && src_real && v.width() == 64 && sig.real_ranges.is_empty() {
                     // Only a 64-bit value is a scalar real: a real-marked
                     // wider blob (record/array of reals via `Value::concat`)
                     // is a bit field copy, not one number — converting it
-                    // would `to_f64`-fail to all-X.
+                    // would `to_f64`-fail to all-X. A target with registered
+                    // real-field ranges (a record whose fields are real) is
+                    // bit-width-identical to a 64-bit real but receives the
+                    // raw blob too (`rec_sig <= mk(77.0)` storing 77.0, not
+                    // its integer round) — the int coercion here exists for
+                    // scalar integer targets only.
                     let w = sig.width.max(1);
                     return match v.to_f64() {
                         Some(f) => Value::from_u64(w, (f.round() as i64) as u64),
@@ -402,46 +407,6 @@ impl Simulator {
         l2.binop(op, &r2)
     }
 
-    /// `rising_edge(sig)` / `falling_edge(sig)` (and the lowered `posedge`/
-    /// `negedge` probes): true only in the delta the change took effect —
-    /// see `edge_current` for the epoch rule.
-    fn eval_edge(&self, e: &Expr, locals: Option<&Vec<Value>>, rising: bool) -> Value {
-        let v = self.eval_tree(e, locals);
-        let i = match e {
-            Expr::Sig(s) => *s as usize,
-            _ => return Value::x(1),
-        };
-        let cur = v.bit(0);
-        let prev = if i < self.prev.len() {
-            self.prev[i].bit(0)
-        } else {
-            VX
-        };
-        let hit = if rising {
-            cur == V1 && prev == V0
-        } else {
-            cur == V0 && prev == V1
-        };
-        Value::from_u64(1, (self.edge_current(i) && hit) as u64)
-    }
-
-    /// `sig'last_value` (`Expr::Prev`): the value before the current delta.
-    fn eval_prev(&self, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
-        // `sig'last_value`: the value before the current delta.
-        let v = self.eval_tree(e, locals);
-        match e {
-            Expr::Sig(s) => {
-                let i = *s as usize;
-                if i < self.prev.len() {
-                    self.prev[i].clone()
-                } else {
-                    v
-                }
-            }
-            _ => v,
-        }
-    }
-
     /// `to_integer(e)` (`Expr::ToInt`): a 32-bit two's complement result,
     /// rounding real operands to nearest.
     fn eval_to_int(&self, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
@@ -564,7 +529,22 @@ impl Simulator {
                 let b = self.eval_tree(lsb, locals).to_u64().unwrap_or(0) as usize;
                 a.abs_diff(b) + 1
             }
-            Expr::Idx { .. } => 1,
+            // An index over a mem-backed signal reads one word (the row
+            // width), like `func_arg_width`'s arm — a one-wide answer
+            // mis-splits a concatenation target of such indexes (`m(2) <=
+            // agg` lowering to a Concat of two words) and mis-sizes
+            // composite context widths. Plain vectors keep the bit-read
+            // assumption.
+            Expr::Idx { e, .. } => match e.as_ref() {
+                Expr::Sig(s)
+                    if locals.is_none_or(|l| (*s as usize) >= l.len())
+                        && (*s as usize) < self.is_mem.len()
+                        && self.is_mem[*s as usize] =>
+                {
+                    self.flat.signals[*s as usize].width.max(1)
+                }
+                _ => 1,
+            },
             Expr::Call { name, args, .. } => {
                 // `$const_idx(val, idx, w)` — element `w` of a flat constant
                 // array: the element width is the third argument (a literal

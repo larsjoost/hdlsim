@@ -24,8 +24,10 @@ use std::collections::{HashMap, HashSet};
 
 mod class;
 mod decls;
+mod directive;
 mod expr;
 mod gen;
+mod iface;
 mod inst;
 mod proc;
 mod stmt;
@@ -322,6 +324,8 @@ impl<'a> Parser<'a> {
                 self.parse_class();
             } else if self.at_kw("primitive") {
                 self.parse_udp();
+            } else if self.at_kw("interface") {
+                self.parse_interface();
             } else {
                 self.error_here("expected `module`/`primitive` or a compiler directive");
                 self.bump();
@@ -332,52 +336,6 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         self.builder.finish_node();
-    }
-
-    /// Compiler directives surviving preprocessing (e.g. `timescale).
-    fn parse_directive(&mut self) {
-        let d = self.bump(); // `name
-        let name = self.src.text()[d.span.start as usize + 1..d.span.end as usize].to_string();
-        if name == "timescale" {
-            let line = self.src.line_col(d.span.start).0;
-            let mut parts = String::new();
-            while self.peek().kind != TokenKind::Eof
-                && self.src.line_col(self.peek().span.start).0 == line
-            {
-                let t = self.bump();
-                if !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment) {
-                    parts.push_str(&self.src.text()[t.span.start as usize..t.span.end as usize]);
-                    parts.push(' ');
-                }
-            }
-            self.timescale = Some(parts.trim().to_string());
-        } else {
-            // A macro invocation: skip a balanced `(...)` arg list, then the line.
-            if self.at_punct('(') {
-                let mut depth = 0;
-                while self.peek().kind != TokenKind::Eof {
-                    if self.at_punct('(') {
-                        depth += 1;
-                        self.bump();
-                    } else if self.at_punct(')') {
-                        depth -= 1;
-                        self.bump();
-                        if depth == 0 {
-                            break;
-                        }
-                    } else {
-                        self.bump();
-                    }
-                }
-            }
-            // Skip the rest of the line.
-            let line = self.src.line_col(d.span.start).0;
-            while self.peek().kind != TokenKind::Eof
-                && self.src.line_col(self.peek().span.start).0 == line
-            {
-                self.bump();
-            }
-        }
     }
 
     fn parse_module(&mut self) {

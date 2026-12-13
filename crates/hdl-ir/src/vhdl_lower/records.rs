@@ -75,6 +75,27 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// Record type at the end of an array element chain (`mat_t` of
+    /// `arr_t` of `rec_t` → `rec_t`): the innermost element of an
+    /// array-of-arrays-of-records. A two-level composite stores and
+    /// reads whole record elements (one memory row = one record), so the
+    /// row-relative real-field ranges come from this record.
+    pub(super) fn innermost_elem_record(&self, tn: &str) -> Option<String> {
+        let tn = tn.rsplit('.').next().unwrap_or(tn);
+        let mut cur = tn.to_ascii_lowercase();
+        for _ in 0..16 {
+            match self.types.get(&cur) {
+                Some(TypeInfo::Array {
+                    elem_name: Some(en),
+                    ..
+                }) => cur = en.to_ascii_lowercase(),
+                Some(TypeInfo::Record { .. }) => return Some(cur),
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// Record type at the end of a field path rooted at a record-typed signal
     /// (`sig.a.b` → the type of field `b`).
     pub(super) fn record_type_at_path(&self, base: &str, path: &[&str]) -> Option<String> {
@@ -197,6 +218,41 @@ impl<'a> Lower<'a> {
         out
     }
 
+    /// Type mark of a record-typed constant/generic root (`C_WIDE`).
+    /// `None` when the name is not a known constant of a record type.
+    pub(super) fn const_record_ty_of(&self, b0: &str) -> Option<String> {
+        let lc = b0.rsplit('.').next().unwrap_or(b0).to_ascii_lowercase();
+        let tn = self.const_types.get(&lc)?.clone();
+        matches!(self.types.get(&tn), Some(TypeInfo::Record { .. })).then_some(tn)
+    }
+
+    /// Element count of a (possibly nested) record field path's leaf when
+    /// the leaf is an array type: the field's decl constraint dims, else
+    /// the field type's own array dims, else a constrained subtype's dims.
+    /// `None` keeps the caller's bit-width fallback (scalar leaf or an
+    /// unconstrained array field).
+    pub(super) fn record_field_elem_count(&self, tn: &str, path: &[&str]) -> Option<u64> {
+        let mut cur = tn.to_string();
+        for seg in &path[..path.len() - 1] {
+            cur = self
+                .rec_field_ty
+                .get(&(cur.clone(), seg.to_ascii_lowercase()))?
+                .clone();
+        }
+        let last = path.last()?.to_ascii_lowercase();
+        let fty = self.rec_field_ty.get(&(cur.clone(), last.clone()))?.clone();
+        let dims = self
+            .rec_field_dims
+            .get(&(cur, last))
+            .cloned()
+            .or_else(|| match self.types.get(&fty) {
+                Some(TypeInfo::Array { dims, .. }) if !dims.is_empty() => Some(dims.clone()),
+                _ => None,
+            })
+            .or_else(|| self.type_dims.get(&fty).cloned())?;
+        dims.first().map(|&(_, sz)| sz.max(1) as u64)
+    }
+
     pub(super) fn collect_real_ranges(&self, tn: &str, base: usize, out: &mut Vec<(u32, u32)>) {
         let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
             return;
@@ -220,6 +276,26 @@ impl<'a> Lower<'a> {
             }
             run += w;
         }
+    }
+
+    /// Whether every field of record type `tn` is real (nested record
+    /// fields included): its values are entirely f64 words, so a
+    /// whole-value real mark cannot mislabel a non-real field.
+    pub(super) fn record_all_real(&self, tn: &str) -> bool {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
+            return false;
+        };
+        !fields.is_empty()
+            && fields.iter().all(|(fn_, _, _)| {
+                let Some(fty) = self.rec_field_ty.get(&(tn.to_string(), fn_.clone())) else {
+                    return false;
+                };
+                match self.types.get(fty) {
+                    Some(TypeInfo::Real) => true,
+                    Some(TypeInfo::Record { .. }) => self.record_all_real(fty),
+                    _ => false,
+                }
+            })
     }
     /// Lowercase the field path and resolve its bit offset in `tn`.
     pub(super) fn field_path_offset(

@@ -246,6 +246,74 @@ impl<'a> Lower<'a> {
             .unwrap_or(false);
         (w, false, Some(depth), real)
     }
+}
+
+/// Resolved multi-group object shape: the innermost element width (one
+/// memory word per element), the total memory depth (∏ group sizes), and
+/// the per-group `(low, size)` dims for index linearization.
+pub(super) struct MultiDimObject {
+    pub elem_w: usize,
+    pub mem: usize,
+    pub dims: Vec<(i64, usize)>,
+}
+
+impl<'a> Lower<'a> {
+    /// Resolve a multi-group index constraint on an array-of-unconstrained-
+    /// array type mark (`signal m : mat_t(0 TO 2)(0 TO 1)`): each sibling
+    /// Range group constrains one level of the element-type chain, so the
+    /// object stores one word per innermost element.
+    pub(super) fn resolve_multidim_object(
+        &mut self,
+        mark: &SyntaxNode,
+        groups: &[SyntaxNode],
+    ) -> Option<MultiDimObject> {
+        let tn = self.kw(mark).to_ascii_lowercase();
+        let Some(TypeInfo::Array {
+            elem_name: Some(_),
+            dims,
+            ..
+        }) = self.resolve_type_base(&tn)
+        else {
+            return None;
+        };
+        // A constrained type mark carries its own index; sibling groups
+        // would over-constrain it.
+        if !dims.is_empty() {
+            return None;
+        }
+        let mut cur_ty = tn;
+        let mut all_dims = Vec::new();
+        for g in groups {
+            let Some(TypeInfo::Array { elem_name, .. }) = self.types.get(&cur_ty).cloned() else {
+                return None;
+            };
+            let gd = self.constraint_dims(g);
+            if gd.is_empty() {
+                return None;
+            }
+            all_dims.extend(gd);
+            let en = elem_name?;
+            cur_ty = en.to_ascii_lowercase();
+        }
+        // Every group consumed: the innermost element must be fully
+        // constrained (scalar/record, or an array with its own dims).
+        let elem_w = match self.types.get(&cur_ty) {
+            Some(TypeInfo::Array { elem, dims, .. }) if !dims.is_empty() => (*elem).max(1),
+            Some(TypeInfo::Record { fields, .. }) => {
+                fields.iter().map(|f| f.1).sum::<usize>().max(1)
+            }
+            Some(TypeInfo::Real) => 64,
+            Some(TypeInfo::Integer { .. }) => 32,
+            Some(TypeInfo::Enum(lits)) => bits_for(lits.len()),
+            _ => return None,
+        };
+        let mem: usize = all_dims.iter().map(|d| d.1.max(1)).product();
+        Some(MultiDimObject {
+            elem_w,
+            mem,
+            dims: all_dims,
+        })
+    }
 
     pub(super) fn lower_subtype_decl(&mut self, d: &SyntaxNode) {
         let kids = real_children(d);

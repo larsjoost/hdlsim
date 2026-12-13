@@ -9,7 +9,7 @@
 //! immediate like the `:=` the caller would have written.
 
 use hdl_ir::value::{Value, VX};
-use hdl_ir::{ArgMode, Expr, FormalShape};
+use hdl_ir::{ArgMode, Expr};
 
 use super::Simulator;
 
@@ -21,35 +21,20 @@ impl Simulator {
         modes: &[ArgMode],
         args: &[Expr],
         lvals: &[Value],
-        hidden: &[FormalShape],
         caller: Option<&mut Vec<Value>>,
     ) {
         let Some(frame) = caller else {
             for (i, a) in args.iter().enumerate() {
                 if matches!(modes.get(i), Some(ArgMode::Inout | ArgMode::Out)) {
                     if let Some(v) = lvals.get(i + 1) {
-                        // A shape-bound (unconstrained) formal's frame image
-                        // is LSB-end; a memory-backed whole-signal actual
-                        // expects MSB-end (`mem_distribute`'s order) —
-                        // reverse it. A constrained array formal folds its
-                        // element access MSB-end, matching the raw image, so
-                        // it is not reversed. A narrower actual
-                        // (element/slice) carries a single element, whose
-                        // internal bit order matches.
-                        let mut v = v.clone();
-                        if let Expr::Sig(s) = a {
-                            let s = *s as usize;
-                            let shape_bound = hidden.iter().any(|h| h.formal == i);
-                            if shape_bound
-                                && s < self.is_mem.len()
-                                && self.is_mem[s]
-                                && v.width()
-                                    == self.mems[s].len() * self.flat.signals[s].width.max(1)
-                            {
-                                v = Self::mem_elem_reverse(&v, self.flat.signals[s].width.max(1));
-                            }
-                        }
-                        self.assign_to(a, v, None);
+                        // A whole-signal actual expects the canonical element
+                        // order, and the frame image is canonical too
+                        // (element 'left at the MSB end — see `func_frame`),
+                        // so the formal's final value moves across without
+                        // conversion. A narrower actual (element/slice)
+                        // carries a single element, whose internal bit order
+                        // matches.
+                        self.assign_to(a, v.clone(), None);
                     }
                 }
             }
