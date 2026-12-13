@@ -222,7 +222,16 @@ impl<'a> Lower<'a> {
 
     /// Classify a signal/slot operand from its declared object class
     /// (recorded by `record_obj_shape` from the declaration's type mark).
+    /// A shape-bound (unconstrained) formal is classified `Other`: its
+    /// width is the actual's, known only at runtime through the hidden
+    /// shape slots, so the std_logic_arith mixed-comparison wrap (which
+    /// needs a static width) is skipped — the ordered comparison falls
+    /// back to the extend-to-wider signed path, which reads the formal's
+    /// actual width at runtime and compares correctly.
     fn sig_obj_class(&self, id: SigId) -> CmpOperand {
+        if self.formal_dyn.contains_key(&id) {
+            return CmpOperand::Other;
+        }
         match self.sig_class.get(&id) {
             Some(ObjClass::Arith) => CmpOperand::Arith {
                 signed: self.sig_signed.get(&id).copied().unwrap_or(false),
