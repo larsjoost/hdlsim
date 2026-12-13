@@ -17,7 +17,11 @@
 //! classifiable — the dependence is the union of the arguments' plus the
 //! callee's own global-signal reads (`FuncDep`); impure calls (`$random`,
 //! `$now`, system tasks, procedures, functions that write signals) and
-//! anything unresolvable stay eager. Signal attributes are value-static
+//! anything unresolvable stay eager. Transcript-only `report`/`assert`
+//! syscalls are value-inert and do not taint: the concurrent statement's
+//! equivalent process (LRM 11.6) runs them exactly once per read-signal
+//! event, which is the worklist's own wake rule. Signal attributes are
+//! value-static
 //! (`'length`/`'high`/…): they depend only on their signal, and a memory's
 //! `'length` tracks word growth through the same dirty marking. False
 //! positives cost re-evals; false negatives would silently drop updates,
@@ -30,9 +34,12 @@ use hdl_ir::{Expr, ShapeBind, SigId};
 mod funcs;
 
 /// Per-function dependence summary for the assign worklist (see the
-/// module docs): `pure` is false when the body may have side effects
-/// (writes a global signal, calls an impure/unknown/system callee, or
-/// waits) — calls to such a function stay eager. `reads` holds the global
+/// module docs): `pure` is false when the body may have value-affecting
+/// side effects (writes a global signal, calls an impure/unknown callee, or
+/// waits) — calls to such a function stay eager. Transcript-only
+/// `report`/`assert` syscalls do not taint: they never change the return
+/// value, and their firing count is pinned by the same read-signal wake
+/// rule the worklist implements (LRM 11.6). `reads` holds the global
 /// signal ids (id >= the formal-slot count) the body may read, so a call
 /// site depends on them too. Computed in `depend/funcs.rs`.
 pub(super) struct FuncDep {
@@ -255,8 +262,10 @@ impl Simulator {
 
     /// A call is classifiable when every same-named user function is pure:
     /// the dependence is the union of the arguments' plus each callee's
-    /// global reads. Unknown names (builtins, system tasks, procedures)
-    /// stay eager.
+    /// global reads. Unknown names (procedures, system tasks) stay eager —
+    /// except kernel-internal pure builtins (`$const_idx` and friends, see
+    /// [`funcs::kernel_pure_builtin`]), whose dependence is the arguments'
+    /// union alone.
     fn call_input_sigs(
         &self,
         name: &str,
@@ -265,7 +274,18 @@ impl Simulator {
         out: &mut Vec<SigId>,
     ) -> bool {
         let Some(cands) = self.funcs.get(&name.to_ascii_lowercase()) else {
-            return false;
+            if !funcs::kernel_pure_builtin(name) {
+                return false;
+            }
+            let mut ok = true;
+            for a in args {
+                ok &= self.assign_input_sigs(a, out);
+            }
+            for b in shapes {
+                ok &= self.assign_input_sigs(&b.lo, out);
+                ok &= self.assign_input_sigs(&b.asc, out);
+            }
+            return ok;
         };
         if cands.iter().any(|&c| !self.func_deps[c].pure) {
             return false;
@@ -286,205 +306,4 @@ impl Simulator {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use hdl_ir::elab::{Flat, FlatAssign, FlatFunc, FlatSig, Scope};
-    use hdl_ir::ir::{ArgMode, SigKind};
-    use hdl_ir::value::Value;
-    use hdl_ir::{BinOp, Stmt};
-    use std::sync::Arc;
-
-    fn sig(name: &str, width: usize) -> FlatSig {
-        FlatSig {
-            name: name.to_string(),
-            width,
-            kind: SigKind::Wire,
-            init: None,
-            mem: None,
-            scope: 0,
-            signed: false,
-            real_ranges: Vec::new(),
-            res_fn: None,
-        }
-    }
-
-    fn func(name: &str, arity: usize, body: Stmt) -> FlatFunc {
-        FlatFunc {
-            name: name.to_string(),
-            ret_width: 32,
-            ret_ty: String::new(),
-            arity,
-            slots: vec![32; arity],
-            formal_types: vec![String::new(); arity],
-            arg_real_ranges: vec![Vec::new(); arity],
-            local_real_ranges: Vec::new(),
-            defaults: vec![None; arity],
-            modes: vec![ArgMode::In; arity],
-            hidden: Vec::new(),
-            dyn_locals: Vec::new(),
-            body: Arc::new(body),
-        }
-    }
-
-    fn sim_with(functions: Vec<FlatFunc>, assigns: Vec<FlatAssign>) -> Simulator {
-        let flat = Flat {
-            signals: (0..8).map(|i| sig(&format!("s{i}"), 32)).collect(),
-            procs: Vec::new(),
-            assigns,
-            functions,
-            scopes: vec![Scope {
-                name: String::new(),
-                parent: None,
-            }],
-            top_scope: 0,
-            time_precision_fs: 1_000_000,
-        };
-        Simulator::new(flat)
-    }
-
-    fn call(name: &str, args: Vec<Expr>) -> Expr {
-        Expr::Call {
-            name: name.to_string(),
-            args,
-            shapes: Vec::new(),
-        }
-    }
-
-    fn add(l: Expr, r: Expr) -> Expr {
-        Expr::Bin {
-            op: BinOp::Add,
-            l: Box::new(l),
-            r: Box::new(r),
-        }
-    }
-
-    #[test]
-    fn pure_call_assign_is_indexed() {
-        // f(x) = x + 1 — reads only its formal slot, no globals: pure.
-        let f = func(
-            "f",
-            1,
-            Stmt::Return(Box::new(add(
-                Expr::Sig(0),
-                Expr::Lit(Value::from_u64(32, 1)),
-            ))),
-        );
-        let a = FlatAssign {
-            lhs: Expr::Sig(7),
-            rhs: call("f", vec![Expr::Sig(1)]),
-        };
-        let mut sim = sim_with(vec![f], vec![a]);
-        sim.ensure_assign_index();
-        assert!(sim.assign_eager.is_empty());
-        assert_eq!(sim.sig_dependents[1], vec![0]);
-    }
-
-    #[test]
-    fn impure_call_assign_stays_eager() {
-        // g calls $random (unknown to the function registry): impure.
-        let g = func("g", 0, Stmt::Return(Box::new(call("random", vec![]))));
-        let a = FlatAssign {
-            lhs: Expr::Sig(7),
-            rhs: call("g", vec![]),
-        };
-        let mut sim = sim_with(vec![g], vec![a]);
-        sim.ensure_assign_index();
-        assert_eq!(sim.assign_eager, vec![0]);
-        assert!(sim.sig_dependents[1].is_empty());
-    }
-
-    #[test]
-    fn transitive_impurity_stays_eager() {
-        // h calls g, g calls $random → h is impure through the call edge.
-        let g = func("g", 0, Stmt::Return(Box::new(call("random", vec![]))));
-        let h = func("h", 0, Stmt::Return(Box::new(call("g", vec![]))));
-        let a = FlatAssign {
-            lhs: Expr::Sig(7),
-            rhs: call("h", vec![]),
-        };
-        let mut sim = sim_with(vec![g, h], vec![a]);
-        sim.ensure_assign_index();
-        assert_eq!(sim.assign_eager, vec![0]);
-    }
-
-    #[test]
-    fn global_reading_function_adds_dependence() {
-        // f(x) = x + s5 — s5 (id 5 >= slots.len()=1) is a global read.
-        let f = func(
-            "f",
-            1,
-            Stmt::Return(Box::new(add(Expr::Sig(0), Expr::Sig(5)))),
-        );
-        let a = FlatAssign {
-            lhs: Expr::Sig(7),
-            rhs: call("f", vec![Expr::Sig(1)]),
-        };
-        let mut sim = sim_with(vec![f], vec![a]);
-        sim.ensure_assign_index();
-        assert!(sim.assign_eager.is_empty());
-        assert_eq!(sim.sig_dependents[1], vec![0]);
-        assert_eq!(sim.sig_dependents[5], vec![0]);
-    }
-
-    #[test]
-    fn signal_writing_function_is_impure() {
-        let f = func(
-            "f",
-            1,
-            Stmt::Block(vec![Stmt::Assign {
-                lhs: Expr::Sig(5),
-                rhs: Expr::Sig(0),
-                nba: false,
-            }]),
-        );
-        let a = FlatAssign {
-            lhs: Expr::Sig(7),
-            rhs: call("f", vec![Expr::Sig(1)]),
-        };
-        let mut sim = sim_with(vec![f], vec![a]);
-        sim.ensure_assign_index();
-        assert_eq!(sim.assign_eager, vec![0]);
-    }
-
-    #[test]
-    fn sigattr_assign_is_indexed_on_the_signal() {
-        let a = FlatAssign {
-            lhs: Expr::Sig(7),
-            rhs: Expr::SigAttr {
-                sig: 3,
-                attr: "length",
-            },
-        };
-        let mut sim = sim_with(Vec::new(), vec![a]);
-        sim.ensure_assign_index();
-        assert!(sim.assign_eager.is_empty());
-        assert_eq!(sim.sig_dependents[3], vec![0]);
-    }
-
-    #[test]
-    fn pca_wavefront_uses_dependence() {
-        let mut sim = sim_with(Vec::new(), Vec::new());
-        sim.register_pca(6, &Expr::Sig(6), &add(Expr::Sig(1), Expr::Sig(2)), 0);
-        let mut out = Vec::new();
-        sim.fill_pca_wavefront(&[], true, &mut out);
-        assert_eq!(out, vec![0]); // first settle: everything
-        sim.fill_pca_wavefront(&[1], false, &mut out);
-        assert_eq!(out, vec![0]); // dep s1 dirty
-        sim.fill_pca_wavefront(&[4], false, &mut out);
-        assert!(out.is_empty()); // unrelated signal: idle PCA skipped
-        sim.fill_pca_wavefront(&[6], false, &mut out);
-        assert_eq!(out, vec![0]); // target written externally: re-drive
-        sim.remove_pca(6);
-        sim.fill_pca_wavefront(&[1, 6], false, &mut out);
-        assert!(out.is_empty()); // deassigned
-    }
-
-    #[test]
-    fn impure_pca_stays_eager() {
-        let mut sim = sim_with(Vec::new(), Vec::new());
-        sim.register_pca(6, &Expr::Sig(6), &call("random", vec![]), 0);
-        let mut out = Vec::new();
-        sim.fill_pca_wavefront(&[4], false, &mut out);
-        assert_eq!(out, vec![0]); // unclassifiable: every wavefront
-    }
-}
+mod tests;
