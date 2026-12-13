@@ -8,6 +8,7 @@
 //! same pattern as `sim/ckpt.rs`.
 
 use super::local_slot::{assign_local_slot, target_root};
+use super::nba_merge::NbaTxn;
 use super::value_util::{eq_strict, fit_width, lhs_sig, truthy};
 use super::{Control, Ev, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
@@ -518,7 +519,9 @@ impl<'a> ProcRunner<'a> {
             if let Some(sig) = lhs_sig(lhs) {
                 let w = self.sim.flat.signals[sig as usize].width;
                 let v = self.sim.convert_for_target(lhs, rhs, v, Some(self.locals));
-                self.sim.nba.push((sig, fit_width(v, w), self.sim.cur_proc));
+                self.sim
+                    .nba
+                    .push(NbaTxn::Nba(sig, fit_width(v, w), self.sim.cur_proc));
             } else {
                 let lhs = self.sim.concretize_target(lhs);
                 self.sim.nba_apply_later(lhs, v);
