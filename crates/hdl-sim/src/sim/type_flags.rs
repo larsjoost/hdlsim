@@ -258,11 +258,14 @@ impl Simulator {
     /// Root signal and absolute bit range of a constant record-field select
     /// chain: each level's bounds index its base span's value (bit 0 = the
     /// span's LSB end), so a level over a span starting at `bl` shifts by
-    /// `bl`. A `$const_idx(sig, idx, w)` base contributes `idx * w`, and an
-    /// `Idx` over a memory signal contributes `idx * row_width`, so
-    /// `arr(i).real_field` resolves to the absolute range within the flat
-    /// blob. Non-constant or non-Sig-rooted chains report `None` and keep
-    /// the unflagged (bit-pattern) read.
+    /// `bl`. A `$const_idx(sig, idx, w)` base contributes `idx * w`. An
+    /// `Idx` over a memory-backed array signal contributes nothing: memory
+    /// rows store one element per word and the signal's real_ranges are
+    /// row-relative, so `arr(i).real_field` resolves to the row's own
+    /// range for a constant AND a runtime index alike. An `Idx` over a
+    /// non-memory signal (bit index) keeps the `idx * row_width` shift.
+    /// Non-Sig-rooted chains report `None` and keep the unflagged
+    /// (bit-pattern) read.
     fn const_sel_chain<'a>(&self, base: &'a Expr, m: u32, l: u32) -> Option<(&'a Expr, u32, u32)> {
         match base {
             Expr::Sig(_) => Some((base, m, l)),
@@ -283,6 +286,17 @@ impl Simulator {
             }
             Expr::Idx { e, i } => {
                 let Expr::Sig(s) = &**e else { return None };
+                // Memory-backed array: one element per word, real_ranges
+                // row-relative — the index (constant or not) does not
+                // shift the field range within the word.
+                if self
+                    .flat
+                    .signals
+                    .get(*s as usize)
+                    .is_some_and(|sig| sig.mem.is_some())
+                {
+                    return Some((&**e, m, l));
+                }
                 let idx = self.const_bound(i)?;
                 let row_w = self
                     .flat
