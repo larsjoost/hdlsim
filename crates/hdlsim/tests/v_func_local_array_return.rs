@@ -39,6 +39,51 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+/// The expected transcript rows and the rule each one pins. Kept as a
+/// table so the test body stays a thin loop over the spec.
+const ROWS: &[(&str, &str)] = &[
+    (
+        "R1: true",
+        "a function-local array variable with an explicit range must \
+         return element order 0,1,2",
+    ),
+    (
+        "R2: true",
+        "a whole-variable assign into a parameter-ranged local must \
+         return the parameter's element order",
+    ),
+    (
+        "R3: true",
+        "an element-wise loop into a parameter-ranged local must \
+         return the parameter's element order",
+    ),
+    (
+        "R4: true",
+        "an internal read of the local's lowest slot must return the \
+         parameter's lowest element",
+    ),
+    (
+        "R5: true",
+        "the parameter's 'range used as the local's subtype indication \
+         must resolve to the parameter's element bounds, not a bit \
+         range",
+    ),
+    (
+        "R6: true",
+        "a downto-directed parameter must return per its own direction",
+    ),
+    (
+        "R7: true",
+        "an array-of-records element type must return per its declared \
+         range",
+    ),
+    (
+        "R9: true",
+        "a signal assigned from the function call must hold the \
+         function's element order",
+    ),
+];
+
 fn run_tb() -> (String, String) {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/v_func_local_array_return/func_local_array_return.vhd");
@@ -57,48 +102,7 @@ fn run_tb() -> (String, String) {
 #[test]
 fn func_local_array_return_copies_exactly() {
     let (stdout, stderr) = run_tb();
-    for (row, why) in [
-        (
-            "R1: true",
-            "a function-local array variable with an explicit range must \
-             return element order 0,1,2",
-        ),
-        (
-            "R2: true",
-            "a whole-variable assign into a parameter-ranged local must \
-             return the parameter's element order",
-        ),
-        (
-            "R3: true",
-            "an element-wise loop into a parameter-ranged local must \
-             return the parameter's element order",
-        ),
-        (
-            "R4: true",
-            "an internal read of the local's lowest slot must return the \
-             parameter's lowest element",
-        ),
-        (
-            "R5: true",
-            "the parameter's 'range used as the local's subtype indication \
-             must resolve to the parameter's element bounds, not a bit \
-             range",
-        ),
-        (
-            "R6: true",
-            "a downto-directed parameter must return per its own direction",
-        ),
-        (
-            "R7: true",
-            "an array-of-records element type must return per its declared \
-             range",
-        ),
-        (
-            "R9: true",
-            "a signal assigned from the function call must hold the \
-             function's element order",
-        ),
-    ] {
+    for (row, why) in ROWS {
         assert!(
             stdout.contains(row),
             "a subprogram-local array variable must map indexes per its \
