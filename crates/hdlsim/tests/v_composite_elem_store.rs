@@ -52,51 +52,55 @@ fn run_tb() -> (String, String) {
     )
 }
 
+/// The two-level store rows: the expected transcript line and the rule it
+/// pins (see the module docs for the full bug-spec context).
+const READBACK_ROWS: [(&str, &str); 8] = [
+    (
+        "R1: true",
+        "per-element stores inside a FOR-GENERATE into a two-level \
+         array-of-records signal must be readable back",
+    ),
+    (
+        "R2: true",
+        "a plain concurrent element store into a two-level signal must \
+         be readable back",
+    ),
+    (
+        "R3: true",
+        "a process element store into a two-level signal must be \
+         readable back",
+    ),
+    (
+        "R4: true",
+        "a whole-record store to a record signal must read back the \
+         stored value, not raw memory bits",
+    ),
+    (
+        "R5: true",
+        "a whole-subarray concurrent store into a two-level signal \
+         must be readable back",
+    ),
+    (
+        "R6: true",
+        "a stored two-level element must compare equal to its source \
+         record",
+    ),
+    (
+        "R7: true",
+        "a whole-record copy of the stored record signal must hold the \
+         stored value",
+    ),
+    (
+        "R8: true",
+        "a whole-subarray copy of the stored row must hold the stored \
+         elements",
+    ),
+];
+
 #[test]
 fn composite_elem_store_reads_back() {
     let (stdout, stderr) = run_tb();
-    for (row, why) in [
-        (
-            "R1: true",
-            "per-element stores inside a FOR-GENERATE into a two-level \
-             array-of-records signal must be readable back",
-        ),
-        (
-            "R2: true",
-            "a plain concurrent element store into a two-level signal must \
-             be readable back",
-        ),
-        (
-            "R3: true",
-            "a process element store into a two-level signal must be \
-             readable back",
-        ),
-        (
-            "R4: true",
-            "a whole-record store to a record signal must read back the \
-             stored value, not raw memory bits",
-        ),
-        (
-            "R5: true",
-            "a whole-subarray concurrent store into a two-level signal \
-             must be readable back",
-        ),
-        (
-            "R6: true",
-            "a stored two-level element must compare equal to its source \
-             record",
-        ),
-        (
-            "R7: true",
-            "a whole-record copy of the stored record signal must hold the \
-             stored value",
-        ),
-        (
-            "R8: true",
-            "a whole-subarray copy of the stored row must hold the stored \
-             elements",
-        ),
-    ] {
+    for (row, why) in READBACK_ROWS {
         assert!(
             stdout.contains(row),
             "a store into a composite signal element/subarray must be \
