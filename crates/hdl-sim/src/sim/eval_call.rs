@@ -35,8 +35,13 @@ pub(super) struct CallKey {
 /// Args beyond this skip the memo (key would not fit) — calls that wide are
 /// rare enough that re-resolving them costs nothing measurable.
 const CALL_KEY_MAX_ARGS: usize = 8;
-/// Memo size cap, mirroring the bytecode cache's `CODE_CAP`.
-const CALL_TARGET_CAP: usize = 4096;
+/// Memo size cap, mirroring the bytecode cache's `CODE_CAP`. Sized above the
+/// realistic per-design working set: call-site keys are (site × frame tag ×
+/// caller fn × arg widths), and a large census design with heavy overload
+/// resolution settles at ~12k distinct keys — the old 4096 cap pinned the
+/// map full from elaboration-time calls and silently stopped caching the
+/// sim-time hot sites (18% of calls re-resolving at ~90s of sim time).
+const CALL_TARGET_CAP: usize = 1 << 18;
 
 impl Simulator {
     /// Evaluate a call expression: system functions first, then SV class
