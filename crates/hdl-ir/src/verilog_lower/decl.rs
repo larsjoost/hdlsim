@@ -95,11 +95,46 @@ impl<'a> Lower<'a> {
         env: &HashMap<String, Value>,
     ) {
         let kids = real_children(p);
+        let (dir, kind, width, name, tyname) = self.scan_port_header(&kids, env);
+        if name.is_empty() {
+            self.err(p.span(), "port without a name");
+            return;
+        }
+        // A user type mark naming an SV interface (`count_if bus`): the
+        // port expands into one Inout port + signal per interface member.
+        if let Some(tn) = &tyname {
+            if let Some(iface) = self.interfaces.get(tn).cloned() {
+                self.lower_iface_port(module, &iface, &name);
+                return;
+            }
+        }
+        let id = module.signals.len() as SigId;
+        module.signals.push(SignalIr {
+            name: name.clone(),
+            width,
+            kind,
+            init: None,
+            mem: None,
+            signed: false,
+            res_fn: None,
+        });
+        module.ports.push(PortIr { name, dir, sig: id });
+    }
+
+    /// Scan an ANSI port header: direction/type keywords in any subset, an
+    /// optional user type mark (`count_if bus`), a `[range]`, then the port
+    /// name. Returns `(dir, kind, width, name, user_type_mark)`.
+    fn scan_port_header(
+        &mut self,
+        kids: &[SyntaxNode],
+        env: &HashMap<String, Value>,
+    ) -> (Dir, SigKind, usize, String, Option<String>) {
         let mut dir = Dir::In;
         let mut kind = SigKind::Wire;
         let mut width = 1usize;
         let mut name = String::new();
-        for k in &kids {
+        let mut tyname: Option<String> = None;
+        for k in kids {
             match k.kind() {
                 SyntaxKind::Ident => {
                     let t = self.text(k);
@@ -118,7 +153,10 @@ impl<'a> Lower<'a> {
                         }
                         "reg" => kind = SigKind::Reg,
                         "wire" | "logic" => kind = SigKind::Wire,
-                        _ => name = t,
+                        _ => {
+                            tyname = Some(t.clone());
+                            name = t;
+                        }
                     }
                 }
                 SyntaxKind::Range => {
@@ -128,21 +166,39 @@ impl<'a> Lower<'a> {
                 _ => {}
             }
         }
-        if name.is_empty() {
-            self.err(p.span(), "port without a name");
-            return;
+        (dir, kind, width, name, tyname)
+    }
+
+    /// An interface-typed port (`count_if bus`) expands into one Inout port
+    /// and one signal per interface member signal, named `bus.member` — the
+    /// child references its members as flat signals, and the parent's
+    /// connection to a matching interface instance aliases the same nets.
+    /// The port's interface type is recorded for the parent's conn expansion.
+    fn lower_iface_port(&mut self, module: &mut ModuleIr, iface: &ModuleIr, port_name: &str) {
+        for m in &iface.signals {
+            let name = format!("{}.{}", port_name, m.name);
+            let id = module.signals.len() as SigId;
+            module.signals.push(SignalIr {
+                name: name.clone(),
+                width: m.width,
+                kind: m.kind,
+                init: None,
+                mem: m.mem,
+                signed: m.signed,
+                res_fn: m.res_fn.clone(),
+            });
+            // An interface member is accessible from both sides of the
+            // port (the consumer may drive it, the parent may read it).
+            module.ports.push(PortIr {
+                name,
+                dir: Dir::Inout,
+                sig: id,
+            });
         }
-        let id = module.signals.len() as SigId;
-        module.signals.push(SignalIr {
-            name: name.clone(),
-            width,
-            kind,
-            init: None,
-            mem: None,
-            signed: false,
-            res_fn: None,
-        });
-        module.ports.push(PortIr { name, dir, sig: id });
+        self.port_ifaces
+            .entry(module.name.clone())
+            .or_default()
+            .insert(port_name.to_ascii_lowercase(), iface.name.clone());
     }
 
     /// Width of a declaration: an explicit `[msb:lsb]` range wins, else the

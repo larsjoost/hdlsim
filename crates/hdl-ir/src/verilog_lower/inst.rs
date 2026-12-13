@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use super::{is_expr_node, real_children, Conn, Lower};
-use crate::ir::{Expr, InstIr, ModuleIr};
+use crate::ir::{Expr, InstIr, ModuleIr, SigId, SignalIr};
 use crate::value::Value;
 use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::kinds::SyntaxKind;
@@ -32,12 +32,16 @@ impl<'a> Lower<'a> {
             self.lower_udp_inst_stmt(module, inst, &module_name, env);
             return;
         }
-        let mut conns = Vec::new();
-        for c in &kids[i..] {
-            if c.kind() == SyntaxKind::PortConn {
-                conns.push(self.lower_conn(c, env))
-            }
+        // A SystemVerilog interface instance (`count_if bus_i();`): no
+        // InstIr — the interface's member signals expand into flat signals
+        // named `bus_i.member` in the instantiating module.
+        if self.interfaces.contains_key(&module_name) {
+            self.lower_iface_instance(module, &module_name, &inst_name);
+            return;
         }
+        // The child's interface-typed ports, for conn expansion below.
+        let child_port_ifaces = self.port_ifaces.get(&module_name).cloned();
+        let conns = self.lower_inst_conns(&kids[i..], child_port_ifaces.as_ref(), env);
         let mut param_overrides = Vec::new();
         for c in &kids[1..] {
             if c.kind() == SyntaxKind::ParamAssign {
@@ -61,6 +65,35 @@ impl<'a> Lower<'a> {
             kids.get(i).filter(|k| k.kind() == SyntaxKind::Range),
             env,
         );
+    }
+
+    /// The instance's port connections: a `.port(iface_inst)` actual naming
+    /// a parent interface instance where the port is interface-typed expands
+    /// to one conn per member; everything else lowers normally.
+    fn lower_inst_conns(
+        &mut self,
+        kids: &[SyntaxNode],
+        child_port_ifaces: Option<&HashMap<String, String>>,
+        env: &HashMap<String, Value>,
+    ) -> Vec<Conn> {
+        let mut conns = Vec::new();
+        for c in kids {
+            if c.kind() != SyntaxKind::PortConn {
+                continue;
+            }
+            let iface = child_port_ifaces.and_then(|pf| {
+                let name = real_children(c)
+                    .iter()
+                    .find(|k| k.kind() == SyntaxKind::Name)
+                    .map(|k| self.text(k).to_ascii_lowercase());
+                name.as_deref().and_then(|n| pf.get(n)).cloned()
+            });
+            match iface {
+                Some(ifc) => conns.extend(self.lower_iface_conn(c.clone(), &ifc)),
+                None => conns.push(self.lower_conn(c, env)),
+            }
+        }
+        conns
     }
 
     /// Push one `InstIr` per instance — an instance range `m g[3:0](a, o);`
@@ -182,6 +215,101 @@ impl<'a> Lower<'a> {
             (Some(n), None) => Conn::ByName(n),
             (None, None) => Conn::Positional(Expr::Lit(Value::x(1))),
         }
+    }
+}
+
+impl<'a> Lower<'a> {
+    /// Lower every top-level `interface` node into a template
+    /// (`self.interfaces`), before any module: interface-typed ports and
+    /// interface instances in any module resolve against these. Interface
+    /// functions register under `iface::name` like package functions.
+    pub(super) fn register_interface_templates(&mut self, children: &[SyntaxNode]) {
+        for child in children {
+            if child.kind() != SyntaxKind::Interface {
+                continue;
+            }
+            let ir = self.lower_module(child);
+            for f in &ir.functions {
+                self.funcs_all
+                    .entry(format!("{}::{}", ir.name, f.name).to_ascii_lowercase())
+                    .or_default()
+                    .push(f.clone());
+            }
+            self.interfaces.insert(ir.name.clone(), ir);
+        }
+    }
+
+    /// An interface instance `count_if bus_i();` expands the interface's
+    /// member signals into flat signals named `bus_i.member` in the
+    /// instantiating module (no InstIr). Member mem/real configurations
+    /// carry over; the member names register immediately so later items
+    /// (`bus_i.req = 1'b1;`) resolve.
+    fn lower_iface_instance(&mut self, module: &mut ModuleIr, iface: &str, inst_name: &str) {
+        let Some(tpl) = self.interfaces.get(iface).cloned() else {
+            return;
+        };
+        for m in &tpl.signals {
+            let name = format!("{}.{}", inst_name, m.name);
+            let id = module.signals.len() as SigId;
+            module.signals.push(SignalIr {
+                name: name.clone(),
+                width: m.width,
+                kind: m.kind,
+                init: m.init.clone(),
+                mem: m.mem,
+                signed: m.signed,
+                res_fn: m.res_fn.clone(),
+            });
+            self.names.insert(name, id);
+        }
+        self.iface_insts
+            .insert(inst_name.to_string(), tpl.name.clone());
+    }
+
+    /// `.bus(bus_i)` connected to an interface-typed port of the child:
+    /// expands to one Named conn per interface member, `.bus.member` ← the
+    /// parent's matching interface-instance signal. The actual must name a
+    /// parent interface instance of the same interface type.
+    fn lower_iface_conn(&mut self, c: SyntaxNode, iface: &str) -> Vec<Conn> {
+        let kids = real_children(&c);
+        let name_pos = kids.iter().position(|k| k.kind() == SyntaxKind::Name);
+        let port = name_pos.map(|i| self.text(&kids[i])).unwrap_or_default();
+        let actual = kids
+            .iter()
+            .enumerate()
+            .find(|(i, k)| Some(*i) != name_pos && k.kind() == SyntaxKind::Name)
+            .map(|(_, k)| self.text(k));
+        let Some(actual) = actual else {
+            self.err(
+                c.span(),
+                format!("interface port '{port}' needs an interface instance actual"),
+            );
+            return Vec::new();
+        };
+        if self.iface_insts.get(&actual).map(String::as_str) != Some(iface) {
+            self.err(
+                c.span(),
+                format!("port '{port}' is an interface '{iface}' but '{actual}' is not one"),
+            );
+            return Vec::new();
+        }
+        let Some(tpl) = self.interfaces.get(iface).cloned() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for m in &tpl.signals {
+            let pname = format!("{}.{}", port, m.name);
+            let aname = format!("{}.{}", actual, m.name);
+            let Some(&id) = self.names.get(&aname) else {
+                self.err(
+                    c.span(),
+                    format!("interface instance '{actual}' has no member '{}'", m.name),
+                );
+                continue;
+            };
+            out.push(Conn::Named(pname, Expr::Sig(id)));
+        }
+        out
     }
 }
 
