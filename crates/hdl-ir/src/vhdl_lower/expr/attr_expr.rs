@@ -359,18 +359,23 @@ impl<'a> Lower<'a> {
         sa
     }
 
-    /// `sig.field[.field...]'length` — record field select on a
-    /// record-typed signal/port or record alias: the field's
-    /// packed width (first field = MSB). `None` falls through.
+    /// `sig.field[.field...]'length` / `'high` / `'low` / `'left` / `'right`
+    /// — record field select on a record-typed signal/port, record alias,
+    /// or record-typed constant/generic root. `high`/`low`/`left`/`right`
+    /// fold to the field's bit-window positions; `'length` folds to the
+    /// element count for an array-typed field (LRM: 'length of an array is
+    /// its element count — a `string(1 to 8)` field is 8, not its 64 packed
+    /// bits). `None` falls through.
     fn record_field_attr(&self, b0: &str, rest: &str, attr: &str) -> Option<Expr> {
         let path: Vec<&str> = rest.split('.').collect();
         let tn = self
             .sig_id(b0)
             .and_then(|i| self.sig_rec.get(&i).cloned())
-            .or_else(|| self.alias_rec.get(b0).cloned())?;
+            .or_else(|| self.alias_rec.get(b0).cloned())
+            .or_else(|| self.const_record_ty_of(b0))?;
         let (lsb, w) = self.record_field_offset(&tn, &path)?;
         let v = match attr {
-            "length" => w as u64,
+            "length" => self.record_field_elem_count(&tn, &path).unwrap_or(w as u64),
             "high" | "left" => (lsb + w - 1) as u64,
             _ => lsb as u64, // low | right
         };

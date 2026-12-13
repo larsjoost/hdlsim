@@ -16,11 +16,33 @@ impl<'a> Lower<'a> {
             .map(|k| self.kw(k))
             .unwrap_or_default();
         let severity = self.assert_severity(&kids, &first_kw);
-        let mut exprs: Vec<Expr> = kids
-            .iter()
-            .filter(|k| is_expr_node(k.kind()))
-            .map(|k| self.lower_expr(k, &self.consts.clone()))
-            .collect();
+        // The report/assert message is type string (LRM 10.2/10.5), so a
+        // string literal in it (`report tag & "-";`) is ASCII text, not a
+        // 1-bit metalue vector. This stays narrower than `str_ctx`: nested
+        // call arguments (`boolean'image(unk = '1')`) keep their scalar
+        // semantics, and the condition keeps the plain context entirely —
+        // `if slv = "0001"` compares 1-bit-per-character vectors.
+        let mut after_report = false;
+        let mut exprs: Vec<Expr> = Vec::new();
+        for k in kids {
+            if k.kind() == SyntaxKind::Ident {
+                let kw = self.kw(&k);
+                if kw == "report" {
+                    after_report = true;
+                } else if kw == "severity" {
+                    after_report = false;
+                }
+            }
+            if !is_expr_node(k.kind()) {
+                continue;
+            }
+            let saved = self.report_ctx;
+            if after_report {
+                self.report_ctx = true;
+            }
+            exprs.push(self.lower_expr(&k, &self.consts.clone()));
+            self.report_ctx = saved;
+        }
         if !severity.is_empty() {
             exprs.push(Expr::Lit(string_value(&severity)));
         }
