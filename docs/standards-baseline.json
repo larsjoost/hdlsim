@@ -1,7 +1,7 @@
 {
   "cognitive_complexity": {},
   "module_lines": {
-    "crates/hdl-syntax/src/verilog/parser.rs": 822,
+    "crates/hdl-syntax/src/verilog/parser.rs": 780,
     "crates/hdlsim/src/commands/lsp.rs": 650,
     "crates/hdlsim/src/tcl.rs": 627
   },
