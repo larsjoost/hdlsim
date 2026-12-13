@@ -53,10 +53,16 @@ fn run_tb() -> (String, String) {
     )
 }
 
+fn assert_rows(stdout: &str, stderr: &str, rows: &[(&str, &str)], msg: &str) {
+    for (row, why) in rows {
+        assert!(stdout.contains(row), "{msg}: {why}\n{stdout}{stderr}");
+    }
+}
+
 #[test]
 fn subprogram_loop_exit_and_next_take_effect() {
     let (stdout, stderr) = run_tb();
-    for (row, why) in [
+    let rows: [(&str, &str); 7] = [
         (
             "R1: true",
             "a bare EXIT inside a FUNCTION's downto for-loop must end the \
@@ -93,15 +99,13 @@ fn subprogram_loop_exit_and_next_take_effect() {
              sign bit and EXITing must return the FIRST hit (20), not the \
              last (17)",
         ),
-    ] {
-        assert!(
-            stdout.contains(row),
-            "loop control inside a subprogram body must take effect: {why}\
-             \n{}{}",
-            stdout,
-            stderr
-        );
-    }
+    ];
+    assert_rows(
+        &stdout,
+        &stderr,
+        &rows,
+        "loop control inside a subprogram body must take effect",
+    );
     assert!(
         stdout.contains("SUBPROGRAM_LOOP_EXIT_DONE"),
         "the fixture must run to completion\n{stdout}{stderr}"
@@ -111,7 +115,7 @@ fn subprogram_loop_exit_and_next_take_effect() {
 #[test]
 fn subprogram_loop_exit_controls_pass() {
     let (stdout, stderr) = run_tb();
-    for (row, why) in [
+    let rows: [(&str, &str); 3] = [
         (
             "R7: true",
             "a RETURN inside a FUNCTION loop (control) must return from \
@@ -127,12 +131,11 @@ fn subprogram_loop_exit_controls_pass() {
             "an EXIT inside an IF inside a PROCESS ascending-loop (control) \
              must end the loop after one iteration",
         ),
-    ] {
-        assert!(
-            stdout.contains(row),
-            "subprogram-loop-exit control row must hold: {why}\n{}{}",
-            stdout,
-            stderr
-        );
-    }
+    ];
+    assert_rows(
+        &stdout,
+        &stderr,
+        &rows,
+        "subprogram-loop-exit control row must hold",
+    );
 }
