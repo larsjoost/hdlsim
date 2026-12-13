@@ -240,6 +240,29 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// True when `e`'s chain root resolves to a signal: composite
+    /// element/subarray shapes (`m(0)(i)`) route through the structural
+    /// walk, while constant and literal roots keep the established call
+    /// lowering (`lower_const_array_index` normalizes and type-marks
+    /// constant-table reads, which the structural walk does not
+    /// reproduce).
+    pub(super) fn chain_root_is_signal(
+        &self,
+        e: &SyntaxNode,
+        env: &HashMap<String, Value>,
+    ) -> bool {
+        matches!(
+            self.resolve_chain_root(e, env),
+            Some((
+                ChainRoot::Walk {
+                    cur: Expr::Sig(_),
+                    ..
+                },
+                _
+            ))
+        )
+    }
+
     /// Apply a record-field select segment: narrow the current expression to
     /// the field's bit range (fields packed first-declared = MSB) and step
     /// the type to the field's. The effective index dims come from the

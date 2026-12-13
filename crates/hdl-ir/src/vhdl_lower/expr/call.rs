@@ -10,15 +10,20 @@ use super::*;
 
 impl<'a> Lower<'a> {
     pub(super) fn lower_call(&mut self, e: &SyntaxNode, env: &HashMap<String, Value>) -> Expr {
-        // An indexed chain rooted at a signal/constant/alias (`m(0)(i)`,
-        // `arr(i).field`, `m(2)`) folds to nested Calls, and the callee
-        // extraction below reads the FIRST Name child — for a call-of-call
-        // that is an index argument, not the callee. The structural chain
-        // walker handles these shapes (read and assign target alike); it
-        // rejects function roots itself, so real calls fall through
-        // unchanged.
-        if let Some(ex) = self.lower_selected_chain(e, env) {
-            return ex;
+        // An indexed chain rooted at a SIGNAL (`m(0)(i)`, `arr(i).field`,
+        // `m(2)`) folds to nested Calls, and the callee extraction below
+        // reads the FIRST Name child — for a call-of-call that is an index
+        // argument, not the callee. The structural chain walker handles
+        // these shapes (read and assign target alike). Inside a subprogram
+        // body every local is a slot signal, so a signal-looking root is a
+        // formal, function-local constant, or local array — the established
+        // call lowering owns those (`lower_const_array_index` normalizes and
+        // type-marks constant-table reads, which the structural walk does
+        // not reproduce); the walk serves module-level composite chains.
+        if self.fn_open_slot_lens.is_empty() && self.chain_root_is_signal(e, env) {
+            if let Some(ex) = self.lower_selected_chain(e, env) {
+                return ex;
+            }
         }
         let kids = real_children(e);
         // `integer'image(x)` arrives as Call(Attr(Name integer, 'image), args).
