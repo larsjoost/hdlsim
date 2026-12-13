@@ -105,11 +105,15 @@ impl Simulator {
             Expr::Sel { e, msb, lsb } => self.assign_slice(e, msb, lsb, v, locals),
             Expr::Concat(parts) => self.assign_concat(parts, v, locals),
             // `$const_idx(base, i, w)` — an element of an indexed row of a
+            // `$const_idx(base, i, w)` — an element of an indexed row of a
             // two-level array whose dims come from the type chain
-            // (`stage_array(0)(2) <= v`): the element spans bits
-            // `[i*w, (i+1)*w-1]` of the base span, so it is a slice write
-            // with constant bounds (a memory-row base routes to the
-            // mem-slice write in `assign_slice`).
+            // (`stage_array(0)(2) <= v`): the element is a slice write with
+            // constant bounds (a memory-row base routes to the mem-slice
+            // write in `assign_slice`). A flat (non-mem) base mirrors the
+            // read path `eval_const_idx`: element `i` occupies the TOP
+            // slice of the base span (first element = most significant,
+            // the record/array packing rule) — a bottom-anchored write
+            // lands the stores mirrored on process-variable slots.
             Expr::Call { name, args, .. } if name == "$const_idx" => {
                 let [b, i, w] = args.as_slice() else {
                     return false;
@@ -123,8 +127,18 @@ impl Simulator {
                 if ew == 0 {
                     return false;
                 }
-                let lo = idx as usize * ew as usize;
-                let hi = lo + ew as usize - 1;
+                let flat_sig = matches!(b, Expr::Sig(s) if !self.is_mem[*s as usize]);
+                let (lo, hi) = if flat_sig {
+                    let total = self.expr_width(b, locals);
+                    let top = (idx as usize + 1) * ew as usize;
+                    if top > total {
+                        return false;
+                    }
+                    (total - top, total - idx as usize * ew as usize - 1)
+                } else {
+                    let lo = idx as usize * ew as usize;
+                    (lo, lo + ew as usize - 1)
+                };
                 let msb = Expr::Lit(Value::from_u64(32, hi as u64));
                 let lsb = Expr::Lit(Value::from_u64(32, lo as u64));
                 self.assign_slice(b, &msb, &lsb, v, locals)
