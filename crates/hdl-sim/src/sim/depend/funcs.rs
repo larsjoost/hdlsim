@@ -2,8 +2,10 @@
 //! (`sim/depend.rs`): purity and global-signal reads of every
 //! `flat.functions` body, computed once per run. A call to a pure function
 //! is classifiable — its dependence is the arguments' union the callee's
-//! global reads; anything with side effects (global writes, waits, calls to
-//! impure/unknown/system callees) stays eager.
+//! global reads; anything with value-affecting side effects (global writes,
+//! waits, calls to impure/unknown callees) stays eager. Transcript-only
+//! `report`/`assert` syscalls do not taint: they fire when the equivalent
+//! process runs (LRM 11.6), exactly the worklist's wake rule.
 //!
 //! Child module of `sim::depend` so it can read the kernel's private
 //! fields, the same pattern as `sim/bytecode/compile.rs`.
@@ -53,7 +55,10 @@ impl Simulator {
             || calls
                 .iter()
                 .any(|name| match self.funcs.get(&name.to_ascii_lowercase()) {
-                    None => true,
+                    // A kernel-internal pure builtin (`$const_idx` and
+                    // friends) is a value computation, not a callee: it
+                    // neither taints nor adds reads.
+                    None => !kernel_pure_builtin(name),
                     Some(cands) => cands.iter().any(|&c| !deps[c].pure),
                 })
     }
@@ -249,9 +254,45 @@ fn scan_assign(lhs: &Expr, rhs: &Expr, calls: &mut Vec<String>, driven: &mut Vec
 }
 
 /// A system call is a potential side effect; its arguments are reads.
+/// `report`/`assert` are value-inert (see [`value_inert_syscall`]): their
+/// name is not pushed, so a function containing one keeps its static read
+/// dependence — but the arguments' nested calls are still checked, so a
+/// genuinely value-affecting callee inside the message still taints.
 fn scan_syscall(name: &str, args: &[Expr], calls: &mut Vec<String>) {
-    calls.push(name.to_string());
+    if !value_inert_syscall(name) {
+        calls.push(name.to_string());
+    }
     for a in args {
         expr_calls(a, calls);
     }
+}
+
+/// SysCalls whose only side effect is the transcript: they never change the
+/// function's return value, and the concurrent statement's equivalent
+/// process (LRM 11.6) runs the report exactly once per read-signal event —
+/// which is the worklist's own wake rule. A transcript-only statement must
+/// not force the eager classification (re-evaluate every wavefront): that
+/// multiplies the report/assert firings beyond what the LRM pins down
+/// (census tb_float_atan's zero-guard assert fired ~470× instead of once).
+/// `uniform` is deliberately absent — its value depends on hidden RNG state
+/// no read set covers, so it stays eager.
+fn value_inert_syscall(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "report" || n == "assert"
+}
+
+/// Kernel-internal expression builtins the lowerer emits as `$`-prefixed
+/// calls (`$const_idx` is a flattened-constant array read, `$array_size` an
+/// array 'length, `$real_image` a real'image). Users cannot write `$` in an
+/// identifier, so the prefix marks them as kernel value computations: they
+/// read only their arguments and can neither taint purity nor hide a global
+/// read. The list is closed — a `$`-name outside it (e.g. `$now`, which
+/// changes between calls, or `$textio_write`, which writes files) keeps the
+/// conservative eager classification, and so does any future builtin until
+/// it is added here with the same argument.
+pub(super) fn kernel_pure_builtin(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "$const_idx" | "$array_size" | "$real_image"
+    )
 }
