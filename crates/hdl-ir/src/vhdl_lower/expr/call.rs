@@ -10,6 +10,16 @@ use super::*;
 
 impl<'a> Lower<'a> {
     pub(super) fn lower_call(&mut self, e: &SyntaxNode, env: &HashMap<String, Value>) -> Expr {
+        // An indexed chain rooted at a signal/constant/alias (`m(0)(i)`,
+        // `arr(i).field`, `m(2)`) folds to nested Calls, and the callee
+        // extraction below reads the FIRST Name child — for a call-of-call
+        // that is an index argument, not the callee. The structural chain
+        // walker handles these shapes (read and assign target alike); it
+        // rejects function roots itself, so real calls fall through
+        // unchanged.
+        if let Some(ex) = self.lower_selected_chain(e, env) {
+            return ex;
+        }
         let kids = real_children(e);
         // `integer'image(x)` arrives as Call(Attr(Name integer, 'image), args).
         // The argument may itself be an attribute (`sig'last_value`, …), so
