@@ -9,7 +9,8 @@
 use super::Simulator;
 use crate::events::SimEvent;
 use hdl_ir::elab::FlatSigId;
-use hdl_ir::value::Value;
+use hdl_ir::value::{Value, V0, V1, VX};
+use hdl_ir::Expr;
 
 impl Simulator {
     /// True while the signal's most recent change is current: LRM 8.1
@@ -224,5 +225,44 @@ impl Simulator {
             return Value::x(w.saturating_mul(depth));
         }
         Value::concat_resized(m, w)
+    }
+
+    /// `rising_edge(sig)` / `falling_edge(sig)` (and the lowered `posedge`/
+    /// `negedge` probes): true only in the delta the change took effect —
+    /// see `edge_current` for the epoch rule.
+    pub(super) fn eval_edge(&self, e: &Expr, locals: Option<&Vec<Value>>, rising: bool) -> Value {
+        let v = self.eval_tree(e, locals);
+        let i = match e {
+            Expr::Sig(s) => *s as usize,
+            _ => return Value::x(1),
+        };
+        let cur = v.bit(0);
+        let prev = if i < self.prev.len() {
+            self.prev[i].bit(0)
+        } else {
+            VX
+        };
+        let hit = if rising {
+            cur == V1 && prev == V0
+        } else {
+            cur == V0 && prev == V1
+        };
+        Value::from_u64(1, (self.edge_current(i) && hit) as u64)
+    }
+
+    /// `sig'last_value` (`Expr::Prev`): the value before the current delta.
+    pub(super) fn eval_prev(&self, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
+        let v = self.eval_tree(e, locals);
+        match e {
+            Expr::Sig(s) => {
+                let i = *s as usize;
+                if i < self.prev.len() {
+                    self.prev[i].clone()
+                } else {
+                    v
+                }
+            }
+            _ => v,
+        }
     }
 }

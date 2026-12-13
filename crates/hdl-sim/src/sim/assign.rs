@@ -104,6 +104,31 @@ impl Simulator {
             Expr::Idx { e, i } => self.assign_indexed(e, i, v, locals),
             Expr::Sel { e, msb, lsb } => self.assign_slice(e, msb, lsb, v, locals),
             Expr::Concat(parts) => self.assign_concat(parts, v, locals),
+            // `$const_idx(base, i, w)` — an element of an indexed row of a
+            // two-level array whose dims come from the type chain
+            // (`stage_array(0)(2) <= v`): the element spans bits
+            // `[i*w, (i+1)*w-1]` of the base span, so it is a slice write
+            // with constant bounds (a memory-row base routes to the
+            // mem-slice write in `assign_slice`).
+            Expr::Call { name, args, .. } if name == "$const_idx" => {
+                let [b, i, w] = args.as_slice() else {
+                    return false;
+                };
+                let (Some(idx), Some(ew)) = (
+                    self.eval_expr(i, locals).to_u64(),
+                    self.eval_expr(w, locals).to_u64(),
+                ) else {
+                    return false;
+                };
+                if ew == 0 {
+                    return false;
+                }
+                let lo = idx as usize * ew as usize;
+                let hi = lo + ew as usize - 1;
+                let msb = Expr::Lit(Value::from_u64(32, hi as u64));
+                let lsb = Expr::Lit(Value::from_u64(32, lo as u64));
+                self.assign_slice(b, &msb, &lsb, v, locals)
+            }
             _ => false,
         };
         self.stable_trees.set(saved_stable);
