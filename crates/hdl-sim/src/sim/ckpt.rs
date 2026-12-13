@@ -8,6 +8,7 @@
 //!
 //! Child module of `sim` so it can read/write the kernel's private fields.
 
+use super::nba_merge::NbaTxn;
 use super::{Ev, Frame, ProcRt, Simulator};
 use hdl_ir::elab::Flat;
 use hdl_ir::{Edge, EdgeKind, Expr, ShapeBind};
@@ -16,7 +17,9 @@ const MAGIC: &[u8; 8] = b"HDLCKPT1";
 /// Bumped for every wire-layout change to the serialized `Expr`/IR shape
 /// (10: `ShapeBind.dims` + `FormalShape.dims` — multi-dimensional
 /// subprogram-formal shape binding).
-const FORMAT_VERSION: u32 = 10;
+/// (11: pending NBA transactions became one tagged list `NbaTxn` —
+/// same-delta transaction merge.)
+const FORMAT_VERSION: u32 = 11;
 
 mod codec;
 mod ir;
@@ -204,6 +207,18 @@ fn r_frame(r: &mut R, max_list: u32) -> Result<Frame, String> {
     })
 }
 
+/// An optional driver proc id — the common trailing field of the
+/// transaction events (`w_ev`, `save_run_queues`).
+fn w_opt_u32(w: &mut W, v: Option<u32>) {
+    w.bool(v.is_some());
+    if let Some(x) = v {
+        w.u32(x);
+    }
+}
+fn r_opt_u32(r: &mut R) -> Result<Option<u32>, String> {
+    Ok(if r.bool()? { Some(r.u32()?) } else { None })
+}
+
 fn w_ev(w: &mut W, e: &Ev) {
     match e {
         Ev::Resume(pid) => {
@@ -214,19 +229,13 @@ fn w_ev(w: &mut W, e: &Ev) {
             w.u8(1);
             w.u32(*sig);
             w.value(v);
-            w.bool(drv.is_some());
-            if let Some(d) = drv {
-                w.u32(*d);
-            }
+            w_opt_u32(w, *drv);
         }
         Ev::NbaExpr(lhs, v, drv) => {
             w.u8(2);
             w_expr(w, lhs);
             w.value(v);
-            w.bool(drv.is_some());
-            if let Some(d) = drv {
-                w.u32(*d);
-            }
+            w_opt_u32(w, *drv);
         }
         Ev::WaitTimeout(pid, gen) => {
             w.u8(3);
@@ -239,18 +248,8 @@ fn r_ev(r: &mut R) -> Result<Ev, String> {
     match r.u8()? {
         0 => Ok(Ev::Resume(r.u32()?)),
         3 => Ok(Ev::WaitTimeout(r.u32()?, r.u64()?)),
-        1 => {
-            let sig = r.u32()?;
-            let v = r.value()?;
-            let drv = if r.bool()? { Some(r.u32()?) } else { None };
-            Ok(Ev::Nba(sig, v, drv))
-        }
-        2 => {
-            let lhs = r_expr(r)?;
-            let v = r.value()?;
-            let drv = if r.bool()? { Some(r.u32()?) } else { None };
-            Ok(Ev::NbaExpr(lhs, v, drv))
-        }
+        1 => Ok(Ev::Nba(r.u32()?, r.value()?, r_opt_u32(r)?)),
+        2 => Ok(Ev::NbaExpr(r_expr(r)?, r.value()?, r_opt_u32(r)?)),
         t => Err(format!("bad Ev tag {}", t)),
     }
 }

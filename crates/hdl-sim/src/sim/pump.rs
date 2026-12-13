@@ -8,6 +8,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
+use super::nba_merge::{NbaGroup, NbaPlan, NbaTxn};
 use super::stop;
 use super::{Ev, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
@@ -400,26 +401,38 @@ impl Simulator {
     /// Apply the collected NBA writes (whole-signal and part-select/memory),
     /// keeping the writer's proc id for driver tracing. Returns true when a
     /// region was applied (the pump restarts its iteration).
-    fn apply_nba_region(&mut self) -> bool {
-        if self.nba.is_empty() && self.nba_exprs.is_empty() {
+    ///
+    /// Same-delta merge (LRM 8.4.1 projected waveforms, see
+    /// `sim/nba_merge.rs`): consecutive transactions from one driver on one
+    /// flat signal fold into one signal update — a later transaction
+    /// replaces earlier ones over the range it covers, so the last
+    /// transaction scheduled for each element wins and superseded
+    /// intermediates are never observable. Other shapes and other drivers'
+    /// transactions apply in schedule order between the merged groups.
+    pub(super) fn apply_nba_region(&mut self) -> bool {
+        if self.nba.is_empty() {
             return false;
         }
         let saved_in_nba = self.in_nba.replace(true);
-        let nba = std::mem::take(&mut self.nba);
-        for (sig, v, drv) in nba {
+        let batch = std::mem::take(&mut self.nba);
+        let mut open: Option<NbaGroup> = None;
+        for (n, txn) in batch.into_iter().enumerate() {
             if self.stop_requested() {
                 break;
             }
-            self.cur_proc = drv;
-            self.apply_whole_assign(sig, v);
-        }
-        let exprs = std::mem::take(&mut self.nba_exprs);
-        for (n, (lhs, v, drv)) in exprs.into_iter().enumerate() {
-            if self.stop_requested() {
-                break;
+            match self.nba_plan(txn) {
+                NbaPlan::Fold { drv, sig, overlay } => self.nba_fold(&mut open, drv, sig, overlay),
+                NbaPlan::Whole(sig, v, drv) => {
+                    self.nba_flush(&mut open);
+                    self.cur_proc = drv;
+                    self.apply_whole_assign(sig, v);
+                }
+                NbaPlan::Target(lhs, v, drv) => {
+                    self.nba_flush(&mut open);
+                    self.cur_proc = drv;
+                    self.assign_to(&lhs, v, None);
+                }
             }
-            self.cur_proc = drv;
-            self.assign_to(&lhs, v, None);
             // A large scheduled batch can run for minutes; report
             // progress from inside it (the pump-top checks only run
             // between batches).
@@ -427,6 +440,7 @@ impl Simulator {
                 self.maybe_heartbeat();
             }
         }
+        self.nba_flush(&mut open);
         self.cur_proc = None;
         self.in_nba.set(saved_in_nba);
         true
@@ -498,8 +512,8 @@ impl Simulator {
                     self.activate(pid);
                 }
                 Ev::WaitTimeout(pid, gen) => self.wait_timeout(pid, gen),
-                Ev::Nba(sig, v, drv) => self.nba.push((sig, v, drv)),
-                Ev::NbaExpr(lhs, v, drv) => self.nba_exprs.push((lhs, v, drv)),
+                Ev::Nba(sig, v, drv) => self.nba.push(NbaTxn::Nba(sig, v, drv)),
+                Ev::NbaExpr(lhs, v, drv) => self.nba.push(NbaTxn::NbaExpr(lhs, v, drv)),
             }
         }
         // Recycle the emptied list instead of freeing it (bounded pool).

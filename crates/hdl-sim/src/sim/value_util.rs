@@ -118,6 +118,29 @@ pub(super) fn eq_strict(a: &Value, b: &Value) -> bool {
     a.binop(BinOp::EqStrict, b).to_u64() == Some(1)
 }
 
+/// Clamp an evaluated slice's bounds to a signal's width — the shared
+/// shape of every slice write and the NBA merge's range classification.
+/// Mirrors the read path (`Value::slice`): clamp a reversed or oversized
+/// dynamic slice instead of letting `msb - lsb` wrap. A reversed dynamic
+/// bound (`sig(0 downto j)` with j>0) underflowed to usize::MAX here once
+/// and the bit loop spun forever inside one call — unreachable by any
+/// pump-level interrupt check.
+///
+/// `None` for a well-formed slice entirely beyond the signal's width:
+/// no storage to change — callers drop the write instead of clamping it
+/// onto the top bit (two clamped half-writes with different sources
+/// would otherwise fight every fixpoint sweep and trip the
+/// combinational-loop guard on an acyclic assign graph — a top signal
+/// left narrow by an unbound generic, connected to a default-width
+/// child port).
+pub(super) fn clamp_slice_bounds(msb: usize, lsb: usize, len: usize) -> Option<(usize, usize)> {
+    if msb >= lsb && lsb >= len {
+        return None;
+    }
+    let msb = msb.min(len.saturating_sub(1));
+    Some((msb, lsb.min(msb)))
+}
+
 pub(super) fn lhs_sig(e: &Expr) -> Option<FlatSigId> {
     match e {
         Expr::Sig(s) => Some(*s),

@@ -5,6 +5,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/probe.rs`.
 
+use super::value_util::clamp_slice_bounds;
 use super::Simulator;
 use hdl_ir::elab::FlatSigId;
 use hdl_ir::{BinOp, Expr, UnOp, Value};
@@ -225,25 +226,13 @@ impl Simulator {
             Expr::Sig(s) => *s as FlatSigId,
             _ => return false,
         };
-        // Mirror the read path (`Value::slice`): clamp a reversed or
-        // oversized dynamic slice instead of letting `msb - lsb`
-        // wrap. A reversed dynamic bound (`sig(0 downto j)` with j>0)
-        // underflowed to usize::MAX here and the bit loop spun
-        // forever inside one call — unreachable by any pump-level
-        // interrupt check.
         let len = self.vals[sig as usize].width();
-        // A well-formed slice entirely beyond the signal's width has
-        // no storage to change: drop the write instead of clamping
-        // it onto the top bit — two clamped half-writes with
-        // different sources would otherwise fight every fixpoint
-        // sweep and trip the combinational-loop guard on an acyclic
-        // assign graph (a top signal left narrow by an unbound
-        // generic, connected to a default-width child port).
-        if msb >= lsb && lsb >= len {
+        // Clamp exactly like the merge's range classification
+        // (`clamp_slice_bounds`), so a bound shape the standard path
+        // drops is never folded either.
+        let Some((msb, lsb)) = clamp_slice_bounds(msb, lsb, len) else {
             return false;
-        }
-        let msb = msb.min(len.saturating_sub(1));
-        let lsb = lsb.min(msb);
+        };
         let mut cur = self.vals[sig as usize].clone();
         let v = v.resize(msb - lsb + 1);
         for j in 0..=(msb - lsb) {

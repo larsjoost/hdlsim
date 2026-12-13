@@ -40,6 +40,7 @@ mod image;
 mod introspect;
 mod local_slot;
 mod memfile;
+mod nba_merge;
 mod observe;
 pub mod par;
 mod resolve_net;
@@ -80,8 +81,7 @@ enum Ev {
     Resume(u32),
     /// `wait until ... for T` timeout: pop the process's `WaitUntilCheck` frame and resume it — but only if the frame's wake token matches (`gen`); stale timeouts after an identical earlier wait are ignored.
     WaitTimeout(u32, u64),
-    /// A delayed signal transaction (VHDL `s <= v after t;`) landing at a
-    /// time: applied in that time's NBA region.
+    /// A delayed signal transaction (`s <= v after t;`) landing at a time.
     Nba(FlatSigId, Value, Option<u32>),
     /// Delayed part-write (indexed/sliced target) landing at a time.
     NbaExpr(Expr, Value, Option<u32>),
@@ -205,7 +205,8 @@ pub struct Simulator {
     mems: Vec<Vec<Value>>, // per memory signal: mems[sig] if is_mem
     is_mem: Vec<bool>,
     active: VecDeque<u32>,
-    nba: Vec<(FlatSigId, Value, Option<u32>)>,
+    /// Pending same-delta NBA transactions in scheduling order (see `sim/nba_merge.rs`).
+    nba: Vec<nba_merge::NbaTxn>,
     time_events: BTreeMap<u64, Vec<Ev>>,
     /// Recycled per-timestamp event lists: `advance_time` returns the
     /// consumed Vec here and `push_time_event` reuses it, so a clocked run
@@ -346,8 +347,6 @@ pub struct Simulator {
     /// The first cause that ended the run (`sim/stop.rs`); the CLI's
     /// summary reports it. First site to note wins.
     stop_cause: Option<stop::StopReason>,
-    /// Deferred NBA writes to non-scalar targets (part-selects, memories).
-    nba_exprs: Vec<(Expr, Value, Option<u32>)>,
     /// Process currently executing (for driver tracing); `None` outside
     /// processes, `Some(u32::MAX)` while re-evaluating continuous assigns.
     cur_proc: Option<u32>,
