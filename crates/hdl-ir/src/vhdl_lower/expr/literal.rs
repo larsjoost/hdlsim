@@ -180,14 +180,15 @@ impl<'a> Lower<'a> {
 
     /// String literal: a string of bit characters is a std_logic_vector
     /// value (`"0000"`), unless the literal sits in a string-typed object's
-    /// initializer, where the characters are ASCII text. `None` when `t` is
-    /// not a string literal.
+    /// initializer, where the characters are ASCII text. Report/assert
+    /// messages (`report_ctx`) force text too: the message is type string.
+    /// `None` when `t` is not a string literal.
     fn string_literal_value(&self, t: &str) -> Option<Expr> {
         if !t.starts_with('"') {
             return None;
         }
         let inner = t.trim_matches('"').replace("\"\"", "\"");
-        if !self.str_ctx && is_std_logic_text(&inner) {
+        if !self.str_ctx && !self.report_ctx && is_std_logic_text(&inner) {
             return Some(self.std_logic_string_value(&inner));
         }
         Some(self.text_string_value(&inner))
