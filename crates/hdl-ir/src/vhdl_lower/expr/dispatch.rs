@@ -7,6 +7,7 @@
 //! reproducing the match's fall-through.
 
 use super::*;
+use crate::vhdl_lower::width::remapped_sel_bounds;
 use hdl_syntax::expect_invariant;
 
 impl<'a> Lower<'a> {
@@ -159,7 +160,25 @@ impl<'a> Lower<'a> {
                     .iter()
                     .map(|&(lo, n)| (Expr::Sig(lo), Expr::Sig(n)))
                     .collect();
-                return Some(self.fold_flat_index(base, args, &pairs));
+                // The fold yields a flat element POSITION; a formal's frame
+                // image is canonical (element 'left at the MSB end), so the
+                // position wraps in a direction-independent window — the
+                // same wrap a 1-D formal's `elem_sel` produces.
+                let flat = self.fold_flat_args(args, &pairs);
+                let ew = self.sig_elem.get(&base).copied().unwrap_or(1).max(1) as u64;
+                let (msb, lsb) = remapped_sel_bounds(
+                    self.slot_width_expr(base),
+                    ew,
+                    0,
+                    true,
+                    flat.clone(),
+                    flat,
+                );
+                return Some(Expr::Sel {
+                    e: Box::new(Expr::Sig(base)),
+                    msb: Box::new(msb),
+                    lsb: Box::new(lsb),
+                });
             }
         }
         let dims = self.sig_dims.get(&base).cloned()?;
@@ -175,15 +194,17 @@ impl<'a> Lower<'a> {
                 )
             })
             .collect();
-        Some(self.fold_flat_index(base, args, &pairs))
+        Some(Expr::Idx {
+            e: Box::new(Expr::Sig(base)),
+            i: Box::new(self.fold_flat_args(args, &pairs)),
+        })
     }
 
     /// The fold body shared by the static (literal) and shape-bound
     /// (hidden-slot) dimension sources: each step multiplies the
     /// accumulated flat index by this dimension's size and adds the
-    /// rebased argument, then one raw `Idx` reads/writes that flat
-    /// position.
-    fn fold_flat_index(&self, base: SigId, args: &[Expr], pairs: &[(Expr, Expr)]) -> Expr {
+    /// rebased argument, yielding the flat element position.
+    fn fold_flat_args(&self, args: &[Expr], pairs: &[(Expr, Expr)]) -> Expr {
         let mut flat: Option<Expr> = None;
         for (arg, (lo, n)) in args.iter().zip(pairs.iter()) {
             let a = Expr::Bin {
@@ -204,13 +225,10 @@ impl<'a> Lower<'a> {
                 },
             });
         }
-        Expr::Idx {
-            e: Box::new(Expr::Sig(base)),
-            i: Box::new(expect_invariant!(
-                flat,
-                "dims.len() == args.len() and args is non-empty, so the fold assigned flat",
-            )),
-        }
+        expect_invariant!(
+            flat,
+            "dims.len() == args.len() and args is non-empty, so the fold assigned flat"
+        )
     }
 
     /// Shift/rotate function forms from std_logic_arith & co.
