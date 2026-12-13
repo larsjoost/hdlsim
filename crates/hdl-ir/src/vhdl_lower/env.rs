@@ -287,13 +287,13 @@ pub(super) struct Lower<'a> {
     /// FuncIrs lowered inside protected bodies / ctor — drained into the
     /// enclosing package's or module's function list.
     pub(super) pending_funcs: Vec<FuncIr>,
-    /// Memoized `call_suspends` results (lowercase designator → whether any
-    /// overload suspends transitively, plus the designators the producing
-    /// scan consulted). Valid only for path-free (top-level) entries;
-    /// `invalidate_suspends_for` drops exactly the entries a registry
-    /// mutation can change — the answer depends solely on the consulted
-    /// bodies, which register as lowering proceeds.
-    pub(super) suspends_cache: HashMap<String, crate::vhdl_lower::call_refs::SuspEntry>,
+    /// Suspension call graph over the registered designators (lowercase
+    /// designator → direct suspension, edges, transitive can-reach).
+    /// Built lazily on the first `refs_misexecuted_calls` query, then
+    /// maintained incrementally by `invalidate_suspends_for` — a registry
+    /// mutation rescans only the mutated designator's own bodies, and the
+    /// monotone reachability flip propagates over reverse edges.
+    pub(super) suspends: crate::vhdl_lower::call_refs::SuspGraph,
     /// Entity currently being lowered (variant override matching).
     pub(super) cur_entity: String,
     /// Scope label for `--dump-consts` records: the package name, or the

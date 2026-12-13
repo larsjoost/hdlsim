@@ -1,5 +1,6 @@
-//! Tests for the suspend-walk memoization contract: which sub-walks
-//! memoize, what their dependence sets contain, and what a cycle taints.
+//! Tests for the suspension call-graph contract: transitive answers over
+//! the registered designators, cycle safety, O(1) queries against the
+//! built graph, and the incremental refresh a registry mutation drives.
 
 use super::*;
 use crate::ir::ArgMode;
@@ -40,14 +41,6 @@ fn fn_ir(name: &str, calls: &[&str], suspends: bool) -> FuncIr {
     }
 }
 
-fn call(name: &str) -> Expr {
-    Expr::Call {
-        name: name.to_string(),
-        args: Vec::new(),
-        shapes: Vec::new(),
-    }
-}
-
 fn funcs_of(list: &[FuncIr]) -> FuncMap {
     let mut m = FuncMap::new();
     for f in list {
@@ -58,112 +51,143 @@ fn funcs_of(list: &[FuncIr]) -> FuncMap {
     m
 }
 
-fn scan(ex: &Expr, funcs: &FuncMap, cache: &mut SuspCache) -> bool {
+/// Build the graph over `funcs` and query the call `name`.
+fn reach(funcs: &FuncMap, name: &str) -> bool {
     let funcs_ce = CeMap::new();
-    let mut visited = HashSet::new();
-    let mut consulted = HashSet::new();
-    let mut dfs = DfsPath::default();
-    expr_suspends_in(
-        ex,
-        funcs,
-        &funcs_ce,
-        cache,
-        &mut visited,
-        &mut consulted,
-        &mut dfs,
-    )
+    let mut graph = SuspGraph::default();
+    graph.ensure_built(funcs, &funcs_ce);
+    graph.can_reach(name)
 }
 
-fn entry(cache: &SuspCache, name: &str) -> Option<(bool, HashSet<String>)> {
-    cache.get(name).map(|e| (e.found, e.consulted.clone()))
+/// Build over `base`, apply `mutate` to a copy of the registry (the
+/// caller models `register_func`'s later change), note the mutation for
+/// `changed`, and query `name`.
+fn reach_after_mutation(
+    base: &FuncMap,
+    changed: &str,
+    name: &str,
+    mutate: impl Fn(&mut FuncMap),
+) -> bool {
+    let mut graph = SuspGraph::default();
+    let funcs_ce = CeMap::new();
+    graph.ensure_built(base, &funcs_ce);
+    let mut registry = base.clone();
+    mutate(&mut registry);
+    SuspGraph::note_mutation(&mut graph, changed, &registry, &funcs_ce);
+    graph.can_reach(name)
 }
 
 #[test]
-fn nested_complete_subwalks_are_memoized() {
-    // a -> b -> c, c suspends; one outermost scan walks all three, and
-    // every sub-walk is back-edge-free, so all three memoize — a later
-    // query at any depth hits the cache instead of re-walking.
+fn suspends_through_a_call_chain() {
+    // a -> b -> c, c suspends: the query at a reaches c through b.
     let funcs = funcs_of(&[
         fn_ir("a", &["b"], false),
         fn_ir("b", &["c"], false),
         fn_ir("c", &[], true),
     ]);
-    let mut cache = SuspCache::new();
-    assert!(scan(&call("a"), &funcs, &mut cache));
     for n in ["a", "b", "c"] {
-        let (found, _) = entry(&cache, n).unwrap_or_else(|| panic!("{n} memoized"));
-        assert!(found, "{n}'s answer found");
+        assert!(reach(&funcs, n), "{n} reaches the suspender");
     }
 }
 
 #[test]
-fn cycle_taints_only_below_the_back_edge_target() {
-    // x -> y -> x (cycle), y suspends. Scanning x: y's sub-walk is
-    // truncated at the back-edge to x, so y stays uncached; x is
-    // untainted (the target is x's own frame) and memoizes. A second
-    // scan of y alone hits x's entry, sees no back-edge, and memoizes.
-    let funcs = funcs_of(&[fn_ir("x", &["y"], false), fn_ir("y", &["x"], true)]);
-    let mut cache = SuspCache::new();
-    assert!(scan(&call("x"), &funcs, &mut cache));
-    assert_eq!(entry(&cache, "x").map(|(f, _)| f), Some(true), "x memoized");
-    assert!(!cache.contains_key("y"), "truncated y not memoized");
-    assert!(scan(&call("y"), &funcs, &mut cache));
-    assert_eq!(
-        entry(&cache, "y").map(|(f, _)| f),
-        Some(true),
-        "y memoized on the clean second walk"
-    );
-}
-
-#[test]
-fn self_recursive_designator_memoizes_when_nested() {
-    // a -> r, r -> r (self-recursion), r suspends. Scanning a: r's
-    // nested sub-walk hits only the self back-edge (target = r's own
-    // frame), so r is complete and memoizes with found=true.
-    let funcs = funcs_of(&[fn_ir("a", &["r"], false), fn_ir("r", &["r"], true)]);
-    let mut cache = SuspCache::new();
-    assert!(scan(&call("a"), &funcs, &mut cache));
-    assert_eq!(
-        entry(&cache, "r"),
-        Some((true, ["r"].iter().map(|s| s.to_string()).collect())),
-        "r memoized despite the self back-edge"
-    );
-}
-
-#[test]
-fn tainted_answer_is_never_memoized_even_when_true() {
-    // y2 -> x2 -> y2, and x2's suspension is only reachable through the
-    // cycle (x2 -> y2 -> x2 -> ...); y2's truncated view must not land
-    // in the cache in any walk where a back-edge targets its ancestor.
-    // y2 suspends directly here, so its own first walk (outermost) is
-    // clean and memoizes — the tainted case is the nested x2 below it.
-    let funcs = funcs_of(&[fn_ir("x2", &["y2"], false), fn_ir("y2", &["x2"], true)]);
-    let mut cache = SuspCache::new();
-    assert!(scan(&call("y2"), &funcs, &mut cache));
-    // Outermost y2: complete, memoized. x2 was truncated against y2.
-    assert_eq!(entry(&cache, "y2").map(|(f, _)| f), Some(true));
-    assert!(!cache.contains_key("x2"), "x2 truncated, not memoized");
-    // Second walk of x2 now hits y2's entry and completes cleanly.
-    assert!(scan(&call("x2"), &funcs, &mut cache));
-    assert_eq!(entry(&cache, "x2").map(|(f, _)| f), Some(true));
-}
-
-#[test]
-fn dependence_sets_stay_transitive_for_invalidation() {
-    // invalidate_suspends_for drops entries whose consulted set contains
-    // the mutated designator, so every entry must record the designators
-    // its own sub-walk entered — directly or via merged child sets.
+fn pure_chains_stay_clean() {
+    // p -> q -> r, nobody suspends.
     let funcs = funcs_of(&[
-        fn_ir("a", &["b"], false),
-        fn_ir("b", &["c"], false),
-        fn_ir("c", &[], true),
+        fn_ir("p", &["q"], false),
+        fn_ir("q", &["r"], false),
+        fn_ir("r", &[], false),
     ]);
-    let mut cache = SuspCache::new();
-    assert!(scan(&call("a"), &funcs, &mut cache));
-    let want: &[(&str, &[&str])] = &[("a", &["a", "b", "c"]), ("b", &["b", "c"]), ("c", &["c"])];
-    for (n, deps) in want {
-        let (_, got) = entry(&cache, n).unwrap_or_else(|| panic!("{n} memoized"));
-        let want: HashSet<String> = deps.iter().map(|s| s.to_string()).collect();
-        assert_eq!(got, want, "{n}'s consulted set");
+    for n in ["p", "q", "r"] {
+        assert!(!reach(&funcs, n), "{n} must stay clean");
     }
+}
+
+#[test]
+fn mutual_recursion_finds_the_suspender_and_terminates() {
+    // x -> y -> x (cycle), y suspends: both designators reach it, and
+    // the graph build terminates on the cycle.
+    let funcs = funcs_of(&[fn_ir("x", &["y"], false), fn_ir("y", &["x"], true)]);
+    for n in ["x", "y"] {
+        assert!(reach(&funcs, n), "{n} reaches the suspender");
+    }
+}
+
+#[test]
+fn self_recursion_finds_the_suspender() {
+    let funcs = funcs_of(&[fn_ir("r", &["r"], true), fn_ir("a", &["r"], false)]);
+    assert!(reach(&funcs, "a"));
+    assert!(reach(&funcs, "r"));
+}
+
+#[test]
+fn unregistered_call_is_not_a_suspender() {
+    // A call to a designator with no registered overload answers false —
+    // the forward reference has no body to suspend in.
+    let funcs = funcs_of(&[fn_ir("a", &["ghost"], false)]);
+    assert!(!reach(&funcs, "a"));
+    assert!(!reach(&funcs, "ghost"));
+}
+
+#[test]
+fn a_stub_body_does_not_suspend_until_registered() {
+    // The registered stub has a bodiless body; the query at the caller
+    // stays clean. Registering the real body (suspend) flips the caller.
+    let mut stub = fn_ir("s", &[], false);
+    stub.body = Stmt::Block(Vec::new()); // bodiless: no statements
+    let funcs = funcs_of(&[fn_ir("a", &["s"], false), stub]);
+    assert!(!reach(&funcs, "a"), "the stub alone cannot suspend");
+
+    let funcs = funcs_of(&[fn_ir("a", &["s"], false)]);
+    let flipped = reach_after_mutation(&funcs, "s", "a", |reg: &mut FuncMap| {
+        reg.entry("s".to_string())
+            .or_default()
+            .push(fn_ir("s", &[], true));
+    });
+    assert!(flipped, "the registered body flips the caller");
+}
+
+#[test]
+fn a_late_registration_flips_only_its_callers() {
+    // clean -> ghost (unregistered), dirty -> susp: registering susp
+    // must flip dirty and not clean.
+    let funcs = funcs_of(&[
+        fn_ir("clean", &["ghost"], false),
+        fn_ir("dirty", &["susp"], false),
+    ]);
+    let dirty = reach_after_mutation(&funcs, "susp", "dirty", |reg: &mut FuncMap| {
+        reg.entry("susp".to_string())
+            .or_default()
+            .push(fn_ir("susp", &[], true));
+    });
+    assert!(dirty, "dirty reaches the new suspender");
+    let clean = reach_after_mutation(&funcs, "susp", "clean", |reg: &mut FuncMap| {
+        reg.entry("susp".to_string())
+            .or_default()
+            .push(fn_ir("susp", &[], true));
+    });
+    assert!(!clean, "clean must stay clean");
+}
+
+#[test]
+fn a_procedure_call_in_a_body_counts_as_suspension() {
+    // A statement-position call the body executor would drop (a non-$
+    // SysCall) is a direct suspender; report/assert are deferrable.
+    let mut proc_caller = fn_ir("p", &[], false);
+    proc_caller.body = Stmt::Block(vec![Stmt::SysCall {
+        name: "math_randomize".to_string(),
+        args: Vec::new(),
+        shapes: Vec::new(),
+    }]);
+    let funcs = funcs_of(&[proc_caller]);
+    assert!(reach(&funcs, "p"), "a user procedure call suspends");
+
+    let mut reporter = fn_ir("q", &[], false);
+    reporter.body = Stmt::Block(vec![Stmt::SysCall {
+        name: "report".to_string(),
+        args: Vec::new(),
+        shapes: Vec::new(),
+    }]);
+    let funcs = funcs_of(&[reporter]);
+    assert!(!reach(&funcs, "q"), "report is deferrable, not suspension");
 }

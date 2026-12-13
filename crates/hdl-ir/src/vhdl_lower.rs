@@ -258,7 +258,7 @@ impl<'a> Lower<'a> {
             prot_body_ctx: None,
             sig_prot: HashMap::new(),
             pending_funcs: Vec::new(),
-            suspends_cache: HashMap::new(),
+            suspends: crate::vhdl_lower::call_refs::SuspGraph::default(),
             file_seq: 0,
             gen_path: Vec::new(),
         }
