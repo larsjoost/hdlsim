@@ -22,6 +22,12 @@ impl<'a> Lower<'a> {
         if let Some(v) = env.get(&name).or_else(|| self.gconsts.get(&name)) {
             return Expr::Lit(v.clone());
         }
+        // A flat signal whose name itself contains the dots (`bus_i.req`,
+        // an expanded interface member, or `inst.port` bridged hierarchically)
+        // resolves whole before the field-select reading below.
+        if self.sig_id(&name).is_some() {
+            return Expr::Sig(self.sig_id(&name).expect("checked above"));
+        }
         // Dotted name: struct field select, class field read, or a
         // hierarchical read of an instance port (`arb.data`).
         if let Some(dot) = name.find('.') {

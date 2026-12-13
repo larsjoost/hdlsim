@@ -206,23 +206,13 @@ impl Simulator {
         lvals.push(Value::x(f.ret_width)); // slot 0 = function name (return value)
         for (i, a) in args.iter().enumerate() {
             let w = f.slots.get(i + 1).copied().unwrap_or(1);
-            let mut v = self.eval_expr(a, locals);
-            // A memory-backed whole-signal actual reads MSB-end
-            // (`mem_flat`); the frame's image is LSB-end — reverse the
-            // element order. An actual that resolves to a caller frame
-            // slot (nested call) is already LSB-end.
-            if let Expr::Sig(s) = a {
-                let s = *s as usize;
-                let is_local = locals.is_some_and(|l| s < l.len());
-                // Only shape-bound (unconstrained) formals read their frame
-                // image LSB-end; a constrained array formal folds its
-                // element access MSB-end, matching the raw mem image —
-                // reversing it would feed that fold a flipped image.
-                let shape_bound = f.hidden.iter().any(|h| h.formal == i);
-                if !is_local && shape_bound && s < self.is_mem.len() && self.is_mem[s] {
-                    v = Self::mem_elem_reverse(&v, self.flat.signals[s].width.max(1));
-                }
-            }
+            let v = self.eval_expr(a, locals);
+            // The frame image is canonical: the same layout a whole-signal
+            // read produces, element 'left at the MSB end. Every frame
+            // addressing form decodes that layout — dynamic windows, static
+            // windows, multi-dim element folds, the whole-slot copy — so a
+            // mem-backed whole-signal actual moves in without element-order
+            // conversion, and RETURN hands slot 0 back unchanged.
             // Same rule as `run_procedure`: an actual wider than the declared
             // slot (unconstrained array-of-record formals) keeps its full
             // width — the slot is a lower bound, never a truncation. A
@@ -314,7 +304,6 @@ impl Simulator {
         // process count toward the same runaway-call budget.
         let name = self.flat.functions[fi].name.clone();
         let modes = self.flat.functions[fi].modes.clone();
-        let hidden = self.flat.functions[fi].hidden.clone();
         let body = std::sync::Arc::clone(&self.fn_bodies[fi]);
         // A bodiless procedure stub (same trap as `run_func`'s): nothing
         // runs, the call returns silently. Latch a warning.
@@ -343,7 +332,7 @@ impl Simulator {
         self.cur_fn.set(saved_fn);
         self.fn_depth.set(d - 1);
         self.fn_stack.borrow_mut().pop();
-        self.copy_back_formals(&modes, args, &lvals, &hidden, caller); // §4.3 inout/out copy-back
+        self.copy_back_formals(&modes, args, &lvals, caller); // §4.3 inout/out copy-back
     }
 
     /// Build a procedure callee frame: return slot, bound actuals (never
@@ -362,21 +351,10 @@ impl Simulator {
         lvals.push(Value::x(f.ret_width.max(1))); // slot 0 = return slot (unused)
         for (i, a) in args.iter().enumerate() {
             let w = f.slots.get(i + 1).copied().unwrap_or(1);
-            let mut v = self.eval_expr(a, caller);
-            // A memory-backed whole-signal actual reads MSB-end
-            // (`mem_flat`); a shape-bound formal's frame image is LSB-end —
-            // reverse the element order. A constrained array formal folds
-            // its element access MSB-end, matching the raw image, so it is
-            // not reversed. An actual that resolves to a caller frame slot
-            // (nested call) is already LSB-end.
-            if let Expr::Sig(s) = a {
-                let s = *s as usize;
-                let is_local = caller.is_some_and(|l| s < l.len());
-                let shape_bound = f.hidden.iter().any(|h| h.formal == i);
-                if !is_local && shape_bound && s < self.is_mem.len() && self.is_mem[s] {
-                    v = Self::mem_elem_reverse(&v, self.flat.signals[s].width.max(1));
-                }
-            }
+            let v = self.eval_expr(a, caller);
+            // The frame image is canonical (same layout a whole-signal read
+            // produces — see `func_frame`): no element-order conversion at
+            // the call boundary.
             // An actual wider than the declared slot (unconstrained string
             // parameters) keeps its full width — the slot is a lower bound,
             // never a truncation. A null-range actual keeps its zero width
