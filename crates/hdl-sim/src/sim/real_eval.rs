@@ -6,7 +6,22 @@
 
 use super::Simulator;
 use hdl_ir::value::Value;
-use hdl_ir::{BinOp, Expr};
+use hdl_ir::{BinOp, Expr, UnOp};
+
+impl Simulator {
+    /// Unary op on a real-typed operand (`-r`, `+r`, `abs(r)`): IEEE-754
+    /// negate/abs on the f64. A REAL never carries a metavalue, so unknown
+    /// bits yield the implementation-defined numeric 0.0, not an X result.
+    pub(super) fn eval_un_real(&self, op: UnOp, v: &Value) -> Value {
+        let x = v.to_f64().unwrap_or(0.0);
+        match op {
+            UnOp::Neg => Value::from_f64(-x),
+            UnOp::Pos => Value::from_f64(x),
+            UnOp::Abs => Value::from_f64(x.abs()),
+            _ => Value::x(64),
+        }
+    }
+}
 
 impl Simulator {
     /// One operand of a real-typed binop as f64: real operands decode their
