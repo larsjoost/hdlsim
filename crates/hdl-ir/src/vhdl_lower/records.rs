@@ -221,6 +221,26 @@ impl<'a> Lower<'a> {
             run += w;
         }
     }
+
+    /// Whether every field of record type `tn` is real (nested record
+    /// fields included): its values are entirely f64 words, so a
+    /// whole-value real mark cannot mislabel a non-real field.
+    pub(super) fn record_all_real(&self, tn: &str) -> bool {
+        let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
+            return false;
+        };
+        !fields.is_empty()
+            && fields.iter().all(|(fn_, _, _)| {
+                let Some(fty) = self.rec_field_ty.get(&(tn.to_string(), fn_.clone())) else {
+                    return false;
+                };
+                match self.types.get(fty) {
+                    Some(TypeInfo::Real) => true,
+                    Some(TypeInfo::Record { .. }) => self.record_all_real(fty),
+                    _ => false,
+                }
+            })
+    }
     /// Lowercase the field path and resolve its bit offset in `tn`.
     pub(super) fn field_path_offset(
         &self,
