@@ -64,28 +64,29 @@ fn save_mems(w: &mut W, sim: &Simulator) {
     }
 }
 
-/// The delta-cycle queues: active process ids, then the NBA region.
+/// The delta-cycle queues: active process ids, then the pending NBA
+/// transactions (each tagged — whole-signal write or target-expression
+/// write, same per-entry shape as `r_ev`'s Ev codec).
 fn save_run_queues(w: &mut W, sim: &Simulator) {
     w.u32(sim.active.len() as u32);
     for p in &sim.active {
         w.u32(*p);
     }
     w.u32(sim.nba.len() as u32);
-    for (sig, v, drv) in &sim.nba {
-        w.u32(*sig);
-        w.value(v);
-        w.bool(drv.is_some());
-        if let Some(d) = drv {
-            w.u32(*d);
-        }
-    }
-    w.u32(sim.nba_exprs.len() as u32);
-    for (lhs, v, drv) in &sim.nba_exprs {
-        w_expr(w, lhs);
-        w.value(v);
-        w.bool(drv.is_some());
-        if let Some(d) = drv {
-            w.u32(*d);
+    for txn in &sim.nba {
+        match txn {
+            NbaTxn::Nba(sig, v, drv) => {
+                w.u8(0);
+                w.u32(*sig);
+                w.value(v);
+                w_opt_u32(w, *drv);
+            }
+            NbaTxn::NbaExpr(lhs, v, drv) => {
+                w.u8(1);
+                w_expr(w, lhs);
+                w.value(v);
+                w_opt_u32(w, *drv);
+            }
         }
     }
 }
@@ -310,21 +311,11 @@ fn load_run_queues(r: &mut R, sim: &mut Simulator) -> Result<(), String> {
     }
     sim.nba.clear();
     for _ in 0..n {
-        let sig = r.u32()?;
-        let v = r.value()?;
-        let drv = if r.bool()? { Some(r.u32()?) } else { None };
-        sim.nba.push((sig, v, drv));
-    }
-    let n = r.u32()? as usize;
-    if n > (1 << 24) {
-        return Err("nba_exprs too large".to_string());
-    }
-    sim.nba_exprs.clear();
-    for _ in 0..n {
-        let lhs = r_expr(r)?;
-        let v = r.value()?;
-        let drv = if r.bool()? { Some(r.u32()?) } else { None };
-        sim.nba_exprs.push((lhs, v, drv));
+        sim.nba.push(match r.u8()? {
+            0 => NbaTxn::Nba(r.u32()?, r.value()?, r_opt_u32(r)?),
+            1 => NbaTxn::NbaExpr(r_expr(r)?, r.value()?, r_opt_u32(r)?),
+            t => return Err(format!("bad pending NBA transaction tag {}", t)),
+        });
     }
     Ok(())
 }

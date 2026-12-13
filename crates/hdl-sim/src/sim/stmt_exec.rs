@@ -13,6 +13,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
+use super::nba_merge::NbaTxn;
 use super::{fit_width, lhs_sig, truthy, Control, Ev, Frame, Simulator, StmtMeta};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
@@ -233,7 +234,8 @@ impl Simulator {
             if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
                 let w = self.flat.signals[sig as usize].width;
                 let v = self.convert_for_target(lhs, rhs, v, None);
-                self.nba.push((sig, fit_width(v, w), self.cur_proc));
+                self.nba
+                    .push(NbaTxn::Nba(sig, fit_width(v, w), self.cur_proc));
             } else {
                 let lhs = self.concretize_target(lhs);
                 self.nba_apply_later(lhs, v);
@@ -278,7 +280,8 @@ impl Simulator {
         if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
             let w = self.flat.signals[sig as usize].width;
             let v = self.convert_for_target(lhs, rhs, v, None);
-            self.nba.push((sig, fit_width(v, w), self.cur_proc));
+            self.nba
+                .push(NbaTxn::Nba(sig, fit_width(v, w), self.cur_proc));
         } else {
             // Memory/part write with NBA: capture the target
             // address now, apply in the NBA region.
@@ -530,6 +533,6 @@ impl Simulator {
         // executed in the NBA region via a synthetic process-less path. Phase 1:
         // apply immediately if the target is a plain signal; else defer via a
         // queued closure is not possible — so store as (lhs, v) in a side list.
-        self.nba_exprs.push((lhs, v, self.cur_proc));
+        self.nba.push(NbaTxn::NbaExpr(lhs, v, self.cur_proc));
     }
 }
