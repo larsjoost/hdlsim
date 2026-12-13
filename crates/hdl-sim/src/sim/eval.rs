@@ -63,7 +63,9 @@ impl Simulator {
                             };
                             Value::from_f64(f)
                         }
-                        None => Value::x(64),
+                        // A real signal never holds a metavalue: unknown
+                        // integer bits convert to the numeric 0.0.
+                        None => Value::from_f64(0.0),
                     };
                 }
                 if !target_real && src_real && v.width() == 64 {
@@ -498,12 +500,7 @@ impl Simulator {
     fn eval_un(&self, op: UnOp, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
         let v = self.eval_tree(e, locals);
         if self.expr_real(e, locals) || v.real {
-            return match (op, v.to_f64()) {
-                (UnOp::Neg, Some(x)) => Value::from_f64(-x),
-                (UnOp::Pos, Some(x)) => Value::from_f64(x),
-                (UnOp::Abs, Some(x)) => Value::from_f64(x.abs()),
-                _ => Value::x(64),
-            };
+            return self.eval_un_real(op, &v);
         }
         v.unop(op)
     }

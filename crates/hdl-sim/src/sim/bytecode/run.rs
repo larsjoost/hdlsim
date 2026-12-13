@@ -11,7 +11,6 @@ use crate::sim::value_util::{pack_str_value, sign_extend, truthy};
 use crate::sim::Simulator;
 use hdl_ir::value::{Value, V0, V1, VX};
 use hdl_ir::verilog_lower::stream_reverse;
-use hdl_ir::UnOp;
 use std::rc::Rc;
 
 impl Simulator {
@@ -120,13 +119,7 @@ impl Simulator {
             Op::Un(uop, real) => {
                 let v = stack.pop().unwrap_or_else(|| Value::x(1));
                 if *real || v.real {
-                    let r = match (*uop, v.to_f64()) {
-                        (UnOp::Neg, Some(x)) => Value::from_f64(-x),
-                        (UnOp::Pos, Some(x)) => Value::from_f64(x),
-                        (UnOp::Abs, Some(x)) => Value::from_f64(x.abs()),
-                        _ => Value::x(64),
-                    };
-                    stack.push(r);
+                    stack.push(self.eval_un_real(*uop, &v));
                 } else {
                     stack.push(v.unop(*uop));
                 }
