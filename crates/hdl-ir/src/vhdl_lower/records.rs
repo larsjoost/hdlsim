@@ -75,6 +75,27 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// Record type at the end of an array element chain (`mat_t` of
+    /// `arr_t` of `rec_t` → `rec_t`): the innermost element of an
+    /// array-of-arrays-of-records. A two-level composite stores and
+    /// reads whole record elements (one memory row = one record), so the
+    /// row-relative real-field ranges come from this record.
+    pub(super) fn innermost_elem_record(&self, tn: &str) -> Option<String> {
+        let tn = tn.rsplit('.').next().unwrap_or(tn);
+        let mut cur = tn.to_ascii_lowercase();
+        for _ in 0..16 {
+            match self.types.get(&cur) {
+                Some(TypeInfo::Array {
+                    elem_name: Some(en),
+                    ..
+                }) => cur = en.to_ascii_lowercase(),
+                Some(TypeInfo::Record { .. }) => return Some(cur),
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// Record type at the end of a field path rooted at a record-typed signal
     /// (`sig.a.b` → the type of field `b`).
     pub(super) fn record_type_at_path(&self, base: &str, path: &[&str]) -> Option<String> {

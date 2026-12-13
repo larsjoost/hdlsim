@@ -68,11 +68,16 @@ impl Simulator {
                         None => Value::from_f64(0.0),
                     };
                 }
-                if !target_real && src_real && v.width() == 64 {
+                if !target_real && src_real && v.width() == 64 && sig.real_ranges.is_empty() {
                     // Only a 64-bit value is a scalar real: a real-marked
                     // wider blob (record/array of reals via `Value::concat`)
                     // is a bit field copy, not one number — converting it
-                    // would `to_f64`-fail to all-X.
+                    // would `to_f64`-fail to all-X. A target with registered
+                    // real-field ranges (a record whose fields are real) is
+                    // bit-width-identical to a 64-bit real but receives the
+                    // raw blob too (`rec_sig <= mk(77.0)` storing 77.0, not
+                    // its integer round) — the int coercion here exists for
+                    // scalar integer targets only.
                     let w = sig.width.max(1);
                     return match v.to_f64() {
                         Some(f) => Value::from_u64(w, (f.round() as i64) as u64),
@@ -564,7 +569,22 @@ impl Simulator {
                 let b = self.eval_tree(lsb, locals).to_u64().unwrap_or(0) as usize;
                 a.abs_diff(b) + 1
             }
-            Expr::Idx { .. } => 1,
+            // An index over a mem-backed signal reads one word (the row
+            // width), like `func_arg_width`'s arm — a one-wide answer
+            // mis-splits a concatenation target of such indexes (`m(2) <=
+            // agg` lowering to a Concat of two words) and mis-sizes
+            // composite context widths. Plain vectors keep the bit-read
+            // assumption.
+            Expr::Idx { e, .. } => match e.as_ref() {
+                Expr::Sig(s)
+                    if locals.is_none_or(|l| (*s as usize) >= l.len())
+                        && (*s as usize) < self.is_mem.len()
+                        && self.is_mem[*s as usize] =>
+                {
+                    self.flat.signals[*s as usize].width.max(1)
+                }
+                _ => 1,
+            },
             Expr::Call { name, args, .. } => {
                 // `$const_idx(val, idx, w)` — element `w` of a flat constant
                 // array: the element width is the third argument (a literal

@@ -17,6 +17,19 @@ pub(super) enum ChainSeg {
     Index(Vec<SyntaxNode>),
 }
 
+/// Multi-dim mem chain state: a mem-backed signal whose registered
+/// `sig_dims` carry more than one index group (`m : mat_t(0 TO 2)(0 TO 1)`).
+/// Index segments consume the remaining groups left to right, linearizing
+/// exactly like `flatten_dims`; a fully-applied chain addresses one memory
+/// word, a partially-applied chain selects the remaining subarray (a Concat
+/// of the addressed words).
+struct MemChain {
+    sid: SigId,
+    dims: Vec<(i64, usize)>,
+    applied: usize,
+    flat: Option<Expr>,
+}
+
 /// Effective index dims of the current array context: `(low, size)` per
 /// dimension, as stored on array types and record-field decl constraints.
 type ChainDims = Vec<(i64, usize)>;
@@ -88,6 +101,30 @@ impl<'a> Lower<'a> {
     /// flat in one Name, an index introduces a Call, and every `.field`
     /// after a Call wraps an outer Name.
     pub(super) fn flatten_selected_name(&self, e: &SyntaxNode, segs: &mut Vec<ChainSeg>) -> String {
+        if e.kind() == SyntaxKind::Call {
+            let ck: Vec<SyntaxNode> = real_children(e);
+            // The callee base is the first Name or Call child — an
+            // index of an index (`m(0)(1)`) folds to Call-of-Call, so
+            // the base itself can be a Call; the index arguments are
+            // the remaining expression children.
+            let base_pos = ck
+                .iter()
+                .position(|c| matches!(c.kind(), SyntaxKind::Name | SyntaxKind::Call));
+            let mut croot = String::new();
+            if let Some(bp) = base_pos {
+                croot = self.flatten_selected_name(&ck[bp], segs);
+            }
+            let args: Vec<SyntaxNode> = ck
+                .iter()
+                .enumerate()
+                .filter(|(i, c)| Some(*i) != base_pos && is_expr_node(c.kind()))
+                .map(|(_, c)| c.clone())
+                .collect();
+            if !args.is_empty() {
+                segs.push(ChainSeg::Index(args));
+            }
+            return croot;
+        }
         let mut root = String::new();
         for k in real_children(e) {
             match k.kind() {
@@ -98,26 +135,8 @@ impl<'a> Lower<'a> {
                         segs.push(ChainSeg::Field(self.kw(&k)));
                     }
                 }
-                SyntaxKind::Name => {
+                SyntaxKind::Name | SyntaxKind::Call => {
                     root = self.flatten_selected_name(&k, segs);
-                }
-                SyntaxKind::Call => {
-                    let ck: Vec<SyntaxNode> = real_children(&k);
-                    // The callee base is the first Name child; the index
-                    // arguments are the remaining expression children.
-                    let base_pos = ck.iter().position(|c| c.kind() == SyntaxKind::Name);
-                    if let Some(bp) = base_pos {
-                        root = self.flatten_selected_name(&ck[bp], segs);
-                    }
-                    let args: Vec<SyntaxNode> = ck
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, c)| Some(*i) != base_pos && is_expr_node(c.kind()))
-                        .map(|(_, c)| c.clone())
-                        .collect();
-                    if !args.is_empty() {
-                        segs.push(ChainSeg::Index(args));
-                    }
                 }
                 _ => {}
             }
@@ -166,23 +185,6 @@ impl<'a> Lower<'a> {
     ) -> Option<(ChainRoot, Vec<ChainSeg>)> {
         let mut segs: Vec<ChainSeg> = Vec::new();
         let root = self.flatten_selected_name(e, &mut segs);
-        // A chain rooted AT the call node itself (`c_arr(0).f(0)` as a call
-        // callee): `flatten_selected_name` collects the index arguments of
-        // nested Call children only, so the top Call's own trailing index
-        // group must be appended here.
-        if e.kind() == SyntaxKind::Call {
-            let ck: Vec<SyntaxNode> = real_children(e);
-            let base_pos = ck.iter().position(|c| c.kind() == SyntaxKind::Name);
-            let args: Vec<SyntaxNode> = ck
-                .iter()
-                .enumerate()
-                .filter(|(i, c)| Some(*i) != base_pos && is_expr_node(c.kind()))
-                .map(|(_, c)| c.clone())
-                .collect();
-            if !args.is_empty() {
-                segs.push(ChainSeg::Index(args));
-            }
-        }
         if root.is_empty() || segs.is_empty() {
             return None;
         }
@@ -473,24 +475,153 @@ impl<'a> Lower<'a> {
             Some(TypeInfo::Array { dims, .. }) if !dims.is_empty() => Some(dims.clone()),
             _ => None,
         };
+        // A multi-group mem object (`m(0)(i)`): index groups consume the
+        // registered dims instead of stepping the element type per group.
+        let mut md = self.mem_chain_root(&cur);
         let (mut cur, mut cur_ty, mut root_elem) = (cur, cur_ty, root_elem);
         for seg in segs {
             match seg {
                 ChainSeg::Field(f) => {
+                    // A field select on an only-partially indexed multi-dim
+                    // object has no resolved element type to narrow to.
+                    if md.is_some() {
+                        return None;
+                    }
                     (cur, cur_ty, cur_dims) = self.chain_field_seg(cur, cur_ty, &f)?;
                 }
                 ChainSeg::Index(args) => {
-                    (cur, cur_ty) = self.chain_index_seg(
-                        cur,
-                        cur_ty,
-                        &mut root_elem,
-                        &mut cur_dims,
-                        &args,
-                        env,
-                    )?;
+                    if let Some(mc) = md.as_mut() {
+                        self.md_apply_index(mc, &args, env)?;
+                        if mc.applied == mc.dims.len() {
+                            cur_ty = self
+                                .sig_arr_type
+                                .get(&mc.sid)
+                                .cloned()
+                                .and_then(|tn| self.innermost_elem_ty(&tn))?;
+                            cur = Expr::Idx {
+                                e: Box::new(Expr::Sig(mc.sid)),
+                                i: Box::new(mc.flat.clone()?),
+                            };
+                            md = None;
+                        }
+                    } else {
+                        (cur, cur_ty) = self.chain_index_seg(
+                            cur,
+                            cur_ty,
+                            &mut root_elem,
+                            &mut cur_dims,
+                            &args,
+                            env,
+                        )?;
+                    }
                 }
             }
         }
+        // A partially indexed multi-dim object reads the remaining
+        // subarray: one memory word per still-unconsumed dim element.
+        if let Some(mc) = &md {
+            cur = self.md_subarray_value(mc)?;
+        }
         Some(cur)
+    }
+
+    /// Multi-dim mem chain state for a chain root: only a mem-backed signal
+    /// whose registered dims carry more than one index group.
+    fn mem_chain_root(&self, cur: &Expr) -> Option<MemChain> {
+        let Expr::Sig(sid) = cur else {
+            return None;
+        };
+        if !self.mems.contains_key(sid) {
+            return None;
+        }
+        let dims = self.sig_dims.get(sid)?;
+        if dims.len() <= 1 {
+            return None;
+        }
+        Some(MemChain {
+            sid: *sid,
+            dims: dims.clone(),
+            applied: 0,
+            flat: None,
+        })
+    }
+
+    /// Apply one index group to the next unconsumed dims of a multi-dim
+    /// mem chain, linearizing left to right: `(i-lo0)*n1 + (j-lo1)`, the
+    /// same formula as `flatten_dims`. `None` when the group addresses more
+    /// dims than remain (the caller falls back to the legacy shapes).
+    fn md_apply_index(
+        &mut self,
+        mc: &mut MemChain,
+        args: &[SyntaxNode],
+        env: &HashMap<String, Value>,
+    ) -> Option<()> {
+        if args.len() > mc.dims.len() - mc.applied {
+            return None;
+        }
+        for (arg, &(lo, n)) in args.iter().zip(mc.dims[mc.applied..].iter()) {
+            let a = Expr::Bin {
+                op: BinOp::Sub,
+                l: Box::new(self.lower_expr(arg, env)),
+                r: Box::new(Expr::Lit(Value::from_u64(32, lo as u64))),
+            };
+            mc.flat = Some(match mc.flat.take() {
+                None => a,
+                Some(f) => Expr::Bin {
+                    op: BinOp::Add,
+                    l: Box::new(Expr::Bin {
+                        op: BinOp::Mul,
+                        l: Box::new(f),
+                        r: Box::new(Expr::Lit(Value::from_u64(32, n as u64))),
+                    }),
+                    r: Box::new(a),
+                },
+            });
+            mc.applied += 1;
+        }
+        Some(())
+    }
+
+    /// The remaining subarray of a partially indexed multi-dim mem chain:
+    /// a Concat of one memory word per still-unconsumed element, so the
+    /// value flows through the established whole-array paths (variable
+    /// copies, record/array reads, aggregate assignment targets). The
+    /// partial index over the consumed dims scales by the remaining dims'
+    /// product (`m(2)` of a 3×2 array starts at word 4, not word 2).
+    fn md_subarray_value(&self, mc: &MemChain) -> Option<Expr> {
+        let flat = mc.flat.clone()?;
+        let rem: usize = mc.dims[mc.applied..].iter().map(|d| d.1).product();
+        let parts = (0..rem as u64)
+            .map(|j| Expr::Idx {
+                e: Box::new(Expr::Sig(mc.sid)),
+                i: Box::new(Expr::Bin {
+                    op: BinOp::Add,
+                    l: Box::new(Expr::Bin {
+                        op: BinOp::Mul,
+                        l: Box::new(flat.clone()),
+                        r: Box::new(Expr::Lit(Value::from_u64(32, rem as u64))),
+                    }),
+                    r: Box::new(Expr::Lit(Value::from_u64(32, j))),
+                }),
+            })
+            .collect();
+        Some(Expr::Concat(parts))
+    }
+
+    /// The innermost element type of an array type chain: follow elem_name
+    /// through array types (`mat_t` → `arr_t` → `rec_t`). The cap bounds a
+    /// cyclic registration, which would otherwise loop forever.
+    fn innermost_elem_ty(&self, tn: &str) -> Option<String> {
+        let mut cur = tn.to_ascii_lowercase();
+        for _ in 0..16 {
+            match self.types.get(&cur) {
+                Some(TypeInfo::Array {
+                    elem_name: Some(en),
+                    ..
+                }) => cur = en.to_ascii_lowercase(),
+                _ => return Some(cur),
+            }
+        }
+        None
     }
 }

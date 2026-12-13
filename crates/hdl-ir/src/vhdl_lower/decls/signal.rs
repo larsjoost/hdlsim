@@ -15,6 +15,10 @@ struct SigShape<'m> {
     type_mark: Option<&'m SyntaxNode>,
     constraint: Option<&'m SyntaxNode>,
     total_width: usize,
+    /// Full per-group dims of a multi-group index constraint
+    /// (`mat_t(0 TO 2)(0 TO 1)`): overrides the first-group-only dims
+    /// `sig_array_dims` derives from `constraint`.
+    dims: Option<Vec<(i64, usize)>>,
 }
 
 impl<'a> Lower<'a> {
@@ -33,6 +37,28 @@ impl<'a> Lower<'a> {
         };
         let (names, type_mark, constraint, init) = self.split_signal_decl(&kids, colon);
         let span = d.span();
+        // A multi-group index constraint (`mat_t(0 TO 2)(0 TO 1)`) is one
+        // sibling Range node per element-type level; split_signal_decl keeps
+        // only the first. Resolve the full chain so the object stores one
+        // word per innermost element. The scan stops at the `=` so an
+        // initializer's own ranges never join the constraint.
+        let decl_end = kids[colon + 1..]
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "=")
+            .map(|p| colon + 1 + p)
+            .unwrap_or(kids.len());
+        let groups: Vec<SyntaxNode> = kids[colon + 1..decl_end]
+            .iter()
+            .filter(|k| k.kind() == SyntaxKind::Range)
+            .cloned()
+            .collect();
+        let multi = if groups.len() > 1 {
+            type_mark
+                .as_ref()
+                .and_then(|tm| self.resolve_multidim_object(tm, &groups))
+        } else {
+            None
+        };
         let type_name = type_mark
             .as_ref()
             .map(|tm| self.text(tm).to_ascii_lowercase());
@@ -44,6 +70,18 @@ impl<'a> Lower<'a> {
         // total / element width); the shape keeps the row width.
         let total_width = width;
         let width = self.mem_row_width(type_mark.as_ref(), width);
+        // Multi-group override, after the row-width flattening: the object
+        // stores one word per innermost element, so both the row width and
+        // the flattened total come from the resolved chain.
+        let (width, mem, total_width, multi_dims) = match &multi {
+            Some(md) => (
+                md.elem_w,
+                Some(md.mem),
+                md.elem_w * md.mem,
+                Some(md.dims.clone()),
+            ),
+            None => (width, mem, total_width, None),
+        };
         let kind = if real { SigKind::Real } else { SigKind::Wire };
         let init = self
             .signal_init(init, total_width, type_mark.as_ref(), constraint.as_ref())
@@ -65,6 +103,7 @@ impl<'a> Lower<'a> {
             type_mark: type_mark.as_ref(),
             constraint: constraint.as_ref(),
             total_width,
+            dims: multi_dims,
         };
         for n in &names {
             self.register_signal(module, n, &shape);
@@ -356,6 +395,13 @@ impl<'a> Lower<'a> {
             // to the row type after the first index.
             self.sig_arr_type.insert(id, tn.to_string());
             self.sig_elem_arr.insert(id, en);
+            // A two-level composite of records stores whole record
+            // elements (one memory row = one record), so the innermost
+            // element record's real-field ranges ride on the signal —
+            // word reads/slices (`m(1)(0).v`) stay real-marked.
+            if let Some(rec) = self.innermost_elem_record(tn) {
+                self.register_array_elem_real_ranges(module, module_name, &rec, s.total_width);
+            }
         } else if let Some(&(elo, easc, eew)) = self.type_elem_asc.get(tn) {
             // Array of a constrained builtin vector: the element's own
             // direction rides here (`as_elem_array` only matches
@@ -363,6 +409,11 @@ impl<'a> Lower<'a> {
             self.sig_elem_asc.insert(id, (elo, easc, eew));
         }
         self.sig_array_dims(id, n, tn, s.constraint);
+        // A multi-group constraint's full dims override the first-group
+        // dims `sig_array_dims` derived.
+        if let Some(d) = &s.dims {
+            self.set_sig_dims_from_constraint(id, d.clone(), n);
+        }
         self.sig_prot_object(module, id, n, tn);
     }
 
@@ -432,6 +483,7 @@ impl<'a> Lower<'a> {
             type_mark,
             constraint,
             total_width,
+            dims: None,
         };
         let id = module.signals.len() as SigId;
         self.register_signal(module, n, &shape);
