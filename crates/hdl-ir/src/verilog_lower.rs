@@ -92,9 +92,6 @@ pub fn lower_file_with_time(
     )
 }
 
-/// Like [`lower_file_with_time`], but seeds the lowerer from `scope` (packages
-/// and qualified constants/functions of previously compiled files) and writes
-/// back the `pkg::`-qualified entries discovered in this file.
 /// Build the file lowerer, seeding it from the cross-file scope
 /// (packages, qualified constants/functions, typedefs).
 fn lowerer_from_scope<'a>(
@@ -126,6 +123,9 @@ fn lowerer_from_scope<'a>(
         inst_conns: HashMap::new(),
         netres: netres::NetState::default(),
         udps: HashMap::new(),
+        interfaces: HashMap::new(),
+        port_ifaces: HashMap::new(),
+        iface_insts: HashMap::new(),
         sig_dims: HashMap::new(),
         gen_path: Vec::new(),
     }
@@ -134,8 +134,6 @@ fn lowerer_from_scope<'a>(
 /// Bare-name aliases for package functions, so calls inside package
 /// function bodies (`cnt_width` calling `idx_width`) const-evaluate.
 fn register_pkg_aliases(lx: &mut Lower) {
-    // Bare-name aliases for package functions, so calls inside package
-    // function bodies (`cnt_width` calling `idx_width`) const-evaluate.
     let pkg_funcs: Vec<(String, FuncIr)> = lx
         .funcs_all
         .iter()
@@ -160,8 +158,6 @@ fn register_pkg_aliases(lx: &mut Lower) {
 /// Write back only qualified names (`pkg::x`, `module::param`) so a plain
 /// localparam of one file cannot leak into another file's scope.
 fn write_back_scope(lx: &mut Lower, scope: &mut VerilogScope) {
-    // Write back only qualified names (`pkg::x`, `module::param`) so a plain
-    // localparam of one file cannot leak into another file's scope.
     scope.packages.extend(lx.packages.drain());
     for (k, v) in lx.gconsts.drain() {
         if k.contains("::") {
@@ -221,6 +217,9 @@ pub fn lower_file_with_time_scoped(
         }
     }
     register_pkg_aliases(&mut lx);
+    // Interfaces before modules: interface-typed ports and instances in any
+    // module resolve against the lowered templates.
+    lx.register_interface_templates(&children);
     for child in children {
         if child.kind() == SyntaxKind::Module {
             let m = lx.lower_module(&child);
@@ -286,6 +285,12 @@ struct Lower<'a> {
     netres: netres::NetState,
     /// File-scope UDP definitions: name → parsed `primitive` table (udp.rs).
     udps: HashMap<String, udp::UdpDef>,
+    /// Lowered SV `interface` templates: name → member signals/params/fns.
+    interfaces: HashMap<String, ModuleIr>,
+    /// Module name → port name → interface name, for interface-typed ports.
+    port_ifaces: HashMap<String, HashMap<String, String>>,
+    /// Current module's interface instances: instance name → interface name.
+    iface_insts: HashMap<String, String>,
     /// Per-module: signal id → declared unpacked dims (foreach multi-index).
     sig_dims: HashMap<SigId, Vec<(i64, i64)>>,
     /// Generate blocks being unrolled, innermost last (`label[index]`).

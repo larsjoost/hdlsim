@@ -305,6 +305,12 @@ pub(super) struct Lower<'a> {
     /// `x` characters X-poison the value and kill `'length` downstream. Set
     /// around initializer lowering only (see `string_typed`).
     pub(super) str_ctx: bool,
+    /// Report/assert message context: the message is type string (LRM
+    /// 10.2/10.5), so a string literal in it is ASCII text even when every
+    /// character is a std_logic alphabet letter. Narrower than `str_ctx` —
+    /// character literals and nested call arguments (`boolean'image(unk =
+    /// '1')`) keep their scalar semantics. Set around message lowering only.
+    pub(super) report_ctx: bool,
     /// Expected type of the expression being lowered (from the assignment
     /// target), used to disambiguate overloads that differ only in return
     /// type (LRM 2.3/10.5). Set around RHS lowering, consulted by plain_call.
