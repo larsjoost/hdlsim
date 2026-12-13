@@ -3,6 +3,9 @@
 //! `decls.rs` to keep every function at its standards baseline.
 
 use super::*;
+use crate::vhdl_lower::types::MultiDimObject;
+
+mod default_init;
 
 /// Resolved shape of one signal declaration, shared by every declared name.
 struct SigShape<'m> {
@@ -21,6 +24,18 @@ struct SigShape<'m> {
     dims: Option<Vec<(i64, usize)>>,
 }
 
+/// Resolved object shape of one signal declaration: the row width (one
+/// memory word per multi-group element), signedness, memory depth, real
+/// marker, the aggregate-init total, and the multi-group dims.
+struct ObjectShape {
+    width: usize,
+    signed: bool,
+    mem: Option<usize>,
+    real: bool,
+    total_width: usize,
+    dims: Option<Vec<(i64, usize)>>,
+}
+
 impl<'a> Lower<'a> {
     pub(in crate::vhdl_lower) fn lower_signal_decl(
         &mut self,
@@ -32,67 +47,35 @@ impl<'a> Lower<'a> {
             .iter()
             .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ":");
         let Some(colon) = colon else {
-            self.err(d.span(), "malformed signal declaration");
-            return;
+            return self.err(d.span(), "malformed signal declaration");
         };
         let (names, type_mark, constraint, init) = self.split_signal_decl(&kids, colon);
-        let span = d.span();
-        // A multi-group index constraint (`mat_t(0 TO 2)(0 TO 1)`) is one
-        // sibling Range node per element-type level; split_signal_decl keeps
-        // only the first. Resolve the full chain so the object stores one
-        // word per innermost element. The scan stops at the `=` so an
-        // initializer's own ranges never join the constraint.
-        let decl_end = kids[colon + 1..]
-            .iter()
-            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "=")
-            .map(|p| colon + 1 + p)
-            .unwrap_or(kids.len());
-        let groups: Vec<SyntaxNode> = kids[colon + 1..decl_end]
-            .iter()
-            .filter(|k| k.kind() == SyntaxKind::Range)
-            .cloned()
-            .collect();
-        let multi = if groups.len() > 1 {
-            type_mark
-                .as_ref()
-                .and_then(|tm| self.resolve_multidim_object(tm, &groups))
-        } else {
-            None
-        };
+        let multi = self.multigroup_object(&kids, colon, type_mark.as_ref());
         let type_name = type_mark
             .as_ref()
             .map(|tm| self.text(tm).to_ascii_lowercase());
-        let (width, signed, mem, real) = match type_mark.as_ref() {
-            Some(tm) => self.resolve_type(tm, constraint.as_ref(), span),
-            None => (1, false, None, false),
-        };
-        // Aggregate inits need the flattened total (replicate count =
-        // total / element width); the shape keeps the row width.
-        let total_width = width;
-        let width = self.mem_row_width(type_mark.as_ref(), width);
-        // Multi-group override, after the row-width flattening: the object
-        // stores one word per innermost element, so both the row width and
-        // the flattened total come from the resolved chain.
-        let (width, mem, total_width, multi_dims) = match &multi {
-            Some(md) => (
-                md.elem_w,
-                Some(md.mem),
-                md.elem_w * md.mem,
-                Some(md.dims.clone()),
-            ),
-            None => (width, mem, total_width, None),
-        };
+        let ObjectShape {
+            width,
+            signed,
+            mem,
+            real,
+            total_width,
+            dims: multi_dims,
+        } = self.signal_shape(
+            type_mark.as_ref(),
+            constraint.as_ref(),
+            d.span(),
+            multi.as_ref(),
+        );
         let kind = if real { SigKind::Real } else { SigKind::Wire };
-        let init = self
-            .signal_init(init, total_width, type_mark.as_ref(), constraint.as_ref())
-            .or_else(|| {
-                // No explicit initializer: LRM 1076 §14.4.2 — the object takes
-                // its subtype's left value. Booleans store as 1-bit values
-                // (V0 = FALSE), so their left value is 0; other scalars keep
-                // the X default ('U' for std_ulogic, its left value); the
-                // integer class takes its left bound (see the arm below).
-                self.lrm_default_init(type_mark.as_ref(), constraint.as_ref(), width, mem)
-            });
+        let init = self.signal_init_or_default(
+            init,
+            total_width,
+            type_mark.as_ref(),
+            constraint.as_ref(),
+            width,
+            mem,
+        );
         let shape = SigShape {
             width,
             signed,
@@ -108,6 +91,96 @@ impl<'a> Lower<'a> {
         for n in &names {
             self.register_signal(module, n, &shape);
         }
+    }
+
+    /// The multi-group index constraint of the declaration, resolved when
+    /// more than one sibling Range group is present (`mat_t(0 TO 2)(0 TO 1)`):
+    /// one Range node per element-type level, and `split_signal_decl` keeps
+    /// only the first, so the full chain is recovered here. The scan stops
+    /// at the `=` so an initializer's own ranges never join the constraint.
+    fn multigroup_object(
+        &mut self,
+        kids: &[SyntaxNode],
+        colon: usize,
+        type_mark: Option<&SyntaxNode>,
+    ) -> Option<MultiDimObject> {
+        let decl_end = kids[colon + 1..]
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "=")
+            .map(|p| colon + 1 + p)
+            .unwrap_or(kids.len());
+        let groups: Vec<SyntaxNode> = kids[colon + 1..decl_end]
+            .iter()
+            .filter(|k| k.kind() == SyntaxKind::Range)
+            .cloned()
+            .collect();
+        if groups.len() <= 1 {
+            return None;
+        }
+        type_mark.and_then(|tm| self.resolve_multidim_object(tm, &groups))
+    }
+
+    /// Object shape of one signal declaration: resolved type width,
+    /// signedness, memory depth, real marker, the aggregate-init total, and
+    /// the multi-group dims. The multi-group override is applied after the
+    /// `mem_row_width` flattening: the object stores one word per innermost
+    /// element, so both the row width and the flattened total come from the
+    /// resolved chain.
+    fn signal_shape(
+        &mut self,
+        type_mark: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+        span: Span,
+        multi: Option<&MultiDimObject>,
+    ) -> ObjectShape {
+        let (width, signed, mem, real) = match type_mark {
+            Some(tm) => self.resolve_type(tm, constraint, span),
+            None => (1, false, None, false),
+        };
+        // Aggregate inits need the flattened total (replicate count =
+        // total / element width); the shape keeps the row width.
+        let total_width = width;
+        let width = self.mem_row_width(type_mark, width);
+        let Some(md) = multi else {
+            return ObjectShape {
+                width,
+                signed,
+                mem,
+                real,
+                total_width,
+                dims: None,
+            };
+        };
+        ObjectShape {
+            width: md.elem_w,
+            signed,
+            mem: Some(md.mem),
+            real,
+            total_width: md.elem_w * md.mem,
+            dims: Some(md.dims.clone()),
+        }
+    }
+
+    /// The `:=` initializer when present, else the subtype's left-value
+    /// default.
+    fn signal_init_or_default(
+        &mut self,
+        init: Option<SyntaxNode>,
+        total_width: usize,
+        type_mark: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+        width: usize,
+        mem: Option<usize>,
+    ) -> Option<Value> {
+        self.signal_init(init, total_width, type_mark, constraint)
+            .or_else(|| {
+                // No explicit initializer: LRM 1076 §14.4.2 — the object takes
+                // its subtype's left value. Booleans store as 1-bit values
+                // (V0 = FALSE), so their left value is 0; other scalars keep
+                // the X default ('U' for std_ulogic, its left value); the
+                // integer class takes its left bound (see the arm below).
+                self.lrm_default_init(type_mark, constraint, width, mem)
+            })
     }
 
     /// Lower the `:=` initializer: an aggregate is lowered with the
@@ -184,141 +257,6 @@ impl<'a> Lower<'a> {
             self.agg_target_w = saved_w;
             self.ce(&ex)
         })
-    }
-
-    /// The LRM left-value default of an un-initialized signal: boolean
-    /// scalars are FALSE; a record builds a flat value with FALSE in its
-    /// boolean fields and X elsewhere (a record field of another scalar
-    /// type keeps the X default — only boolean's left value is
-    /// representable without changing the field's encoding); an array
-    /// replicates its element's default across the depth (`init_mems`
-    /// slices the full init value into per-element words).
-    pub(crate) fn lrm_default_init(
-        &mut self,
-        type_mark: Option<&SyntaxNode>,
-        constraint: Option<&SyntaxNode>,
-        width: usize,
-        mem: Option<usize>,
-    ) -> Option<Value> {
-        let tn = type_mark.map(|tm| self.kw(tm).to_ascii_lowercase())?;
-        if let Some(rec) = self.as_record(&tn) {
-            let r = self.record_default_init(&rec, width, 16);
-            return r;
-        }
-        if self.bool_types.contains(&tn) {
-            return Some(Value::from_u64(width.max(1), 0));
-        }
-        // LRM 14.4.2: an enumeration type's default value is its leftmost
-        // literal — position 0 (all-zero bits of the declared width).
-        // std_logic/bit/char lower as metabits/ASCII, not `Enum`, so they
-        // keep their existing defaults.
-        if matches!(self.types.get(&tn), Some(TypeInfo::Enum(_))) {
-            return Some(Value::from_u64(width.max(1), 0));
-        }
-        // LRM 14.4.2: an integer object without an initializer takes its
-        // subtype's left bound — integers have no metavalue, and an X
-        // default poisons every `idx <= idx + 1` counter (X+1 stays X, so
-        // the checker's index_out_i never advanced). `natural`/`positive`
-        // are the predefined subtypes; a `range A to/downto B` constraint
-        // re-declares the left bound as A (written first, either
-        // direction); plain `integer` falls to integer'LEFT.
-        if matches!(self.types.get(&tn), Some(TypeInfo::Integer { .. })) {
-            let left = constraint
-                .and_then(|c| self.integer_left_bound(c))
-                .unwrap_or(match tn.as_str() {
-                    "natural" => 0,
-                    "positive" => 1,
-                    _ => i32::MIN as i64,
-                });
-            return Some(Value::from_u64(width.max(1), (left as i32) as u32 as u64));
-        }
-        let Some(TypeInfo::Array {
-            elem_name: Some(elem_name),
-            ..
-        }) = self.types.get(&tn)
-        else {
-            return None;
-        };
-        let en = elem_name.to_ascii_lowercase();
-        let elem_def = if let Some(rec) = self.as_record(&en) {
-            self.record_default_init(&rec, width, 16)
-        } else if self.bool_types.contains(&en) {
-            Some(Value::from_u64(width.max(1), 0))
-        } else {
-            None
-        }?;
-        let w = width.max(1);
-        let mut bits = Vec::with_capacity(w * mem.unwrap_or(1).max(1));
-        for _ in 0..mem.unwrap_or(1).max(1) {
-            for p in 0..w {
-                bits.push(elem_def.bit(p));
-            }
-        }
-        Some(Value::from_bits(bits))
-    }
-
-    /// Left bound of an integer subtype's range constraint as written
-    /// (`range A to B` and `A downto B` both have left bound A — LRM 3.1):
-    /// the LRM 14.4.2 default-init bound. `None` when the constraint is not
-    /// a static two-bound range.
-    fn integer_left_bound(&mut self, c: &SyntaxNode) -> Option<i64> {
-        let r = if c.kind() == SyntaxKind::Range {
-            c.clone()
-        } else {
-            real_children(c)
-                .into_iter()
-                .find(|k| k.kind() == SyntaxKind::Range)?
-        };
-        let expr = real_children(&r)
-            .into_iter()
-            .find(|k| is_expr_node(k.kind()))
-            .map(|k| self.lower_expr(&k, &HashMap::new()))?;
-        self.ce_env(&expr, &HashMap::new())?.to_i64()
-    }
-
-    /// Flat default of a record signal: FALSE bits in boolean (or nested
-    /// record containing boolean) fields, X elsewhere. Field offsets come
-    /// from the record layout (first field = MSB, `record_fields_of_type`).
-    /// `depth` bounds recursion: a record type that (indirectly) contains
-    /// itself — reachable through access types and subtype chains — must
-    /// fall back to X instead of overflowing the stack. A field whose
-    /// layout exceeds the record's width is inconsistent bookkeeping; skip
-    /// it (its bits stay X) rather than index out of bounds.
-    fn record_default_init(&self, rec: &str, width: usize, depth: u32) -> Option<Value> {
-        if depth == 0 {
-            return None;
-        }
-        let fields = self.record_fields_of_type(rec);
-        if fields.is_empty() {
-            return None;
-        }
-        let mut bits = vec![VX; width.max(1)];
-        for (fname, lsb, fw) in fields {
-            if lsb + fw > width {
-                continue;
-            }
-            let Some(fty) = self.rec_field_ty.get(&(rec.to_string(), fname.clone())) else {
-                continue;
-            };
-            if self.bool_types.contains(fty) {
-                for b in 0..fw {
-                    bits[lsb + b] = V0;
-                }
-            } else if matches!(self.types.get(fty), Some(TypeInfo::Enum(_))) {
-                // LRM 14.4.2: an enum record field's default is its
-                // leftmost literal (position 0) in the field's slice.
-                for b in 0..fw {
-                    bits[lsb + b] = V0;
-                }
-            } else if let Some(nested) = self.as_record(fty) {
-                if let Some(nv) = self.record_default_init(&nested, fw, depth - 1) {
-                    for b in 0..fw {
-                        bits[lsb + b] = nv.bit(b);
-                    }
-                }
-            }
-        }
-        Some(Value::from_bits(bits))
     }
 
     /// Register one declared name: skip same-scope duplicates, push the
