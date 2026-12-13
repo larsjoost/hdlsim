@@ -17,8 +17,13 @@ impl Simulator {
 
     /// [`Self::operand_f64`] with the operand's real flag supplied (the
     /// bytecode path bakes it at compile time, so no expr walk is needed).
+    ///
+    /// A REAL never carries a metavalue (IEEE 1076 scalar type semantics):
+    /// an operand whose bits are unknown still yields a numeric result —
+    /// the implementation-defined 0.0 (matching the reference simulator) —
+    /// so the produced REAL is always a known f64, never an X value.
     pub(super) fn operand_f64_flagged(&self, v: &Value, real: bool) -> Option<f64> {
-        if real || v.real {
+        let f = if real || v.real {
             v.to_f64()
         } else {
             // Integer operand in a real context: a value conversion
@@ -38,7 +43,8 @@ impl Simulator {
                     n as f64
                 }
             })
-        }
+        };
+        Some(f.unwrap_or(0.0))
     }
 
     /// IEEE-754 arithmetic/comparison for real-typed binops.
