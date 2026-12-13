@@ -171,6 +171,7 @@ impl Simulator {
             sim: self,
             locals: &mut lvals,
             returned: false,
+            loop_ctl: None,
         };
         runner.exec(&f.body);
         self.expr_memo.set(saved_memo);

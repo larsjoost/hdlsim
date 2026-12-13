@@ -14,6 +14,15 @@ use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::value::Value;
 use hdl_ir::{Expr, SigId, Stmt};
 
+/// Loop control raised inside a function body by `exit`/`next` (IR
+/// `Break`/`Continue`): pending until the innermost enclosing loop consumes
+/// it, propagated outward through nested statements otherwise.
+#[derive(Clone, Copy)]
+pub(super) enum LoopCtl {
+    Break(u32),
+    Continue(u32),
+}
+
 /// Helper: run function bodies (recursive, no delays) with a local slot space.
 /// Pure: syscalls other than class-field/randomize and real-signal assignment
 /// are dropped — statement-position subprogram calls use `ProcRunner` instead.
@@ -22,6 +31,9 @@ pub(super) struct FnRunner<'a> {
     pub(super) locals: &'a mut Vec<Value>,
     /// Set when a `return` executed — stops the rest of the function body.
     pub(super) returned: bool,
+    /// Set when an `exit`/`next` executed — consumed by the innermost
+    /// enclosing loop in this body, propagated outward otherwise.
+    pub(super) loop_ctl: Option<LoopCtl>,
 }
 
 impl<'a> FnRunner<'a> {
@@ -49,7 +61,7 @@ impl<'a> FnRunner<'a> {
             Stmt::Block(ss) => {
                 for s in ss {
                     self.exec(s);
-                    if self.returned {
+                    if self.returned || self.loop_ctl.is_some() {
                         return;
                     }
                 }
@@ -74,6 +86,8 @@ impl<'a> FnRunner<'a> {
                 step,
                 body,
             } => self.exec_for(init, cond, step, body),
+            Stmt::Break { depth } => self.loop_ctl = Some(LoopCtl::Break((*depth).max(1))),
+            Stmt::Continue { depth } => self.loop_ctl = Some(LoopCtl::Continue((*depth).max(1))),
             // Statement-position syscalls that can run inside a function
             // body dispatch through `sim/fn_syscall.rs` (see there for the
             // handled set); everything else drops, as before.
@@ -168,6 +182,22 @@ impl<'a> FnRunner<'a> {
             self.exec(body);
             if self.returned {
                 return;
+            }
+            // `exit`/`next` from the body: depth 1 is consumed here (break
+            // ends the loop, continue falls through to the step), deeper
+            // depths propagate to the enclosing loop.
+            match self.loop_ctl.take() {
+                Some(LoopCtl::Break(d)) if d > 1 => {
+                    self.loop_ctl = Some(LoopCtl::Break(d - 1));
+                    return;
+                }
+                Some(LoopCtl::Break(_)) => break,
+                Some(LoopCtl::Continue(d)) if d > 1 => {
+                    self.loop_ctl = Some(LoopCtl::Continue(d - 1));
+                    return;
+                }
+                Some(LoopCtl::Continue(_)) => {}
+                None => {}
             }
             self.exec(step);
             guard += 1;
