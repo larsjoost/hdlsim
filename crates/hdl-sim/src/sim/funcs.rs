@@ -8,11 +8,38 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
+use hdl_ir::elab::FlatFunc;
 use hdl_ir::value::{Value, VX};
 use hdl_ir::{Expr, FormalShape, ShapeBind, SigId};
 
 use super::runners::{FnRunner, ProcRunner};
 use super::Simulator;
+
+/// Whether formal `i` of `f` is an array-of-real: its `arg_real_ranges`
+/// tile the slot in contiguous 64-bit spans from bit 0 (every word an
+/// f64). A bound actual of such a formal must enter the frame
+/// real-marked — element reads `f(i)` lower to dynamic-bounds slices
+/// that `sel_real_len` cannot fold, so the value-level rule in `eval_sel`
+/// (`v.real && width == 64`) is what re-marks each element slice, and
+/// whole-array copies into locals propagate the marker through
+/// `resize`. A mixed record (only some fields real) must not be marked:
+/// the marker would mislabel its non-real 64-bit slices.
+fn formal_is_real_blob(f: &FlatFunc, i: usize) -> bool {
+    let Some(rs) = f.arg_real_ranges.get(i) else {
+        return false;
+    };
+    if rs.is_empty() {
+        return false;
+    }
+    let mut sorted: Vec<(u32, u32)> = rs.clone();
+    sorted.sort_unstable();
+    let mut next = 0u32;
+    sorted.iter().all(|&(lo, hi)| {
+        let ok = lo == next && hi >= lo && hi - lo + 1 == 64;
+        next = hi + 1;
+        ok
+    })
+}
 
 impl Simulator {
     /// Execute function `fi` with the given argument expressions; returns
@@ -237,6 +264,12 @@ impl Simulator {
             if f.formal_types.get(i).map(|t| t == "real").unwrap_or(false) && pv.width() == 64 {
                 pv.real = true;
             }
+            // An array-of-real formal's whole bound value is a real blob:
+            // mark it so element reads through the formal decode f64 (see
+            // `formal_is_real_blob`).
+            if formal_is_real_blob(f, i) {
+                pv.real = true;
+            }
             lvals.push(pv);
         }
         // Omitted trailing actuals take the formals' recorded interface
@@ -362,13 +395,17 @@ impl Simulator {
             // Shape-bound (unconstrained) formals never pad up either: the
             // formal's subtype is inferred from the actual (same rule as
             // func_frame).
-            lvals.push(
-                if v.width() == 0 || f.hidden.iter().any(|h| h.formal == i) {
-                    v
-                } else {
-                    v.resize(w.max(v.width()))
-                },
-            );
+            let mut pv = if v.width() == 0 || f.hidden.iter().any(|h| h.formal == i) {
+                v
+            } else {
+                v.resize(w.max(v.width()))
+            };
+            // Same array-of-real blob marking as `func_frame` (see
+            // `formal_is_real_blob`).
+            if formal_is_real_blob(f, i) {
+                pv.real = true;
+            }
+            lvals.push(pv);
         }
         while lvals.len() < f.slots.len() {
             lvals.push(Value::x(f.slots[lvals.len()]));
