@@ -97,8 +97,18 @@ fn ce_f64_flagged(v: &Value, real: bool) -> Option<f64> {
     }
     let n = v.to_u64()?;
     let w = v.width();
-    if w < 64 && (n >> (w - 1)) & 1 == 1 {
-        Some(((n | (u64::MAX << w)) as i64) as f64)
+    if w < 64 {
+        if (n >> (w - 1)) & 1 == 1 {
+            Some(((n | (u64::MAX << w)) as i64) as f64)
+        } else {
+            Some(n as f64)
+        }
+    } else if w == 64 {
+        // A 64-bit integer operand converts as SIGNED, mirroring the
+        // simulator: the widened product `x * c` is 64 bits wide, and an
+        // unsigned read turned every negative constant into 2**64 +
+        // value. Wider operands are physical/time values (non-negative).
+        Some((n as i64) as f64)
     } else {
         Some(n as f64)
     }
