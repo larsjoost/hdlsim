@@ -52,8 +52,19 @@ impl Simulator {
             // 64 bits are physical/time values, which are non-negative.
             v.to_u64().map(|n| {
                 let w = v.width();
-                if w < 64 && (n >> (w - 1)) & 1 == 1 {
-                    ((n | (u64::MAX << w)) as i64) as f64
+                if w < 64 {
+                    if (n >> (w - 1)) & 1 == 1 {
+                        ((n | (u64::MAX << w)) as i64) as f64
+                    } else {
+                        n as f64
+                    }
+                } else if w == 64 {
+                    // A 64-bit integer operand converts as SIGNED: the
+                    // widened product `v * c` is 64 bits wide, and reading
+                    // its bits unsigned turned every negative value into
+                    // 2**64 + value. Wider operands are physical/time
+                    // values, which are non-negative.
+                    (n as i64) as f64
                 } else {
                     n as f64
                 }

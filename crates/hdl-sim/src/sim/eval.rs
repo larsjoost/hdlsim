@@ -56,8 +56,16 @@ impl Simulator {
                     return match v.to_u64() {
                         Some(n) => {
                             let w = v.width();
-                            let f = if w < 64 && (n >> (w - 1)) & 1 == 1 {
-                                ((n | (u64::MAX << w)) as i64) as f64
+                            let f = if w < 64 {
+                                if (n >> (w - 1)) & 1 == 1 {
+                                    ((n | (u64::MAX << w)) as i64) as f64
+                                } else {
+                                    n as f64
+                                }
+                            } else if w == 64 {
+                                // A 64-bit integer converts as signed, not as
+                                // its unsigned bit pattern (2**64 + value).
+                                (n as i64) as f64
                             } else {
                                 n as f64
                             };
