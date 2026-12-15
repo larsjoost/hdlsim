@@ -64,7 +64,7 @@
   "vhdl/ghdls_synth_cnt01_tb_cnt02.vhdl": "pass",
   "vhdl/ghdls_synth_cnt01_tb_cnt04.vhdl": "pass",
   "vhdl/ghdls_synth_comp01_tb_and6.vhdl": "pass",
-  "vhdl/ghdls_synth_comp02_tb_mixer.vhdl": "fail",
+  "vhdl/ghdls_synth_comp02_tb_mixer.vhdl": "pass",
   "vhdl/ghdls_synth_comp04_tb_comp04.vhdl": "pass",
   "vhdl/ghdls_synth_comp04_tb_comp05.vhdl": "pass",
   "vhdl/ghdls_synth_comp04_tb_comp06.vhdl": "fail",

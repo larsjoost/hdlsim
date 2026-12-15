@@ -13,6 +13,7 @@
     "crates/hdl-ir/src/vhdl_lower/loops.rs": 1,
     "crates/hdl-ir/src/vhdl_lower/types.rs": 1,
     "crates/hdl-ir/src/vhdl_lower/types/decl.rs": 1,
-    "crates/hdlsim/src/commands/prove.rs": 1
+    "crates/hdlsim/src/commands/prove.rs": 1,
+    "crates/hdlsim/tests/corpus_sim.rs": 1
   }
 }
