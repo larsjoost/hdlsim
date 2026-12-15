@@ -143,14 +143,16 @@ const FRAMEWORK_MARKERS: &[&str] = &["vunit", "osvvm", "vpi", "vhpi", "vital"];
 
 /// Discover standalone testbenches in `corpus/vhdl/`: files whose entity name
 /// looks like a testbench, that reference `std.env`/`assert severity`, and do
-/// not reference any verification framework. Returns one entry per unique
-/// entity name (first file wins on collision).
+/// not reference any verification framework. Returns one entry per (test-group
+/// prefix, entity name) — multiple test groups can each have `entity tb`
+/// because each is compiled as its own subset, but two files in the same
+/// group declaring the same tb entity would collide at elaboration.
 fn discover_testbenches() -> Vec<TbInfo> {
     let dir = corpus_dir().join("vhdl");
     let mut files: Vec<PathBuf> = all_vhdl_files(&dir);
     files.sort();
 
-    let mut seen_entities: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut out = Vec::new();
     for f in &files {
         let Ok(text) = std::fs::read_to_string(f) else {
@@ -163,21 +165,23 @@ fn discover_testbenches() -> Vec<TbInfo> {
         if FRAMEWORK_MARKERS.iter().any(|m| lower.contains(m)) {
             continue;
         }
+        let prefix = group_prefix(f);
         for entity in entity_names(&text) {
             let el = entity.to_lowercase();
             let is_tb = el == "tb" || el.starts_with("tb_") || el.ends_with("_tb");
             if !is_tb {
                 continue;
             }
-            if seen_entities.insert(el) {
+            if seen.insert((prefix.clone(), el)) {
                 out.push(TbInfo {
                     file: f.clone(),
                     entity,
                 });
             }
+            break;
         }
     }
-    out.sort_by(|a, b| a.entity.cmp(&b.entity));
+    out.sort_by(|a, b| a.file.cmp(&b.file));
     out
 }
 
@@ -437,6 +441,41 @@ fn run_with_big_stack(f: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// Wall-clock timeout per testbench: some corpus files hang in compile/elab
+/// (e.g. a 280×300 array initializer) or loop in delta cycles.
+const WALLCLOCK_TIMEOUT_SECS: u64 = 60;
+
+/// Run `f` on a big-stack thread with a wall-clock timeout. On timeout the
+/// thread is detached (cannot be killed) and the testbench is marked
+/// "timeout" so the run can continue.
+fn run_with_big_stack_timeout(
+    f: impl FnOnce() -> (String, String) + Send + 'static,
+    secs: u64,
+) -> (String, String) {
+    use std::sync::mpsc;
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(move || {
+            let r = f();
+            let _ = tx.send(r);
+        })
+        .unwrap();
+    match rx.recv_timeout(std::time::Duration::from_secs(secs)) {
+        Ok(r) => r,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            drop(handle);
+            (
+                "timeout".to_string(),
+                format!("wall-clock timeout after {}s", secs),
+            )
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            ("fail".to_string(), "worker thread panicked".to_string())
+        }
+    }
+}
+
 /// Status ranking for the ratchet: pass > timeout > fail > skip.
 fn rank(status: &str) -> u8 {
     match status {
@@ -472,7 +511,11 @@ fn corpus_sim_testbenches_meet_recorded_status() {
                 );
             }
             let files = resolve_tb_files(&tb.file, &index);
-            let (status, detail) = compile_and_simulate(&files, &tb.entity);
+            let entity = tb.entity.clone();
+            let (status, detail) = run_with_big_stack_timeout(
+                move || compile_and_simulate(&files, &entity),
+                WALLCLOCK_TIMEOUT_SECS,
+            );
             if status == "fail" && !detail.is_empty() {
                 eprintln!("  → fail: {}", detail.lines().next().unwrap_or(""));
             }
