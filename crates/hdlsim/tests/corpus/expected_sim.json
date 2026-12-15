@@ -164,7 +164,7 @@
   "vhdl/ghdls_synth_issue1238_tb_tri.vhdl": "pass",
   "vhdl/ghdls_synth_issue1250_tb_theunit.vhdl": "pass",
   "vhdl/ghdls_synth_issue1273_tb_assert2.vhdl": "pass",
-  "vhdl/ghdls_synth_issue1273_tb_assert3.vhdl": "fail",
+  "vhdl/ghdls_synth_issue1273_tb_assert3.vhdl": "pass",
   "vhdl/ghdls_synth_issue1273_tb_assert4.vhdl": "pass",
   "vhdl/ghdls_synth_issue1273_tb_assert5.vhdl": "pass",
   "vhdl/ghdls_synth_issue1325_tb_rotate_testcase.vhdl": "pass",
