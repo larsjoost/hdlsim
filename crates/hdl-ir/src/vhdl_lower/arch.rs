@@ -534,12 +534,12 @@ impl<'a> Lower<'a> {
         // one the leading Name is the actual itself, not a formal —
         // treating it as a formal would drop the connection.
         let name_pos = self.assoc_formal(&ck);
-        // Indexed formal `i_data(0 to 1) => x`: keep the base name.
+        // Indexed formal `i_data(0) => x`: keep the full text including
+        // the index so elaboration can connect the right element. The
+        // base name (before `(`) is what matches the port at elaboration.
         let assoc_name = name_pos.map(|i| {
             let t = self.text(&ck[i]);
-            let t = t.rsplit('.').next().unwrap_or(t.as_str());
-            let end = t.find('(').unwrap_or(t.len());
-            t[..end].to_string()
+            t.rsplit('.').next().unwrap_or(t.as_str()).to_string()
         });
         let expr = ck
             .iter()
