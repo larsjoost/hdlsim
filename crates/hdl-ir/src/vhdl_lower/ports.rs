@@ -87,7 +87,7 @@ impl<'a> Lower<'a> {
                     }
                 }
                 SyntaxKind::Name => names.push(self.text(k)),
-                SyntaxKind::Range => constraint = Some(k.clone()),
+                SyntaxKind::Range if constraint.is_none() => constraint = Some(k.clone()),
                 _ => {}
             }
         }
