@@ -241,6 +241,23 @@ impl<'a> Lower<'a> {
     /// memory-backed flat signal's id), else the object's/type's dims,
     /// else the memory depth of a materialized array constant. `None`
     /// falls through to the discrete-range expression form.
+    /// Declared range direction of `bn`: `sig_asc` for signals, the type's
+    /// `asc` for array types. Defaults to ascending when unknown.
+    fn range_ascending(&self, bn: &str) -> bool {
+        self.object_id(bn)
+            .and_then(|id| self.sig_asc.get(&id).map(|&(_, a)| a))
+            .or_else(|| {
+                self.types.get(&bn.to_ascii_lowercase()).and_then(|t| {
+                    if let TypeInfo::Array { asc, .. } = t {
+                        *asc
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap_or(true)
+    }
+
     pub(super) fn for_range_attr_bounds(
         &self,
         bn: &str,
@@ -274,10 +291,13 @@ impl<'a> Lower<'a> {
         let dim_idx = if dim == 0 { 0 } else { dim - 1 };
         if let Some(&(lo, n)) = dims.as_ref().and_then(|d| d.get(dim_idx)) {
             let hi = lo + n as i64 - 1;
+            let ascending = self.range_ascending(bn);
             let (a, b, dt) = if reverse {
                 (hi, lo, true)
-            } else {
+            } else if ascending {
                 (lo, hi, false)
+            } else {
+                (hi, lo, true)
             };
             return Some((
                 Expr::Lit(Value::from_u64(32, a as u64)),
