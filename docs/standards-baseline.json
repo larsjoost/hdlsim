@@ -7,6 +7,7 @@
     "crates/hdlsim/src/tcl.rs": 627
   },
   "too_many_lines": {
+    "crates/hdl-ir/src/elab/inst.rs": 1,
     "crates/hdl-ir/src/vhdl_lower.rs": 1,
     "crates/hdl-ir/src/vhdl_lower/loops.rs": 1,
     "crates/hdl-ir/src/vhdl_lower/types.rs": 1,

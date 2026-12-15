@@ -121,6 +121,26 @@ impl Flat {
         map: &mut [FlatSigId],
     ) {
         for (i, port) in m.ports.iter().enumerate() {
+            // Collect all named conns matching this port (element-wise
+            // formals like `i_data(0) => a, i_data(1) => b` produce
+            // multiple conns with the same base name).
+            let matching: Vec<&Conn> = conns
+                .iter()
+                .filter(|c| match c {
+                    Conn::Named(n, _) => {
+                        m.ports.get(i).is_some_and(|p| p.name == conn_base_name(n))
+                    }
+                    _ => false,
+                })
+                .collect();
+            let has_indexed = matching.iter().any(|c| match c {
+                Conn::Named(n, _) => conn_index(n).is_some(),
+                _ => false,
+            });
+            if has_indexed {
+                self.connect_indexed_port(m, port, &matching, scope, where_, map);
+                continue;
+            }
             let conn = conn_for(conns, &m.ports, i);
             // An explicit `open` actual (lowered to a 1-bit X literal) is an
             // unassociated port: fall through to the default-init path.
@@ -188,6 +208,84 @@ impl Flat {
 
     /// A port with an actual: alias a plain signal actual (the child port
     /// *is* the parent signal); anything else bridges through an implicit
+    /// Connect a port via element-wise indexed formals (`i_data(0) => a,
+    /// i_data(1) => b`). Creates a bridge memory signal for the port and
+    /// assigns each connected element between the bridge and the actual.
+    fn connect_indexed_port(
+        &mut self,
+        m: &ModuleIr,
+        port: &PortIr,
+        matching: &[&Conn],
+        scope: ScopeId,
+        where_: &str,
+        map: &mut [FlatSigId],
+    ) {
+        let psig = &m.signals[port.sig as usize];
+        let imp_name = format!("{}.{}", where_, port.name);
+        let kind = if psig.kind == SigKind::Real {
+            SigKind::Real
+        } else {
+            port_dir_kind(port.dir)
+        };
+        // When the port's element type is unconstrained (mem row width 1 but
+        // the actual is wider), size the bridge rows from the widest actual
+        // so element assigns don't truncate.
+        let depth = psig.mem.unwrap_or(1).max(1);
+        let row_w = psig.width.max(1) / depth;
+        let actual_row_w = matching
+            .iter()
+            .filter_map(|c| match c {
+                Conn::Named(_, Expr::Sig(id)) => Some(self.signals[*id as usize].width),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(row_w)
+            .max(1);
+        let bridge_w = if row_w <= 1 && actual_row_w > 1 {
+            actual_row_w * depth
+        } else {
+            psig.width.max(1)
+        };
+        let imp = self.new_sig(
+            imp_name,
+            bridge_w,
+            kind,
+            psig.init.clone(),
+            scope,
+            psig.signed,
+            psig.res_fn.clone(),
+        );
+        self.signals[imp as usize].mem = psig.mem;
+        map[port.sig as usize] = imp;
+        for c in matching {
+            let Conn::Named(n, actual) = c else { continue };
+            let Some(idx_str) = conn_index(n) else {
+                continue;
+            };
+            let Ok(idx_val) = idx_str.parse::<u64>() else {
+                continue;
+            };
+            let elem = Expr::Idx {
+                e: Box::new(Expr::Sig(imp)),
+                i: Box::new(Expr::Lit(Value::from_u64(32, idx_val))),
+            };
+            match port.dir {
+                Dir::In => self.assigns.push(FlatAssign {
+                    lhs: elem,
+                    rhs: actual.clone(),
+                }),
+                Dir::Out | Dir::Inout => {
+                    if !matches!(actual, Expr::Lit(_) | Expr::Real(_)) {
+                        self.assigns.push(FlatAssign {
+                            lhs: actual.clone(),
+                            rhs: elem,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     /// port signal and a continuous assign in the port's direction. A
     /// literal actual on an out/inout port (e.g. an explicit `open`) is not
     /// an lvalue: leave the port unconnected instead of assigning to it.
@@ -431,13 +529,31 @@ impl Flat {
     }
 }
 
+/// Base name of a formal connection: strips any index/slice suffix
+/// (`i_data(0)` → `i_data`) so it matches the port name.
+fn conn_base_name(n: &str) -> &str {
+    let end = n.find('(').unwrap_or(n.len());
+    &n[..end]
+}
+
+/// The index part of an indexed formal (`i_data(0)` → `Some("0")`).
+fn conn_index(n: &str) -> Option<&str> {
+    let start = n.find('(')?;
+    let end = n.rfind(')')?;
+    if end > start + 1 {
+        Some(&n[start + 1..end])
+    } else {
+        None
+    }
+}
+
 fn conn_for<'a>(conns: &'a [Conn], ports: &[PortIr], i: usize) -> Option<&'a Expr> {
     // Named connections match by name; positional fill in order.
     let mut positional = 0;
     for c in conns {
         match c {
             Conn::Named(n, e) => {
-                if ports.get(i).is_some_and(|p| p.name == *n) {
+                if ports.get(i).is_some_and(|p| p.name == conn_base_name(n)) {
                     return Some(e);
                 }
             }
