@@ -92,3 +92,23 @@ entry in `expected.json` in the same PR that fixes the file (regression below
 the recorded status fails CI). New corpus files must be added to `expected.json`
 explicitly — regenerate with `HDLSIM_UPDATE_CORPUS_EXPECTED=1 cargo test -p hdlsim
 --test corpus`.
+
+## expected_sim.json — per-testbench simulation status
+
+`../corpus_sim.rs` discovers standalone testbenches in `vhdl/` (entity name
+contains `tb`, uses `std.env`/`assert severity`, no vunit/osvvm/vpi/vhpi/vital
+framework deps), compiles the whole `vhdl/` group as one `work` library, then
+elaborates and simulates each unique testbench entity with a bounded time limit
+(10 µs). Status per testbench file:
+
+- `pass` — simulated to completion (stop/finish reached, no assertion failures)
+- `fail` — `TestFailed` event or elaboration error
+- `timeout` — hit the max-time bound without finishing
+- `skip` — not yet attempted
+
+`corpus_sim_testbenches_meet_recorded_status` asserts every testbench reaches at
+least its recorded status (ratchet: fixes only move entries up). Regenerate with
+`HDLSIM_UPDATE_CORPUS_SIM_EXPECTED=1 cargo test -p hdlsim --test corpus_sim --
+-- --ignored` (release CI job). A fast smoke test
+(`corpus_sim_smoke_one_testbench`, not ignored) compiles and simulates one
+self-contained testbench to verify the harness.
