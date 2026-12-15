@@ -142,7 +142,7 @@ impl<'a> Lower<'a> {
                     continue;
                 }
             }
-            if is_expr_node(k.kind()) {
+            if is_expr_node(k.kind()) && k.kind() != SyntaxKind::Others {
                 parts.push(self.lower_expr(k, env));
             }
         }
