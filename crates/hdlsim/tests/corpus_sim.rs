@@ -4,9 +4,9 @@
 //!
 //! Discovery: scan `corpus/vhdl/` for files that declare a testbench entity
 //! (name contains `tb` or `_tb` or is `tb`), use `std.env`/`assert severity`,
-//! and do NOT reference vunit/osvvm/vpi/vhpi/vital frameworks. Each unique
-//! entity name is elaborated from the whole `vhdl/` group compiled as one
-//! `work` library, then simulated with a bounded time limit.
+//! and do NOT reference vunit/osvvm/vpi/vhpi/vital frameworks. Each testbench
+//! is compiled with only its transitive `entity work.*` dependencies (not the
+//! whole 4.5k-file group) so one bad module cannot poison every elaboration.
 //!
 //! Per-testbench status is tracked in `corpus/expected_sim.json`:
 //!   "pass"    = simulated to completion (Finish/Stop) with no TestFailed
@@ -52,7 +52,7 @@ fn entity_names(text: &str) -> Vec<String> {
     for line in text.lines() {
         let trimmed = line.trim_start();
         let lower = trimmed.to_lowercase();
-        if let Some(_rest) = lower.strip_prefix("entity ") {
+        if lower.strip_prefix("entity ").is_some() {
             let orig_rest = &trimmed["entity ".len()..];
             let name: String = orig_rest
                 .trim()
@@ -65,6 +65,31 @@ fn entity_names(text: &str) -> Vec<String> {
         }
     }
     names
+}
+
+/// Extract `entity work.X` / `entity lib.X` instantiation target names from a
+/// VHDL source file (case-insensitive). Returns the unit name part (after the
+/// last dot), lowercased.
+fn entity_refs(text: &str) -> Vec<String> {
+    let mut refs = Vec::new();
+    let lower = text.to_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("entity ") {
+        rest = &rest[pos + 7..];
+        // Skip whitespace, then read the selected name (identifier [. identifier]*)
+        let trimmed = rest.trim_start();
+        let name: String = trimmed
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
+            .collect();
+        if !name.is_empty() {
+            // Take the last component (the unit name, not the library prefix)
+            let unit = name.rsplit('.').next().unwrap_or(&name);
+            refs.push(unit.to_string());
+        }
+        rest = trimmed;
+    }
+    refs
 }
 
 /// A discovered testbench: the file that declares it and its entity name.
@@ -82,11 +107,7 @@ const FRAMEWORK_MARKERS: &[&str] = &["vunit", "osvvm", "vpi", "vhpi", "vital"];
 /// entity name (first file wins on collision).
 fn discover_testbenches() -> Vec<TbInfo> {
     let dir = corpus_dir().join("vhdl");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.is_file() && is_source_file(p))
-        .collect();
+    let mut files: Vec<PathBuf> = all_vhdl_files(&dir);
     files.sort();
 
     let mut seen_entities: HashSet<String> = HashSet::new();
@@ -96,11 +117,9 @@ fn discover_testbenches() -> Vec<TbInfo> {
             continue;
         };
         let lower = text.to_lowercase();
-        // Must have a self-checking signal: std.env or assert/report severity.
         if !lower.contains("std.env") && !lower.contains("severity") {
             continue;
         }
-        // Must not reference a verification framework.
         if FRAMEWORK_MARKERS.iter().any(|m| lower.contains(m)) {
             continue;
         }
@@ -120,6 +139,61 @@ fn discover_testbenches() -> Vec<TbInfo> {
     }
     out.sort_by(|a, b| a.entity.cmp(&b.entity));
     out
+}
+
+fn all_vhdl_files(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_file() && is_source_file(p))
+        .collect()
+}
+
+/// Build an index: lowercase entity name → file path, for all VHDL files in
+/// `corpus/vhdl/`. First file wins on collision (same rule as the corpus
+/// test's library compile).
+fn entity_index() -> HashMap<String, PathBuf> {
+    let dir = corpus_dir().join("vhdl");
+    let mut files = all_vhdl_files(&dir);
+    files.sort();
+    let mut index = HashMap::new();
+    for f in &files {
+        let Ok(text) = std::fs::read_to_string(f) else {
+            continue;
+        };
+        for entity in entity_names(&text) {
+            index
+                .entry(entity.to_lowercase())
+                .or_insert_with(|| f.clone());
+        }
+    }
+    index
+}
+
+/// Resolve the transitive closure of files needed to compile `tb_file`:
+/// the testbench file itself plus every file that declares an entity referenced
+/// via `entity work.X` (transitively). Returns the sorted file list.
+fn resolve_tb_files(tb_file: &Path, index: &HashMap<String, PathBuf>) -> Vec<PathBuf> {
+    let mut needed: HashSet<PathBuf> = HashSet::new();
+    let mut queue: Vec<PathBuf> = vec![tb_file.to_path_buf()];
+    while let Some(f) = queue.pop() {
+        if !needed.insert(f.clone()) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        for ref_name in entity_refs(&text) {
+            if let Some(dep_file) = index.get(&ref_name) {
+                if !needed.contains(dep_file) {
+                    queue.push(dep_file.clone());
+                }
+            }
+        }
+    }
+    let mut files: Vec<PathBuf> = needed.into_iter().collect();
+    files.sort();
+    files
 }
 
 /// Observer that captures messages and test failures.
@@ -156,45 +230,28 @@ impl Observer for Collector {
     }
 }
 
-/// Compile the whole `vhdl/` corpus group as one `work` library (same library
-/// registration as `corpus.rs`), returning the manager with the design loaded.
-fn compile_vhdl_group() -> (LibraryManager, hdl_ir::Design) {
+/// Default max simulation time in femtoseconds (10 us).
+const MAX_TIME_FS: u64 = 10_000_000_000;
+
+/// Compile a subset of `corpus/vhdl/` files as a `work` library and simulate
+/// `entity` as the top. Returns ("pass" | "fail" | "timeout", detail_message).
+fn compile_and_simulate(files: &[PathBuf], entity: &str) -> (String, String) {
     let dir = corpus_dir().join("vhdl");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.is_file() && is_source_file(p))
-        .collect();
-    files.sort();
     let mut mgr = LibraryManager::new();
     mgr.add_library_dir("neorv32", &dir);
     mgr.add_library_dir("unisim", &dir);
     mgr.add_library_dir("work", &dir);
     mgr.add_library_dir("ieee_dummy", &corpus_dir().join("vhdl-ieee-dummy"));
     let mut design = hdl_ir::Design::default();
-    mgr.compile_files(&mut design, &files);
-    (mgr, design)
-}
+    mgr.compile_files(&mut design, files);
 
-/// Default max simulation time in femtoseconds (10 us).
-const MAX_TIME_FS: u64 = 10_000_000_000;
-
-/// Simulate one testbench entity from an already-compiled design. The entity
-/// name is matched case-insensitively against compiled module names (VHDL is
-/// case-insensitive but the IR preserves source case).
-/// Returns ("pass" | "fail" | "timeout", detail_message).
-fn simulate_tb(
-    mgr: &mut LibraryManager,
-    design: &mut hdl_ir::Design,
-    entity: &str,
-) -> (String, String) {
     let top = design
         .modules
         .iter()
         .find(|m| m.name.eq_ignore_ascii_case(entity))
         .map(|m| m.name.clone())
         .unwrap_or_else(|| entity.to_string());
-    let flat = match elab::elaborate_with(design, &top, mgr) {
+    let flat = match elab::elaborate_with(&mut design, &top, &mut mgr) {
         Ok(f) => f,
         Err(e) => return ("fail".to_string(), format!("elab error: {e}")),
     };
@@ -219,8 +276,7 @@ fn simulate_tb(
         );
     }
     drop(fails);
-    // Check stop_reason: std.env.stop/finish sets a stop cause even when no
-    // SimEvent::Stop/Finish was emitted (the latch-gate path skips the event).
+    // std.env.stop/finish sets a stop cause even when no SimEvent was emitted.
     let stop_reason = sim.stop_reason();
     let fin = *finished.lock().unwrap();
     let stp = *stopped.lock().unwrap();
@@ -268,14 +324,8 @@ fn corpus_sim_testbenches_meet_recorded_status() {
         eprintln!("corpus_sim: {} testbenches discovered", tbs.len());
         assert!(!tbs.is_empty(), "no testbenches discovered");
 
-        let (mut mgr, mut design) = compile_vhdl_group();
-        let compile_errors = mgr
-            .diags()
-            .items
-            .iter()
-            .filter(|d| d.severity == hdl_syntax::diagnostic::Severity::Error)
-            .count();
-        eprintln!("corpus_sim: group compiled with {compile_errors} error(s)");
+        let index = entity_index();
+        eprintln!("corpus_sim: entity index has {} entries", index.len());
 
         let mut actual: HashMap<String, String> = HashMap::new();
         let total = tbs.len();
@@ -289,7 +339,8 @@ fn corpus_sim_testbenches_meet_recorded_status() {
                     rel_path(&tb.file)
                 );
             }
-            let (status, detail) = simulate_tb(&mut mgr, &mut design, &tb.entity);
+            let files = resolve_tb_files(&tb.file, &index);
+            let (status, detail) = compile_and_simulate(&files, &tb.entity);
             if status == "fail" && !detail.is_empty() {
                 eprintln!("  → fail: {}", detail.lines().next().unwrap_or(""));
             }
@@ -365,11 +416,7 @@ fn compare_sim_with_expected(actual: &HashMap<String, String>, path: &Path) {
 /// and simulate it. Used by the smoke test to avoid compiling the whole
 /// 4.5k-file corpus group in debug mode.
 fn compile_and_sim_single(path: &Path, entity: &str) -> (String, String) {
-    let mut mgr = LibraryManager::new();
-    mgr.add_library_dir("work", path.parent().unwrap());
-    let mut design = hdl_ir::Design::default();
-    mgr.compile_files(&mut design, &[path.to_path_buf()]);
-    simulate_tb(&mut mgr, &mut design, entity)
+    compile_and_simulate(&[path.to_path_buf()], entity)
 }
 
 /// Fast smoke test (not ignored): compile and simulate one self-contained
