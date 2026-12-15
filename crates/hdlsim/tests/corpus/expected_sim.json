@@ -282,7 +282,7 @@
   "vhdl/ghdls_synth_memmux01_tb_memmux03.vhdl": "pass",
   "vhdl/ghdls_synth_memmux01_tb_memmux03b.vhdl": "pass",
   "vhdl/ghdls_synth_memmux01_tb_memmux03c.vhdl": "pass",
-  "vhdl/ghdls_synth_memmux01_tb_memmux05.vhdl": "fail",
+  "vhdl/ghdls_synth_memmux01_tb_memmux05.vhdl": "pass",
   "vhdl/ghdls_synth_memmux01_tb_memmux07.vhdl": "pass",
   "vhdl/ghdls_synth_mixed1_tb_comparator2.vhdl": "pass",
   "vhdl/ghdls_synth_mixed1_tb_param1.vhdl": "fail",
