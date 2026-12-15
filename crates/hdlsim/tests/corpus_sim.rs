@@ -67,25 +67,37 @@ fn entity_names(text: &str) -> Vec<String> {
     names
 }
 
-/// Extract `entity work.X` / `entity lib.X` instantiation target names from a
-/// VHDL source file (case-insensitive). Returns the unit name part (after the
-/// last dot), lowercased.
+/// Extract instantiation target names from a VHDL source file: both
+/// `entity work.X` / `entity lib.X` direct instantiations and component
+/// declarations (`component X ... end component`). Returns unit names
+/// lowercased.
 fn entity_refs(text: &str) -> Vec<String> {
     let mut refs = Vec::new();
     let lower = text.to_lowercase();
     let mut rest = lower.as_str();
     while let Some(pos) = rest.find("entity ") {
         rest = &rest[pos + 7..];
-        // Skip whitespace, then read the selected name (identifier [. identifier]*)
         let trimmed = rest.trim_start();
         let name: String = trimmed
             .chars()
             .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
             .collect();
         if !name.is_empty() {
-            // Take the last component (the unit name, not the library prefix)
             let unit = name.rsplit('.').next().unwrap_or(&name);
             refs.push(unit.to_string());
+        }
+        rest = trimmed;
+    }
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("component ") {
+        rest = &rest[pos + 10..];
+        let trimmed = rest.trim_start();
+        let name: String = trimmed
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if !name.is_empty() {
+            refs.push(name);
         }
         rest = trimmed;
     }
