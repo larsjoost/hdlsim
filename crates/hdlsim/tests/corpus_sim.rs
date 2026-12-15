@@ -255,6 +255,11 @@ fn compile_and_simulate(files: &[PathBuf], entity: &str) -> (String, String) {
         Ok(f) => f,
         Err(e) => return ("fail".to_string(), format!("elab error: {e}")),
     };
+    run_sim(flat)
+}
+
+/// Run a simulator to completion and classify the result.
+fn run_sim(flat: hdl_ir::elab::Flat) -> (String, String) {
     let mut sim = Simulator::new(flat);
     let messages = Arc::new(Mutex::new(Vec::new()));
     let failures = Arc::new(Mutex::new(Vec::new()));
