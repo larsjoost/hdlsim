@@ -352,7 +352,22 @@ impl<'a> Lower<'a> {
             // the f64 bits back as an integer (`C_ALPHA := C_PARAMETERS
             // .alpha` then multiplies as 4.58e18, the alpha_filter
             // golden-model garbage).
-            if let Some((lsb, w)) = self.field_path_offset(&tn, fields_path) {
+            let layout = self.const_rec_layout.get(base);
+            let offset = layout
+                .and_then(|fields| {
+                    let total: usize = fields.iter().map(|f| f.2).sum();
+                    let mut run = 0usize;
+                    for (n, _, w) in fields {
+                        let lsb = total - run - w;
+                        if *n == fields_path[0] {
+                            return Some((lsb, *w));
+                        }
+                        run += w;
+                    }
+                    None
+                })
+                .or_else(|| self.field_path_offset(&tn, fields_path));
+            if let Some((lsb, w)) = offset {
                 let real_leaf = self.record_field_ty(&tn, fields_path).is_some_and(|fty| {
                     fty == "real" || matches!(self.types.get(&fty), Some(TypeInfo::Real))
                 });

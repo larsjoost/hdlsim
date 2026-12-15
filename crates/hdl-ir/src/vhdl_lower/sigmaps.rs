@@ -19,6 +19,7 @@ pub struct SigMaps {
     /// mixed comparisons wrap the integer operand (numeric_std extends).
     pub(super) arith: bool,
     pub(super) sig_rec: HashMap<SigId, String>,
+    pub(super) sig_rec_layout: HashMap<SigId, Vec<(String, usize, usize)>>,
     pub(super) sig_elem_rec: HashMap<SigId, String>,
     pub(super) sig_elem_arr: HashMap<SigId, String>,
     pub(super) sig_arr_type: HashMap<SigId, String>,

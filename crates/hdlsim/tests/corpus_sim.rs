@@ -101,6 +101,34 @@ fn entity_refs(text: &str) -> Vec<String> {
         }
         rest = trimmed;
     }
+    // Instantiation labels (`label : name` at line start, not `entity work.X`
+    // which is already captured above): `a1: cmask generic map (...)`.
+    for line in lower.lines() {
+        let t = line.trim_start();
+        if let Some(colon) = t.find(':') {
+            let label = &t[..colon];
+            if !label.is_empty()
+                && label.chars().all(|c| c.is_alphanumeric() || c == '_')
+                && !label.contains(' ')
+            {
+                let after = t[colon + 1..].trim_start();
+                let name: String = after
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty()
+                    && name != "entity"
+                    && name != "component"
+                    && name != "generic"
+                    && name != "port"
+                    && name != "is"
+                    && !refs.contains(&name)
+                {
+                    refs.push(name);
+                }
+            }
+        }
+    }
     refs
 }
 
@@ -161,14 +189,40 @@ fn all_vhdl_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Build an index: lowercase entity name → file path, for all VHDL files in
-/// `corpus/vhdl/`. First file wins on collision (same rule as the corpus
-/// test's library compile).
-fn entity_index() -> HashMap<String, PathBuf> {
+/// Extract `use work.X.all;` / `use work.X.Y;` package references (lowercased).
+fn package_refs(text: &str) -> Vec<String> {
+    let mut refs = Vec::new();
+    let lower = text.to_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("use ") {
+        rest = &rest[pos + 4..];
+        let trimmed = rest.trim_start();
+        let name: String = trimmed
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
+            .collect();
+        if let Some(rest) = name.strip_prefix("work.") {
+            let pkg = rest.rsplit('.').next().unwrap_or("");
+            let pkg = pkg.trim_end_matches(".all");
+            if !pkg.is_empty() {
+                refs.push(pkg.to_string());
+            }
+        }
+        rest = trimmed;
+    }
+    refs
+}
+
+/// Build an index: lowercase unit name → all files declaring it, for all
+/// VHDL files in `corpus/vhdl/` (entities AND packages). Resolution prefers
+/// a file whose name shares the test-group prefix with the referrer (e.g.
+/// `ghdl6_synth_comp02_*` for `ghdls_synth_comp02_tb_mixer.vhdl`), falling
+/// back to the alphabetically first file.
+fn entity_index() -> HashMap<String, Vec<PathBuf>> {
     let dir = corpus_dir().join("vhdl");
     let mut files = all_vhdl_files(&dir);
     files.sort();
-    let mut index = HashMap::new();
+    let mut index: HashMap<String, Vec<PathBuf>> = HashMap::new();
     for f in &files {
         let Ok(text) = std::fs::read_to_string(f) else {
             continue;
@@ -176,16 +230,77 @@ fn entity_index() -> HashMap<String, PathBuf> {
         for entity in entity_names(&text) {
             index
                 .entry(entity.to_lowercase())
-                .or_insert_with(|| f.clone());
+                .or_default()
+                .push(f.clone());
+        }
+        for pkg in package_names(&text) {
+            index.entry(pkg.to_lowercase()).or_default().push(f.clone());
         }
     }
     index
 }
 
+/// The test-group prefix of a corpus file: the file stem up to the first
+/// `_tb_` / `_tb` suffix, or the full stem. Used to prefer same-group files
+/// when resolving `entity work.X` / `use work.X.all` references.
+fn group_prefix(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    for sep in ["_tb_", "_tb"] {
+        if let Some(pos) = stem.find(sep) {
+            return stem[..pos].to_string();
+        }
+    }
+    stem
+}
+
+/// Pick the best file for `ref_name` from `candidates`, preferring one whose
+/// group prefix matches `referrer`'s.
+fn pick_dep_file(
+    ref_name: &str,
+    referrer: &Path,
+    index: &HashMap<String, Vec<PathBuf>>,
+) -> Option<PathBuf> {
+    let candidates = index.get(ref_name)?;
+    if candidates.len() == 1 {
+        return Some(candidates[0].clone());
+    }
+    let prefix = group_prefix(referrer);
+    candidates
+        .iter()
+        .find(|f| group_prefix(f) == prefix)
+        .or_else(|| candidates.first())
+        .cloned()
+}
+
+/// Extract package names declared in a VHDL source file.
+fn package_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let lower = trimmed.to_lowercase();
+        if lower.strip_prefix("package ").is_some() {
+            let orig_rest = &trimmed["package ".len()..];
+            let name: String = orig_rest
+                .trim()
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 /// Resolve the transitive closure of files needed to compile `tb_file`:
-/// the testbench file itself plus every file that declares an entity referenced
-/// via `entity work.X` (transitively). Returns the sorted file list.
-fn resolve_tb_files(tb_file: &Path, index: &HashMap<String, PathBuf>) -> Vec<PathBuf> {
+/// the testbench file plus every file that declares an entity/component
+/// referenced via `entity work.X` or a component, and every package
+/// referenced via `use work.X.all` (transitively). Returns sorted file list.
+fn resolve_tb_files(tb_file: &Path, index: &HashMap<String, Vec<PathBuf>>) -> Vec<PathBuf> {
     let mut needed: HashSet<PathBuf> = HashSet::new();
     let mut queue: Vec<PathBuf> = vec![tb_file.to_path_buf()];
     while let Some(f) = queue.pop() {
@@ -195,10 +310,10 @@ fn resolve_tb_files(tb_file: &Path, index: &HashMap<String, PathBuf>) -> Vec<Pat
         let Ok(text) = std::fs::read_to_string(&f) else {
             continue;
         };
-        for ref_name in entity_refs(&text) {
-            if let Some(dep_file) = index.get(&ref_name) {
-                if !needed.contains(dep_file) {
-                    queue.push(dep_file.clone());
+        for ref_name in entity_refs(&text).into_iter().chain(package_refs(&text)) {
+            if let Some(dep_file) = pick_dep_file(&ref_name, &f, index) {
+                if !needed.contains(&dep_file) {
+                    queue.push(dep_file);
                 }
             }
         }

@@ -49,6 +49,7 @@ impl<'a> Lower<'a> {
         // on the constant fold and index/slice addressing remaps (the
         // constraint is not part of the type mark).
         self.record_const_shapes(type_mark, p.constraint.as_ref(), &p.names);
+        self.record_const_rec_layout(type_mark, p.constraint.as_ref(), &p.names);
         let want_str = type_mark.is_some_and(|tm| self.string_typed(tm));
         let saved_str = self.str_ctx;
         self.str_ctx = want_str;
@@ -167,10 +168,13 @@ impl<'a> Lower<'a> {
         let tn = self.text(tm).to_ascii_lowercase();
         match self.types.get(&tn).cloned() {
             Some(TypeInfo::Record { .. }) => {
-                let fields = self.record_fields_of_type(&tn);
+                let mut fields = self.record_fields_of_type(&tn);
                 if fields.is_empty() {
                     self.lower_expr(init, env)
                 } else {
+                    if let Some(c) = constraint {
+                        self.apply_record_field_constraints(&mut fields, c);
+                    }
                     self.lower_typed_record_aggregate(init, &tn, &fields, env)
                 }
             }
@@ -180,6 +184,99 @@ impl<'a> Lower<'a> {
             }
             Some(TypeInfo::Vector { .. }) => self.const_vector_agg(init, &tn, constraint, env),
             _ => self.lower_expr(init, env),
+        }
+    }
+
+    /// Record a constant's constrained record field layout: when the decl
+    /// has a record subtype constraint (`t_rec(f(31 downto 0), …)`), store
+    /// the per-field widths so `c.f` field selects slice the right bits
+    /// (the unconstrained type's widths are 1 per field).
+    fn record_const_rec_layout(
+        &mut self,
+        tm: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+        names: &[String],
+    ) {
+        let (Some(tm), Some(c)) = (tm, constraint) else {
+            return;
+        };
+        let tn = self.text(tm).to_ascii_lowercase();
+        if !matches!(self.types.get(&tn), Some(TypeInfo::Record { .. })) {
+            return;
+        }
+        let mut fields = self.record_fields_of_type(&tn);
+        if fields.is_empty() {
+            return;
+        }
+        self.apply_record_field_constraints(&mut fields, c);
+        for n in names {
+            self.const_rec_layout
+                .insert(n.to_ascii_lowercase(), fields.clone());
+        }
+    }
+
+    /// Width of a PartSelect's range (`a(31 downto 0)` → 32): the children
+    /// after the name are Literal/Ident(downto|to)/Literal. Falls back to 1.
+    fn part_select_width(&mut self, ps_kids: &[SyntaxNode]) -> usize {
+        let empty = HashMap::new();
+        let exprs: Vec<Expr> = ps_kids
+            .iter()
+            .filter(|c| c.kind() == SyntaxKind::Literal)
+            .map(|c| self.lower_expr(c, &empty))
+            .collect();
+        let lits: Vec<i64> = exprs
+            .iter()
+            .filter_map(|e| self.ce_env(e, &empty).and_then(|v| v.to_i64()))
+            .collect();
+        if lits.len() >= 2 {
+            let descending = ps_kids
+                .iter()
+                .any(|c| c.kind() == SyntaxKind::Ident && self.kw(c) == "downto");
+            let (a, b) = (lits[0], lits[1]);
+            let (low, high) = if descending { (b, a) } else { (a, b) };
+            if high >= low {
+                return (high - low + 1) as usize;
+            }
+            return 1;
+        }
+        lits.first().map(|&n| n.max(1) as usize).unwrap_or(1)
+    }
+
+    /// Apply record subtype field constraints (`t_rec(f(31 downto 0), …)`)
+    /// to the field width/offset list: each sub-Range's PartSelect gives
+    /// the field name and its range; the width overrides the unconstrained
+    /// type's width (which is 1 for unconstrained vectors). Offsets are
+    /// recomputed from the overridden widths.
+    pub(in crate::vhdl_lower) fn apply_record_field_constraints(
+        &mut self,
+        fields: &mut [(String, usize, usize)],
+        constraint: &SyntaxNode,
+    ) {
+        let kids = real_children(constraint);
+        for k in &kids {
+            if k.kind() != SyntaxKind::Range {
+                continue;
+            }
+            let ps = real_children(k)
+                .into_iter()
+                .find(|c| c.kind() == SyntaxKind::PartSelect);
+            let Some(ps) = ps else { continue };
+            let ps_kids = real_children(&ps);
+            let fname = ps_kids
+                .iter()
+                .find(|c| c.kind() == SyntaxKind::Name)
+                .map(|c| self.text(c).to_ascii_lowercase());
+            let Some(fname) = fname else { continue };
+            let w = self.part_select_width(&ps_kids).max(1);
+            if let Some(f) = fields.iter_mut().find(|(n, _, _)| n == &fname) {
+                f.2 = w;
+            }
+        }
+        let total: usize = fields.iter().map(|f| f.2).sum();
+        let mut run = 0usize;
+        for f in fields.iter_mut() {
+            f.1 = total - run - f.2;
+            run += f.2;
         }
     }
 

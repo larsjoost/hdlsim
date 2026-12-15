@@ -21,6 +21,10 @@ pub(super) struct Lower<'a> {
     /// Constant name -> type mark, so record/array-typed constants can be
     /// materialized as hidden signals for runtime indexing (`c(i).field`).
     pub(super) const_types: HashMap<String, String>,
+    /// Constant name → record field layout with subtype-constraint widths
+    /// (`const c : t_rec(f(31 downto 0)) := …` overrides the unconstrained
+    /// type's field widths so `c.f` slices the right bits).
+    pub(super) const_rec_layout: HashMap<String, Vec<(String, usize, usize)>>,
     /// User function bodies in scope (package functions via `use`), for
     /// const-evaluating calls in constant initializers.
     /// Lowered functions/procedures by bare name. Overloads (same name,
@@ -97,6 +101,10 @@ pub(super) struct Lower<'a> {
     pub(super) arith_visible: bool,
     /// Signal id → record type name (for `sig.field` selects), if record-typed.
     pub(super) sig_rec: HashMap<SigId, String>,
+    /// Signal id → constrained record field layout (name, offset, width)
+    /// from the decl's subtype constraint (`port (p : t_rec(f(31 downto 0))`),
+    /// so `p.f` slices the right bits when the type's fields are unconstrained.
+    pub(super) sig_rec_layout: HashMap<SigId, Vec<(String, usize, usize)>>,
     /// Signal id → the object's declared (lowercased) type mark. Feeds the
     /// call-site shape binds' `ty` so dispatch can separate same-width
     /// overloads that differ only by formal type.

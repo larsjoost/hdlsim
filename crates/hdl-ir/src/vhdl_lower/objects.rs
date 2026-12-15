@@ -98,7 +98,7 @@ impl<'a> Lower<'a> {
                     self.materialize_const_array(module, &hidden, val, ti);
                 }
                 TypeInfo::Record { .. } => {
-                    self.materialize_const_record(module, &hidden, val, &tn);
+                    self.materialize_const_record(module, &hidden, val, &tn, &n);
                 }
                 _ => {}
             }
@@ -114,11 +114,17 @@ impl<'a> Lower<'a> {
         hidden: &str,
         val: Value,
         tn: &str,
+        orig_name: &str,
     ) {
         let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
             return;
         };
-        let width = fields.iter().map(|f| f.1).sum::<usize>().max(1);
+        let width = self
+            .const_rec_layout
+            .get(orig_name)
+            .map(|f| f.iter().map(|x| x.2).sum::<usize>())
+            .unwrap_or_else(|| fields.iter().map(|f| f.1).sum::<usize>())
+            .max(1);
         let id = module.signals.len() as SigId;
         module.signals.push(SignalIr {
             name: hidden.to_string(),
