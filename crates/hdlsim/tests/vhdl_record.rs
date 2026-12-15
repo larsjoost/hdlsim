@@ -78,3 +78,31 @@ fn port_field_actual_bridge_starts_at_the_actual_default() {
     // The plain (non-field) out port works in the same run.
     assert!(stdout.contains("t1_qd=1"), "{stdout}");
 }
+
+/// A constant declared with a record subtype constraint
+/// (`t_rec(f(31 downto 0), …)`) must preserve the aggregate values in
+/// each constrained field — the unconstrained type's field widths (1 bit)
+/// previously truncated the constant and every field select.
+#[test]
+fn record_subtype_constraint_preserves_constant_fields() {
+    let f = fixture("vhdl_record_subtype_const_tb.vhd");
+    let out = hdlsim()
+        .args(["run", "--top", "tb_rec_subtype"])
+        .arg(&f)
+        .output()
+        .expect("runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "expected exit 0, got {:?}\n{}{}",
+        out.status,
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("PASS: vhdl record subtype constraint"),
+        "{}",
+        stdout
+    );
+}

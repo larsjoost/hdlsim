@@ -181,6 +181,7 @@ impl<'a> Lower<'a> {
             diags,
             consts: Rc::new(HashMap::new()),
             const_types: HashMap::new(),
+            const_rec_layout: HashMap::new(),
             funcs: HashMap::new(),
             merged_all: std::collections::HashSet::new(),
             funcs_ce: std::rc::Rc::new(HashMap::new()),
@@ -199,6 +200,7 @@ impl<'a> Lower<'a> {
             sig_class: HashMap::new(),
             arith_visible: false,
             sig_rec: HashMap::new(),
+            sig_rec_layout: HashMap::new(),
             sig_type: HashMap::new(),
             pkg_sig_types: HashMap::new(),
             pkg_sig_widths: HashMap::new(),
@@ -304,6 +306,7 @@ impl<'a> Lower<'a> {
             sig_class: self.sig_class.clone(),
             arith: self.arith_visible,
             sig_rec: self.sig_rec.clone(),
+            sig_rec_layout: self.sig_rec_layout.clone(),
             sig_elem_rec: self.sig_elem_rec.clone(),
             sig_elem_arr: self.sig_elem_arr.clone(),
             sig_arr_type: self.sig_arr_type.clone(),
@@ -364,6 +367,7 @@ impl<'a> Lower<'a> {
         // must survive the entity's install (and vice versa).
         self.arith_visible |= m.arith;
         self.sig_rec = m.sig_rec;
+        self.sig_rec_layout = m.sig_rec_layout;
         self.sig_elem_rec = m.sig_elem_rec;
         self.sig_elem_arr = m.sig_elem_arr;
         self.sig_arr_type = m.sig_arr_type;

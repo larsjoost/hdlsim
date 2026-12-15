@@ -112,13 +112,53 @@ impl<'a> Lower<'a> {
                 elem_name,
                 ..
             } => self.resolve_array_mark(elem, depth, &dims, elem_name.as_deref(), constraint),
-            TypeInfo::Record { fields, .. } => (
-                fields.iter().map(|f| f.1).sum::<usize>().max(1),
-                false,
-                None,
-                false,
-            ),
+            TypeInfo::Record { fields, .. } => {
+                let mut widths: Vec<usize> = fields.iter().map(|f| f.1).collect();
+                if let Some(c) = constraint {
+                    self.apply_record_constraint_widths(c, &mut widths);
+                }
+                (widths.iter().sum::<usize>().max(1), false, None, false)
+            }
             TypeInfo::Handle => (64, false, None, false),
+        }
+    }
+
+    /// Override record field widths from a subtype constraint's PartSelect
+    /// children (`t_rec(f(31 downto 0))`): match by position against the
+    /// field width list (the constraint lists fields in declaration order).
+    fn apply_record_constraint_widths(&mut self, constraint: &SyntaxNode, widths: &mut [usize]) {
+        let kids = real_children(constraint);
+        let mut fi = 0;
+        for k in &kids {
+            if k.kind() != SyntaxKind::Range {
+                continue;
+            }
+            let ps = real_children(k)
+                .into_iter()
+                .find(|c| c.kind() == SyntaxKind::PartSelect);
+            let Some(ps) = ps else { continue };
+            let ps_kids = real_children(&ps);
+            let empty = HashMap::new();
+            let exprs: Vec<Expr> = ps_kids
+                .iter()
+                .filter(|c| c.kind() == SyntaxKind::Literal)
+                .map(|c| self.lower_expr(c, &empty))
+                .collect();
+            let lits: Vec<i64> = exprs
+                .iter()
+                .filter_map(|e| self.ce_env(e, &empty).and_then(|v| v.to_i64()))
+                .collect();
+            if lits.len() >= 2 && fi < widths.len() {
+                let descending = ps_kids
+                    .iter()
+                    .any(|c| c.kind() == SyntaxKind::Ident && self.kw(c) == "downto");
+                let (a, b) = (lits[0], lits[1]);
+                let (low, high) = if descending { (b, a) } else { (a, b) };
+                if high >= low {
+                    widths[fi] = (high - low + 1) as usize;
+                }
+            }
+            fi += 1;
         }
     }
 

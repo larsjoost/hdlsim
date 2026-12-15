@@ -161,9 +161,32 @@ fn all_vhdl_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Build an index: lowercase entity name → file path, for all VHDL files in
-/// `corpus/vhdl/`. First file wins on collision (same rule as the corpus
-/// test's library compile).
+/// Extract `use work.X.all;` / `use work.X.Y;` package references (lowercased).
+fn package_refs(text: &str) -> Vec<String> {
+    let mut refs = Vec::new();
+    let lower = text.to_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("use ") {
+        rest = &rest[pos + 4..];
+        let trimmed = rest.trim_start();
+        let name: String = trimmed
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
+            .collect();
+        if let Some(rest) = name.strip_prefix("work.") {
+            let pkg = rest.rsplit('.').next().unwrap_or("");
+            let pkg = pkg.trim_end_matches(".all");
+            if !pkg.is_empty() {
+                refs.push(pkg.to_string());
+            }
+        }
+        rest = trimmed;
+    }
+    refs
+}
+
+/// Build an index: lowercase unit name → file path, for all VHDL files in
+/// `corpus/vhdl/` (entities AND packages). First file wins on collision.
 fn entity_index() -> HashMap<String, PathBuf> {
     let dir = corpus_dir().join("vhdl");
     let mut files = all_vhdl_files(&dir);
@@ -178,13 +201,38 @@ fn entity_index() -> HashMap<String, PathBuf> {
                 .entry(entity.to_lowercase())
                 .or_insert_with(|| f.clone());
         }
+        for pkg in package_names(&text) {
+            index.entry(pkg.to_lowercase()).or_insert_with(|| f.clone());
+        }
     }
     index
 }
 
+/// Extract package names declared in a VHDL source file.
+fn package_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let lower = trimmed.to_lowercase();
+        if lower.strip_prefix("package ").is_some() {
+            let orig_rest = &trimmed["package ".len()..];
+            let name: String = orig_rest
+                .trim()
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !name.is_empty() {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 /// Resolve the transitive closure of files needed to compile `tb_file`:
-/// the testbench file itself plus every file that declares an entity referenced
-/// via `entity work.X` (transitively). Returns the sorted file list.
+/// the testbench file plus every file that declares an entity/component
+/// referenced via `entity work.X` or a component, and every package
+/// referenced via `use work.X.all` (transitively). Returns sorted file list.
 fn resolve_tb_files(tb_file: &Path, index: &HashMap<String, PathBuf>) -> Vec<PathBuf> {
     let mut needed: HashSet<PathBuf> = HashSet::new();
     let mut queue: Vec<PathBuf> = vec![tb_file.to_path_buf()];
@@ -195,7 +243,7 @@ fn resolve_tb_files(tb_file: &Path, index: &HashMap<String, PathBuf>) -> Vec<Pat
         let Ok(text) = std::fs::read_to_string(&f) else {
             continue;
         };
-        for ref_name in entity_refs(&text) {
+        for ref_name in entity_refs(&text).into_iter().chain(package_refs(&text)) {
             if let Some(dep_file) = index.get(&ref_name) {
                 if !needed.contains(dep_file) {
                     queue.push(dep_file.clone());

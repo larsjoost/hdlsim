@@ -257,7 +257,23 @@ impl<'a> Lower<'a> {
             .or_else(|| self.stack_name_id(&base));
         if let Some(id) = id {
             if let Some(tn) = self.sig_rec.get(&id).cloned() {
-                if let Some((lsb, w)) = self.field_path_offset(&tn, fields_path) {
+                let offset = self
+                    .sig_rec_layout
+                    .get(&id)
+                    .and_then(|fields| {
+                        let total: usize = fields.iter().map(|f| f.2).sum();
+                        let mut run = 0usize;
+                        for (n, _, w) in fields {
+                            let lsb = total - run - w;
+                            if *n == fields_path[0] {
+                                return Some((lsb, *w));
+                            }
+                            run += w;
+                        }
+                        None
+                    })
+                    .or_else(|| self.field_path_offset(&tn, fields_path));
+                if let Some((lsb, w)) = offset {
                     return Some(lit_sel(Expr::Sig(id), lsb, w));
                 }
             }

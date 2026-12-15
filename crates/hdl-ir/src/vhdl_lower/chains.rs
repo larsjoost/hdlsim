@@ -233,13 +233,24 @@ impl<'a> Lower<'a> {
         env: &HashMap<String, Value>,
     ) -> Option<Expr> {
         let (root, segs) = self.resolve_chain_root(e, env)?;
+        let root_name = {
+            let mut tmp_segs: Vec<ChainSeg> = Vec::new();
+            self.flatten_selected_name(e, &mut tmp_segs)
+                .to_ascii_lowercase()
+        };
+        let root_layout: Option<Vec<(String, usize, usize)>> = self
+            .sig_id(&root_name)
+            .and_then(|id| self.sig_rec_layout.get(&id).cloned())
+            .or_else(|| self.const_rec_layout.get(&root_name).cloned());
         match root {
             ChainRoot::Lit(v) => Some(Expr::Lit(v)),
             ChainRoot::Walk {
                 cur,
                 cur_ty,
                 root_elem,
-            } => self.walk_chain_segments(cur, cur_ty, root_elem, segs, env),
+            } => {
+                self.walk_chain_segments(cur, cur_ty, root_elem, segs, env, root_layout.as_deref())
+            }
         }
     }
 
@@ -276,20 +287,37 @@ impl<'a> Lower<'a> {
         cur: Expr,
         cur_ty: String,
         f: &String,
+        constrained: Option<&[(String, usize, usize)]>,
     ) -> Option<(Expr, String, Option<ChainDims>)> {
         let Some(TypeInfo::Record { fields, .. }) = self.types.get(&cur_ty) else {
             return None;
         };
-        let total: usize = fields.iter().map(|fd| fd.1).sum();
+        let total: usize = match constrained {
+            Some(fl) => fl.iter().map(|x| x.2).sum(),
+            None => fields.iter().map(|fd| fd.1).sum(),
+        };
+        // const_rec_layout stores (name, offset, width); TypeInfo::Record.fields
+        // stores (name, width, signed) — different index for width.
         let mut run = 0usize;
         let mut hit: Option<(usize, usize)> = None;
-        for (fn_, w, _) in fields {
-            let lsb = total - run - w;
-            if *fn_ == *f {
-                hit = Some((lsb, *w));
-                break;
+        if let Some(fl) = constrained {
+            for (n, _, w) in fl {
+                let lsb = total - run - w;
+                if *n == *f {
+                    hit = Some((lsb, *w));
+                    break;
+                }
+                run += w;
             }
-            run += w;
+        } else {
+            for (fn_, w, _) in fields {
+                let lsb = total - run - w;
+                if *fn_ == *f {
+                    hit = Some((lsb, *w));
+                    break;
+                }
+                run += w;
+            }
         }
         let (lsb, w) = hit?;
         let outer_ty = cur_ty.clone();
@@ -486,6 +514,7 @@ impl<'a> Lower<'a> {
         root_elem: Option<String>,
         segs: Vec<ChainSeg>,
         env: &HashMap<String, Value>,
+        root_layout: Option<&[(String, usize, usize)]>,
     ) -> Option<Expr> {
         // Effective index dims of the current array context: the
         // type's own dims, overridden by a record field's decl
@@ -507,7 +536,7 @@ impl<'a> Lower<'a> {
                     if md.is_some() {
                         return None;
                     }
-                    (cur, cur_ty, cur_dims) = self.chain_field_seg(cur, cur_ty, &f)?;
+                    (cur, cur_ty, cur_dims) = self.chain_field_seg(cur, cur_ty, &f, root_layout)?;
                 }
                 ChainSeg::Index(args) => {
                     if let Some(mc) = md.as_mut() {

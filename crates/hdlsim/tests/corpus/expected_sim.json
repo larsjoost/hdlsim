@@ -3,7 +3,7 @@
   "vhdl/ghdl2_gna_issue1690_top.vhd": "pass",
   "vhdl/ghdl2_gna_issue1762_tb.vhd": "fail",
   "vhdl/ghdl2_gna_issue1897_test_2_tb.vhd": "fail",
-  "vhdl/ghdl2_gna_issue1957_chk.vhd": "fail",
+  "vhdl/ghdl2_gna_issue1957_chk.vhd": "pass",
   "vhdl/ghdl2_gna_issue2955_chk.vhd": "fail",
   "vhdl/ghdl2_gna_issue2955_dir.vhd": "pass",
   "vhdl/ghdl2_gna_issue3088_ripple_carry_adder_tb.vhd": "pass",

@@ -152,6 +152,13 @@ impl<'a> Lower<'a> {
             let tn = self.text(tm).to_ascii_lowercase();
             if let Some(rn) = self.as_record(&tn) {
                 self.sig_rec.insert(id, rn.clone());
+                if let Some(c) = constraint {
+                    let mut fields = self.record_fields_of_type(&rn);
+                    if !fields.is_empty() {
+                        self.apply_record_field_constraints(&mut fields, c);
+                        self.sig_rec_layout.insert(id, fields);
+                    }
+                }
                 module
                     .real_ranges
                     .insert(name.to_string(), self.record_real_ranges(&rn));
