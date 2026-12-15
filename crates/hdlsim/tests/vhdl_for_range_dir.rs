@@ -5,7 +5,6 @@
 //! consult them. Found via corpus_sim: `ghdls_synth_issue1273_tb_assert3`
 //! iterated ascending over a `downto` range, firing spurious asserts.
 
-use std::path::PathBuf;
 use std::process::Command;
 
 fn hdlsim() -> Command {
