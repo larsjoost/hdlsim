@@ -27,6 +27,13 @@ impl<'a> Lower<'a> {
                 && self.text(&w[2]) == ">"
         }) || rest.iter().any(|k| k.kind() == SyntaxKind::Others);
         if is_aggregate {
+            let tn = kids.first().map(|k| self.kw(k)).unwrap_or_default();
+            if matches!(
+                self.types.get(&tn),
+                Some(TypeInfo::Array { .. }) | Some(TypeInfo::Vector { .. })
+            ) {
+                return self.qualified_array_agg(&kids, env);
+            }
             return self.qualified_record_agg(&kids, env);
         }
         // A qualified *positional* aggregate (`REAL_ARR_3'(X, Y, Z)`,
@@ -114,7 +121,27 @@ impl<'a> Lower<'a> {
             .unwrap_or(kids.len());
         let saved_inner_w = self.agg_target_w.take();
         let mut parts: Vec<Expr> = Vec::new();
-        for k in &kids[start..end] {
+        let inner = &kids[start..end];
+        // Named association (`0 => ad`): the value follows `=>`, skip the
+        // index expression before it.
+        let mut skip_until_arrow = false;
+        for (i, k) in inner.iter().enumerate() {
+            if skip_until_arrow {
+                if k.kind() == SyntaxKind::Punct && self.text(k) == ">" {
+                    skip_until_arrow = false;
+                }
+                continue;
+            }
+            if k.kind() == SyntaxKind::Punct && self.text(k) == "=" {
+                // Peek ahead: `=>` means named assoc, skip to value.
+                if inner
+                    .get(i + 1)
+                    .is_some_and(|n| n.kind() == SyntaxKind::Punct && self.text(n) == ">")
+                {
+                    skip_until_arrow = true;
+                    continue;
+                }
+            }
             if is_expr_node(k.kind()) {
                 parts.push(self.lower_expr(k, env));
             }
