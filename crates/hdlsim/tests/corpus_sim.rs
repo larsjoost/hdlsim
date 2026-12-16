@@ -223,22 +223,24 @@ fn package_refs(text: &str) -> Vec<String> {
 /// `ghdl6_synth_comp02_*` for `ghdls_synth_comp02_tb_mixer.vhdl`), falling
 /// back to the alphabetically first file.
 fn entity_index() -> HashMap<String, Vec<PathBuf>> {
-    let dir = corpus_dir().join("vhdl");
-    let mut files = all_vhdl_files(&dir);
-    files.sort();
     let mut index: HashMap<String, Vec<PathBuf>> = HashMap::new();
-    for f in &files {
-        let Ok(text) = std::fs::read_to_string(f) else {
-            continue;
-        };
-        for entity in entity_names(&text) {
-            index
-                .entry(entity.to_lowercase())
-                .or_default()
-                .push(f.clone());
-        }
-        for pkg in package_names(&text) {
-            index.entry(pkg.to_lowercase()).or_default().push(f.clone());
+    // Main corpus first (higher priority in resolution), then DUT stubs.
+    for dir in ["vhdl", "vhdl-dut"] {
+        let mut files = all_vhdl_files(&corpus_dir().join(dir));
+        files.sort();
+        for f in &files {
+            let Ok(text) = std::fs::read_to_string(f) else {
+                continue;
+            };
+            for entity in entity_names(&text) {
+                index
+                    .entry(entity.to_lowercase())
+                    .or_default()
+                    .push(f.clone());
+            }
+            for pkg in package_names(&text) {
+                index.entry(pkg.to_lowercase()).or_default().push(f.clone());
+            }
         }
     }
     index
@@ -372,6 +374,7 @@ fn compile_and_simulate(files: &[PathBuf], entity: &str) -> (String, String) {
     mgr.add_library_dir("neorv32", &dir);
     mgr.add_library_dir("unisim", &dir);
     mgr.add_library_dir("work", &dir);
+    mgr.add_library_dir("work", &corpus_dir().join("vhdl-dut"));
     mgr.add_library_dir("ieee_dummy", &corpus_dir().join("vhdl-ieee-dummy"));
     let mut design = hdl_ir::Design::default();
     mgr.compile_files(&mut design, files);
