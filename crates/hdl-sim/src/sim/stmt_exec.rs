@@ -183,6 +183,31 @@ impl Simulator {
                 self.sys_call(name, args, shapes, None);
                 return Control::Done;
             }
+            // Recursion guard: locals_stack depth tracks nested procedure
+            // calls on the frame stack. Exceeding max_func_depth means
+            // infinite recursion (e.g. OSVVM log() calling itself).
+            let depth = self.proc_rt[pid as usize].locals_stack.len();
+            if depth >= self.max_func_depth {
+                self.fn_recursion
+                    .borrow_mut()
+                    .get_or_insert(self.flat.functions[fi].name.clone());
+                self.emit(SimEvent::Message {
+                    scope: self.cur_scope(),
+                    text: format!(
+                        "error: function call depth exceeded ({} nested calls) at t={} — probable infinite recursion in procedure '{}'; simulation stopped\n",
+                        self.max_func_depth,
+                        hdl_ir::fmt_time(self.time),
+                        self.flat.functions[fi].name,
+                    ),
+                    time_fs: self.time,
+                    span: self.cur_span,
+                    severity: Some(crate::events::MessageSeverity::Error),
+                });
+                self.stopped = true;
+                self.error_stopped = true;
+                self.proc_rt[pid as usize].frames.clear();
+                return Control::Done;
+            }
             let body_list = self.fn_body_lists[fi];
             let lvals = self.proc_frame(fi, args, shapes, caller_locals.as_ref());
             let modes = self.flat.functions[fi].modes.clone();
