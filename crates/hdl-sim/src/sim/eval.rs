@@ -106,13 +106,25 @@ impl Simulator {
     /// (`sim/bytecode.rs`) and run as a flat op loop; anything else takes
     /// the tree walk below.
     pub(super) fn eval_expr(&self, e: &Expr, locals: Option<&Vec<Value>>) -> Value {
+        // When no explicit locals are given but the current process has an
+        // active procedure call on its frame stack, use that procedure's
+        // locals (wait-in-procedure support: procedure body statements execute
+        // through the normal frame path, which passes None).
+        let effective = match locals {
+            Some(l) => Some(l),
+            None => self.cur_proc.and_then(|pid| {
+                self.proc_rt
+                    .get(pid as usize)
+                    .and_then(|rt| rt.locals_stack.last())
+            }),
+        };
         if self.stable_trees.get() {
-            let tag = locals.map_or(0, |l| l.len() as u32 + 1);
+            let tag = effective.map_or(0, |l| l.len() as u32 + 1);
             if let Some(code) = self.expr_code_for(e, tag) {
-                return self.run_code(&code, locals);
+                return self.run_code(&code, effective);
             }
         }
-        self.eval_tree(e, locals)
+        self.eval_tree(e, effective)
     }
 
     /// The tree-walking evaluator (the bytecode fallback, and the only path

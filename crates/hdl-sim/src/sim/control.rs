@@ -46,6 +46,11 @@ impl Simulator {
         self.trace_calls = calls;
     }
 
+    /// `--trace-frames`: dump the process frame stack each exec_frames step.
+    pub fn set_trace_frames(&mut self, on: bool) {
+        self.trace_frames = on;
+    }
+
     /// Interpreter steps per process activation (`--max-proc-steps`,
     /// default 100M): the runaway-loop budget.
     pub fn set_max_proc_steps(&mut self, n: u64) {

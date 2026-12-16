@@ -153,6 +153,16 @@ enum Frame {
         deadline: u64,
         gen: u64,
     },
+    /// Procedure call in progress on the process frame stack. The body
+    /// executes as a Block frame pushed on top of this marker. When the body
+    /// block finishes, this frame is popped and copy-back runs. The
+    /// procedure's locals live in `ProcRt::locals_stack` (pushed alongside
+    /// this frame), not here.
+    ProcCall {
+        fi: usize,
+        modes: Vec<hdl_ir::ArgMode>,
+        args: Vec<Expr>,
+    },
 }
 
 impl Frame {
@@ -164,6 +174,12 @@ impl Frame {
 #[derive(Default)]
 struct ProcRt {
     frames: Vec<Frame>,
+    /// Stack of active procedure-call locals, parallel to ProcCall frames
+    /// in `frames`. The top entry is the innermost procedure's locals; the
+    /// exec loop passes it to `eval_expr` so procedure-local variable reads
+    /// resolve. Pushed when a ProcCall frame is pushed, popped when it's
+    /// popped.
+    locals_stack: Vec<Vec<Value>>,
 }
 
 enum Control {
@@ -275,6 +291,8 @@ pub struct Simulator {
     trace_dispatch: bool,
     trace_picked: bool,
     trace_calls: bool,
+    /// `--trace-frames` — dump the process frame stack on each exec_frames step.
+    trace_frames: bool,
     monitor: Vec<Vec<Expr>>,
     monitor_last: Vec<Option<Vec<Value>>>,
     delta_guard: u32,
@@ -479,6 +497,10 @@ pub struct Simulator {
     /// stable node addresses for memo keys; `run_procedure` borrows the body
     /// with a cheap `Arc` clone instead of deep-cloning `FlatFunc` per call.
     fn_bodies: Vec<std::sync::Arc<Stmt>>,
+    /// Function/procedure body list ids in the statement arena (index = fn
+    /// idx), interned at construction so a procedure body can be pushed as a
+    /// frame on the process stack (wait-in-procedure support).
+    fn_body_lists: Vec<u32>,
     /// Timescale precision in femtoseconds (top `` `timescale ``): `%t`
     /// prints the time scaled to this.
     pub(super) time_precision_fs: u64,
@@ -572,6 +594,32 @@ impl Simulator {
         if self.trace_on {
             eprintln!("TRACE t={}fs: {}", self.time, msg);
         }
+    }
+
+    /// `--trace-frames`: dump one process's frame stack for debugging the
+    /// frame machine (wait-in-procedure, loop markers, ProcCall frames).
+    fn trace_frame_stack(&self, pid: u32) {
+        let rt = &self.proc_rt[pid as usize];
+        let frames: Vec<String> = rt
+            .frames
+            .iter()
+            .map(|f| match f {
+                Frame::Block { list, pc } => format!("Block(l{list},pc{pc})"),
+                Frame::ForIter { after_body, .. } => {
+                    format!("ForIter({})", if *after_body { "step" } else { "test" })
+                }
+                Frame::RepeatIter { remaining, .. } => format!("Repeat({remaining})"),
+                Frame::WaitUntilCheck { .. } => "WaitUntil".to_string(),
+                Frame::ProcCall { fi, .. } => format!("ProcCall(fi{fi})"),
+            })
+            .collect();
+        eprintln!(
+            "FRAMES t={}fs pid={} locals={} [{}]",
+            self.time,
+            pid,
+            rt.locals_stack.len(),
+            frames.join(" ")
+        );
     }
 
     /// Record a test failure (emits [`SimEvent::TestFailed`]). The event

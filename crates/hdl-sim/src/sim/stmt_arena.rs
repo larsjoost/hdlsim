@@ -45,6 +45,14 @@ impl Simulator {
             .iter()
             .map(|f| std::sync::Arc::clone(&f.body))
             .collect();
+        // Also intern each body as an arena list so it can be pushed as a
+        // frame on the process stack (wait-in-procedure support).
+        self.fn_body_lists = self
+            .flat
+            .functions
+            .iter()
+            .map(|f| intern_list(&mut self.stmt_lists, std::slice::from_ref(&f.body)))
+            .collect();
     }
 }
 

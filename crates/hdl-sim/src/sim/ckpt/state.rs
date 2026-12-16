@@ -357,7 +357,10 @@ fn load_proc_state(r: &mut R, sim: &mut Simulator) -> Result<(), String> {
         for _ in 0..m {
             frames.push(r_frame(r, sim.stmt_lists.len() as u32)?);
         }
-        sim.proc_rt.push(ProcRt { frames });
+        sim.proc_rt.push(ProcRt {
+            frames,
+            locals_stack: Vec::new(),
+        });
     }
     let n = r.u32()? as usize;
     if n > (1 << 24) {
