@@ -95,7 +95,13 @@ impl Simulator {
             Op::Bin(bop, flags) => {
                 let rv = stack.pop().unwrap_or_else(|| Value::x(1));
                 let lv = stack.pop().unwrap_or_else(|| Value::x(1));
-                let real = lv.real || rv.real || flags & 0b0101 != 0;
+                // Scalar-real only: a real-marked composite blob (all-real
+                // record/array, 64-bit f64 words per field) keeps the flat
+                // comparison — a single f64 decode of it is meaningless
+                // (see `eval_bin`'s twin gate).
+                let real = (lv.real || rv.real || flags & 0b0101 != 0)
+                    && lv.width() <= 64
+                    && rv.width() <= 64;
                 if real {
                     stack.push(self.eval_bin_real_v(
                         *bop,
