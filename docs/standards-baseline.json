@@ -3,7 +3,7 @@
   "module_lines": {
     "crates/hdl-ir/src/vhdl_lower/loops.rs": 617,
     "crates/hdl-sim/src/sim.rs": 647,
-    "crates/hdl-sim/src/sim/stmt_exec.rs": 657,
+    "crates/hdl-sim/src/sim/stmt_exec.rs": 677,
     "crates/hdl-syntax/src/verilog/parser.rs": 780,
     "crates/hdlsim/src/commands/lsp.rs": 650,
     "crates/hdlsim/src/tcl.rs": 627

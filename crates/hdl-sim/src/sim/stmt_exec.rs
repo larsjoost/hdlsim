@@ -197,7 +197,27 @@ impl Simulator {
             rt.locals_stack.push(lvals);
             return Control::Done;
         }
-        self.sys_call(name, args, shapes, None);
+        // Fall through to builtin syscalls — pass the current procedure's
+        // locals (if any) so textio/file syscalls referencing procedure-local
+        // file handles resolve correctly. Take/put-back to avoid double borrow.
+        let has_locals = self.proc_rt[pid as usize].locals_stack.last().is_some();
+        if has_locals {
+            let mut locals = self
+                .proc_rt
+                .get_mut(pid as usize)
+                .and_then(|rt| rt.locals_stack.last_mut())
+                .map(std::mem::take);
+            if let Some(ref mut l) = locals {
+                self.sys_call(name, args, shapes, Some(l));
+            }
+            if let (Some(locals), Some(rt)) = (locals, self.proc_rt.get_mut(pid as usize)) {
+                if let Some(top) = rt.locals_stack.last_mut() {
+                    *top = locals;
+                }
+            }
+        } else {
+            self.sys_call(name, args, shapes, None);
+        }
         Control::Done
     }
 
