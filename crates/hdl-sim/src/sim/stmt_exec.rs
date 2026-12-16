@@ -49,10 +49,11 @@ impl Simulator {
                     let caller_locals = self.proc_rt[pid as usize].locals_stack.last_mut();
                     match caller_locals {
                         Some(cl) => {
-                            let taken = std::mem::take(cl);
-                            let mut caller = taken;
+                            let mut caller = std::mem::take(cl);
                             self.copy_back_formals(&modes, &args, &locals, Some(&mut caller));
-                            *self.proc_rt[pid as usize].locals_stack.last_mut().unwrap() = caller;
+                            if let Some(top) = self.proc_rt[pid as usize].locals_stack.last_mut() {
+                                *top = caller;
+                            }
                         }
                         None => {
                             self.copy_back_formals(&modes, &args, &locals, None);
@@ -363,10 +364,20 @@ impl Simulator {
         };
         if is_local {
             let v = self.convert_for_target(lhs, rhs, v, None);
-            let mut locals =
-                std::mem::take(self.proc_rt[pid as usize].locals_stack.last_mut().unwrap());
-            super::local_slot::assign_local_slot(self, &mut locals, lhs, v);
-            *self.proc_rt[pid as usize].locals_stack.last_mut().unwrap() = locals;
+            // Take locals out of the stack to avoid double-borrow, write, put back.
+            let mut locals = self
+                .proc_rt
+                .get_mut(pid as usize)
+                .and_then(|rt| rt.locals_stack.last_mut())
+                .map(std::mem::take);
+            if let Some(ref mut l) = locals {
+                super::local_slot::assign_local_slot(self, l, lhs, v);
+            }
+            if let (Some(locals), Some(rt)) = (locals, self.proc_rt.get_mut(pid as usize)) {
+                if let Some(top) = rt.locals_stack.last_mut() {
+                    *top = locals;
+                }
+            }
             return Control::Done;
         }
         if nba {

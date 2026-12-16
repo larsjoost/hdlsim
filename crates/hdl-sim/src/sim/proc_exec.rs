@@ -358,10 +358,11 @@ impl Simulator {
             let caller_locals = self.proc_rt[pid as usize].locals_stack.last_mut();
             match caller_locals {
                 Some(cl) => {
-                    let taken = std::mem::take(cl);
-                    let mut caller = taken;
+                    let mut caller = std::mem::take(cl);
                     self.copy_back_formals(&modes, &args, &locals, Some(&mut caller));
-                    *self.proc_rt[pid as usize].locals_stack.last_mut().unwrap() = caller;
+                    if let Some(top) = self.proc_rt[pid as usize].locals_stack.last_mut() {
+                        *top = caller;
+                    }
                 }
                 None => {
                     self.copy_back_formals(&modes, &args, &locals, None);
