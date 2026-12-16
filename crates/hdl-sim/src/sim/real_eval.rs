@@ -8,6 +8,16 @@ use super::Simulator;
 use hdl_ir::value::Value;
 use hdl_ir::{BinOp, Expr, UnOp};
 
+/// GHDL-compatible flush-to-zero for subnormal results: values in
+/// (0, 2^-1023) flush to zero. 2^-1023 itself stays > 0.
+fn ftz(r: f64) -> f64 {
+    if r != 0.0 && r.abs() < 2.0_f64.powi(-1023) {
+        0.0_f64.copysign(r)
+    } else {
+        r
+    }
+}
+
 impl Simulator {
     /// Unary op on a real-typed operand (`-r`, `+r`, `abs(r)`): IEEE-754
     /// negate/abs on the f64. A REAL never carries a metavalue, so unknown
@@ -107,13 +117,13 @@ impl Simulator {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Rem => {
                 match (a, b) {
-                    (Some(x), Some(y)) => Value::from_f64(match op {
+                    (Some(x), Some(y)) => Value::from_f64(ftz(match op {
                         BinOp::Add => x + y,
                         BinOp::Sub => x - y,
                         BinOp::Mul => x * y,
                         BinOp::Div => x / y,
                         _ => x % y,
-                    }),
+                    })),
                     _ => Value::x(64),
                 }
             }
@@ -145,7 +155,9 @@ impl Simulator {
                 // (LRM 1076 §4.1: integer or real exponent on a real
                 // base). A negative base with a fractional exponent is
                 // NaN — the X-free f64 carries it as a real NaN.
-                (Some(x), Some(y)) => Value::from_f64(x.powf(y)),
+                // Subnormal results are flushed to zero (GHDL-compatible
+                // FTZ: 2.0**(-1024) = 0.0, not 5.6e-309).
+                (Some(x), Some(y)) => Value::from_f64(ftz(x.powf(y))),
                 _ => Value::x(64),
             },
             _ => Value::x(64), // bitwise/shift ops on reals: undefined
