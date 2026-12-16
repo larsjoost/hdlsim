@@ -31,9 +31,14 @@ impl<'a> Lower<'a> {
         // A name that is also a declared function stays a call in call
         // position: inside the function's own body the name resolves to
         // the result slot (slot 0), which must not turn a recursive call
-        // into an index of that slot.
+        // into an index of that slot. A FORMAL hides a use-clause-visible
+        // homograph function (LRM 10.3): `arg(i)` inside a subprogram
+        // whose formal is `arg` is the formal's indexed read even when an
+        // `ARG` function is in scope (ieee.math_complex), so formals take
+        // the index route regardless. Slot 0 is never in `fn_formals`.
         if let Some(base) = base_id {
-            if !args.is_empty() && !self.has_visible_fn(&fname) {
+            if !args.is_empty() && (!self.has_visible_fn(&fname) || self.fn_formals.contains(&base))
+            {
                 return self.signal_index_call(base, &fname, &args);
             }
         }
