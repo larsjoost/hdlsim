@@ -6,8 +6,7 @@
 //! - Continuous assigns re-evaluate to a fixpoint each delta.
 //! - When nothing is active, time advances to the next scheduled event.
 //! - `#delay` suspends a process via an explicit frame stack (owned clones-free:
-//!   statements are moved out of frames with `mem::replace`), resumed by a
-//!   time event.
+//!   statements are moved out of frames with `mem::replace`), resumed by a time event.
 //!
 //! Invariants: no allocation in the steady-state event loop beyond queue
 //! pushes; deterministic (fixed RNG seed, FIFO active queue, BTreeMap time
@@ -29,6 +28,7 @@ mod control;
 mod depend;
 mod eval;
 mod eval_call;
+mod eval_minmax;
 mod fixpoint;
 mod fmtargs;
 mod fn_syscall;
