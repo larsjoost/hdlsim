@@ -315,7 +315,9 @@ impl<'a> Lower<'a> {
             return None;
         }
         if arg_nodes.len() == 2 {
-            if let Some(cname) = self.record_op_call_name(op_text, &arg_nodes[0], &arg_nodes[1]) {
+            if let Some(cname) =
+                self.record_op_call_name(op_text, &arg_nodes[0], &arg_nodes[1], &args[0], &args[1])
+            {
                 let shapes = self.call_shape_binds(&cname, args, arg_nodes);
                 return Some(Expr::Call {
                     name: cname,

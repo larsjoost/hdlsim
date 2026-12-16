@@ -152,6 +152,11 @@ impl<'a> Lower<'a> {
             Expr::Call { name, .. } if name == "$const_idx" => {
                 self.const_idx_elem_rec(&base, &call)
             }
+            // A plain call-result base (`F(a).field`): the callee's
+            // feasible return record type (overloads filtered by the
+            // actuals' marks, LRM 12.5.2) drives the field slice; an
+            // unresolved callee keeps the unknown-value placeholder.
+            Expr::Call { .. } => self.refined_call_operand_mark(&base, &call),
             _ => None,
         };
         let Some(tn) = rec_name else {

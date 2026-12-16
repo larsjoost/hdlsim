@@ -34,7 +34,7 @@ impl<'a> Lower<'a> {
             // packed record fields as one integer, which has no VHDL
             // meaning (and X data fields poison every bit — see the
             // decimal_t `+`/`*` pipeline case).
-            if let Some(cname) = self.record_op_call_name(&op_text, exprs[0], exprs[1]) {
+            if let Some(cname) = self.record_op_call_name(&op_text, exprs[0], exprs[1], &le, &re) {
                 let nodes: Vec<SyntaxNode> = exprs.iter().map(|n| (*n).clone()).collect();
                 let shapes = self.call_shape_binds(&cname, &[le.clone(), re.clone()], &nodes);
                 return Expr::Call {
@@ -80,16 +80,8 @@ impl<'a> Lower<'a> {
     /// which has no VHDL meaning on a record. The operand's type comes
     /// from `operand_record_type` (bare/indexed names) or, for a
     /// selected name `obj.field`, from the FIELD's own type mark — an
-    /// overload taking the field's record type must dispatch (e.g. `-`
-    /// on a complex's record-typed `im` field).
-    /// Mirrors `record_op_call_name` for the unary form (`-x`, `abs x`,
-    /// and the operator-designator call `"abs"(x)`): the kernel's flat Un
-    /// negates/inverts the operand's packed bits, which has no VHDL
-    /// meaning on a record. The operand's type comes from
-    /// `operand_record_type` (bare/indexed names) or, for a selected
-    /// name `obj.field`, from the FIELD's own type mark — an overload
-    /// taking the field's record type must dispatch (e.g. `-` on a
-    /// complex's record-typed `im` field).
+    /// overload taking the field's record type must dispatch (e.g. `-` on
+    /// a complex's record-typed `im` field).
     pub(super) fn record_unary_op_call_name(&mut self, op: &str, n: &SyntaxNode) -> Option<String> {
         let fname = op.to_ascii_lowercase();
         if !self.has_visible_fn(&fname) && !self.funcs_ce.contains_key(&fname) {
@@ -142,12 +134,6 @@ impl<'a> Lower<'a> {
         self.rec_field_ty.get(&(rec, field.to_string())).cloned()
     }
 
-    /// Whether an infix operator must lower to a call of the user's
-    /// overload: a visible function carries the operator's name
-    /// (`FUNCTION "+" (...)`) and at least one operand resolves to a
-    /// record type by name. Scalar and vector operands keep the raw
-    /// BinOp: their binop is the predefined one, and the width model
-    /// cannot always separate same-width overloads.
     /// Name for the call a record-typed infix operator lowers to: the
     /// bare operator name, a specialization of the unique visible
     /// overload that takes the operands' record types, or None to keep
@@ -171,6 +157,8 @@ impl<'a> Lower<'a> {
         op: &str,
         ln: &SyntaxNode,
         rn: &SyntaxNode,
+        le: &Expr,
+        re: &Expr,
     ) -> Option<String> {
         let fname = op.to_ascii_lowercase();
         if !self.has_visible_fn(&fname) && !self.funcs_ce.contains_key(&fname) {
@@ -178,8 +166,12 @@ impl<'a> Lower<'a> {
         }
         let ln = self.unparen_operand(ln);
         let rn = self.unparen_operand(rn);
-        let lt = self.operand_record_type(&ln);
-        let rt = self.operand_record_type(&rn);
+        let lt = self
+            .operand_record_type(&ln)
+            .or_else(|| self.refined_call_operand_mark(le, &ln));
+        let rt = self
+            .operand_record_type(&rn)
+            .or_else(|| self.refined_call_operand_mark(re, &rn));
         if lt.is_none() && rt.is_none() {
             // Both operands may be call results whose return marks are
             // record types (the infix sibling of ambiguous_call_operand_mark):
@@ -333,7 +325,7 @@ impl<'a> Lower<'a> {
     /// — treating it as the record would dispatch field arithmetic to the
     /// record overload and recurse). Mis-detecting an operand would
     /// hijack predefined binops.
-    fn operand_record_type(&self, n: &SyntaxNode) -> Option<String> {
+    pub(super) fn operand_record_type(&self, n: &SyntaxNode) -> Option<String> {
         let indexed = n.kind() == SyntaxKind::Call;
         let sliced = n.kind() == SyntaxKind::PartSelect;
         // A qualified aggregate `complex'(1.5, -2.0)` has the qualified
