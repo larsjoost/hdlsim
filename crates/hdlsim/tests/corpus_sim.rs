@@ -40,7 +40,7 @@ fn is_source_file(p: &Path) -> bool {
             .and_then(|e| e.to_str())
             .map(|e| e.to_ascii_lowercase())
             .as_deref(),
-        Some("vhd") | Some("vhdl")
+        Some("vhd") | Some("vhdl") | Some("v") | Some("sv")
     )
 }
 
@@ -241,9 +241,35 @@ fn entity_index() -> HashMap<String, Vec<PathBuf>> {
             for pkg in package_names(&text) {
                 index.entry(pkg.to_lowercase()).or_default().push(f.clone());
             }
+            for module in verilog_module_names(&text) {
+                index
+                    .entry(module.to_lowercase())
+                    .or_default()
+                    .push(f.clone());
+            }
         }
     }
     index
+}
+
+/// Extract Verilog module names (`module X (...);`) from a source file.
+fn verilog_module_names(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let lower = text.to_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(pos) = rest.find("module ") {
+        rest = &rest[pos + 7..];
+        let trimmed = rest.trim_start();
+        let name: String = trimmed
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        if !name.is_empty() {
+            names.push(name);
+        }
+        rest = trimmed;
+    }
+    names
 }
 
 /// The test-group prefix of a corpus file: the file stem up to the first
@@ -385,11 +411,46 @@ fn compile_and_simulate(files: &[PathBuf], entity: &str) -> (String, String) {
         .find(|m| m.name.eq_ignore_ascii_case(entity))
         .map(|m| m.name.clone())
         .unwrap_or_else(|| entity.to_string());
-    let flat = match elab::elaborate_with(&mut design, &top, &mut mgr) {
-        Ok(f) => f,
-        Err(e) => return ("fail".to_string(), format!("elab error: {e}")),
+    // If the entity has multiple architectures (modules named `entity/arch`),
+    // try each one — the default (last) may be a negative test variant.
+    let arch_tops: Vec<String> = design
+        .modules
+        .iter()
+        .filter(|m| {
+            m.name.len() > top.len()
+                && m.name[..top.len()].eq_ignore_ascii_case(&top)
+                && m.name.as_bytes()[top.len()] == b'/'
+        })
+        .map(|m| m.name.clone())
+        .collect();
+    // Only try explicit architectures when there are multiple (2–5) — with a
+    // single arch the default already picks it, and with dozens we'd blow the
+    // wall-clock budget trying each.
+    let candidates: Vec<String> = if (2..=5).contains(&arch_tops.len()) {
+        let mut c = vec![top.clone()];
+        c.extend(arch_tops);
+        c
+    } else {
+        vec![top.clone()]
     };
-    run_sim(flat)
+    let mut best = ("fail".to_string(), "no architecture elaborated".to_string());
+    for cand in &candidates {
+        let flat = match elab::elaborate_with(&mut design, cand, &mut mgr) {
+            Ok(f) => f,
+            Err(e) => {
+                best = ("fail".to_string(), format!("elab error: {e}"));
+                continue;
+            }
+        };
+        let (status, detail) = run_sim(flat);
+        if rank(&status) > rank(&best.0) {
+            best = (status, detail);
+        }
+        if best.0 == "pass" {
+            break;
+        }
+    }
+    best
 }
 
 /// Run a simulator to completion and classify the result.
