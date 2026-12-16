@@ -255,10 +255,26 @@ fn pow() {
             .to_u64(),
         Some(1)
     );
-    // Overflow saturates (then truncates to the 32-bit operand width).
+    // Overflow wraps at the value width: the low bits of the exact
+    // result stay mathematically defined (2**100 ≡ 0 mod 2**32). The
+    // old saturate-to-all-ones fallback made every overflowing pow
+    // read as -1.
     assert_eq!(
         two.binop(BinOp::Pow, &Value::from_u64(32, 100)).to_u64(),
-        Some(u32::MAX as u64)
+        Some(0)
+    );
+    // A negative base carries its sign in the bit pattern and wraps
+    // like any overflow: (-2)**15 = -32768 (0xFFFF8000) — the old
+    // checked_pow → u64::MAX fallback turned it into all-ones (-1),
+    // which froze the cordic's negative-clamp conversion on it.
+    let neg_two = Value::from_u64(32, 0xFFFFFFFE);
+    assert_eq!(
+        neg_two.binop(BinOp::Pow, &Value::from_u64(32, 15)).to_u64(),
+        Some(0xFFFF8000)
+    );
+    assert_eq!(
+        neg_two.binop(BinOp::Pow, &Value::from_u64(32, 14)).to_u64(),
+        Some(0x4000) // (-2)**14 = 16384
     );
     // Unknown exponent → X.
     assert_eq!(two.binop(BinOp::Pow, &Value::x(32)).to_u64(), None);

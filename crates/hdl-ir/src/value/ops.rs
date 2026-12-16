@@ -251,12 +251,14 @@ impl Value {
                 let r = match op {
                     // Unsigned readings: rem and mod coincide (LRM 7.2.5),
                     // so Rem takes Mod's arm.
-                    Add | Sub | Mul | Div | Mod | Rem | Pow | Shl | Shr => {
-                        match arith_basic(op, a, b) {
-                            Some(r) => r,
-                            None => return Value::x(w),
-                        }
-                    }
+                    Add | Sub | Mul | Div | Mod | Rem | Shl | Shr => match arith_basic(op, a, b) {
+                        Some(r) => r,
+                        None => return Value::x(w),
+                    },
+                    // Exponentiation wraps at the value width — the sign is
+                    // carried by the bit pattern (arith_basic's pow read
+                    // every negative base as an overflow: all-ones).
+                    Pow => arith_pow(a, b, w),
                     Rol | Ror => arith_rotate(op, a, b, w),
                     // Arithmetic: sign-extend to i64, shift, keep low w bits.
                     Sar => arith_sar(a, b, w),
@@ -380,6 +382,26 @@ impl Value {
         };
         Value::from_u64(w, x.unsigned_abs())
     }
+}
+
+/// `a ** b` as two's-complement wrapping exponentiation at `w` bits:
+/// binary modular exponentiation keeping the low `w` bits of the exact
+/// result (LRM integer `**` overflow is undefined; the low bits stay
+/// mathematically defined, so a negative base wraps like the wrapping
+/// Mul above).
+fn arith_pow(a: u64, b: u64, w: usize) -> u64 {
+    let m: u64 = if w >= 64 { u64::MAX } else { (1u64 << w) - 1 };
+    let mut result: u64 = 1;
+    let mut base = a & m;
+    let mut e = b;
+    while e > 0 {
+        if e & 1 == 1 {
+            result = result.wrapping_mul(base) & m;
+        }
+        base = base.wrapping_mul(base) & m;
+        e >>= 1;
+    }
+    result
 }
 
 /// Wrapping add/sub/mul, checked division/modulo/pow, and logical shifts on
