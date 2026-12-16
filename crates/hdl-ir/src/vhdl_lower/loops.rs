@@ -24,21 +24,19 @@ impl<'a> Lower<'a> {
     /// time via `SigAttr`. Only applies when the slot is not memory-backed
     /// and has no static dims — real array signals keep their static bounds.
     pub(super) fn flat_slot_range(&self, id: SigId) -> Option<(Expr, Expr)> {
-        // A formal's slot is runtime-shaped by the call's actuals: even
-        // when the slot id collides with a memory-backed flat signal's id,
-        // the slot's own length/element width are the right bounds. Slot
-        // ids alias flat signal ids, so the mem/dims disqualification only
-        // applies to non-formal objects.
+        // A formal's slot is runtime-shaped by the call's actuals: its
+        // own length/element width are the right bounds even when the slot
+        // id collides with a flat signal's (mem/dims only disqualify
+        // non-formal objects).
         if !self.fn_formals.contains(&id)
             && (self.mems.contains_key(&id) || self.sig_dims.contains_key(&id))
         {
             return None;
         }
-        // The loop variable walks ELEMENTS, so the high bound is the bound
-        // value's bit width divided by the element width, minus one — a
-        // 64-bit-real formal's 'range yields count-1, not bit-1 (a bit-index
-        // bound overran multi-bit-element formals by the element factor).
-        // 1-bit elements keep the plain width-1 bound.
+        // The loop variable walks ELEMENTS: the high bound is the bound
+        // value's bit width / element width, minus one — a 64-bit-real
+        // formal's 'range yields count-1, not bit-1 (a bit-index bound
+        // overran multi-bit-element formals by the element factor).
         let ew = self.sig_elem.get(&id).copied().unwrap_or(1).max(1) as u64;
         let count = if ew == 1 {
             Expr::SigAttr {
@@ -81,6 +79,10 @@ impl<'a> Lower<'a> {
     /// this applies across processes too).
     pub(super) fn fresh_for_var(&mut self, var: &str) -> SigId {
         let id = (self.extra_base + self.extra_signals.len()) as SigId;
+        // The loop parameter's slot is allocated in the statement region —
+        // outside map_slot_records' declared-slot drop — so drop any stale
+        // type mark a previously lowered function left at this id.
+        self.drop_slot_type_marks(id);
         self.extra_signals.push(SignalIr {
             name: format!("__for_{}", var),
             width: 32,
@@ -122,8 +124,7 @@ impl<'a> Lower<'a> {
         let (lo, hi, downto) = self.for_range_bounds(range);
         // The loop parameter's scope is the loop itself (LRM 1076 §8.9):
         // bind the name only for the body, then restore whatever `var`
-        // meant before — an outer object of the same name must not see
-        // the loop's writes, and a later loop must get its own slot.
+        // meant before — an outer object must not see the loop's writes.
         let outer = self.names.insert(var.to_string(), var_id);
         // The loop's own label scopes `exit`/`next` statements in the body.
         let label = self.stmt_label(s).map(|l| l.to_ascii_lowercase());
@@ -306,9 +307,8 @@ impl<'a> Lower<'a> {
             ));
         }
         // Memory-backed object without dims (materialized array constant
-        // of an unconstrained type): the element count is the memory
-        // depth; hidden consts pack element 0 at the top, so the range
-        // is 0 to depth-1.
+        // of an unconstrained type): the count is the memory depth;
+        // hidden consts pack element 0 at the top → 0 to depth-1.
         if let Some(depth) = self
             .object_id(bn)
             .and_then(|id| self.mems.get(&id).copied())
