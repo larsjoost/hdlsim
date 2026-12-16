@@ -327,7 +327,13 @@ impl Simulator {
             _ => self.expr_flags(r, locals),
         };
         // Real-typed expression: IEEE-754 arithmetic on f64 operands.
-        if lv.real || rv.real || lr || rr {
+        // Scalar only: a real-marked composite (an all-real record or
+        // array blob, 64-bit f64 words per field/element) must keep the
+        // flat-span comparison — decoding it as one f64 yields `None`
+        // (width ≠ 64) and the 0.0 fallback made every record `=`
+        // comparison true (LRM 7.2: record equality compares every
+        // element).
+        if (lv.real || rv.real || lr || rr) && lv.width() <= 64 && rv.width() <= 64 {
             return self.eval_bin_real(op, l, r, &lv, &rv, locals);
         }
         // VHDL signed operands: extend each side to the wider width per its
