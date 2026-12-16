@@ -383,6 +383,38 @@ impl Simulator {
             matches!(root, Some(Expr::Sig(s)) if rt.locals_stack.last().is_some_and(|l| (*s as usize) < l.len()))
         };
         if is_local {
+            // If this is an NBA signal assignment to a signal formal (out/inout),
+            // forward the NBA to the actual signal so intermediate values are
+            // scheduled (not just the final copy-back value).
+            if nba {
+                let rt = &self.proc_rt[pid as usize];
+                let formal_slot = match super::local_slot::target_root(lhs) {
+                    Some(Expr::Sig(s)) => *s as usize,
+                    _ => 0,
+                };
+                // Find the ProcCall frame to get modes/args.
+                let proc_info = rt.frames.iter().rev().find_map(|f| match f {
+                    Frame::ProcCall { modes, args, .. } => Some((modes.clone(), args.clone())),
+                    _ => None,
+                });
+                if let Some((modes, args)) = proc_info {
+                    // formal slot s corresponds to formal index s-1 (slot 0 = return)
+                    let fi = formal_slot.saturating_sub(1);
+                    if matches!(
+                        modes.get(fi),
+                        Some(hdl_ir::ArgMode::Out | hdl_ir::ArgMode::Inout)
+                    ) && args.get(fi).is_some()
+                    {
+                        let actual = &args[fi];
+                        // Schedule NBA on the actual signal.
+                        if let Some(sig) = lhs_sig(actual) {
+                            let w = self.flat.signals[sig as usize].width;
+                            let fv = fit_width(v.clone(), w);
+                            self.nba.push(NbaTxn::Nba(sig, fv, self.cur_proc));
+                        }
+                    }
+                }
+            }
             let v = self.convert_for_target(lhs, rhs, v, None);
             // Take locals out of the stack to avoid double-borrow, write, put back.
             let mut locals = self
