@@ -33,6 +33,19 @@ pub(super) fn ce_call(
     for a in args {
         argv.push(ce_impl(a, env, funcs, extras, slots.as_deref_mut())?);
     }
+    // VHDL has no implicit integer↔real conversion in overload resolution:
+    // drop candidates whose declared formals cannot take the call's
+    // actuals before any width-fit pass runs. Without this a
+    // signed-multiply fold widens its integer result to 64 bits and the
+    // widened value exactly matches a same-name `real` formal —
+    // `log2(G_LUT_SIZE * C_REDUCTION)` then runs the `LOG2(real)` body on
+    // an integer bit pattern and the constant never folds.
+    let cands: Vec<_> = cands.into_iter().filter(|f| ce_type_ok(f, &argv)).collect();
+    let cands = if cands.is_empty() {
+        ce_candidates(name, funcs, extras)?
+    } else {
+        cands
+    };
     let f = ce_pick(&cands, &argv)?;
     // Fill the omitted actuals from the recorded defaults.
     ce_fill_defaults(f, &mut argv);
@@ -296,6 +309,19 @@ fn width_ok(f: &FuncIr, argv: &[Value], wild: bool) -> bool {
 /// Viability (exact arity or trailing defaults); checked per candidate.
 fn viable(f: &FuncIr, argv: &[Value]) -> bool {
     f.args.len() == argv.len() || fits_defaults(f, argv.len())
+}
+
+/// Whether a candidate's declared formal types can legally take the call's
+/// actuals: VHDL has no implicit integer↔real conversion in overload
+/// resolution, so a `real`-marked actual binds only a `real` formal and a
+/// non-real actual never binds one (the f64 bit pattern of an integer is
+/// not a number). Type-unknown formals (Verilog, synthesized stubs) stay
+/// eligible; other mismatches keep the width-fit/scoring rules below.
+fn ce_type_ok(f: &FuncIr, argv: &[Value]) -> bool {
+    f.args
+        .iter()
+        .zip(argv.iter())
+        .all(|((_, _, t), v)| if t == "real" { v.real } else { !v.real })
 }
 
 /// Fill the omitted actuals from the recorded defaults.
