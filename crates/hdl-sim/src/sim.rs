@@ -29,6 +29,7 @@ mod control;
 mod depend;
 mod eval;
 mod eval_call;
+mod eval_minmax;
 mod fixpoint;
 mod fmtargs;
 mod fn_syscall;

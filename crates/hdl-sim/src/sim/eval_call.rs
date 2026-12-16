@@ -261,6 +261,10 @@ impl Simulator {
             name if name.starts_with("$mathreal::") => {
                 self.eval_math_real(&name["$mathreal::".len()..], args, locals)
             }
+            // VHDL-2008 std.standard MINIMUM/MAXIMUM — see `sim/eval_minmax`.
+            bare if args.len() == 2 && Self::is_min_max_name(bare) => {
+                self.eval_min_max_call(name, args, shapes, locals)
+            }
             _ => return None,
         })
     }
