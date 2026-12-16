@@ -259,6 +259,7 @@ fn configure_sim(
         ro.trace_picked,
         ro.trace_calls,
     );
+    sim.set_trace_frames(ro.trace_frames);
     if let Some(n) = ro.max_proc_steps {
         sim.set_max_proc_steps(n);
     }

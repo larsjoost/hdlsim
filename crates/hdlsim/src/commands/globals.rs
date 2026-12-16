@@ -20,6 +20,7 @@ pub struct RunOptions {
     pub trace_dispatch: bool,
     pub trace_picked: bool,
     pub trace_calls: bool,
+    pub trace_frames: bool,
     pub trace_ce: bool,
     pub trace_ce_all: bool,
     pub trace_overload: bool,
@@ -201,6 +202,10 @@ fn parse_trace_flag(a: &str, i: &mut usize, ro: &mut RunOptions) -> bool {
         }
         "--trace-calls" => {
             ro.trace_calls = true;
+            *i += 1;
+        }
+        "--trace-frames" => {
+            ro.trace_frames = true;
             *i += 1;
         }
         "--trace-ce" => {

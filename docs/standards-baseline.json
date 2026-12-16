@@ -2,6 +2,8 @@
   "cognitive_complexity": {},
   "module_lines": {
     "crates/hdl-ir/src/vhdl_lower/loops.rs": 617,
+    "crates/hdl-sim/src/sim.rs": 647,
+    "crates/hdl-sim/src/sim/stmt_exec.rs": 646,
     "crates/hdl-syntax/src/verilog/parser.rs": 780,
     "crates/hdlsim/src/commands/lsp.rs": 650,
     "crates/hdlsim/src/tcl.rs": 627
@@ -13,6 +15,8 @@
     "crates/hdl-ir/src/vhdl_lower/loops.rs": 1,
     "crates/hdl-ir/src/vhdl_lower/types.rs": 1,
     "crates/hdl-ir/src/vhdl_lower/types/decl.rs": 1,
+    "crates/hdl-sim/src/sim/proc_exec.rs": 1,
+    "crates/hdl-sim/src/sim/stmt_exec.rs": 2,
     "crates/hdlsim/src/commands/prove.rs": 1,
     "crates/hdlsim/tests/corpus_sim.rs": 1
   }

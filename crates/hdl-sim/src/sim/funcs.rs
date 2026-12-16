@@ -372,7 +372,7 @@ impl Simulator {
     /// truncated below their width), hidden shape slots, and re-folded
     /// dynamic-width locals. No interface defaults — procedures bind every
     /// formal explicitly.
-    fn proc_frame(
+    pub(super) fn proc_frame(
         &self,
         fi: usize,
         args: &[Expr],

@@ -27,7 +27,40 @@ impl Simulator {
             Stmt::Spanned { span, inner } => self.exec_spanned(pid, *span, inner, meta),
             Stmt::Null => Control::Done,
             // `return` outside a function body (shouldn't happen) — ignore.
-            Stmt::Return(_) => Control::Done,
+            Stmt::Return(_) => {
+                // Inside a procedure body (ProcCall frame on the stack),
+                // `return` pops the body frames and the ProcCall marker so
+                // execution continues in the caller after the call site.
+                let mut proc_call_data: Option<(Vec<hdl_ir::ArgMode>, Vec<Expr>, Vec<Value>)> =
+                    None;
+                {
+                    let rt = &mut self.proc_rt[pid as usize];
+                    if !rt.locals_stack.is_empty() {
+                        while let Some(f) = rt.frames.pop() {
+                            if let Frame::ProcCall { modes, args, .. } = f {
+                                let locals = rt.locals_stack.pop().unwrap_or_default();
+                                proc_call_data = Some((modes, args, locals));
+                                break;
+                            }
+                        }
+                    }
+                }
+                if let Some((modes, args, locals)) = proc_call_data {
+                    let caller_locals = self.proc_rt[pid as usize].locals_stack.last_mut();
+                    match caller_locals {
+                        Some(cl) => {
+                            let taken = std::mem::take(cl);
+                            let mut caller = taken;
+                            self.copy_back_formals(&modes, &args, &locals, Some(&mut caller));
+                            *self.proc_rt[pid as usize].locals_stack.last_mut().unwrap() = caller;
+                        }
+                        None => {
+                            self.copy_back_formals(&modes, &args, &locals, None);
+                        }
+                    }
+                }
+                Control::Done
+            }
             Stmt::Block(_) => {
                 let StmtMeta::Block { list } = meta else {
                     unreachable!("arena meta is built in lockstep with its statement");
@@ -48,7 +81,7 @@ impl Simulator {
                 delay,
                 transport,
             } => self.stmt_assign_delayed(lhs, rhs, delay, *transport),
-            Stmt::Assign { lhs, rhs, nba } => self.stmt_assign(lhs, rhs, *nba),
+            Stmt::Assign { lhs, rhs, nba } => self.stmt_assign(pid, lhs, rhs, *nba),
             // Procedural continuous assignment (LRM 9.2.2): one write now,
             // then keep driving in every fixpoint until a `deassign`.
             Stmt::ProcContAssign { lhs, rhs } => self.stmt_proc_cont_assign(lhs, rhs),
@@ -70,7 +103,7 @@ impl Simulator {
                 self.eval_expr(e, None);
                 Control::Done
             }
-            Stmt::SysCall { name, args, shapes } => self.stmt_sys_call(name, args, shapes),
+            Stmt::SysCall { name, args, shapes } => self.stmt_sys_call(pid, name, args, shapes),
         }
     }
 
@@ -102,7 +135,67 @@ impl Simulator {
 
     /// Process-context system task call: process variables are flat
     /// signals, no frame slots.
-    fn stmt_sys_call(&mut self, name: &str, args: &[Expr], shapes: &[ShapeBind]) -> Control {
+    /// Process-context system task call. User procedures are pushed as a
+    /// ProcCall frame so `wait`/`delay` inside the procedure body suspends
+    /// the calling process correctly.
+    fn stmt_sys_call(
+        &mut self,
+        pid: u32,
+        name: &str,
+        args: &[Expr],
+        shapes: &[ShapeBind],
+    ) -> Control {
+        let caller_locals = self.proc_rt[pid as usize].locals_stack.last().cloned();
+        let is_builtin = name.starts_with('$')
+            || matches!(
+                name,
+                "display"
+                    | "write"
+                    | "monitor"
+                    | "assert"
+                    | "report"
+                    | "force"
+                    | "release"
+                    | "sva_assert"
+                    | "error"
+                    | "fatal"
+                    | "warning"
+                    | "info"
+                    | "finish"
+                    | "stop"
+                    | "readmemh"
+                    | "readmemb"
+                    | "writememh"
+                    | "writememb"
+                    | "rand_solve"
+                    | "deallocate"
+            );
+        let proc_fi = if is_builtin {
+            None
+        } else {
+            self.func_match_shaped(name, args, shapes, caller_locals.as_ref())
+        };
+        if let Some(fi) = proc_fi {
+            let body = std::sync::Arc::clone(&self.fn_bodies[fi]);
+            if hdl_ir::is_bodiless(&body) {
+                self.note_no_body_call(&self.flat.functions[fi].name);
+                self.sys_call(name, args, shapes, None);
+                return Control::Done;
+            }
+            let body_list = self.fn_body_lists[fi];
+            let lvals = self.proc_frame(fi, args, shapes, caller_locals.as_ref());
+            let modes = self.flat.functions[fi].modes.clone();
+            let args_owned = args.to_vec();
+            let rt = &mut self.proc_rt[pid as usize];
+            rt.frames.push(Frame::ProcCall {
+                fi,
+                modes,
+                args: args_owned,
+            });
+            rt.frames.push(Frame::block(body_list));
+            rt.locals_stack.push(lvals);
+            return Control::Done;
+        }
         self.sys_call(name, args, shapes, None);
         Control::Done
     }
@@ -259,8 +352,23 @@ impl Simulator {
         Control::Done
     }
 
-    fn stmt_assign(&mut self, lhs: &Expr, rhs: &Expr, nba: bool) -> Control {
+    fn stmt_assign(&mut self, pid: u32, lhs: &Expr, rhs: &Expr, nba: bool) -> Control {
         let v = self.eval_assign_rhs(lhs, rhs, None);
+        // Inside a procedure body, an LHS whose root Sig has slot < locals.len()
+        // targets a local variable — write it via the locals stack.
+        let is_local = {
+            let rt = &self.proc_rt[pid as usize];
+            let root = super::local_slot::target_root(lhs);
+            matches!(root, Some(Expr::Sig(s)) if rt.locals_stack.last().is_some_and(|l| (*s as usize) < l.len()))
+        };
+        if is_local {
+            let v = self.convert_for_target(lhs, rhs, v, None);
+            let mut locals =
+                std::mem::take(self.proc_rt[pid as usize].locals_stack.last_mut().unwrap());
+            super::local_slot::assign_local_slot(self, &mut locals, lhs, v);
+            *self.proc_rt[pid as usize].locals_stack.last_mut().unwrap() = locals;
+            return Control::Done;
+        }
         if nba {
             self.stmt_assign_nba(lhs, rhs, v);
         } else {

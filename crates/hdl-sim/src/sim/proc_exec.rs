@@ -16,7 +16,8 @@
 use super::{truthy, Control, Ev, Frame, Simulator, StmtMeta};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
-use hdl_ir::{Edge, ProcKind, Sens, Stmt};
+use hdl_ir::value::Value;
+use hdl_ir::{Edge, Expr, ProcKind, Sens, Stmt};
 use hdl_syntax::expect_invariant;
 
 /// What to do next, decided by peeking at the top frame without holding
@@ -157,6 +158,9 @@ impl Simulator {
             if n == 0 {
                 return Control::Done;
             }
+            if self.trace_frames {
+                self.trace_frame_stack(pid);
+            }
             let Some(action) = self.next_frame_action(pid, n) else {
                 continue;
             };
@@ -295,41 +299,76 @@ impl Simulator {
     /// marker. `None` = the block frame was exhausted and popped; the
     /// caller continues the loop.
     fn next_frame_action(&mut self, pid: u32, n: usize) -> Option<Act> {
-        let rt = &mut self.proc_rt[pid as usize];
-        match &mut rt.frames[n - 1] {
-            Frame::Block { list, pc } => {
-                if (*pc as usize) >= self.stmt_lists[*list as usize].stmts.len() {
+        // Extract the proc-call completion info first, then drop the borrow.
+        let mut finished_proc: Option<(Vec<hdl_ir::ArgMode>, Vec<Expr>, Vec<Value>)> = None;
+        let action: Option<Act> = {
+            let rt = &mut self.proc_rt[pid as usize];
+            match &mut rt.frames[n - 1] {
+                Frame::Block { list, pc } => {
+                    if (*pc as usize) >= self.stmt_lists[*list as usize].stmts.len() {
+                        rt.frames.pop();
+                        if matches!(rt.frames.last(), Some(Frame::ProcCall { .. })) {
+                            if let Some(Frame::ProcCall { modes, args, .. }) = rt.frames.pop() {
+                                let locals = rt.locals_stack.pop().unwrap_or_default();
+                                finished_proc = Some((modes, args, locals));
+                            }
+                        }
+                        None
+                    } else {
+                        let act = Act::Exec {
+                            list: *list,
+                            pc: *pc,
+                        };
+                        *pc += 1;
+                        Some(act)
+                    }
+                }
+                Frame::ForIter { after_body, .. } => {
+                    if *after_body {
+                        *after_body = false;
+                        Some(Act::ForStep)
+                    } else {
+                        Some(Act::ForTest)
+                    }
+                }
+                Frame::RepeatIter {
+                    remaining,
+                    after_body,
+                    ..
+                } => {
+                    if *after_body {
+                        *remaining -= 1;
+                        *after_body = false;
+                    }
+                    Some(Act::RepeatTest)
+                }
+                Frame::WaitUntilCheck { .. } => Some(Act::WaitCheck),
+                Frame::ProcCall { .. } => {
                     rt.frames.pop();
-                    return None;
-                }
-                let act = Act::Exec {
-                    list: *list,
-                    pc: *pc,
-                };
-                *pc += 1;
-                Some(act)
-            }
-            Frame::ForIter { after_body, .. } => {
-                if *after_body {
-                    *after_body = false;
-                    Some(Act::ForStep)
-                } else {
-                    Some(Act::ForTest)
+                    rt.locals_stack.pop();
+                    None
                 }
             }
-            Frame::RepeatIter {
-                remaining,
-                after_body,
-                ..
-            } => {
-                if *after_body {
-                    *remaining -= 1;
-                    *after_body = false;
+        };
+        // Do copy-back after the borrow is released.
+        if let Some((modes, args, locals)) = finished_proc {
+            // If there's a caller procedure still on the locals stack, pass
+            // its locals so nested inout/out copy-back writes to the caller's
+            // frame slots, not flat signals.
+            let caller_locals = self.proc_rt[pid as usize].locals_stack.last_mut();
+            match caller_locals {
+                Some(cl) => {
+                    let taken = std::mem::take(cl);
+                    let mut caller = taken;
+                    self.copy_back_formals(&modes, &args, &locals, Some(&mut caller));
+                    *self.proc_rt[pid as usize].locals_stack.last_mut().unwrap() = caller;
                 }
-                Some(Act::RepeatTest)
+                None => {
+                    self.copy_back_formals(&modes, &args, &locals, None);
+                }
             }
-            Frame::WaitUntilCheck { .. } => Some(Act::WaitCheck),
         }
+        action
     }
 
     /// `break;`: pop frames up to and including the innermost loop marker.

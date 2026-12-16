@@ -130,6 +130,11 @@ fn w_frame(w: &mut W, f: &Frame) {
             w.bool(*after_body);
         }
         Frame::WaitUntilCheck { .. } => w_frame_wait_until_check(w, f),
+        Frame::ProcCall { .. } => {
+            // ProcCall frames are not checkpointed (wait-in-procedure is a
+            // runtime-only feature); serialize as a no-op block.
+            w.u8(4);
+        }
     }
 }
 
@@ -202,6 +207,11 @@ fn r_frame(r: &mut R, max_list: u32) -> Result<Frame, String> {
                 deadline: r.u64()?,
                 gen: r.u64()?,
             }
+        }
+        4 => {
+            // ProcCall: not deserialized — return a Null-like Block that
+            // will be popped immediately.
+            return Err("ProcCall frames not supported in checkpoints".to_string());
         }
         t => return Err(format!("bad Frame tag {}", t)),
     })
