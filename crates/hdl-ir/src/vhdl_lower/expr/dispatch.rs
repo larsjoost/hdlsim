@@ -440,6 +440,7 @@ impl<'a> Lower<'a> {
         }
         if let Some((ordered, nodes)) = self.order_named_call_args(&key, &args, arg_nodes, named) {
             let shapes = self.call_shape_binds_opt(&key, &ordered, &nodes);
+            self.trace_untyped_dispatch(&fname, &ordered, &nodes);
             return Expr::Call {
                 name: key,
                 args: ordered,
@@ -447,6 +448,9 @@ impl<'a> Lower<'a> {
             };
         }
         let shapes = self.call_shape_binds(&key, &args, arg_nodes);
+        let nodes: Vec<Option<SyntaxNode>> =
+            (0..args.len()).map(|i| arg_nodes.get(i).cloned()).collect();
+        self.trace_untyped_dispatch(&fname, &args, &nodes);
         Expr::Call {
             name: key,
             args,
