@@ -31,32 +31,54 @@ impl Simulator {
                 // Inside a procedure body (ProcCall frame on the stack),
                 // `return` pops the body frames and the ProcCall marker so
                 // execution continues in the caller after the call site.
-                let mut proc_call_data: Option<(Vec<hdl_ir::ArgMode>, Vec<Expr>, Vec<Value>)> =
-                    None;
+                let mut proc_call_data: Option<super::proc_copyback::ProcCallDone> = None;
                 {
                     let rt = &mut self.proc_rt[pid as usize];
                     if !rt.locals_stack.is_empty() {
                         while let Some(f) = rt.frames.pop() {
-                            if let Frame::ProcCall { modes, args, .. } = f {
+                            if let Frame::ProcCall {
+                                modes,
+                                classes,
+                                args,
+                                ..
+                            } = f
+                            {
                                 let locals = rt.locals_stack.pop().unwrap_or_default();
-                                proc_call_data = Some((modes, args, locals));
+                                proc_call_data = Some(super::proc_copyback::ProcCallDone {
+                                    modes,
+                                    classes,
+                                    args,
+                                    locals,
+                                });
                                 break;
                             }
                         }
                     }
                 }
-                if let Some((modes, args, locals)) = proc_call_data {
+                if let Some(super::proc_copyback::ProcCallDone {
+                    modes,
+                    classes,
+                    args,
+                    locals,
+                }) = proc_call_data
+                {
                     let caller_locals = self.proc_rt[pid as usize].locals_stack.last_mut();
                     match caller_locals {
                         Some(cl) => {
                             let mut caller = std::mem::take(cl);
-                            self.copy_back_formals(&modes, &args, &locals, Some(&mut caller));
+                            self.copy_back_formals(
+                                &modes,
+                                &classes,
+                                &args,
+                                &locals,
+                                Some(&mut caller),
+                            );
                             if let Some(top) = self.proc_rt[pid as usize].locals_stack.last_mut() {
                                 *top = caller;
                             }
                         }
                         None => {
-                            self.copy_back_formals(&modes, &args, &locals, None);
+                            self.copy_back_formals(&modes, &classes, &args, &locals, None);
                         }
                     }
                 }
@@ -211,11 +233,13 @@ impl Simulator {
             let body_list = self.fn_body_lists[fi];
             let lvals = self.proc_frame(fi, args, shapes, caller_locals.as_ref());
             let modes = self.flat.functions[fi].modes.clone();
+            let classes = self.flat.functions[fi].classes.clone();
             let args_owned = args.to_vec();
             let rt = &mut self.proc_rt[pid as usize];
             rt.frames.push(Frame::ProcCall {
                 fi,
                 modes,
+                classes,
                 args: args_owned,
             });
             rt.frames.push(Frame::block(body_list));

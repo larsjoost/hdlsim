@@ -6,6 +6,7 @@
 
 use super::nba_merge::NbaTxn;
 use super::{fit_width, lhs_sig, Frame, Simulator};
+use hdl_ir::elab::FlatSigId;
 use hdl_ir::value::{Value, VX};
 use hdl_ir::{ArgMode, Expr};
 
@@ -109,41 +110,73 @@ pub(super) fn target_root(lhs: &Expr) -> Option<&Expr> {
     }
 }
 
+/// Resolve the flat signal a formal's write forwards to: `formal_slot`
+/// indexes the innermost call's formal space, and a nested call's actual
+/// names the caller's formal slot (`Expr::Sig` of a slot id), so walk
+/// outward while the actual names an enclosing frame's slot. Each hop's
+/// intermediate formal must carry the value (`out`/`inout`). The outermost
+/// call's actuals are process-level and name flat signals directly. `None`
+/// when the chain ends in a non-signal actual (the copy-back path owns
+/// those) — the write then stays in the frame slot.
+fn resolve_forward_actual(sim: &Simulator, pid: u32, formal_slot: usize) -> Option<FlatSigId> {
+    let rt = &sim.proc_rt[pid as usize];
+    // ProcCall frames innermost-first. `locals_stack` is parallel to the
+    // ProcCall frames (top = innermost), so frame i's own slot space is
+    // `lens[i]` and its args live in frame i+1's space — the outermost
+    // frame's args are process-level.
+    let frames: Vec<(&Vec<ArgMode>, &Vec<Expr>)> = rt
+        .frames
+        .iter()
+        .rev()
+        .filter_map(|f| match f {
+            Frame::ProcCall { modes, args, .. } => Some((modes, args)),
+            _ => None,
+        })
+        .collect();
+    if frames.is_empty() {
+        return None;
+    }
+    let lens_rev: Vec<usize> = rt.locals_stack.iter().rev().map(|l| l.len()).collect();
+    let mut slot = formal_slot;
+    for (i, (modes, args)) in frames.iter().enumerate() {
+        let fi = slot.saturating_sub(1);
+        if !matches!(modes.get(fi), Some(ArgMode::Out | ArgMode::Inout)) {
+            return None;
+        }
+        match args.get(fi).and_then(lhs_sig) {
+            // The actual names the enclosing frame's slot — step out. Past
+            // the outermost frame every id is a flat signal.
+            Some(s)
+                if i + 1 < frames.len()
+                    && (s as usize) < lens_rev.get(i + 1).copied().unwrap_or(0) =>
+            {
+                slot = s as usize;
+            }
+            Some(s) => return Some(s),
+            None => return None,
+        }
+    }
+    None
+}
+
 /// Forward an NBA assignment made inside a procedure body to a signal formal
 /// (out/inout) onto the caller's actual signal, so intermediate values are
 /// scheduled (not just the final copy-back value). A mem-backed actual
 /// takes the element/slice write — a whole-signal NBA of one element's value
 /// would distribute it across every word.
 pub(super) fn forward_signal_formal_nba(sim: &mut Simulator, pid: u32, lhs: &Expr, v: &Value) {
-    let rt = &sim.proc_rt[pid as usize];
     let formal_slot = match target_root(lhs) {
         Some(Expr::Sig(s)) => *s as usize,
         _ => return,
     };
-    // Find the ProcCall frame to get modes/args.
-    let proc_info = rt.frames.iter().rev().find_map(|f| match f {
-        Frame::ProcCall { modes, args, .. } => Some((modes.clone(), args.clone())),
-        _ => None,
-    });
-    let Some((modes, args)) = proc_info else {
-        return;
-    };
-    // formal slot s corresponds to formal index s-1 (slot 0 = return)
-    let fi = formal_slot.saturating_sub(1);
-    if !matches!(modes.get(fi), Some(ArgMode::Out | ArgMode::Inout)) {
-        return;
-    }
-    let Some(actual) = args.get(fi) else {
-        return;
-    };
-    let Some(sig) = lhs_sig(actual) else {
+    let Some(sig) = resolve_forward_actual(sim, pid, formal_slot) else {
         return;
     };
     if sim.is_mem[sig as usize] {
-        // Retarget the LHS root from the formal slot to the actual,
-        // concretizing indexes now — the deferred NBA applies with no
-        // frame on the stack.
-        let target = retarget_formal_target(sim, lhs, formal_slot, actual);
+        // Retarget the LHS root from the formal slot to the resolved flat
+        // actual, concretizing indexes now — the deferred NBA applies with
+        // no frame on the stack.
+        let target = retarget_formal_target(sim, lhs, formal_slot, &Expr::Sig(sig));
         sim.nba
             .push(NbaTxn::NbaExpr(target, v.clone(), sim.cur_proc));
     } else {

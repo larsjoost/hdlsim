@@ -117,6 +117,7 @@ impl<'a> Lower<'a> {
             mem: None,
             signed: false,
             res_fn: None,
+            dims: Vec::new(),
         });
         module.ports.push(PortIr { name, dir, sig: id });
     }
@@ -186,6 +187,7 @@ impl<'a> Lower<'a> {
                 mem: m.mem,
                 signed: m.signed,
                 res_fn: m.res_fn.clone(),
+                dims: Vec::new(),
             });
             // An interface member is accessible from both sides of the
             // port (the consumer may drive it, the parent may read it).

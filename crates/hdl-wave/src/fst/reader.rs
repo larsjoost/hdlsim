@@ -398,6 +398,7 @@ fn build_signals(
             scope,
             signed: false,
             real_ranges: Vec::new(),
+            dims: Vec::new(),
             res_fn: None,
         });
     }

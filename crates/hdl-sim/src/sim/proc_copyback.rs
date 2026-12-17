@@ -9,16 +9,26 @@
 //! immediate like the `:=` the caller would have written.
 
 use hdl_ir::value::{Value, VX};
-use hdl_ir::{ArgMode, Expr};
+use hdl_ir::{ArgMode, Expr, FormalClass};
 
 use super::Simulator;
 
 impl Simulator {
     /// Copy each `inout`/`out` formal's final value back to its actual.
     /// `in` formals never copy back — the actual may be an expression.
+    ///
+    /// A `signal`-class formal skips the write-back at process level: every
+    /// signal assignment in the body already forwarded to the actual as a
+    /// delta-deferred update (see `forward_signal_formal_nba`), and writing
+    /// the whole frame image here — inline, mid-drain — would additionally
+    /// swallow the wake of any reader still queued for its initial run (the
+    /// writer's `wake` finds it already in the active queue and drops the
+    /// event). A nested call's actual is the caller's frame slot: the splice
+    /// there is what carries the value outward, so it stays.
     pub(super) fn copy_back_formals(
         &mut self,
         modes: &[ArgMode],
+        classes: &[FormalClass],
         args: &[Expr],
         lvals: &[Value],
         caller: Option<&mut Vec<Value>>,
@@ -26,6 +36,9 @@ impl Simulator {
         let Some(frame) = caller else {
             for (i, a) in args.iter().enumerate() {
                 if matches!(modes.get(i), Some(ArgMode::Inout | ArgMode::Out)) {
+                    if classes.get(i) == Some(&FormalClass::Signal) {
+                        continue;
+                    }
                     if let Some(v) = lvals.get(i + 1) {
                         // A whole-signal actual expects the canonical element
                         // order, and the frame image is canonical too
@@ -91,4 +104,14 @@ impl Simulator {
             frame[s].set_bit(l + b, v.bit(b));
         }
     }
+}
+
+/// A finished procedure call, popped from the frame stack for copy-back:
+/// the call marker's modes/classes/actual expressions plus the locals
+/// frame that lived alongside it.
+pub(crate) struct ProcCallDone {
+    pub(crate) modes: Vec<hdl_ir::ArgMode>,
+    pub(crate) classes: Vec<hdl_ir::FormalClass>,
+    pub(crate) args: Vec<Expr>,
+    pub(crate) locals: Vec<Value>,
 }

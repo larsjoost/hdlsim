@@ -152,6 +152,7 @@ mod tests {
                     signed: *sgn,
                     real_ranges: Vec::new(),
                     res_fn: None,
+                    dims: Vec::new(),
                 })
                 .collect(),
             procs: Vec::new(),

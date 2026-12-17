@@ -46,6 +46,7 @@ impl<'a> Lower<'a> {
                         mem: None,
                         signed: false,
                         res_fn: None,
+                        dims: Vec::new(),
                     });
                     self.names.insert(n, id);
                 }
@@ -225,6 +226,7 @@ impl<'a> Lower<'a> {
                 mem,
                 signed: false,
                 res_fn: None,
+                dims: Vec::new(),
             });
             if mem.is_some() {
                 self.sig_is_mem.insert(id);

@@ -178,6 +178,7 @@ impl<'a> Lower<'a> {
                 mem: None,
                 signed: shape.signed,
                 res_fn: None,
+                dims: Vec::new(),
             });
             // Not bound in `consts`: expression uses resolve through
             // `names` to the runtime slot (consts are checked first in

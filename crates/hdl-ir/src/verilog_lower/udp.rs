@@ -438,6 +438,7 @@ impl<'a> Lower<'a> {
             mem: None,
             signed: false,
             res_fn: None,
+            dims: Vec::new(),
         });
         self.names.insert(state_name, state_id);
         Expr::Sig(state_id)

@@ -15,6 +15,7 @@ mod call;
 pub(in crate::vhdl_lower) mod call_args;
 mod call_marks;
 mod convert;
+mod dim_shapes;
 mod dispatch;
 mod literal;
 mod name;
@@ -133,45 +134,24 @@ impl<'a> Lower<'a> {
                 conv
             };
             let shape = self.actual_shape(a, node);
-            if let Some((mut lo, mut asc)) = shape {
-                let mut dims = self.actual_dims(a, node);
-                // A record-field select actual binds the FIELD's own index
-                // convention: the select's bounds are bit offsets in the packed
-                // record, not index bounds (see `sel_field_shape`).
-                if let Some((flo, fasc, fdims)) = self.sel_field_shape(a) {
-                    lo = flo;
-                    asc = fasc;
-                    dims = fdims;
-                }
-                // A concat/literal actual's LRM low index follows the formal's
-                // recorded convention: a string formal indexes 1-based
-                // ("abc" has range 1 to 3), every other array formal 0-based.
-                // The generic (0, ascending) bind shifted all string-formal
-                // addressing one element down (`head4`'s `arg(1 to 4)` of
-                // "abcdef" read "bcde").
-                if matches!(a, Expr::Concat(_) | Expr::Lit(_)) {
-                    self.rebind_concat_lo(cands, p, &mut lo, &mut dims);
-                }
-                binds.push(ShapeBind {
-                    formal: p,
-                    lo,
-                    asc,
-                    dims,
-                    ty,
-                });
+            // The formal's dim-slot count (over the overload pool): how
+            // many runtime dim reads a shape-unknown signal actual must
+            // carry for the callee's per-dim slots.
+            let formal_dims_n = cands
+                .iter()
+                .flat_map(|f| f.hidden.iter())
+                .filter(|h| h.formal == p)
+                .map(|h| h.dims.len())
+                .max()
+                .unwrap_or(0);
+            let bind = if let Some((lo, asc)) = shape {
+                self.bind_shaped(cands, fname, p, a, node, lo, asc, &ty, formal_dims_n)
             } else if !ty.is_empty() {
-                // No shape to bind, but the actual carries a type mark:
-                // emit a type-only bind so the runtime type filter can
-                // distinguish same-width overloads by formal type mark
-                // (LRM 12.5.2 per-formal matching).
-                binds.push(ShapeBind {
-                    formal: p,
-                    lo: Expr::Lit(Value::from_u64(32, 0)),
-                    asc: Expr::Lit(Value::from_u64(32, 1)),
-                    dims: Vec::new(),
-                    ty,
-                });
-            }
+                self.bind_type_only(fname, p, a, node, ty, formal_dims_n)
+            } else {
+                continue;
+            };
+            binds.push(bind);
         }
         binds
     }
@@ -198,48 +178,6 @@ impl<'a> Lower<'a> {
         if let Some(d0) = dims.first_mut() {
             d0.0 = lo.clone();
         }
-    }
-
-    /// The actual's per-dimension (low, size) for the callee's
-    /// multi-dimensional fold, in the caller's context: a signal actual's
-    /// recorded `sig_dims`; a folded constant's `obj_dims`; a concat or
-    /// literal actual's single static dimension from the bit width (see
-    /// `actual_shape` for why the element order is the descending
-    /// convention). Empty when the shape is not statically known — the
-    /// callee falls back to its recorded convention per dimension.
-    fn actual_dims(&self, a: &Expr, node: Option<&SyntaxNode>) -> Vec<(Expr, Expr)> {
-        let dims = match a {
-            Expr::Sig(s) => self.sig_dims.get(s).cloned(),
-            // A slice actual `s(msb downto lsb)` carries the slice's own
-            // bounds: dim = (lsb, msb - lsb + 1).
-            Expr::Sel { msb, lsb, .. } => {
-                let m = self.ce(msb).and_then(|v| v.to_u64()).unwrap_or(0);
-                let l = self.ce(lsb).and_then(|v| v.to_u64()).unwrap_or(0);
-                Some(vec![(
-                    l as i64,
-                    (m.max(l) - l.min(m))
-                        .saturating_add(1)
-                        .min(super::est_width::MAX_EST_WIDTH as u64) as usize,
-                )])
-            }
-            Expr::Concat(_) | Expr::Lit(_) => {
-                let n = self.expr_width_est(a).max(1);
-                Some(vec![(0, n)])
-            }
-            _ => {
-                let key = self.obj_name(node);
-                self.obj_dims.get(&key).cloned()
-            }
-        };
-        dims.unwrap_or_default()
-            .into_iter()
-            .map(|(lo, n)| {
-                (
-                    Expr::Lit(Value::from_u64(32, lo.max(0) as u64)),
-                    Expr::Lit(Value::from_u64(32, n.max(1) as u64)),
-                )
-            })
-            .collect()
     }
 
     /// The actual's declared type mark for dispatch hints: the root

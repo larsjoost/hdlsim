@@ -71,6 +71,12 @@ pub struct FlatSig {
     /// Inclusive bit ranges of real-typed record fields: the simulator
     /// decodes those slices as IEEE-754 (see `ModuleIr::real_ranges`).
     pub real_ranges: Vec<(u32, u32)>,
+    /// Static per-dimension (low index, element count) of a multi-dim
+    /// array object, copied from the lowering's `sig_dims` (see
+    /// `SignalIr::dims`). Empty for 1-D and scalar objects; the
+    /// runtime `SigAttr` `dimK_lo`/`dimK_count` reads answer from here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dims: Vec<(i64, usize)>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -118,6 +124,12 @@ pub struct FlatFunc {
     pub defaults: Vec<Option<Value>>,
     /// Per-formal mode (LRM 1076 §4.3), parallel to the formals. The kernel copies `inout`/`out` procedure formals' final values back to the caller's variable actual on return.
     pub modes: Vec<ArgMode>,
+    /// Per-formal object class (LRM 1076 §4.3), parallel to the formals —
+    /// carried from `FuncIr::classes`. A `signal`-class formal's assignments
+    /// are delta-delayed updates on the actual (the kernel forwards them), so
+    /// the copy-back must not write the frame image back inline.
+    #[serde(default)]
+    pub classes: Vec<FormalClass>,
     /// Shape-bound (unconstrained 1-D) formals, carried from [`FuncIr::hidden`] — the hidden slots their bodies address through and the fallback binding when a call node carries none.
     pub hidden: Vec<FormalShape>,
     /// Locals whose constraint reads formals (`string(1 to size)`): the recorded bit-width expressions, re-folded per call by the kernel and by const-eval (see [`FuncIr::dyn_locals`], which this carries).
@@ -377,6 +389,7 @@ impl Flat {
             res_fn,
             scope,
             real_ranges: Vec::new(),
+            dims: Vec::new(),
         });
         id
     }
@@ -395,6 +408,7 @@ mod tests {
             mem: None,
             signed: false,
             res_fn: None,
+            dims: Vec::new(),
         }
     }
 

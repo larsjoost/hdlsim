@@ -36,6 +36,7 @@ impl<'a> Lower<'a> {
                 mem: None,
                 signed: false,
                 res_fn: None,
+                dims: Vec::new(),
             });
             self.names.insert(n.clone(), id);
             idxs.push(id);

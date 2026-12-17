@@ -270,6 +270,7 @@ impl<'a> Lower<'a> {
             local_real_ranges: Vec::new(),
             defaults: Vec::new(),
             modes: Vec::new(),
+            classes: Vec::new(),
             locals: Vec::new(),
             dyn_locals: Vec::new(),
             body: Stmt::Block(ctor_stmts),

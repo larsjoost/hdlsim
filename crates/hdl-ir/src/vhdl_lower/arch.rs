@@ -60,6 +60,7 @@ impl<'a> Lower<'a> {
         self.flush_runtime_const_inits(module);
         self.apply_config_specs(module, &config_specs);
         module_owned.sig_dims_debug = Some(self.sig_dims.clone());
+        self.store_sig_dims(&mut module_owned);
         modules.push(module_owned);
         Some((disp, arch_name))
     }

@@ -411,6 +411,8 @@ mod tests {
                     signed: false,
                     real_ranges: Vec::new(),
                     res_fn: None,
+
+                    dims: Vec::new(),
                 },
                 FlatSig {
                     name: "tb.q".into(),
@@ -422,6 +424,8 @@ mod tests {
                     signed: false,
                     real_ranges: Vec::new(),
                     res_fn: None,
+
+                    dims: Vec::new(),
                 },
             ],
             procs: vec![],

@@ -7,6 +7,16 @@
 use super::*;
 use crate::vhdl_lower::attrs::constraint_ranges;
 
+/// The element resolved from an array type declaration: the element mark,
+/// its constraint-widened width, its own direction/low constraint and
+/// element width, and the constraint's dims.
+struct ArrayElem {
+    width: usize,
+    name: Option<String>,
+    asc: Option<(i64, bool, usize)>,
+    dims: Vec<(i64, usize)>,
+}
+
 impl<'a> Lower<'a> {
     /// Array type `type t is array (range) of elem;`.
     /// An array type declaration's index dims: unconstrained (`natural
@@ -43,7 +53,7 @@ impl<'a> Lower<'a> {
             return false;
         }
         let range = kids.iter().find(|k| k.kind() == SyntaxKind::Range);
-        let (ew, elem_name, elem_asc) = self.array_elem_mark_width(d, kids);
+        let elem = self.array_elem_mark_width(d, kids);
         // An unconstrained index (`array (natural range <>) of ...`) has
         // no dims: the object's constraint or the folded value sizes it
         // (see `array_index_dims`).
@@ -70,18 +80,25 @@ impl<'a> Lower<'a> {
         // array's memory elements index the element's value, whose layout
         // follows the element's direction (`arr(i)(a to b)` on
         // `array (natural range <>) of std_ulogic_vector(0 to W-1)`).
-        if let Some((elo, easc, eew)) = elem_asc {
+        if let Some((elo, easc, eew)) = elem.asc {
             self.type_elem_asc
                 .insert(name.to_string(), (elo, easc, eew));
+        }
+        // A constrained element's full dims: a fully-indexed element
+        // select (`arr(5)`) presents the row's own index space to a
+        // callee (`get(arr(5), 0)` folds `'range(2)` on the row type).
+        if !elem.dims.is_empty() {
+            self.type_elem_dims
+                .insert(name.to_string(), elem.dims.clone());
         }
         self.types.insert(
             name.to_string(),
             TypeInfo::Array {
-                elem: ew,
+                elem: elem.width,
                 depth,
                 dims,
                 ndims,
-                elem_name,
+                elem_name: elem.name,
                 asc,
             },
         );
@@ -95,11 +112,7 @@ impl<'a> Lower<'a> {
     /// count (`of ph_arr_t(0 TO 2)`: 75 × 3 = 225). Without the widening a
     /// two-dimensional array-of-arrays collapses each row to one element
     /// and every second-dim read misses the storage.
-    fn array_elem_mark_width(
-        &mut self,
-        d: &SyntaxNode,
-        kids: &[SyntaxNode],
-    ) -> (usize, Option<String>, Option<(i64, bool, usize)>) {
+    fn array_elem_mark_width(&mut self, d: &SyntaxNode, kids: &[SyntaxNode]) -> ArrayElem {
         let elem_pos = kids.iter().rposition(|k| k.kind() == SyntaxKind::Name);
         let elem = elem_pos.map(|i| kids[i].clone());
         let elem_constraint = elem_pos.and_then(|i| {
@@ -108,6 +121,10 @@ impl<'a> Lower<'a> {
                 .find(|k| k.kind() == SyntaxKind::Range)
         });
         let elem_name = elem.as_ref().map(|e| self.text(e).to_ascii_lowercase());
+        let elem_dims = elem_constraint
+            .as_ref()
+            .map(|c| self.constraint_dims(c))
+            .unwrap_or_default();
         let (ew, _, edepth, _) = match elem {
             Some(e) => self.resolve_type(&e, elem_constraint, d.span()),
             None => (8, false, None, false),
@@ -128,6 +145,11 @@ impl<'a> Lower<'a> {
                 .unwrap_or(1);
             Some((lo, asc, eew.max(1)))
         });
-        (ew, elem_name, elem_asc)
+        ArrayElem {
+            width: ew,
+            name: elem_name,
+            asc: elem_asc,
+            dims: elem_dims,
+        }
     }
 }

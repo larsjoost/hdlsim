@@ -95,6 +95,7 @@ impl<'a> Lower<'a> {
                             mem: None,
                             signed: false,
                             res_fn: None,
+                            dims: Vec::new(),
                         });
                         if let Some(t) = &tname {
                             self.sig_types.insert(id, t.clone());

@@ -57,11 +57,8 @@ impl Simulator {
             if i >= lvals.len() {
                 continue;
             }
-            if let Some(w) = self
-                .eval_expr(wexpr, Some(lvals))
-                .to_u64()
-                .filter(|w| *w <= 1 << 24)
-            {
+            let wv = self.eval_expr(wexpr, Some(lvals));
+            if let Some(w) = wv.to_u64().filter(|w| *w <= 1 << 24) {
                 lvals[i] = Value::x(w.max(1) as usize);
             }
         }
@@ -101,11 +98,24 @@ impl Simulator {
             put(lvals, h.lo as usize, lo);
             put(lvals, h.asc as usize, asc);
             // Per-dimension (low, size) slots for the multi-dimensional
-            // fold: the bind's caller-context dims, or (0, 1) per
-            // dimension when the actual's shape was not statically known.
+            // fold: the bind's caller-context dims — static literals, or
+            // runtime dim-shape reads on a shape-unknown (unconstrained /
+            // generic-constrained port) actual whose flat dim table
+            // answers. A count of 0 means even the runtime read could not
+            // answer (the actual has no dim record): fall back to the
+            // formal's recorded convention, one element per dimension.
             for (d, &(lod, nd)) in h.dims.iter().enumerate() {
                 let (lo, n) = match bind.and_then(|b| b.dims.get(d)) {
-                    Some((lo, n)) => (eval(lo), eval(n)),
+                    Some((lo, n)) => {
+                        let (lo, n) = (eval(lo), eval(n));
+                        match n.to_u64() {
+                            Some(0) | None => (
+                                Value::from_u64(32, h.fb_lo.max(0) as u64),
+                                Value::from_u64(32, 1),
+                            ),
+                            Some(_) => (lo, n),
+                        }
+                    }
                     None => (
                         Value::from_u64(32, h.fb_lo.max(0) as u64),
                         Value::from_u64(32, 1),
@@ -337,6 +347,7 @@ impl Simulator {
         // process count toward the same runaway-call budget.
         let name = self.flat.functions[fi].name.clone();
         let modes = self.flat.functions[fi].modes.clone();
+        let classes = self.flat.functions[fi].classes.clone();
         let body = std::sync::Arc::clone(&self.fn_bodies[fi]);
         // A bodiless procedure stub (same trap as `run_func`'s): nothing
         // runs, the call returns silently. Latch a warning.
@@ -365,7 +376,7 @@ impl Simulator {
         self.cur_fn.set(saved_fn);
         self.fn_depth.set(d - 1);
         self.fn_stack.borrow_mut().pop();
-        self.copy_back_formals(&modes, args, &lvals, caller); // §4.3 inout/out copy-back
+        self.copy_back_formals(&modes, &classes, args, &lvals, caller); // §4.3 inout/out copy-back
     }
 
     /// Build a procedure callee frame: return slot, bound actuals (never

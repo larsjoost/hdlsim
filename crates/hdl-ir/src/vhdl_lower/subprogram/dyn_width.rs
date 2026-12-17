@@ -87,7 +87,20 @@ impl<'a> Lower<'a> {
             return None;
         }
         let raw = self.text(&expr_nodes[0]);
-        let tl = raw.to_ascii_lowercase();
+        // An optional trailing dimension parameter (`grid'range(2)`) selects
+        // one dimension of a multi-dimensional base; without it the extent
+        // is dimension 1's.
+        let (head, dim) = match raw.rfind('(') {
+            Some(open) if raw.ends_with(')') => {
+                let inner = raw[open + 1..raw.len() - 1].trim();
+                match inner.parse::<usize>() {
+                    Ok(d) if d >= 1 => (&raw[..open], d - 1),
+                    _ => (&raw[..], 0),
+                }
+            }
+            _ => (&raw[..], 0),
+        };
+        let tl = head.to_ascii_lowercase();
         let attr_len = if tl.ends_with("'reverse_range") {
             "'reverse_range".len()
         } else if tl.ends_with("'range") {
@@ -98,9 +111,9 @@ impl<'a> Lower<'a> {
         if attr_len == 0 {
             return None;
         }
-        let base = raw[..raw.len() - attr_len].trim();
+        let base = head[..head.len() - attr_len].trim();
         let id = self.sig_id(base)?;
-        Some(self.attr_count_width(id, elem))
+        Some(self.attr_count_width(id, elem, dim))
     }
 
     /// Bit-width expression of an attribute-range local over base `id`.
@@ -111,8 +124,29 @@ impl<'a> Lower<'a> {
     /// base's bit width and every element write past the first would fall
     /// outside the slot (dropped writes / X). A shape-bound base carries
     /// its element count in dim slot 0, which avoids the division.
-    fn attr_count_width(&self, id: SigId, elem: u64) -> Expr {
+    /// `dim` selects the dimension (`grid'range(2)` → dim 1): dimension 0
+    /// of a whole 1-D object is the flat length; a later dimension of a
+    /// shape-bound formal reads its own hidden size slot (the count is
+    /// bound per call — `fill_hidden`), so local bits = count x elem.
+    fn attr_count_width(&self, id: SigId, elem: u64, dim: usize) -> Expr {
         let base_elem = self.sig_elem.get(&id).copied().unwrap_or(1).max(1) as u64;
+        if dim > 0 {
+            if let Some(n) = self
+                .formal_dims
+                .get(&id)
+                .and_then(|d| d.get(dim))
+                .map(|(_, n)| *n)
+            {
+                return Expr::Bin {
+                    op: BinOp::Mul,
+                    l: Box::new(Expr::Sig(n as SigId)),
+                    r: Box::new(Expr::Lit(Value::from_u64(32, elem))),
+                };
+            }
+            // No per-dim count is available (the base is not shape-bound
+            // for this dimension) — the fold cannot know the width.
+            return Expr::Lit(Value::x(32));
+        }
         if base_elem == elem {
             return Expr::SigAttr {
                 sig: id,

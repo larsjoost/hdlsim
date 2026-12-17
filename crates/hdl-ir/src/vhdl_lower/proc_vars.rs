@@ -66,6 +66,7 @@ impl<'a> Lower<'a> {
                 mem: None,
                 signed,
                 res_fn: None,
+                dims: Vec::new(),
             });
             self.sig_signed.insert(id, signed);
             self.sig_width.insert(id, width);

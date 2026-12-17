@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use super::{is_stmt_node, real_children, type_kw_width, Lower};
-use crate::ir::{ArgMode, FuncIr, SigId, SigKind, SignalIr, Stmt};
+use crate::ir::{ArgMode, FormalClass, FuncIr, SigId, SigKind, SignalIr, Stmt};
 use crate::value::Value;
 use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::kinds::SyntaxKind;
@@ -62,6 +62,7 @@ impl<'a> Lower<'a> {
             ret_ty: String::new(),
             // Verilog task formals record no directions today — all `in`.
             modes: vec![ArgMode::In; args.len()],
+            classes: vec![FormalClass::Constant; args.len()],
             args,
             arg_real_ranges: Vec::new(),
             local_real_ranges: Vec::new(),
@@ -137,6 +138,7 @@ impl<'a> Lower<'a> {
                         mem: None,
                         signed: false,
                         res_fn: None,
+                        dims: Vec::new(),
                     });
                     slots.push((n, width));
                 }

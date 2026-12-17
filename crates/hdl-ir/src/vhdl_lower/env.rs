@@ -77,6 +77,13 @@ pub(super) struct Lower<'a> {
     /// bounds land the window at the wrong end. Element width 1 unless the
     /// element is itself a multi-bit-element array (array of `string`).
     pub(super) type_elem_asc: HashMap<String, (i64, bool, usize)>,
+    /// Array type name → the element constraint's full dims for arrays
+    /// whose element is a constrained multi-dim array (`array (natural
+    /// range <>) of matrix_t(0 TO 4, 0 TO 7)`). A fully-indexed element
+    /// select of such a signal (`arr(5)`, a whole matrix row) presents
+    /// the ROW's own index space to a callee — its registered dims only
+    /// cover the outer index, so the row's `(lo, n)` dims come from here.
+    pub(super) type_elem_dims: HashMap<String, Vec<(i64, usize)>>,
     /// Signal id → the same element shape as [`Self::type_elem_asc`],
     /// copied onto each object of the array type at declaration (the
     /// object's type mark keys the type map). Builtin-vector elements keep

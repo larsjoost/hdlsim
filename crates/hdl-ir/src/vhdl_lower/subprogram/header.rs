@@ -94,11 +94,18 @@ impl<'a> Lower<'a> {
     }
 
     /// Split one PortDecl interface into its formals' names, type mark, and
-    /// optional range constraint, plus the formals' mode (`in`/`out`/`inout`).
+    /// optional range constraint, plus the formals' mode (`in`/`out`/`inout`)
+    /// and object class (`signal`/`variable`/`constant`, LRM 1076 §4.3).
     pub(super) fn formal_parts(
         &self,
         pd: &SyntaxNode,
-    ) -> (Vec<String>, Option<SyntaxNode>, Option<SyntaxNode>, ArgMode) {
+    ) -> (
+        Vec<String>,
+        Option<SyntaxNode>,
+        Option<SyntaxNode>,
+        ArgMode,
+        FormalClass,
+    ) {
         let pk = real_children(pd);
         let colon = pk
             .iter()
@@ -120,6 +127,26 @@ impl<'a> Lower<'a> {
                 "out" => ArgMode::Out,
                 _ => ArgMode::In,
             });
+        // Class marker before the colon (`signal s : out matrix_t`): the
+        // last Ident there. Unmarked → the LRM default: `constant` for `in`
+        // mode, `variable` for `out`/`inout`.
+        let class = colon
+            .map(|c| &pk[..c])
+            .and_then(|pre| {
+                pre.iter()
+                    .rev()
+                    .find(|k| k.kind() == SyntaxKind::Ident)
+                    .map(|k| self.kw(k))
+            })
+            .map_or_else(
+                || default_class(mode),
+                |w| match w.as_str() {
+                    "signal" => FormalClass::Signal,
+                    "constant" => FormalClass::Constant,
+                    "variable" => FormalClass::Variable,
+                    _ => default_class(mode),
+                },
+            );
         let names: Vec<String> = pk[..colon.unwrap_or(pk.len())]
             .iter()
             .filter(|k| k.kind() == SyntaxKind::Name)
@@ -139,7 +166,7 @@ impl<'a> Lower<'a> {
             .and_then(|i| pk.get(i + 1))
             .filter(|k| k.kind() == SyntaxKind::Range)
             .cloned();
-        (names, tmark, constraint, mode)
+        (names, tmark, constraint, mode, class)
     }
 
     /// Interface default (`a, b : natural := 3`): const-eval now and record
@@ -168,6 +195,16 @@ impl<'a> Lower<'a> {
             })
             .and_then(|ex| self.ce(&ex))
             .map(|v| v.resize(w.max(1)))
+    }
+}
+
+/// The LRM default object class for an unmarked interface formal:
+/// `constant` for `in` mode, `variable` for `out`/`inout` (LRM 1076 §4.3).
+fn default_class(mode: ArgMode) -> FormalClass {
+    if mode == ArgMode::In {
+        FormalClass::Constant
+    } else {
+        FormalClass::Variable
     }
 }
 

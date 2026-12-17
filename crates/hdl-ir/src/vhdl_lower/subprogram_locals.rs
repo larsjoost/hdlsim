@@ -186,9 +186,37 @@ impl<'a> Lower<'a> {
             .find(|k| k.kind() == SyntaxKind::Range)
             .unwrap_or_else(|| c.clone());
         let txt = self.text(&r).trim().to_ascii_lowercase();
-        let base = txt.strip_suffix("'range")?;
+        // An optional trailing dimension parameter (`s'range(2)`) selects
+        // one dimension of a multi-dimensional base — same parse as the
+        // width fold's `dyn_attr_length`.
+        let (head, dim) = match txt.rfind('(') {
+            Some(open) if txt.ends_with(')') => {
+                let inner = txt[open + 1..txt.len() - 1].trim();
+                match inner.parse::<usize>() {
+                    Ok(d) if d >= 1 => (&txt[..open], d - 1),
+                    _ => (&txt[..], 0),
+                }
+            }
+            _ => (&txt[..], 0),
+        };
+        let base = head.strip_suffix("'range")?;
         let &base_id = self.names.get(base)?;
-        let slots = self.formal_dyn.get(&base_id).copied()?;
+        // Dim 0 keeps the main (lo, asc) pair; a later dimension reads the
+        // base's per-dim lo slot (bound per call by `fill_hidden`), paired
+        // with the main asc — the shape machinery records one direction per
+        // formal, and multi-dim formals in practice declare uniform
+        // directions (the same assumption the 2-D flat fold makes).
+        let slots = if dim == 0 {
+            *self.formal_dyn.get(&base_id)?
+        } else {
+            let lo = self
+                .formal_dims
+                .get(&base_id)?
+                .get(dim)
+                .map(|&(lo, _)| lo)?;
+            let asc = self.formal_dyn.get(&base_id)?.1;
+            (lo, asc)
+        };
         Some((base_id, slots))
     }
 
@@ -266,6 +294,7 @@ impl<'a> Lower<'a> {
             mem: None,
             signed,
             res_fn: None,
+            dims: Vec::new(),
         });
     }
 }

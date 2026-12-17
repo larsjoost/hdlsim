@@ -415,6 +415,19 @@ mod tests {
         d
     }
 
+    fn sig(name: &str, width: usize, kind: SigKind) -> SignalIr {
+        SignalIr {
+            name: name.to_string(),
+            width,
+            kind,
+            init: None,
+            mem: None,
+            signed: false,
+            res_fn: None,
+            dims: Vec::new(),
+        }
+    }
+
     fn counter_module() -> ModuleIr {
         ModuleIr {
             name: "counter".to_string(),
@@ -435,26 +448,7 @@ mod tests {
                     sig: 1,
                 },
             ],
-            signals: vec![
-                SignalIr {
-                    name: "clk".to_string(),
-                    width: 1,
-                    kind: SigKind::Input,
-                    init: None,
-                    mem: None,
-                    signed: false,
-                    res_fn: None,
-                },
-                SignalIr {
-                    name: "q".to_string(),
-                    width: 8,
-                    kind: SigKind::Output,
-                    init: None,
-                    mem: None,
-                    signed: false,
-                    res_fn: None,
-                },
-            ],
+            signals: vec![sig("clk", 1, SigKind::Input), sig("q", 8, SigKind::Output)],
             assigns: Vec::new(),
             processes: Vec::new(),
             functions: Vec::new(),

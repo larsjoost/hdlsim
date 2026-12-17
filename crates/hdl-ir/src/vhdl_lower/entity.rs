@@ -71,6 +71,7 @@ impl<'a> Lower<'a> {
         // snapshot_entity_maps clears the per-signal maps (the arch path
         // re-installs the entity's maps via install_entity_maps).
         module.sig_dims_debug = Some(self.sig_dims.clone());
+        self.store_sig_dims(&mut module);
         self.snapshot_entity_maps(&module.name);
         if let Some(v) = &self.variant {
             if v.entity == module.name.to_ascii_lowercase() {
