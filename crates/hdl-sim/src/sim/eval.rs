@@ -287,7 +287,24 @@ impl Simulator {
     /// real-typed, sign-extend when either side is VHDL signed, else the
     /// plain unsigned `Value::binop`.
     fn eval_bin(&self, op: BinOp, l: &Expr, r: &Expr, locals: Option<&Vec<Value>>) -> Value {
+        // LRM 1076 §8.1 short-circuit control forms (`and`/`or` on
+        // BOOLEAN/BIT, lowered as LogAnd/LogOr; Verilog `&&`/`||` shares
+        // the op — IEEE 1364 makes the same skip legal): the right operand
+        // is not evaluated when the left decides the result. X and
+        // metavalues are not decisive; a real-marked left (a comparison of
+        // reals yields a real-marked bit) also stays undecisive here and
+        // combines through the real path below.
         let lv = self.eval_tree(l, locals);
+        if matches!(op, BinOp::LogAnd | BinOp::LogOr) {
+            let decisive = if op == BinOp::LogAnd {
+                lv.to_u64() == Some(0)
+            } else {
+                lv.to_u64().is_some_and(|v| v != 0)
+            };
+            if decisive {
+                return Value::from_u64(1, (op == BinOp::LogOr) as u64);
+            }
+        }
         let rv = self.eval_tree(r, locals);
         // One flag lookup per operand yields both predicates (real, signed).
         // `Sig` operands — the common `a + b` shape — take the inlined

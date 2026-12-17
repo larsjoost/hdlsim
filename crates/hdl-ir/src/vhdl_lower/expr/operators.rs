@@ -44,6 +44,7 @@ impl<'a> Lower<'a> {
                 };
             }
             // Arithmetic operands of signed static type carry the flag (convert.rs).
+            let op = self.short_circuit_logical(op, &op_text, &le, &re);
             let (le, re) = self.mark_arith_operands(op, le, re);
             self.mark_signed_compare(op, le, re)
         } else {
