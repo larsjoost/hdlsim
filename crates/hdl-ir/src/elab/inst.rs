@@ -3,6 +3,7 @@
 //! configuration block bindings. Split out of `elab.rs` to keep it at its
 //! standards baseline.
 
+use super::funcs::flat_func_from;
 use super::inst_bind::{
     apply_config_blocks, bind_child_params, push_wildcard_conns, shorthand_conn,
 };
@@ -101,9 +102,8 @@ impl Flat {
                 s.res_fn.clone(),
             );
             self.signals[id as usize].mem = s.mem;
-            // Multi-dim shape for the runtime dim-shape reads (an
-            // unconstrained port actual answers `'range(N)` from the flat
-            // signal it aliases — see `bind_connected_port`).
+            // Multi-dim shape for the runtime dim-shape reads (see
+            // `bind_connected_port`).
             self.signals[id as usize].dims = s.dims.clone();
             // Real-typed record fields decode as IEEE-754 in the simulator.
             if let Some(r) = m.real_ranges.get(&s.name) {
@@ -231,9 +231,9 @@ impl Flat {
         } else {
             port_dir_kind(port.dir)
         };
-        // When the port's element type is unconstrained (mem row width 1 but
-        // the actual is wider), size the bridge rows from the widest actual
-        // so element assigns don't truncate.
+        // Unconstrained element type (mem row width 1, actual wider):
+        // size bridge rows from the widest actual so assigns don't
+        // truncate.
         let depth = psig.mem.unwrap_or(1).max(1);
         let row_w = psig.width.max(1) / depth;
         let actual_row_w = matching
@@ -269,22 +269,29 @@ impl Flat {
             let Ok(idx_val) = idx_str.parse::<u64>() else {
                 continue;
             };
-            let elem = Expr::Idx {
-                e: Box::new(Expr::Sig(imp)),
-                i: Box::new(Expr::Lit(Value::from_u64(32, idx_val))),
-            };
-            match port.dir {
-                Dir::In => self.assigns.push(FlatAssign {
-                    lhs: elem,
-                    rhs: actual.clone(),
-                }),
-                Dir::Out | Dir::Inout => {
-                    if !matches!(actual, Expr::Lit(_) | Expr::Real(_)) {
-                        self.assigns.push(FlatAssign {
-                            lhs: actual.clone(),
-                            rhs: elem,
-                        });
-                    }
+            self.connect_indexed_one(imp, port.dir, actual, idx_val);
+        }
+    }
+
+    /// One indexed connection per port direction: `In` — the actual
+    /// drives the element; `Out`/`Inout` — the element drives the actual
+    /// (unless the actual is a literal).
+    fn connect_indexed_one(&mut self, imp: FlatSigId, dir: Dir, actual: &Expr, idx_val: u64) {
+        let elem = Expr::Idx {
+            e: Box::new(Expr::Sig(imp)),
+            i: Box::new(Expr::Lit(Value::from_u64(32, idx_val))),
+        };
+        match dir {
+            Dir::In => self.assigns.push(FlatAssign {
+                lhs: elem,
+                rhs: actual.clone(),
+            }),
+            Dir::Out | Dir::Inout => {
+                if !matches!(actual, Expr::Lit(_) | Expr::Real(_)) {
+                    self.assigns.push(FlatAssign {
+                        lhs: actual.clone(),
+                        rhs: elem,
+                    });
                 }
             }
         }
@@ -338,8 +345,8 @@ impl Flat {
                 );
                 // The bridge stands in for the port's whole object: a 2-D
                 // port bridged by an element-select actual would otherwise
-                // flatten to 1 element. Mirror the open-port path's mem
-                // copy and carry the port's dims for the runtime reads.
+                // flatten to 1 element. Copy mem + dims as the open-port
+                // path does.
                 self.signals[imp as usize].mem = psig.mem;
                 self.signals[imp as usize].dims = psig.dims.clone();
                 // Record-typed port bridged by an expression: keep
@@ -421,22 +428,7 @@ impl Flat {
             // already emitted slot ids, so do NOT remap them through the module map.
             let body = Arc::new(f.body.clone());
             let _ = (arg_ids, local_base);
-            self.functions.push(FlatFunc {
-                name: f.name.clone(),
-                ret_width: f.ret_width,
-                ret_ty: f.ret_ty.clone(),
-                arity: f.args.len(),
-                slots,
-                formal_types: f.args.iter().map(|(_, _, t)| t.clone()).collect(),
-                arg_real_ranges: f.arg_real_ranges.clone(),
-                local_real_ranges: f.local_real_ranges.clone(),
-                defaults: f.defaults.clone(),
-                modes: f.modes.clone(),
-                classes: f.classes.clone(),
-                hidden: f.hidden.clone(),
-                dyn_locals: f.dyn_locals.clone(),
-                body,
-            });
+            self.functions.push(flat_func_from(f, slots, body));
         }
     }
 

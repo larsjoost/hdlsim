@@ -4,6 +4,29 @@
 
 use super::*;
 
+/// The flat-image `FlatFunc` of a lowered `FuncIr`: the return value is
+/// slot 0, then args, then locals (`slots`); the body is cloned as-is —
+/// the lowerer already emitted slot ids, so it is NOT remapped through
+/// the module map.
+pub(super) fn flat_func_from(f: &FuncIr, slots: Vec<usize>, body: Arc<Stmt>) -> FlatFunc {
+    FlatFunc {
+        name: f.name.clone(),
+        ret_width: f.ret_width,
+        ret_ty: f.ret_ty.clone(),
+        arity: f.args.len(),
+        slots,
+        formal_types: f.args.iter().map(|(_, _, t)| t.clone()).collect(),
+        arg_real_ranges: f.arg_real_ranges.clone(),
+        local_real_ranges: f.local_real_ranges.clone(),
+        defaults: f.defaults.clone(),
+        modes: f.modes.clone(),
+        classes: f.classes.clone(),
+        hidden: f.hidden.clone(),
+        dyn_locals: f.dyn_locals.clone(),
+        body,
+    }
+}
+
 /// Package function bodies (visible via `use lib.pkg.all;`) are callable
 /// at runtime too — register them like module functions. Bodies live in
 /// slot space, so they are cloned without remapping. Unbound generic
@@ -23,22 +46,8 @@ pub(super) fn register_pkg_func_bodies(design: &Design, f: &mut Flat) {
             let mut slots: Vec<usize> = vec![func.ret_width.max(1)];
             slots.extend(func.args.iter().map(|(_, w, _)| *w));
             slots.extend(func.locals.iter().map(|l| l.width));
-            f.functions.push(FlatFunc {
-                name: func.name.clone(),
-                ret_width: func.ret_width,
-                ret_ty: func.ret_ty.clone(),
-                arity: func.args.len(),
-                slots,
-                formal_types: func.args.iter().map(|(_, _, t)| t.clone()).collect(),
-                arg_real_ranges: func.arg_real_ranges.clone(),
-                local_real_ranges: func.local_real_ranges.clone(),
-                defaults: func.defaults.clone(),
-                modes: func.modes.clone(),
-                classes: func.classes.clone(),
-                hidden: func.hidden.clone(),
-                dyn_locals: func.dyn_locals.clone(),
-                body: Arc::new(func.body.clone()),
-            });
+            f.functions
+                .push(flat_func_from(func, slots, Arc::new(func.body.clone())));
         }
     }
 }

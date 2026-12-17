@@ -8,14 +8,9 @@
     "crates/hdlsim/src/tcl.rs": 627
   },
   "too_many_lines": {
-    "crates/hdl-ir/src/elab/inst.rs": 1,
     "crates/hdl-ir/src/vhdl_lower.rs": 1,
     "crates/hdl-ir/src/vhdl_lower/chains.rs": 1,
     "crates/hdl-ir/src/vhdl_lower/types.rs": 1,
-    "crates/hdl-ir/src/vhdl_lower/types/decl.rs": 1,
-    "crates/hdl-sim/src/sim/proc_exec.rs": 1,
-    "crates/hdl-sim/src/sim/stmt_exec.rs": 2,
-    "crates/hdlsim/src/commands/prove.rs": 1,
-    "crates/hdlsim/tests/corpus_sim.rs": 1
+    "crates/hdl-ir/src/vhdl_lower/types/decl.rs": 1
   }
 }
