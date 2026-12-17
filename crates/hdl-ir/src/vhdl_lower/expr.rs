@@ -21,6 +21,7 @@ mod literal;
 mod name;
 mod operators;
 mod part_sel;
+mod short_circuit;
 
 /// A record-field select actual's shape bind: (low index, ascending, dims).
 type FieldShape = (Expr, Expr, Vec<(Expr, Expr)>);
