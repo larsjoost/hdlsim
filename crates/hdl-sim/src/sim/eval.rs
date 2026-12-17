@@ -13,7 +13,7 @@ use super::value_util::{pack_str_value, sign_extend, truthy};
 use super::Simulator;
 use hdl_ir::value::Value;
 use hdl_ir::verilog_lower::stream_reverse;
-use hdl_ir::{BinOp, Expr, SigId, SigKind, UnOp};
+use hdl_ir::{BinOp, Expr, SigId, UnOp};
 
 impl Simulator {
     /// Convert an assigned value to the target signal's type: integer -> real
@@ -27,72 +27,16 @@ impl Simulator {
     ) -> Value {
         if let Expr::Sig(s) = lhs {
             let i = *s as usize;
-            if i < self.flat.signals.len() {
-                let sig = &self.flat.signals[i];
-                let target_real = sig.kind == SigKind::Real;
-                // A scalar real target is exactly 64 bits. An array-of-real
-                // signal (width > 64, same SigKind::Real so indexed element
-                // reads decode f64) carries a bit blob, not one number: a
-                // whole-array copy must pass through unscaled, or the int→
-                // real arm truncates it to the low word's integer value
-                // re-wrapped as an f64 (`arr := F()` losing all but the
-                // last element).
-                let scalar_real = sig.width.max(1) == 64;
-                // A real-marked value (mem word of a real array, function
-                // slot holding f64 bits) stays real even though the expr
-                // carries no type metadata. Leaf RHS shapes answer without
-                // a subtree walk.
-                let src_real = match rhs {
-                    Expr::Real(_) => true,
-                    Expr::Lit(_) => false,
-                    Expr::Sig(s) => self.sig_flags(*s, locals).0,
-                    _ => self.expr_real(rhs, locals),
-                } || v.real;
-                if target_real && scalar_real && !src_real {
-                    // Integer -> real signal assignment: two's-complement
-                    // bits decode as signed at the source width (see
-                    // `operand_f64` — zero-extension turned `r <= -2`
-                    // into 4294967294.0).
-                    return match v.to_u64() {
-                        Some(n) => {
-                            let w = v.width();
-                            let f = if w < 64 {
-                                if (n >> (w - 1)) & 1 == 1 {
-                                    ((n | (u64::MAX << w)) as i64) as f64
-                                } else {
-                                    n as f64
-                                }
-                            } else if w == 64 {
-                                // A 64-bit integer converts as signed, not as
-                                // its unsigned bit pattern (2**64 + value).
-                                (n as i64) as f64
-                            } else {
-                                n as f64
-                            };
-                            Value::from_f64(f)
-                        }
-                        // A real signal never holds a metavalue: unknown
-                        // integer bits convert to the numeric 0.0.
-                        None => Value::from_f64(0.0),
-                    };
-                }
-                if !target_real && src_real && v.width() == 64 && sig.real_ranges.is_empty() {
-                    // Only a 64-bit value is a scalar real: a real-marked
-                    // wider blob (record/array of reals via `Value::concat`)
-                    // is a bit field copy, not one number — converting it
-                    // would `to_f64`-fail to all-X. A target with registered
-                    // real-field ranges (a record whose fields are real) is
-                    // bit-width-identical to a 64-bit real but receives the
-                    // raw blob too (`rec_sig <= mk(77.0)` storing 77.0, not
-                    // its integer round) — the int coercion here exists for
-                    // scalar integer targets only.
-                    let w = sig.width.max(1);
-                    return match v.to_f64() {
-                        Some(f) => Value::from_u64(w, (f.round() as i64) as u64),
-                        None => Value::x(w),
-                    };
+            // A frame slot (below `locals.len()`) is not a flat signal:
+            // resolve its kind from the slot's own value (see
+            // `target_convert::frame_slot_value`).
+            if let Some(locs) = locals {
+                if let Some(converted) = super::target_convert::frame_slot_value(locs, i, v.clone())
+                {
+                    return converted;
                 }
             }
+            return super::target_convert::flat_target_value(self, i, rhs, v, locals);
         }
         v
     }

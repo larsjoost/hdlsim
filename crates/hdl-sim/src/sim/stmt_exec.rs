@@ -222,9 +222,8 @@ impl Simulator {
             rt.locals_stack.push(lvals);
             return Control::Done;
         }
-        // Fall through to builtin syscalls — pass the current procedure's
-        // locals (if any) so textio/file syscalls referencing procedure-local
-        // file handles resolve correctly. Take/put-back to avoid double borrow.
+        // Fall through to builtin syscalls — pass the current procedure's locals
+        // (if any) so textio/file syscalls resolve procedure-local handles (take/put-back).
         let has_locals = self.proc_rt[pid as usize].locals_stack.last().is_some();
         if has_locals {
             let mut locals = self
@@ -414,7 +413,6 @@ impl Simulator {
             if nba {
                 super::local_slot::forward_signal_formal_nba(self, pid, lhs, &v);
             }
-            let v = self.convert_for_target(lhs, rhs, v, None);
             // Take locals out of the stack to avoid double-borrow, write, put back.
             let mut locals = self
                 .proc_rt
@@ -422,6 +420,9 @@ impl Simulator {
                 .and_then(|rt| rt.locals_stack.last_mut())
                 .map(std::mem::take);
             if let Some(ref mut l) = locals {
+                // Convert against the frame (the slots' type registry), not
+                // the flat signal table — see `convert_for_target`.
+                let v = self.convert_for_target(lhs, rhs, v, Some(l));
                 super::local_slot::assign_local_slot(self, l, lhs, v);
             }
             if let (Some(locals), Some(rt)) = (locals, self.proc_rt.get_mut(pid as usize)) {
