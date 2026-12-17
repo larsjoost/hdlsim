@@ -144,7 +144,8 @@ pub(super) fn forward_signal_formal_nba(sim: &mut Simulator, pid: u32, lhs: &Exp
         // concretizing indexes now — the deferred NBA applies with no
         // frame on the stack.
         let target = retarget_formal_target(sim, lhs, formal_slot, actual);
-        sim.nba.push(NbaTxn::NbaExpr(target, v.clone(), sim.cur_proc));
+        sim.nba
+            .push(NbaTxn::NbaExpr(target, v.clone(), sim.cur_proc));
     } else {
         let w = sim.flat.signals[sig as usize].width;
         let fv = fit_width(v.clone(), w);

@@ -207,24 +207,21 @@ impl<'a> Lower<'a> {
     /// the canonical mirrored window (element 'left at the MSB end) — the
     /// same shape the shape-bound formal arm of `flat_index_call` produces.
     fn slot_type_fold(&self, base: SigId, args: &[Expr]) -> Option<Expr> {
-        let dims = self.sig_type.get(&base).and_then(|tn| match self.types.get(tn) {
-            Some(TypeInfo::Array { dims, .. }) if !dims.is_empty() => Some(dims.clone()),
-            _ => None,
-        })?;
+        let dims = self
+            .sig_type
+            .get(&base)
+            .and_then(|tn| match self.types.get(tn) {
+                Some(TypeInfo::Array { dims, .. }) if !dims.is_empty() => Some(dims.clone()),
+                _ => None,
+            })?;
         if dims.len() != args.len() {
             return None;
         }
         let pairs = lit_dim_pairs(&dims);
         let flat = self.fold_flat_args(args, &pairs);
         let ew = self.sig_elem.get(&base).copied().unwrap_or(1).max(1) as u64;
-        let (msb, lsb) = remapped_sel_bounds(
-            self.slot_width_expr(base),
-            ew,
-            0,
-            true,
-            flat.clone(),
-            flat,
-        );
+        let (msb, lsb) =
+            remapped_sel_bounds(self.slot_width_expr(base), ew, 0, true, flat.clone(), flat);
         Some(Expr::Sel {
             e: Box::new(Expr::Sig(base)),
             msb: Box::new(msb),
