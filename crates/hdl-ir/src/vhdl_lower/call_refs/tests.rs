@@ -34,6 +34,7 @@ fn fn_ir(name: &str, calls: &[&str], suspends: bool) -> FuncIr {
         local_real_ranges: Vec::new(),
         defaults: Vec::new(),
         modes: vec![ArgMode::In; calls.len()],
+        classes: vec![FormalClass::Constant; calls.len()],
         locals: Vec::new(),
         dyn_locals: Vec::new(),
         hidden: Vec::new(),

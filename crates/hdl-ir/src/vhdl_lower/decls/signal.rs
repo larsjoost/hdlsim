@@ -290,6 +290,10 @@ impl<'a> Lower<'a> {
             mem: s.mem,
             signed: s.signed,
             res_fn,
+            // `record_obj_shape` above writes the per-dim shape into
+            // `sig_dims`; `Lower::store_sig_dims` copies it here at the
+            // module's snapshot point (single write site, snapshot-ordered).
+            dims: Vec::new(),
         });
         if let Some(d) = s.mem {
             self.mems.insert(id, d);

@@ -91,6 +91,7 @@ impl<'a> Lower<'a> {
             local_real_ranges: Vec::new(),
             defaults: Vec::new(),
             modes: vec![ArgMode::In; nargs],
+            classes: vec![FormalClass::Constant; nargs],
             locals: Vec::new(),
             dyn_locals: Vec::new(),
             body: Stmt::Null,
@@ -117,6 +118,7 @@ impl<'a> Lower<'a> {
             arg_shapes: Vec::new(),
             defaults: Vec::new(),
             modes: Vec::new(),
+            classes: Vec::new(),
             ret_width: 32,
             ret_ty: String::new(),
         };
@@ -142,7 +144,7 @@ impl<'a> Lower<'a> {
     /// per-name map pushes.
     fn push_formal(&mut self, fp: &mut FormalParams, pd: &SyntaxNode) {
         let pk = real_children(pd);
-        let (names, tmark, constraint, mode) = self.formal_parts(pd);
+        let (names, tmark, constraint, mode, class) = self.formal_parts(pd);
         // `b : a'subtype` — the base is an earlier formal of this
         // subprogram (VHDL-2019 subprogram generics); adopt its width.
         let (w, _, _, _) = match &tmark {
@@ -173,6 +175,7 @@ impl<'a> Lower<'a> {
             fp.args.push((n, w, ty.clone()));
             fp.defaults.push(default_v.clone());
             fp.modes.push(mode);
+            fp.classes.push(class);
         }
     }
 
@@ -343,6 +346,7 @@ impl<'a> Lower<'a> {
             arg_shapes,
             defaults,
             modes,
+            classes,
             ret_width,
             ret_ty,
             ..
@@ -402,6 +406,7 @@ impl<'a> Lower<'a> {
             local_real_ranges,
             defaults,
             modes,
+            classes,
             locals: fd.locals,
             dyn_locals: fd.dyn_locals,
             body,
@@ -515,6 +520,10 @@ struct FormalParams {
     defaults: Vec<Option<Value>>,
     /// per-formal mode (LRM 1076 §4.3) — `in` unless declared otherwise
     modes: Vec<ArgMode>,
+    /// per-formal object class (LRM 1076 §4.3) — the `signal`/`variable`/
+    /// `constant` keyword before the colon; `constant`/`variable` default
+    /// by mode when unmarked
+    classes: Vec<FormalClass>,
     /// return width, resolved after the formal loop
     ret_width: usize,
     /// return type mark (lowercased), empty when the subprogram has none

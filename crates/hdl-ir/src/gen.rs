@@ -268,6 +268,7 @@ mod tests {
             mem: None,
             signed: false,
             res_fn: None,
+            dims: Vec::new(),
         }
     }
 

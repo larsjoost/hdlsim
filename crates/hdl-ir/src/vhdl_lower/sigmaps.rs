@@ -69,6 +69,21 @@ impl SigMaps {
     }
 }
 
+impl<'a> Lower<'a> {
+    /// Copy the lowering's static per-dim shapes onto the module's signal
+    /// records: elaboration propagates them onto the flat signals, where
+    /// the runtime dim-shape reads (`SigAttr` `dimK_lo`/`dimK_count`) for
+    /// shape-unknown call actuals answer. Called at the same point the
+    /// per-signal maps are snapshotted, before they clear.
+    pub(in crate::vhdl_lower) fn store_sig_dims(&self, module: &mut ModuleIr) {
+        for (id, dims) in &self.sig_dims {
+            if let Some(s) = module.signals.get_mut(*id as usize) {
+                s.dims = dims.clone();
+            }
+        }
+    }
+}
+
 /// Static type info for a VHDL type mark.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TypeInfo {

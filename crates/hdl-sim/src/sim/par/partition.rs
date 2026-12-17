@@ -486,6 +486,7 @@ mod tests {
             scope: 0,
             real_ranges: Vec::new(),
             res_fn: None,
+            dims: Vec::new(),
         }
     }
 

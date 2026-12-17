@@ -8,8 +8,8 @@
 //! - `#delay` suspends a process via an explicit frame stack (owned clones-free:
 //!   statements are moved out of frames with `mem::replace`), resumed by a time event.
 //!
-//! Invariants: no steady-state allocation; deterministic (fixed RNG seed,
-//! FIFO active queue); design runtime errors surface as Message events, never panics.
+//! Invariants: no steady-state allocation; deterministic (fixed RNG seed, FIFO
+//! active queue); runtime errors surface as Message events, never panics.
 
 use crate::events::{Observer, SimEvent};
 use hdl_ir::elab::{Flat, FlatSigId};
@@ -161,6 +161,11 @@ enum Frame {
     ProcCall {
         fi: usize,
         modes: Vec<hdl_ir::ArgMode>,
+        /// Per-formal object class (LRM 1076 §4.3), parallel to `modes` —
+        /// a `signal`-class formal's copy-back must not write the frame
+        /// image back inline (the wake of queued readers would be
+        /// swallowed; see `forward_signal_formal_nba`).
+        classes: Vec<hdl_ir::FormalClass>,
         args: Vec<Expr>,
     },
 }
@@ -594,32 +599,6 @@ impl Simulator {
         if self.trace_on {
             eprintln!("TRACE t={}fs: {}", self.time, msg);
         }
-    }
-
-    /// `--trace-frames`: dump one process's frame stack for debugging the
-    /// frame machine (wait-in-procedure, loop markers, ProcCall frames).
-    fn trace_frame_stack(&self, pid: u32) {
-        let rt = &self.proc_rt[pid as usize];
-        let frames: Vec<String> = rt
-            .frames
-            .iter()
-            .map(|f| match f {
-                Frame::Block { list, pc } => format!("Block(l{list},pc{pc})"),
-                Frame::ForIter { after_body, .. } => {
-                    format!("ForIter({})", if *after_body { "step" } else { "test" })
-                }
-                Frame::RepeatIter { remaining, .. } => format!("Repeat({remaining})"),
-                Frame::WaitUntilCheck { .. } => "WaitUntil".to_string(),
-                Frame::ProcCall { fi, .. } => format!("ProcCall(fi{fi})"),
-            })
-            .collect();
-        eprintln!(
-            "FRAMES t={}fs pid={} locals={} [{}]",
-            self.time,
-            pid,
-            rt.locals_stack.len(),
-            frames.join(" ")
-        );
     }
 
     /// Record a test failure (emits [`SimEvent::TestFailed`]). The event

@@ -153,6 +153,7 @@ impl<'a> Lower<'a> {
             mem: None,
             signed: false,
             res_fn: None,
+            dims: Vec::new(),
         });
         self.names.insert(name, id);
         id
@@ -173,6 +174,7 @@ impl<'a> Lower<'a> {
             mem: Some(0), // dynamic: one word per object
             signed: false,
             res_fn: None,
+            dims: Vec::new(),
         });
         self.sig_is_mem.insert(id);
         self.class_mems.insert(cn.to_string(), id);

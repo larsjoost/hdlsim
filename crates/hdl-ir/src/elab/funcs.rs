@@ -34,6 +34,7 @@ pub(super) fn register_pkg_func_bodies(design: &Design, f: &mut Flat) {
                 local_real_ranges: func.local_real_ranges.clone(),
                 defaults: func.defaults.clone(),
                 modes: func.modes.clone(),
+                classes: func.classes.clone(),
                 hidden: func.hidden.clone(),
                 dyn_locals: func.dyn_locals.clone(),
                 body: Arc::new(func.body.clone()),

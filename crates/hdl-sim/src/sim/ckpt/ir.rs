@@ -344,6 +344,18 @@ fn r_expr_sig_attr(r: &mut R) -> Result<Expr, String> {
         "low" => "low",
         "left" => "left",
         "right" => "right",
+        // Per-dimension shape reads (`dim{K}_{lo,count}`, K = 0..=3):
+        // runtime answers for multi-dim formals whose actual's shape is
+        // not statically known (unconstrained / generic-constrained port
+        // actuals) — see `Simulator::eval_sig_attr`.
+        "dim0_lo" => "dim0_lo",
+        "dim0_count" => "dim0_count",
+        "dim1_lo" => "dim1_lo",
+        "dim1_count" => "dim1_count",
+        "dim2_lo" => "dim2_lo",
+        "dim2_count" => "dim2_count",
+        "dim3_lo" => "dim3_lo",
+        "dim3_count" => "dim3_count",
         other => return Err(format!("bad SigAttr attr {other}")),
     };
     Ok(Expr::SigAttr { sig, attr })

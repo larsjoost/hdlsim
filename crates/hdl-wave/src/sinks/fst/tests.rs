@@ -21,6 +21,7 @@ fn sig(name: &str, width: usize, kind: SigKind, init: Option<Value>, scope: u32)
         signed: false,
         real_ranges: Vec::new(),
         res_fn: None,
+        dims: Vec::new(),
     }
 }
 

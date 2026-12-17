@@ -46,6 +46,7 @@ impl<'a> Lower<'a> {
             mem: Some(depth),
             signed: false,
             res_fn: None,
+            dims: Vec::new(),
         });
         self.names.insert(hidden.to_string(), id);
         self.mems.insert(id, depth);
@@ -134,6 +135,7 @@ impl<'a> Lower<'a> {
             mem: None,
             signed: false,
             res_fn: None,
+            dims: Vec::new(),
         });
         self.names.insert(hidden.to_string(), id);
         self.sig_width.insert(id, width);
@@ -463,6 +465,7 @@ impl<'a> Lower<'a> {
             mem: None,
             signed: false,
             res_fn: None,
+            dims: Vec::new(),
         });
         self.sig_width.insert(id, 1);
         self.sig_signed.insert(id, false);

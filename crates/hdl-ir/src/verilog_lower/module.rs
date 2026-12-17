@@ -7,7 +7,9 @@
 use std::collections::HashMap;
 
 use super::{is_expr_node, is_module_item, real_children, Lower, TypeKind};
-use crate::ir::{ArgMode, Dir, Expr, FuncIr, ModuleIr, PortIr, SigId, SigKind, SignalIr};
+use crate::ir::{
+    ArgMode, Dir, Expr, FormalClass, FuncIr, ModuleIr, PortIr, SigId, SigKind, SignalIr,
+};
 use crate::value::Value;
 use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::kinds::SyntaxKind;
@@ -233,6 +235,7 @@ impl<'a> Lower<'a> {
                     mem: None,
                     signed: false,
                     res_fn: None,
+                    dims: Vec::new(),
                 });
                 module.ports.push(PortIr {
                     name: n,
@@ -396,6 +399,7 @@ impl<'a> Lower<'a> {
                     .and_then(|t| self.types.get(t))
                     .is_some_and(|t| t.signed),
                 res_fn: None,
+                dims: Vec::new(),
             });
             if let Some(t) = &tname {
                 self.sig_types.insert(id, t.clone());
@@ -522,6 +526,7 @@ impl<'a> Lower<'a> {
                     local_real_ranges: Vec::new(),
                     defaults: m.defaults.clone(),
                     modes: vec![ArgMode::In; m.args.len()],
+                    classes: vec![FormalClass::Constant; m.args.len()],
                     locals: m.locals.clone(),
                     dyn_locals: Vec::new(),
                     body: m.body.clone(),

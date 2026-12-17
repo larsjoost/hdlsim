@@ -444,6 +444,7 @@ mod tests {
                     mem: None,
                     signed: false,
                     res_fn: None,
+                    dims: Vec::new(),
                 },
                 SignalIr {
                     name: "q".to_string(),
@@ -453,6 +454,7 @@ mod tests {
                     mem: None,
                     signed: false,
                     res_fn: None,
+                    dims: Vec::new(),
                 },
             ],
             assigns: Vec::new(),

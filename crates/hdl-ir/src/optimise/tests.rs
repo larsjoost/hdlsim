@@ -14,6 +14,7 @@ fn sig(name: &str) -> FlatSig {
         signed: false,
         real_ranges: Vec::new(),
         res_fn: None,
+        dims: Vec::new(),
     }
 }
 

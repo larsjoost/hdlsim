@@ -20,6 +20,7 @@ fn sig(name: &str, width: usize) -> FlatSig {
         signed: false,
         real_ranges: Vec::new(),
         res_fn: None,
+        dims: Vec::new(),
     }
 }
 
@@ -35,6 +36,7 @@ fn func(name: &str, arity: usize, body: Stmt) -> FlatFunc {
         local_real_ranges: Vec::new(),
         defaults: vec![None; arity],
         modes: vec![ArgMode::In; arity],
+        classes: vec![hdl_ir::FormalClass::Constant; arity],
         hidden: Vec::new(),
         dyn_locals: Vec::new(),
         body: Arc::new(body),

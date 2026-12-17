@@ -101,6 +101,10 @@ impl Flat {
                 s.res_fn.clone(),
             );
             self.signals[id as usize].mem = s.mem;
+            // Multi-dim shape for the runtime dim-shape reads (an
+            // unconstrained port actual answers `'range(N)` from the flat
+            // signal it aliases — see `bind_connected_port`).
+            self.signals[id as usize].dims = s.dims.clone();
             // Real-typed record fields decode as IEEE-754 in the simulator.
             if let Some(r) = m.real_ranges.get(&s.name) {
                 self.signals[id as usize].real_ranges = r.clone();
@@ -332,6 +336,12 @@ impl Flat {
                     psig.signed,
                     psig.res_fn.clone(),
                 );
+                // The bridge stands in for the port's whole object: a 2-D
+                // port bridged by an element-select actual would otherwise
+                // flatten to 1 element. Mirror the open-port path's mem
+                // copy and carry the port's dims for the runtime reads.
+                self.signals[imp as usize].mem = psig.mem;
+                self.signals[imp as usize].dims = psig.dims.clone();
                 // Record-typed port bridged by an expression: keep
                 // the real-field layout for field selects.
                 if let Some(r) = m.real_ranges.get(&m.signals[port.sig as usize].name) {
@@ -422,6 +432,7 @@ impl Flat {
                 local_real_ranges: f.local_real_ranges.clone(),
                 defaults: f.defaults.clone(),
                 modes: f.modes.clone(),
+                classes: f.classes.clone(),
                 hidden: f.hidden.clone(),
                 dyn_locals: f.dyn_locals.clone(),
                 body,

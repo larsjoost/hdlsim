@@ -159,6 +159,7 @@ fn read_signal_table(r: &mut R, v1: bool, n_sig: usize) -> Result<Vec<FlatSig>, 
             scope: 0,
             signed: false,
             real_ranges: Vec::new(),
+            dims: Vec::new(),
             res_fn: None,
         });
     }
@@ -256,6 +257,8 @@ mod tests {
                     signed: false,
                     real_ranges: Vec::new(),
                     res_fn: None,
+
+                    dims: Vec::new(),
                 },
                 FlatSig {
                     name: "q".to_string(),
@@ -267,6 +270,8 @@ mod tests {
                     signed: false,
                     real_ranges: Vec::new(),
                     res_fn: None,
+
+                    dims: Vec::new(),
                 },
             ],
             procs: Vec::new(),

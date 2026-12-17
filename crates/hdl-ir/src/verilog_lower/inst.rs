@@ -259,6 +259,7 @@ impl<'a> Lower<'a> {
                 mem: m.mem,
                 signed: m.signed,
                 res_fn: m.res_fn.clone(),
+                dims: Vec::new(),
             });
             self.names.insert(name, id);
         }

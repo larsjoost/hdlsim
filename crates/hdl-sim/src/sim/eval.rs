@@ -13,7 +13,7 @@ use super::value_util::{pack_str_value, sign_extend, truthy};
 use super::Simulator;
 use hdl_ir::value::Value;
 use hdl_ir::verilog_lower::stream_reverse;
-use hdl_ir::{BinOp, Expr, SigId, UnOp};
+use hdl_ir::{parse_dim_attr, BinOp, Expr, SigId, UnOp};
 
 impl Simulator {
     /// Convert an assigned value to the target signal's type: integer -> real
@@ -163,7 +163,9 @@ impl Simulator {
     }
 
     /// `sig'length` / `sig'high` / `sig'low` — attribute reads on signals
-    /// and function formals.
+    /// and function formals, plus the runtime per-dimension shape reads
+    /// (`dimK_lo` / `dimK_count`) for multi-dim formals whose actual's
+    /// shape is not statically known.
     pub(super) fn eval_sig_attr(
         &self,
         sig: SigId,
@@ -179,6 +181,17 @@ impl Simulator {
             if sig < l.len() {
                 return self.eval_local_attr(sig, attr, l);
             }
+        }
+        // Runtime per-dimension shape of a flat signal: the static dims
+        // recorded by lowering (`sig_dims`) and propagated through
+        // elaboration (see `FlatSig::dims`). Count 0 = shape unknown —
+        // the caller (the callee's `fill_hidden`) falls back to its
+        // recorded convention.
+        if let Some((k, lo)) = parse_dim_attr(attr) {
+            return match self.flat.signals[sig].dims.get(k) {
+                Some(&(dl, n)) => Value::from_u64(32, if lo { dl.max(0) as u64 } else { n as u64 }),
+                None => Value::from_u64(32, 0),
+            };
         }
         // Element count: live word count once words exist, declared depth
         // before the first write, or flat bit width for plain vectors.
@@ -201,8 +214,27 @@ impl Simulator {
     /// Attribute of a function-local slot (a formal): an unconstrained
     /// formal adopts the actual's bounds and direction from the shape slots.
     fn eval_local_attr(&self, sig: usize, attr: &str, l: &[Value]) -> Value {
-        let w = l[sig].width();
         let rd = |id: u32| l.get(id as usize).and_then(|v| v.to_u64()).unwrap_or(0);
+        // Runtime per-dimension shape of a formal: the per-dim hidden
+        // slots `fill_hidden` bound from the call's shape binds (lo slot,
+        // count slot).
+        if let Some((k, want_lo)) = parse_dim_attr(attr) {
+            let v = self
+                .cur_fn
+                .get()
+                .and_then(|fi| {
+                    let formal = sig.checked_sub(1)?;
+                    self.flat.functions[fi]
+                        .hidden
+                        .iter()
+                        .find(|h| h.formal == formal)
+                        .and_then(|h| h.dims.get(k))
+                        .map(|&(lod, nd)| if want_lo { rd(lod) } else { rd(nd) })
+                })
+                .unwrap_or(0);
+            return Value::from_u64(32, v);
+        }
+        let w = l[sig].width();
         let (lo, asc) = self
             .cur_fn
             .get()

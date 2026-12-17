@@ -82,6 +82,7 @@ mod ports;
 mod proc_vars;
 mod process;
 mod process_sel;
+mod range_bounds;
 mod records;
 mod scalar;
 mod seq;
@@ -192,6 +193,7 @@ impl<'a> Lower<'a> {
             type_asc: HashMap::new(),
             subtype_resfn: HashMap::new(),
             type_elem_asc: HashMap::new(),
+            type_elem_dims: HashMap::new(),
             sig_elem_asc: HashMap::new(),
             names: HashMap::new(),
             bool_types: ["boolean".to_string()].into_iter().collect(),

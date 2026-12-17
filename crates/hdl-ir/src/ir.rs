@@ -10,6 +10,7 @@ use hdl_syntax::source::Span;
 use serde::Serialize;
 use std::collections::HashMap;
 
+pub use formals::{dim_attr, parse_dim_attr, FormalClass};
 pub use stmt_util::is_bodiless;
 mod stmt_util;
 
@@ -158,6 +159,13 @@ pub struct SignalIr {
     /// multi-driven signals of this subtype resolve through `f`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub res_fn: Option<String>,
+    /// Static per-dimension (low index, element count) of a multi-dim
+    /// array object (`m : matrix_t(0 TO 4, 0 TO 7)` → `[(0, 5), (0, 8)]`).
+    /// Empty for 1-D and scalar objects. Elaboration copies it onto the
+    /// flat signal, where runtime dim-shape reads (`SigAttr`
+    /// `dimK_lo`/`dimK_count`) answer from it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dims: Vec<(i64, usize)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
@@ -308,6 +316,11 @@ pub struct FuncIr {
     /// Per-formal mode, parallel to `args`. Functions are always `In`;
     /// Verilog tasks record no directions today and stay `In`.
     pub modes: Vec<ArgMode>,
+    /// Per-formal object class, parallel to `args`. Empty when the lowerer
+    /// records no class (Verilog, builtin stubs) — the runtime then keeps
+    /// the pre-class copy-back behavior.
+    #[serde(default)]
+    pub classes: Vec<FormalClass>,
     /// Shape-bound (unconstrained 1-D) formals: the hidden shape slots their
     /// bodies address through, in slot order. Empty when every formal is
     /// scalar or statically constrained (all Verilog subprograms, e.g.).
@@ -576,4 +589,5 @@ pub enum Expr {
     Hier(String),
 }
 
+mod formals;
 mod sigs;

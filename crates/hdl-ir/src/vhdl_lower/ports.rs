@@ -47,6 +47,7 @@ impl<'a> Lower<'a> {
                     mem,
                     signed,
                     res_fn: None,
+                    dims: Vec::new(),
                 });
                 if let Some(d) = mem {
                     self.mems.insert(id, d);

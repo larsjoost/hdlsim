@@ -246,6 +246,7 @@ mod tests {
             signed: false,
             real_ranges: Vec::new(),
             res_fn,
+            dims: Vec::new(),
         }
     }
 

@@ -221,6 +221,7 @@ pub fn wrap_top(design: &mut hdl_ir::Design, top: &str) -> Result<(), String> {
             mem: None,
             signed: ps.signed,
             res_fn: None,
+            dims: Vec::new(),
         });
         conns.push(Conn::Named(
             port.name.clone(),
