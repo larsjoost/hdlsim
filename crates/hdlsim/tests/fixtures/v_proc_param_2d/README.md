@@ -1,0 +1,22 @@
+-- A 2-D array's element values survive a write through a procedure's
+-- INOUT signal parameter (LRM 4.2.1/15.9: a signal parameter denotes
+-- the associated actual — every scheduled update lands on the actual's
+-- element, at the actual's own index mapping), and the writer process
+-- sensitive to the actual re-fires only while values change (an event
+-- is a VALUE change, LRM 11.3 / VHDL-2008 15.5.2).
+
+-- Reference (Questa 2021.4, `vsim -c`, both tops, 0 errors):
+--   settle_probe:  AT5 row0(0,0)=1, AT25 row0=0101, FINAL row1=0101
+--                  (the writer fires 4 times: t0 init + one delta
+--                  settle pass + the 20 ns src event + its settle pass)
+--   settle_direct: AT5 mat(0,0)=1, AT25 mat(1,1)=1, fires=4
+--
+-- Regressed (the parameter-local writes never reach the actual's
+-- elements — the readback is unknown everywhere and one wake is lost):
+--   settle_probe:  AT5 row0(0,0)=X, AT25 row0=XXXX, FINAL row1=XXXX, fires=3
+--   settle_direct: identical to the reference (the inline-write path
+--                  is correct — the discriminator)
+
+-- settle_probe.vhd: the procedure-parameter write path (top
+-- settle_probe). settle_direct.vhd: the inline-write discriminator
+-- (top settle_direct), which must stay correct.
