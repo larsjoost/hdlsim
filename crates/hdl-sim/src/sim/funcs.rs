@@ -404,6 +404,11 @@ impl Simulator {
             // `formal_is_real_blob`).
             if formal_is_real_blob(f, i) {
                 pv.real = true;
+            } else if f.formal_types.get(i).map(String::as_str) == Some("real") {
+                // A scalar-real formal's slot carries the IEEE-754 marker:
+                // frame slots have no flat-signal registry, so this marker
+                // is the body's only type signal for the formal.
+                pv.real = true;
             }
             lvals.push(pv);
         }

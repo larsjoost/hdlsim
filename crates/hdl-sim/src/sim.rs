@@ -3,14 +3,13 @@
 //! Semantics (Verilog side first; VHDL lowers onto the same structures):
 //! - Processes scheduled in an active queue; non-blocking assigns collect into
 //!   an NBA list applied after the active queue drains (next delta).
-//! - Continuous assigns re-evaluate to a fixpoint each delta.
-//! - When nothing is active, time advances to the next scheduled event.
+//! - Continuous assigns re-evaluate to a fixpoint each delta; when nothing is
+//!   active, time advances to the next scheduled event.
 //! - `#delay` suspends a process via an explicit frame stack (owned clones-free:
 //!   statements are moved out of frames with `mem::replace`), resumed by a time event.
 //!
-//! Invariants: no allocation in the steady-state event loop beyond queue
-//! pushes; deterministic (fixed RNG seed, FIFO active queue, BTreeMap time
-//! queue); never panics on design content — runtime errors are Message events.
+//! Invariants: no steady-state allocation; deterministic (fixed RNG seed,
+//! FIFO active queue); design runtime errors surface as Message events, never panics.
 
 use crate::events::{Observer, SimEvent};
 use hdl_ir::elab::{Flat, FlatSigId};
@@ -64,6 +63,7 @@ mod span_index;
 mod stmt_arena;
 mod stmt_exec;
 mod systask;
+mod target_convert;
 mod textio;
 mod type_flags;
 mod value_util;
