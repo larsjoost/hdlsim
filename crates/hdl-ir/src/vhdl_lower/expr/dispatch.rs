@@ -186,22 +186,46 @@ impl<'a> Lower<'a> {
                 });
             }
         }
-        let dims = self.sig_dims.get(&base).cloned()?;
+        if let Some(dims) = self.sig_dims.get(&base) {
+            // Mem-backed signal: the flat fold is a raw word index.
+            if dims.len() != args.len() {
+                return None;
+            }
+            let pairs = lit_dim_pairs(dims);
+            return Some(Expr::Idx {
+                e: Box::new(Expr::Sig(base)),
+                i: Box::new(self.fold_flat_args(args, &pairs)),
+            });
+        }
+        self.slot_type_fold(base, args)
+    }
+
+    /// Multi-dim fold for a subprogram formal/local slot: those carry no
+    /// `sig_dims` entry inside the body (slot shapes are dropped on subprogram
+    /// entry), so a constrained array-typed slot folds against its declared
+    /// type's dims. The fold yields a flat element POSITION, which wraps in
+    /// the canonical mirrored window (element 'left at the MSB end) — the
+    /// same shape the shape-bound formal arm of `flat_index_call` produces.
+    fn slot_type_fold(&self, base: SigId, args: &[Expr]) -> Option<Expr> {
+        let dims = self
+            .sig_type
+            .get(&base)
+            .and_then(|tn| match self.types.get(tn) {
+                Some(TypeInfo::Array { dims, .. }) if !dims.is_empty() => Some(dims.clone()),
+                _ => None,
+            })?;
         if dims.len() != args.len() {
             return None;
         }
-        let pairs: Vec<(Expr, Expr)> = dims
-            .iter()
-            .map(|&(lo, n)| {
-                (
-                    Expr::Lit(Value::from_u64(32, lo.max(0) as u64)),
-                    Expr::Lit(Value::from_u64(32, (n).max(1) as u64)),
-                )
-            })
-            .collect();
-        Some(Expr::Idx {
+        let pairs = lit_dim_pairs(&dims);
+        let flat = self.fold_flat_args(args, &pairs);
+        let ew = self.sig_elem.get(&base).copied().unwrap_or(1).max(1) as u64;
+        let (msb, lsb) =
+            remapped_sel_bounds(self.slot_width_expr(base), ew, 0, true, flat.clone(), flat);
+        Some(Expr::Sel {
             e: Box::new(Expr::Sig(base)),
-            i: Box::new(self.fold_flat_args(args, &pairs)),
+            msb: Box::new(msb),
+            lsb: Box::new(lsb),
         })
     }
 
@@ -476,4 +500,17 @@ impl<'a> Lower<'a> {
             self.invalidate_suspends_for(&mangled);
         }
     }
+}
+
+/// Literal `(low, size)` pairs of a recorded dimension list, for the static
+/// flat folds: `lo` clamped to 0, `n` to at least 1.
+fn lit_dim_pairs(dims: &[(i64, usize)]) -> Vec<(Expr, Expr)> {
+    dims.iter()
+        .map(|&(lo, n)| {
+            (
+                Expr::Lit(Value::from_u64(32, lo.max(0) as u64)),
+                Expr::Lit(Value::from_u64(32, n.max(1) as u64)),
+            )
+        })
+        .collect()
 }

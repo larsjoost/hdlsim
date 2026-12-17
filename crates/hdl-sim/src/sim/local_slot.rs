@@ -1,11 +1,13 @@
 //! The local-slot write path shared by the subprogram runners:
 //! direct, indexed, sliced, and nested record writes against a function
 //! frame's slot vector (`v(i) := x`, `v(hi downto lo) := x`,
-//! `rec.field(k) := x`).
+//! `rec.field(k) := x`), plus forwarding of NBA signal assignments made to a
+//! signal formal (out/inout) onto the caller's actual signal.
 
-use super::Simulator;
+use super::nba_merge::NbaTxn;
+use super::{fit_width, lhs_sig, Frame, Simulator};
 use hdl_ir::value::{Value, VX};
-use hdl_ir::Expr;
+use hdl_ir::{ArgMode, Expr};
 
 /// Write a local slot: direct, indexed (`v(i) := x`), or sliced
 /// (`v(hi downto lo) := x`), shared by `FnRunner` and `ProcRunner`.
@@ -104,6 +106,92 @@ pub(super) fn target_root(lhs: &Expr) -> Option<&Expr> {
         Expr::Sig(_) => Some(lhs),
         Expr::Idx { e, .. } | Expr::Sel { e, .. } => target_root(e),
         _ => None,
+    }
+}
+
+/// Forward an NBA assignment made inside a procedure body to a signal formal
+/// (out/inout) onto the caller's actual signal, so intermediate values are
+/// scheduled (not just the final copy-back value). A mem-backed actual
+/// takes the element/slice write — a whole-signal NBA of one element's value
+/// would distribute it across every word.
+pub(super) fn forward_signal_formal_nba(sim: &mut Simulator, pid: u32, lhs: &Expr, v: &Value) {
+    let rt = &sim.proc_rt[pid as usize];
+    let formal_slot = match target_root(lhs) {
+        Some(Expr::Sig(s)) => *s as usize,
+        _ => return,
+    };
+    // Find the ProcCall frame to get modes/args.
+    let proc_info = rt.frames.iter().rev().find_map(|f| match f {
+        Frame::ProcCall { modes, args, .. } => Some((modes.clone(), args.clone())),
+        _ => None,
+    });
+    let Some((modes, args)) = proc_info else {
+        return;
+    };
+    // formal slot s corresponds to formal index s-1 (slot 0 = return)
+    let fi = formal_slot.saturating_sub(1);
+    if !matches!(modes.get(fi), Some(ArgMode::Out | ArgMode::Inout)) {
+        return;
+    }
+    let Some(actual) = args.get(fi) else {
+        return;
+    };
+    let Some(sig) = lhs_sig(actual) else {
+        return;
+    };
+    if sim.is_mem[sig as usize] {
+        // Retarget the LHS root from the formal slot to the actual,
+        // concretizing indexes now — the deferred NBA applies with no
+        // frame on the stack.
+        let target = retarget_formal_target(sim, lhs, formal_slot, actual);
+        sim.nba
+            .push(NbaTxn::NbaExpr(target, v.clone(), sim.cur_proc));
+    } else {
+        let w = sim.flat.signals[sig as usize].width;
+        let fv = fit_width(v.clone(), w);
+        sim.nba.push(NbaTxn::Nba(sig, fv, sim.cur_proc));
+    }
+}
+
+/// Rewrite an assignment target rooted at a formal slot into the same
+/// target rooted at the caller's actual, with every index/bound frozen to
+/// its value now (a deferred NBA applies after the callee's frame is gone).
+fn retarget_formal_target(sim: &Simulator, lhs: &Expr, formal_slot: usize, actual: &Expr) -> Expr {
+    let mem_sig = lhs_sig(actual).filter(|&s| sim.is_mem[s as usize]);
+    match lhs {
+        Expr::Sig(s) if *s as usize == formal_slot => actual.clone(),
+        Expr::Idx { e, i } => Expr::Idx {
+            e: Box::new(retarget_formal_target(sim, e, formal_slot, actual)),
+            i: Box::new(Expr::Lit(sim.eval_expr(i, None))),
+        },
+        Expr::Sel { e, msb, lsb } => {
+            // A mirrored element window on a flat formal slot (element 'left
+            // at the MSB end) is a word index on the mem-backed actual: word a
+            // occupies the same flat bits [total-1-a*w .. total-(a+1)*w]
+            // that mem_distribute splits.
+            if let (Some(sig), Expr::Sig(s)) = (mem_sig, e.as_ref()) {
+                if *s as usize == formal_slot {
+                    let w = sim.flat.signals[sig as usize].width.max(1);
+                    let depth = sim.flat.signals[sig as usize].mem.unwrap_or(0).max(1);
+                    let total = w * depth;
+                    let m = sim.eval_expr(msb, None).to_u64().unwrap_or(0) as usize;
+                    let l = sim.eval_expr(lsb, None).to_u64().unwrap_or(0) as usize;
+                    if m >= l && m - l + 1 == w && total > m {
+                        let a = (total - 1 - m) / w;
+                        return Expr::Idx {
+                            e: Box::new(Expr::Sig(sig)),
+                            i: Box::new(Expr::Lit(Value::from_u64(32, a as u64))),
+                        };
+                    }
+                }
+            }
+            Expr::Sel {
+                e: Box::new(retarget_formal_target(sim, e, formal_slot, actual)),
+                msb: Box::new(Expr::Lit(sim.eval_expr(msb, None))),
+                lsb: Box::new(Expr::Lit(sim.eval_expr(lsb, None))),
+            }
+        }
+        other => other.clone(),
     }
 }
 
