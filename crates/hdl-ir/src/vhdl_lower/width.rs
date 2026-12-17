@@ -282,13 +282,15 @@ impl<'a> Lower<'a> {
         // A concrete 1-D array-of-multi-bit-element type: the type's own
         // range is the object's index range.
         if let Some(TypeInfo::Array {
-            elem,
             dims,
             asc: Some(asc),
             ..
         }) = self.types.get(&tn)
         {
-            if *elem > 1 && dims.len() == 1 && !self.sig_asc.contains_key(&id) {
+            // Any constrained 1-D array (1-bit elements too): an ascending
+            // range addresses element 'left at the value's MSB end, so
+            // element/slice selects must remap — same rule as vector subtypes.
+            if dims.len() == 1 && !self.sig_asc.contains_key(&id) {
                 self.sig_asc.insert(id, (dims[0].0, *asc));
             }
         }
