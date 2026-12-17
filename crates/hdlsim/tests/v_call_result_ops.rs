@@ -24,9 +24,9 @@ use std::process::Command;
 fn run_top(top: &str) -> (String, String) {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/v_call_result_ops/call_result_ops.vhd");
-    // Run from the workspace root: compiling the builtin ieee math_complex
-    // body (MATH_LOG2_E) only resolves when hdlsim runs from here — a
-    // pre-existing cwd-dependent builtin-library quirk, not this defect.
+    // Run from the workspace root: keeps the parse cache in one place for
+    // all fixture tests. (A 2026-12-16 cwd-dependent builtin-library quirk
+    // that once required this no longer reproduces — see note #49 item 3.)
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
         .args(["run", "--top", top])

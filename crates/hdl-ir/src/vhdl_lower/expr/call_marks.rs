@@ -113,4 +113,75 @@ impl<'a> Lower<'a> {
             .collect();
         self.refined_call_return_mark(fname, &arg_marks)
     }
+
+    /// Debug trace for the overload mis-pick precondition (the #345/#351/
+    /// #353 family): a lowered call whose actuals carry no type marks
+    /// while its same-named pool holds overloads whose non-empty formal
+    /// marks disagree — the runtime's width-only last resort cannot
+    /// separate such families, so a wrong-family body can win.
+    /// `--trace-overload` prints one line per site; zero rows over a
+    /// design battery means no untyped multi-family dispatches are being
+    /// emitted. This is a lowerer-side diagnostic by design (memory
+    /// #737): the runtime fallback stays as-is.
+    pub(super) fn trace_untyped_dispatch(
+        &self,
+        fname: &str,
+        args: &[Expr],
+        arg_nodes: &[Option<SyntaxNode>],
+    ) {
+        if !crate::debug::TRACE_OVERLOAD.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        // All-empty actual marks are the precondition; a qualified
+        // aggregate or a name actual answers through its syntax when the
+        // lowered form carries none (the #353 fallback).
+        let untyped = args.iter().enumerate().all(|(i, a)| {
+            if !self.actual_type_mark(a).is_empty() {
+                return false;
+            }
+            match arg_nodes.get(i).and_then(|n| n.as_ref()) {
+                Some(n) if n.kind() == SyntaxKind::Qualified => real_children(n)
+                    .iter()
+                    .find(|c| c.kind() == SyntaxKind::Name)
+                    .map(|c| self.kw(c))
+                    .unwrap_or_default()
+                    .is_empty(),
+                Some(n) => self.operand_record_type(n).unwrap_or_default().is_empty(),
+                None => true,
+            }
+        });
+        if !untyped {
+            return;
+        }
+        let mut cands: Vec<&FuncIr> = Vec::new();
+        if let Some((_, c)) = self.func_cands(fname) {
+            cands.extend(c.iter());
+        }
+        if let Some(c) = self.funcs_ce.get(&fname.to_ascii_lowercase()) {
+            cands.extend(c.iter().map(|f| &**f));
+        }
+        cands.retain(|f| !crate::ir::is_bodiless(&f.body) && f.args.len() == args.len());
+        // Per position: the distinct non-empty formal marks across the
+        // bodied candidates — two or more is a family split the width
+        // model may not separate.
+        let fams: Vec<Vec<String>> = (0..args.len())
+            .map(|i| {
+                let mut marks: Vec<String> = Vec::new();
+                for f in &cands {
+                    let m = f.args[i].2.clone();
+                    if !m.is_empty() && !marks.iter().any(|x| x.eq_ignore_ascii_case(&m)) {
+                        marks.push(m);
+                    }
+                }
+                marks
+            })
+            .collect();
+        if !fams.iter().any(|f| f.len() >= 2) {
+            return;
+        }
+        eprintln!(
+            "overload-untyped name={fname} arity={} formal-families={fams:?}",
+            args.len()
+        );
+    }
 }
