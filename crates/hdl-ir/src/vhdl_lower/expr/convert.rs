@@ -185,6 +185,67 @@ impl<'a> Lower<'a> {
         None
     }
 
+    /// Static type of a signal, if tracked (`sig_type` name → `types`).
+    fn sig_kind(&self, s: &SigId) -> Option<TypeInfo> {
+        let tn = self.sig_type.get(s)?;
+        self.types.get(tn).cloned()
+    }
+
+    /// Mixed vector×integer `*`: one side is an integer operand (a literal —
+    /// the universal-integer slot in VHDL lowering — or a 32-bit integer
+    /// signal/constant) and the other a vector signal. The vendor's
+    /// `*"(vector, integer)` overload returns the vector's own length
+    /// (`conv_integer(l) * r` then `conv_signed(.., l'length)`), so the
+    /// kernel's widened L+R+1 product must be trimmed to that width —
+    /// otherwise a mismatched-length assignment keeps the HIGH bits of a
+    /// product width the vendor never produced (tb_multi_phase_generator:
+    /// `phase_increment_i * channel` landed 0). Integer×integer muls keep
+    /// the widened product: `conv_unsigned(16#11111111# * (i+1), 32)` trims
+    /// value-wise at the conversion.
+    pub(super) fn wrap_mixed_int_mul(&self, op: BinOp, l: &Expr, r: &Expr) -> Option<Expr> {
+        if op != BinOp::Mul {
+            return None;
+        }
+        let int_side = |e: &Expr| match e {
+            Expr::Lit(_) => true,
+            // Integer constants fold to a signedness-marked literal
+            // (`G_MAX_SHIFT` → Signed{Lit(16)}); the arith-sign walk never
+            // marks a bare literal (sel_field_signed answers None for it),
+            // so Signed{Lit} is unambiguously the integer-constant fold.
+            Expr::Signed(inner) if matches!(&**inner, Expr::Lit(_)) => true,
+            Expr::Sig(s) => matches!(self.sig_kind(s), Some(TypeInfo::Integer { .. })),
+            _ => false,
+        };
+        let vec_side = |e: &Expr| match e {
+            Expr::Sig(s) => matches!(self.sig_kind(s), Some(TypeInfo::Vector { .. })),
+            _ => false,
+        };
+        let v = if int_side(l) && vec_side(r) {
+            r
+        } else if int_side(r) && vec_side(l) {
+            l
+        } else {
+            return None;
+        };
+        let Expr::Sig(id) = v else {
+            return None;
+        };
+        let width = (*self.sig_width.get(id)?).max(1);
+        let signed = match self.sig_kind(id) {
+            Some(TypeInfo::Vector { signed }) => signed,
+            _ => self.sig_signed.get(id).copied().unwrap_or(false),
+        };
+        Some(Expr::Resize {
+            e: Box::new(Expr::Bin {
+                op: BinOp::Mul,
+                l: Box::new(l.clone()),
+                r: Box::new(r.clone()),
+            }),
+            width,
+            signed,
+        })
+    }
+
     /// Mark arithmetic operands of signed static type with the `Signed`
     /// flag: the kernel's expression-flag walk reports a `Sel` operand
     /// unsigned, so a record-field select of a `signed` field used as e.g.
