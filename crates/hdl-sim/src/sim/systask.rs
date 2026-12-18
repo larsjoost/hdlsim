@@ -242,20 +242,26 @@ impl Simulator {
                     &string_of(&self.eval_expr(a, locals)).to_ascii_lowercase(),
                 )
             });
-            if matches!(
-                severity,
-                Some(MessageSeverity::Error | MessageSeverity::Failure)
-            ) {
+            if severity == Some(MessageSeverity::Failure) {
+                // Only severity failure is a failed test (LRM 10.2 with
+                // the vendor verdict rule: Questa's exit code ignores
+                // assert severity error).
+                let text = format!("assertion failed at t={}: {}", fmt_time(self.time), msg);
+                self.emit_severity_message(
+                    format!("{text}\n"),
+                    self.cur_span,
+                    MessageSeverity::Failure,
+                );
+                self.fail(text);
+                self.abort_on_severity_failure(format!("assertion failed: {msg}"));
+            } else if severity == Some(MessageSeverity::Error) {
+                // Error severity reports the assertion and lets the run
+                // continue — the verdict is untouched.
                 self.emit_severity_message(
                     format!("assertion failed at t={}: {}\n", fmt_time(self.time), msg),
                     self.cur_span,
-                    expect_invariant!(severity, "matched Error/Failure above"),
+                    MessageSeverity::Error,
                 );
-                self.fail(format!(
-                    "assertion failed at t={}: {}",
-                    fmt_time(self.time),
-                    msg
-                ));
             } else {
                 // Note/warning severity reports the message without
                 // failing (LRM 10.2 severity levels) — `assert false
@@ -266,9 +272,6 @@ impl Simulator {
                     self.cur_span,
                     severity.unwrap_or(MessageSeverity::Note),
                 );
-            }
-            if severity == Some(MessageSeverity::Failure) {
-                self.abort_on_severity_failure(format!("assertion failed: {msg}"));
             }
         }
     }
@@ -286,17 +289,10 @@ impl Simulator {
             self.cur_span,
             severity.unwrap_or(MessageSeverity::Note),
         );
-        if matches!(
-            severity,
-            Some(MessageSeverity::Error | MessageSeverity::Failure)
-        ) {
-            self.fail(format!(
-                "report severity {}: {}",
-                expect_invariant!(severity, "matched Some above").name(),
-                msg
-            ));
-        }
         if severity == Some(MessageSeverity::Failure) {
+            // Only severity failure is a failed test — the same vendor
+            // verdict rule as assert: severity error reports and continues.
+            self.fail(format!("report severity failure: {msg}"));
             self.abort_on_severity_failure(format!("report: {msg}"));
         }
     }
@@ -329,7 +325,9 @@ impl Simulator {
     }
 
     fn systask_error_fatal(&mut self, name: &str, args: &[Expr], locals: Option<&Vec<Value>>) {
-        // Verilog $error / $fatal — a failed test.
+        // Verilog $error / $fatal. Only $fatal is a failed test — the same
+        // vendor verdict rule as VHDL assert severity error: $error reports
+        // and the run continues.
         let text = self.fmt_args(args, locals);
         self.emit(SimEvent::Message {
             scope: self.cur_scope(),
@@ -338,8 +336,8 @@ impl Simulator {
             span: self.cur_span,
             severity: Some(MessageSeverity::Error),
         });
-        self.fail(format!("${} at t={}: {}", name, fmt_time(self.time), text));
         if name == "fatal" {
+            self.fail(format!("$fatal at t={}: {}", fmt_time(self.time), text));
             self.abort_on_severity_failure(format!("$fatal: {text}"));
         }
     }

@@ -262,14 +262,14 @@ impl Simulator {
         args: &[Expr],
         locals: Option<&Vec<Value>>,
         span: Option<hdl_syntax::source::Span>,
-    ) -> bool {
+    ) {
         let is_assert = name == "assert";
         if is_assert {
             let ok = args
                 .first()
                 .map(|a| self.eval_expr(a, locals).to_u64() != Some(0));
             if ok.unwrap_or(true) {
-                return false;
+                return;
             }
         }
         // Arg layouts: `assert [cond, msg, severity]` (msg/severity
@@ -292,22 +292,19 @@ impl Simulator {
         } else {
             format!("{}{}\n", if msg.is_empty() { "" } else { ": " }, msg)
         };
-        let failed = matches!(severity, MessageSeverity::Error | MessageSeverity::Failure);
         self.fn_reports
             .borrow_mut()
             .push((text, severity, span.or(self.cur_span)));
-        failed
     }
 
     /// Drain the subprogram-body reports latched by
     /// [`Simulator::latch_fn_report`], mirroring the process-context
-    /// assert semantics (systask_assert): error/failure record a test
-    /// failure and the run continues; only failure additionally aborts
-    /// ("severity failure ... simulation aborted"). Returns true only
-    /// when the run must stop — an error-severity report from a function
-    /// body (e.g. the 1076.2 disk's ARCTAN(0.0, 0.0) undetermined assert)
-    /// must not halt the simulation a process-context assert would let
-    /// continue.
+    /// assert semantics (systask_assert): only failure records a test
+    /// failure and aborts ("severity failure ... simulation aborted")
+    /// unless `--no-abort-on-failure` was given; error-severity reports
+    /// (e.g. the 1076.2 disk's ARCTAN(0.0, 0.0) undetermined assert)
+    /// print and let the run continue. Returns true only when the run
+    /// must stop.
     pub(super) fn report_fn_reports(&mut self) -> bool {
         let reports = std::mem::take(&mut *self.fn_reports.borrow_mut());
         if reports.is_empty() {
@@ -322,7 +319,7 @@ impl Simulator {
                 span,
                 severity: Some(severity),
             });
-            if matches!(severity, MessageSeverity::Error | MessageSeverity::Failure) {
+            if severity == MessageSeverity::Failure {
                 self.fail(text.trim_end().to_string());
             }
             if severity == MessageSeverity::Failure {

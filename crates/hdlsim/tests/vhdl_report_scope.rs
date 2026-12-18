@@ -34,6 +34,9 @@ fn run(top: &str, file: &PathBuf) -> (String, Option<i32>) {
             "100ns",
             "--max-wall",
             "30s",
+            // Record every failing assert instead of aborting at the first,
+            // so multi-lane attribution stays observable.
+            "--no-abort-on-failure",
             "--no-color",
         ])
         .arg(file)
@@ -59,7 +62,7 @@ begin
     checker : process (en_lane(i))
     begin
       if en_lane(i) = '1' then
-        report "lane check failed" severity error;
+        report "lane check failed" severity failure;
       end if;
     end process;
   end generate;
@@ -119,7 +122,7 @@ begin
   checker : process (en)
   begin
     if en = '1' then
-      report "lane check failed" severity error;
+      report "lane check failed" severity failure;
     end if;
   end process;
 end architecture;
@@ -143,7 +146,7 @@ fn verilog_generate_lanes_are_named_in_the_transcript() {
   input wire en
 );
   always @(en) begin
-    if (en) $error("lane check failed");
+    if (en) $fatal("lane check failed");
   end
 endmodule
 
@@ -155,7 +158,7 @@ module vlane_tb;
     for (j = 0; j < 2; j = j + 1) begin : lane_gen
       leaf_v u_lane (.en(en_lane));
       always @(en_lane) begin
-        if (en_lane) $error("block check failed");
+        if (en_lane) $fatal("block check failed");
       end
     end
   endgenerate

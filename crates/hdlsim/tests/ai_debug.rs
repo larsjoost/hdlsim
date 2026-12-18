@@ -100,7 +100,9 @@ fn vhdl_assert_failure_carries_source_location() {
 
 #[test]
 fn verilog_error_carries_source_location() {
-    // tb_fail_error.v: the $error call is on line 3.
+    // tb_fail_error.v: the $error call is on line 3. $error reports with
+    // the source location but does not fail the run (the vendor verdict
+    // rule — only $fatal is a failed test).
     let out = hdlsim()
         .args([
             "run",
@@ -110,13 +112,13 @@ fn verilog_error_carries_source_location() {
         ])
         .output()
         .expect("runs");
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("tb_fail_error.v:3: [error] error:"),
         "{stdout}"
     );
-    assert!(stdout.contains("tb_fail_error.v:3)"), "{stdout}");
+    assert!(!stdout.contains("FAILED"), "{stdout}");
 }
 
 #[test]
@@ -139,7 +141,7 @@ fn failure_summary_names_failing_instance_scope() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     // Serial run: u_chk elaborates first, so its failure latches first.
     assert!(
-        stdout.contains("tb_fail_scope.vhd:8: [error] assertion failed")
+        stdout.contains("tb_fail_scope.vhd:8: [failure] assertion failed")
             && stdout.contains("(at u_chk)"),
         "{stdout}"
     );

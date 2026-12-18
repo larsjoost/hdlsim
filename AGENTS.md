@@ -140,11 +140,13 @@ path from "something is wrong" to "here is the line":
    run many testbenches for CI.
 
 Exit codes: `0` = clean pass; `1` = compile error or failed test
-(assert/report severity error|failure, `$error`/`$fatal`) or an internal guard
-stop; `2` = usage error (bad flags); `124` = `--max-wall` expired; `130` =
-Ctrl-C/SIGTERM (dumps the active process and call chain first). A testbench
-`std.env.finish(status)` (VHDL-2008) overrides all of these with the tb
-author's own verdict — the transcript prints
+(assert/report severity **failure**, `$fatal`, SVA assertions) or an internal
+guard stop; `2` = usage error (bad flags); `124` = `--max-wall` expired; `130` =
+Ctrl-C/SIGTERM (dumps the active process and call chain first). Assert/report
+severity **error** (and Verilog `$error`) print in the transcript but never
+fail the run — the vendor verdict rule (Questa's exit code ignores them). A
+testbench `std.env.finish(status)` (VHDL-2008) overrides all of these with the
+tb author's own verdict — the transcript prints
 `hdlsim: testbench std.env.finish(N) — exit code N` when it does.
 
 ## Hard rules

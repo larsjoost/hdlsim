@@ -189,14 +189,15 @@ fn bundle_carries_failure_exit_code() {
     // from the bundle.
     let tar = tmp_tar("fail");
     let _ = std::fs::remove_file(&tar);
-    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tb_fail_err.vhd");
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tb_fail_fatal.vhd");
     let out = hdlsim()
         .args([
             "bundle",
             "--out",
             tar.to_str().unwrap(),
             "--top",
-            "tb_fail_err",
+            "tb_fail_fatal",
             fixture.to_str().unwrap(),
         ])
         .output()
@@ -209,7 +210,7 @@ fn bundle_carries_failure_exit_code() {
             "--bundle",
             tar.to_str().unwrap(),
             "--top",
-            "tb_fail_err",
+            "tb_fail_fatal",
         ])
         .output()
         .unwrap();

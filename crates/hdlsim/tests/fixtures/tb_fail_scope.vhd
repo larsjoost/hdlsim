@@ -5,7 +5,7 @@ architecture sim of chk is
 begin
     process
     begin
-        assert n < 10 report "FAIL: inside component instance" severity error;
+        assert n < 10 report "FAIL: inside component instance" severity failure;
         wait;
     end process;
 end architecture;

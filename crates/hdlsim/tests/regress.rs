@@ -13,7 +13,7 @@ endmodule
 
 const TB_FAIL: &str = r#"module tb_fail;
   initial begin
-    $error("boom");
+    $fatal("boom");
     $finish;
   end
 endmodule
