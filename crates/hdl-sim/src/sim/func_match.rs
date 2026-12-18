@@ -347,11 +347,17 @@ impl Simulator {
             if mark.is_empty() {
                 mark = self.func_call_ret_mark(a);
             }
+            // Bare-name comparison: a selected-name actual mark
+            // (`work.pkg.complex_array_t`) and the callee's bare formal
+            // type (`complex_array_t`, written inside the package) are the
+            // same type — the exact compare eliminated every candidate and
+            // the runtime fell back to an arbitrary last-resort pick.
             if !mark.is_empty()
-                && !f
-                    .formal_types
-                    .get(j)
-                    .is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case(&mark))
+                && !f.formal_types.get(j).is_none_or(|t| {
+                    t.is_empty()
+                        || bare_type_name(t).eq_ignore_ascii_case(bare_type_name(&mark))
+                        || t.eq_ignore_ascii_case(&mark)
+                })
             {
                 return false;
             }
@@ -360,12 +366,18 @@ impl Simulator {
             // and must prefer the `integer` formal over a same-width
             // `std_ulogic_vector` formal, which no integer actual can
             // bind implicitly (LRM 1076 §9.3.5 — no implicit conversion).
+            // The integer SUBTYPES (`positive`, `natural`) are the same
+            // family (LRM 5.2.5 — a subtype has its base's type), so an
+            // integer actual binds them: `f(x, W => G_WIDTH)` with a
+            // `positive` formal must not lose every integer-family
+            // candidate to the hint gate.
             if let Some(h) = Self::func_arg_hint(a) {
-                if !f
-                    .formal_types
-                    .get(j)
-                    .is_none_or(|t| t.is_empty() || t == h || (h == "signed" && t == "integer"))
-                {
+                if !f.formal_types.get(j).is_none_or(|t| {
+                    t.is_empty()
+                        || t == h
+                        || (h == "signed"
+                            && matches!(t.as_str(), "integer" | "positive" | "natural"))
+                }) {
                     return false;
                 }
             }
@@ -557,4 +569,11 @@ impl Simulator {
             );
         }
     }
+}
+
+/// The bare (unqualified) segment of a VHDL type mark: `work.pkg.arr_t`
+/// and `arr_t` denote the same declared type, and the runtime's formal
+/// marks are the callee-context spellings.
+fn bare_type_name(ty: &str) -> &str {
+    ty.rsplit('.').next().unwrap_or(ty)
 }

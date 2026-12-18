@@ -19,16 +19,17 @@ impl<'a> Lower<'a> {
         {
             let dk = real_children(&d);
             let (names, mode, type_mark, constraint) = self.port_decl_parts(&dk);
-            // Port default (`:= expr` after the type mark): const-eval it into
-            // the port signal's init, so an unconnected (`open`) in-port still
-            // gets its default value at elaboration.
-            let init_v = self.port_default_value(&dk);
             let span = d.span();
             let (width, signed, mem, real) = match &type_mark {
                 Some(tm) => self.resolve_type(tm, constraint.as_ref(), span),
                 None => (1, false, None, false),
             };
             let width = self.mem_row_width(type_mark.as_ref(), width);
+            // Port default (`:= expr` after the type mark): const-eval it into
+            // the port signal's init, so an unconnected (`open`) in-port still
+            // gets its default value at elaboration.
+            let init_v =
+                self.port_default_value(&dk, type_mark.as_ref(), constraint.as_ref(), width);
             let (dir, kind) = match mode.as_str() {
                 "out" | "buffer" => (Dir::Out, SigKind::Output),
                 "inout" => (Dir::Inout, SigKind::Inout),
@@ -112,7 +113,18 @@ impl<'a> Lower<'a> {
 
     /// The port default: the first expression node after the `:=` punct
     /// pair, const-evaled (`None` when the declaration has no default).
-    pub(super) fn port_default_value(&mut self, dk: &[SyntaxNode]) -> Option<Value> {
+    /// The default is the value of the expression for the formal's subtype
+    /// (LRM 1076 6.5.2), so aggregates are lowered against the port's own
+    /// width and type: an OTHERS default on a `(0 to 0)` port is 1 bit,
+    /// not the 32-bit no-target fallback (which relocated later concat
+    /// operands and silently truncated them away at narrow formals).
+    pub(super) fn port_default_value(
+        &mut self,
+        dk: &[SyntaxNode],
+        tm: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+        width: usize,
+    ) -> Option<Value> {
         // The parser keeps `:=` as two single-char puncts, and the default
         // may itself be a bare name (`:= G_FROM`) — anchor on the punct
         // pair; the type mark precedes it and cannot shadow it.
@@ -125,7 +137,22 @@ impl<'a> Lower<'a> {
             })
             .and_then(|pos| dk[pos + 2..].iter().find(|k| is_expr_node(k.kind())))
             .and_then(|e| {
-                let ex = self.lower_expr(e, &self.consts.clone());
+                let saved_w = self.agg_target_w;
+                let ex = if e.kind() == SyntaxKind::Aggregate {
+                    self.agg_target_w = Some(width);
+                    // Type-driven fold (record field order; named index
+                    // choices + others placed over the decl constraint) —
+                    // the same dispatch signal initializers use.
+                    match tm {
+                        Some(tm) => {
+                            self.const_agg_expr(e, tm, constraint, &self.consts.clone(), e.span())
+                        }
+                        None => self.lower_expr(e, &self.consts.clone()),
+                    }
+                } else {
+                    self.lower_expr(e, &self.consts.clone())
+                };
+                self.agg_target_w = saved_w;
                 self.ce(&ex)
             })
     }
@@ -164,7 +191,7 @@ impl<'a> Lower<'a> {
                     .real_ranges
                     .insert(name.to_string(), self.record_real_ranges(&rn));
             }
-            if let Some(en) = self.as_elem_record(&tn) {
+            if let Some(en) = self.as_elem_record_merged(&tn) {
                 self.sig_elem_rec.insert(id, en);
                 self.sig_arr_type.insert(id, tn.clone());
             }

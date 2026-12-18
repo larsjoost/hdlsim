@@ -27,7 +27,7 @@ impl<'a> Lower<'a> {
                 && self.text(&w[2]) == ">"
         }) || rest.iter().any(|k| k.kind() == SyntaxKind::Others);
         if is_aggregate {
-            let tn = kids.first().map(|k| self.kw(k)).unwrap_or_default();
+            let tn = self.qualified_mark(&kids);
             if matches!(
                 self.types.get(&tn),
                 Some(TypeInfo::Array { .. }) | Some(TypeInfo::Vector { .. })
@@ -43,7 +43,7 @@ impl<'a> Lower<'a> {
         // only the first element. A single-element list (`T'(x)`) is a
         // plain conversion and keeps that path (string qualifiers set the
         // ASCII context there).
-        let tn = kids.first().map(|k| self.kw(k)).unwrap_or_default();
+        let tn = self.qualified_mark(&kids);
         let is_ty = self.types.get(&tn).cloned();
         let ty_takes_list = matches!(
             is_ty,
@@ -83,7 +83,14 @@ impl<'a> Lower<'a> {
     /// keep the placeholder — unconstrained array length needs
     /// the decl constraint this node does not carry.
     fn qualified_record_agg(&mut self, kids: &[SyntaxNode], env: &HashMap<String, Value>) -> Expr {
-        let tn = kids.first().map(|k| self.kw(k)).unwrap_or_default();
+        let tn = kids
+            .first()
+            .map(|k| self.kw(k))
+            .unwrap_or_default()
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .to_string();
         if let Some(TypeInfo::Record { .. }) = self.types.get(&tn).cloned() {
             let fields = self.record_fields_of_type(&tn);
             let start = kids
@@ -108,6 +115,19 @@ impl<'a> Lower<'a> {
     /// MSB end, the array packing convention). The parser folds the
     /// parenthesized list into the qualified node, so the elements are
     /// the expression children between the parens.
+    /// The type mark of a qualified expression: the leading name, compared
+    /// by its bare segment (a selected mark `work.pkg.ty` names the same
+    /// declared type as the bare `ty` the types map is keyed by).
+    fn qualified_mark(&self, kids: &[SyntaxNode]) -> String {
+        kids.first()
+            .map(|k| self.kw(k))
+            .unwrap_or_default()
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    }
+
     fn qualified_array_agg(&mut self, kids: &[SyntaxNode], env: &HashMap<String, Value>) -> Expr {
         let start = kids
             .iter()

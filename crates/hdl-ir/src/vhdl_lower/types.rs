@@ -162,11 +162,34 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// TypeInfo of a type mark, with a SELECTED mark (`work.p.t`) resolved
+    /// in its own package FIRST: packages can export the same type name,
+    /// and the bare-keyed map's last import wins, so bare-key resolution
+    /// alone can bind another package's same-named type (an array of
+    /// 64-bit vector records vs an array of 128-bit real records, say).
+    pub(super) fn type_mark_info(&self, tn: &str) -> Option<TypeInfo> {
+        if tn.contains('.') {
+            let parts: Vec<&str> = tn.split('.').collect();
+            if parts.len() >= 2 {
+                let last = parts[parts.len() - 1];
+                if let Some(p) = self.pkgs.get(parts[parts.len() - 2]) {
+                    if let Some((_, v)) = p.types.iter().find(|(k, _)| k == last) {
+                        return Some(v.clone());
+                    }
+                }
+            }
+        }
+        self.types.get(tn).cloned().or_else(|| {
+            let bare = tn.rsplit('.').next().unwrap_or(tn);
+            self.types.get(bare).cloned()
+        })
+    }
+
     /// TypeInfo of a type mark: the registered name, or for a selected mark
     /// `lib.pkg.type` (e.g. ieee.numeric_std.unsigned) the package item,
     /// falling back to the bare item name (builtin/std types like `unsigned`
     /// are pre-registered and thus not re-exported by the package).
-    fn resolve_type_base(&self, name: &str) -> Option<TypeInfo> {
+    pub(super) fn resolve_type_base(&self, name: &str) -> Option<TypeInfo> {
         self.types.get(name).cloned().or_else(|| {
             let parts: Vec<&str> = name.split('.').collect();
             if parts.len() < 2 {

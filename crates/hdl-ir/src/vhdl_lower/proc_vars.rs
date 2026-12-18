@@ -227,7 +227,7 @@ impl<'a> Lower<'a> {
                     module.real_ranges.insert(n.to_string(), rr);
                 }
             }
-            if let Some(en) = self.as_elem_record(tn) {
+            if let Some(en) = self.as_elem_record_merged(tn) {
                 self.sig_elem_rec.insert(id, en.clone());
                 self.sig_arr_type.insert(id, tn.clone());
                 self.mark_all_real_record_array_init(module, id, &en);

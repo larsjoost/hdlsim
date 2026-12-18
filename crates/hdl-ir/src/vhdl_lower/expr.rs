@@ -19,6 +19,8 @@ mod dim_shapes;
 mod dispatch;
 mod literal;
 mod name;
+mod name_pkg;
+mod op_record;
 mod operators;
 mod part_sel;
 mod short_circuit;
@@ -193,7 +195,22 @@ impl<'a> Lower<'a> {
                 Expr::Sig(s) => {
                     return self.sig_type.get(s).cloned().unwrap_or_default();
                 }
-                Expr::Signed(e) | Expr::Resize { e, .. } | Expr::Idx { e, .. } => cur = e,
+                Expr::Signed(e) | Expr::Resize { e, .. } => cur = e,
+                Expr::Idx { e, .. } => {
+                    // An array element's mark is the ELEMENT's (LRM 5.3.2):
+                    // a record-array element actual
+                    // (`conv_normalized(q_i(1), ...)`) must carry the
+                    // element record's mark, not the array's — the array
+                    // mark makes the runtime type filter re-pick the
+                    // array overload and decode the record as an array
+                    // (same class as the Sel fix below).
+                    if let Expr::Sig(s) = &**e {
+                        if let Some(en) = self.sig_elem_rec.get(s) {
+                            return en.clone();
+                        }
+                    }
+                    cur = e;
+                }
                 Expr::Sel { .. } => return self.sel_chain_type_mark(cur),
                 _ => return String::new(),
             }

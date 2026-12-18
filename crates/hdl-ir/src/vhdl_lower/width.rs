@@ -12,14 +12,9 @@ impl<'a> Lower<'a> {
         let Some(tm) = tm else {
             return width;
         };
-        let tn = self
-            .kw(tm)
-            .rsplit('.')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        match self.types.get(&tn) {
-            Some(TypeInfo::Array { elem, .. }) => (*elem).max(1),
+        let full = self.kw(tm).to_ascii_lowercase();
+        match self.type_mark_info(&full) {
+            Some(TypeInfo::Array { elem, .. }) => elem.max(1),
             _ => width,
         }
     }

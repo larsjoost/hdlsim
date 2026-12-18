@@ -18,18 +18,21 @@ impl<'a> Lower<'a> {
                 }
             }
         }
-        // Selected type mark (`work.p.rec_t`): the bare item name is registered.
-        let tn = tn.rsplit('.').next().unwrap_or(tn);
-        if matches!(self.types.get(tn), Some(TypeInfo::Record { .. })) {
-            return Some(tn.to_string());
+        // Selected type mark (`work.p.rec_t`): the bare item name is
+        // registered, but the mark resolves in its own package first — the
+        // bare-keyed map's last import wins and can shadow the item across
+        // packages (see `type_mark_info`).
+        let bare = tn.rsplit('.').next().unwrap_or(tn);
+        if matches!(self.type_mark_info(tn), Some(TypeInfo::Record { .. })) {
+            return Some(bare.to_string());
         }
-        if let Some(inner) = self.access_inner.get(tn) {
+        if let Some(inner) = self.access_inner.get(bare) {
             if matches!(self.types.get(inner), Some(TypeInfo::Record { .. })) {
                 return Some(inner.clone());
             }
         }
         // `X'subtype` where X is a record-typed port/signal: adopt its record.
-        if let Some(id) = self.sig_id(tn) {
+        if let Some(id) = self.sig_id(bare) {
             if let Some(rn) = self.sig_rec.get(&id) {
                 return Some(rn.clone());
             }
@@ -41,15 +44,14 @@ impl<'a> Lower<'a> {
     /// constant of an array-of-records type keeps its array mark so an
     /// infix operator call on it dispatches to the array overload.
     pub(super) fn as_array_mark(&self, tn: &str) -> Option<String> {
-        let tn = tn.rsplit('.').next().unwrap_or(tn);
-        matches!(self.types.get(tn), Some(TypeInfo::Array { .. })).then(|| tn.to_string())
+        let bare = tn.rsplit('.').next().unwrap_or(tn);
+        matches!(self.type_mark_info(tn), Some(TypeInfo::Array { .. })).then(|| bare.to_string())
     }
 
     /// If `tn` is (or is an access to) an array-of-records, return the element
     /// record type name (for `arr(i).field`).
     pub(super) fn as_elem_record(&self, tn: &str) -> Option<String> {
-        // Selected type mark (`work.p.arr_t`): the bare item name is registered.
-        let tn = tn.rsplit('.').next().unwrap_or(tn);
+        let bare = tn.rsplit('.').next().unwrap_or(tn);
         let get = |t: &str| match self.types.get(t) {
             Some(TypeInfo::Array {
                 elem_name: Some(en),
@@ -57,7 +59,141 @@ impl<'a> Lower<'a> {
             }) => matches!(self.types.get(en), Some(TypeInfo::Record { .. })).then(|| en.clone()),
             _ => None,
         };
-        get(tn).or_else(|| self.access_inner.get(tn).and_then(|i| get(i)))
+        // Selected type mark (`work.p.arr_t`): the mark resolves in its own
+        // package first — the bare-keyed map's last import wins and can bind
+        // another package's same-named array over a different element
+        // record. The element's record-ness checks the same package's table
+        // too: the consumer's scope may have merged only selected items, so
+        // the element record need not be in the bare-keyed map yet.
+        if tn.contains('.') {
+            return self.selected_array_elem_record(tn);
+        }
+        get(tn).or_else(|| self.access_inner.get(bare).and_then(|i| get(i)))
+    }
+
+    /// Package-path resolution of a selected array mark's element record:
+    /// `work.p.arr_t` resolves through `p`'s own type table, so another
+    /// package's same-named array cannot shadow it (the bare-keyed map's
+    /// last import wins). Returns None when the mark is absent there or
+    /// its element is not a record.
+    fn selected_array_elem_record(&self, tn: &str) -> Option<String> {
+        let parts: Vec<&str> = tn.split('.').collect();
+        let last = parts[parts.len() - 1];
+        let p = self.pkgs.get(parts[parts.len() - 2])?;
+        if crate::debug::TRACE_LOWER.load(std::sync::atomic::Ordering::Relaxed) {
+            let hit = p.types.iter().find(|(k, _)| k == last);
+            let anycase = p.types.iter().find(|(k, _)| k.eq_ignore_ascii_case(last));
+            eprintln!(
+                "[lower] as_elem_record_merged: pkg '{}' found, exact-key hit: {}, any-case hit: {}, types n={}",
+                parts[parts.len() - 2],
+                hit.is_some(),
+                anycase.map(|(k, _)| k.clone()).unwrap_or_default(),
+                p.types.len()
+            );
+        }
+        let (
+            _,
+            TypeInfo::Array {
+                elem_name: Some(en),
+                ..
+            },
+        ) = p.types.iter().find(|(k, _)| k == last)?
+        else {
+            return None;
+        };
+        if crate::debug::TRACE_LOWER.load(std::sync::atomic::Ordering::Relaxed) {
+            let rec = matches!(self.types.get(en), Some(TypeInfo::Record { .. }))
+                || p.types.iter().any(|(n, t)| {
+                    n.eq_ignore_ascii_case(en) && matches!(t, TypeInfo::Record { .. })
+                });
+            eprintln!(
+                "[lower] as_elem_record_merged: array hit, elem '{en}', rec-check: {rec}, bare-elem-present: {}",
+                matches!(self.types.get(en), Some(TypeInfo::Record { .. }))
+            );
+        }
+        let rec = matches!(self.types.get(en), Some(TypeInfo::Record { .. }))
+            || p.types
+                .iter()
+                .any(|(n, t)| n.eq_ignore_ascii_case(en) && matches!(t, TypeInfo::Record { .. }));
+        rec.then(|| en.clone())
+    }
+
+    /// Element record mark of an array type mark for signal/variable/port
+    /// registration, merging the element record's structure into scope when
+    /// it resolves through a package: a selected mark (`work.p.arr_t`) can
+    /// reach an element record the consumer never use'd, and downstream
+    /// field selects (`arr(i).f`) walk its fields from the bare-keyed maps.
+    pub(super) fn as_elem_record_merged(&mut self, tn: &str) -> Option<String> {
+        let r = self.as_elem_record_merged_inner(tn);
+        if crate::debug::TRACE_LOWER.load(std::sync::atomic::Ordering::Relaxed) && r.is_none() {
+            eprintln!(
+                "[lower] as_elem_record_merged: none for '{tn}' (bare-keyed array present: {}, pkgs: {:?})",
+                matches!(
+                    self.types.get(tn.rsplit('.').next().unwrap_or(tn)),
+                    Some(TypeInfo::Array { .. })
+                ),
+                self.pkgs.keys().cloned().collect::<Vec<_>>()
+            );
+        }
+        r
+    }
+
+    fn as_elem_record_merged_inner(&mut self, tn: &str) -> Option<String> {
+        if tn.contains('.') {
+            let parts: Vec<&str> = tn.split('.').collect();
+            if parts.len() >= 2 {
+                let last = parts[parts.len() - 1];
+                if let Some(p) = self.pkgs.get(parts[parts.len() - 2]).cloned() {
+                    if let Some((
+                        _,
+                        TypeInfo::Array {
+                            elem_name: Some(en),
+                            ..
+                        },
+                    )) = p.types.iter().find(|(k, _)| k == last)
+                    {
+                        let rec = matches!(self.types.get(en), Some(TypeInfo::Record { .. }))
+                            || p.types.iter().any(|(n, t)| {
+                                n.eq_ignore_ascii_case(en) && matches!(t, TypeInfo::Record { .. })
+                            });
+                        // The element record can be declared in a package
+                        // the array's package only use'd (complex_float_pkg
+                        // arrays over math_complex's complex): its structure
+                        // is in NEITHER the bare-keyed map (the consumer's
+                        // scope may predate or omit that use) nor the array's
+                        // own package. Merge the declaring package's type
+                        // structure so the returned mark is walkable by the
+                        // downstream field selects.
+                        if !rec {
+                            let declaring = self
+                                .pkgs
+                                .values()
+                                .find(|q| {
+                                    q.types.iter().any(|(n, t)| {
+                                        n.eq_ignore_ascii_case(en)
+                                            && matches!(t, TypeInfo::Record { .. })
+                                    })
+                                })
+                                .cloned();
+                            if let Some(q) = declaring {
+                                self.merge_package(&q, Some(en), false);
+                            }
+                        }
+                        let rec = matches!(self.types.get(en), Some(TypeInfo::Record { .. }))
+                            || p.types.iter().any(|(n, t)| {
+                                n.eq_ignore_ascii_case(en) && matches!(t, TypeInfo::Record { .. })
+                            });
+                        if rec {
+                            self.merge_package(&p, Some(last), false);
+                            return Some(en.clone());
+                        }
+                        return None;
+                    }
+                    return None;
+                }
+            }
+        }
+        self.as_elem_record(tn)
     }
 
     /// Element type of an array-of-arrays type mark (`matrix_t` whose
@@ -65,12 +201,11 @@ impl<'a> Lower<'a> {
     /// the row type after the first index and addresses elements within
     /// the row by stride.
     pub(super) fn as_elem_array(&self, tn: &str) -> Option<String> {
-        let tn = tn.rsplit('.').next().unwrap_or(tn);
-        match self.types.get(tn) {
+        match self.type_mark_info(tn) {
             Some(TypeInfo::Array {
                 elem_name: Some(en),
                 ..
-            }) => matches!(self.types.get(en), Some(TypeInfo::Array { .. })).then(|| en.clone()),
+            }) if matches!(self.types.get(&en), Some(TypeInfo::Array { .. })) => Some(en),
             _ => None,
         }
     }
@@ -81,8 +216,16 @@ impl<'a> Lower<'a> {
     /// reads whole record elements (one memory row = one record), so the
     /// row-relative real-field ranges come from this record.
     pub(super) fn innermost_elem_record(&self, tn: &str) -> Option<String> {
-        let tn = tn.rsplit('.').next().unwrap_or(tn);
-        let mut cur = tn.to_ascii_lowercase();
+        let mut cur = match self.type_mark_info(tn) {
+            Some(TypeInfo::Array {
+                elem_name: Some(en),
+                ..
+            }) => en.to_ascii_lowercase(),
+            Some(TypeInfo::Record { .. }) => {
+                return Some(tn.rsplit('.').next().unwrap_or(tn).to_ascii_lowercase())
+            }
+            _ => tn.rsplit('.').next().unwrap_or(tn).to_ascii_lowercase(),
+        };
         for _ in 0..16 {
             match self.types.get(&cur) {
                 Some(TypeInfo::Array {

@@ -329,7 +329,7 @@ impl<'a> Lower<'a> {
         // `arr(i).field` selects (arrays of records), and the
         // dims from the signal's own constraint if present, else
         // from the array type declaration.
-        if let Some(en) = self.as_elem_record(tn) {
+        if let Some(en) = self.as_elem_record_merged(tn) {
             self.register_array_elem_real_ranges(module, module_name, &en, s.total_width);
             self.sig_elem_rec.insert(id, en);
             self.sig_arr_type.insert(id, tn.to_string());

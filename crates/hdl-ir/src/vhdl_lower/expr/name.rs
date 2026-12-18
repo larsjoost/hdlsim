@@ -60,8 +60,6 @@ impl<'a> Lower<'a> {
         e
     }
 
-    /// `obj.m` / `obj.field` member select on a protected-type object.
-    /// `None` falls through to the remaining interpretations.
     fn prot_member_select(&self, name: &str) -> Option<Expr> {
         let dot = name.rfind('.')?;
         let (base, last) = (&name[..dot], name[dot + 1..].to_ascii_lowercase());
@@ -135,7 +133,42 @@ impl<'a> Lower<'a> {
         if field.is_empty() || field == "all" {
             return Some(base);
         }
-        let rec_name = match &base {
+        let rec_name = self.idx_field_rec_name(&base, &call);
+        let Some(tn) = rec_name else {
+            if crate::debug::TRACE_LOWER.load(std::sync::atomic::Ordering::Relaxed) {
+                eprintln!(
+                    "[lower] indexed_field_select: no record mark for base {base:?} field {field}"
+                );
+            }
+            // Field select on an indexed/opaque record element
+            // (`state.actors(0).subscribers`) — placeholder.
+            return Some(Expr::Lit(Value::x(32)));
+        };
+        if crate::debug::TRACE_LOWER.load(std::sync::atomic::Ordering::Relaxed)
+            && self.indexed_field_sel(base.clone(), &tn, &field).is_none()
+        {
+            let known = match self.types.get(&tn) {
+                Some(TypeInfo::Record { fields, .. }) => {
+                    format!(
+                        "record fields {:?}",
+                        fields.iter().map(|f| &f.0).collect::<Vec<_>>()
+                    )
+                }
+                other => format!("{other:?}"),
+            };
+            eprintln!("[lower] indexed_field_select: mark {tn} not a usable record ({known}) for field {field}");
+        }
+        self.indexed_field_sel(base, &tn, &field)
+    }
+
+    /// The record type mark driving an indexed field select, from the
+    /// lowered base: an indexed signal reads its element record, a whole
+    /// record signal its own, a constant element the const's element
+    /// type, and a plain call result the callee's feasible return record
+    /// (overloads filtered by the actuals' marks, LRM 12.5.2); an
+    /// unresolved callee keeps the unknown-value placeholder.
+    fn idx_field_rec_name(&mut self, base: &Expr, call: &SyntaxNode) -> Option<String> {
+        match base {
             Expr::Idx { e: be, .. } => match &**be {
                 Expr::Sig(id) => self
                     .sig_elem_rec
@@ -149,22 +182,15 @@ impl<'a> Lower<'a> {
                 .get(id)
                 .or_else(|| self.sig_elem_rec.get(id))
                 .cloned(),
-            Expr::Call { name, .. } if name == "$const_idx" => {
-                self.const_idx_elem_rec(&base, &call)
+            Expr::Call { name, .. }
+                if name == "$const_idx"
+                    || self.const_types.contains_key(&name.to_ascii_lowercase()) =>
+            {
+                self.const_idx_elem_rec(base, call)
             }
-            // A plain call-result base (`F(a).field`): the callee's
-            // feasible return record type (overloads filtered by the
-            // actuals' marks, LRM 12.5.2) drives the field slice; an
-            // unresolved callee keeps the unknown-value placeholder.
-            Expr::Call { .. } => self.refined_call_operand_mark(&base, &call),
+            Expr::Call { .. } => self.refined_call_operand_mark(base, call),
             _ => None,
-        };
-        let Some(tn) = rec_name else {
-            // Field select on an indexed/opaque record element
-            // (`state.actors(0).subscribers`) — placeholder.
-            return Some(Expr::Lit(Value::x(32)));
-        };
-        self.indexed_field_sel(base, &tn, &field)
+        }
     }
 
     /// `const_arr(i).field` lowered via `$const_idx`: the element record
@@ -174,7 +200,7 @@ impl<'a> Lower<'a> {
     /// drive the field slicing. The designator is read from the LOWERED
     /// base: a postfix call nests its callee one Call level deeper, so a
     /// syntax-node first-Name lookup finds nothing.
-    fn const_idx_elem_rec(&self, base: &Expr, call: &SyntaxNode) -> Option<String> {
+    fn const_idx_elem_rec(&mut self, base: &Expr, call: &SyntaxNode) -> Option<String> {
         let Expr::Call { args, .. } = base else {
             return None;
         };
@@ -207,8 +233,8 @@ impl<'a> Lower<'a> {
                     .next()
                     .unwrap_or(cn.as_str())
                     .to_ascii_lowercase();
-                let tn = self.const_types.get(&cn)?;
-                self.array_elem_name(tn)?
+                let tn = self.const_types.get(&cn).cloned()?;
+                self.as_elem_record_merged(&tn)?
             }
         };
         Some(elem_ty)
@@ -417,147 +443,6 @@ impl<'a> Lower<'a> {
                     .map(|(_, v)| *v)
             })
         })
-    }
-
-    /// 2-part `pkg.item` and 3+ part `lib.pkg.item` selected names:
-    /// resolve the item inside the named package.
-    fn pkg_item_select(&mut self, name: &str) -> Option<Expr> {
-        let parts: Vec<&str> = name.split('.').collect();
-        if parts.len() < 2 {
-            return None;
-        }
-        let pkg = if parts.len() >= 3 {
-            parts[parts.len() - 2].to_ascii_lowercase()
-        } else {
-            parts[0].to_ascii_lowercase()
-        };
-        let item = parts[parts.len() - 1].to_ascii_lowercase();
-        if let Some(p) = self.pkgs.get(&pkg).cloned() {
-            if let Some(ex) = self.pkg_item_expr(p, &pkg, &item) {
-                return Some(ex);
-            }
-        }
-        // A package used as a value (package actual in a generic
-        // map: `generic map (P => work.my_pkg)`) — inert placeholder.
-        self.pkgs
-            .contains_key(&item)
-            .then(|| Expr::Lit(Value::x(32)))
-    }
-
-    /// One item of a resolved package: constant, parameterless function,
-    /// type (placeholder), or package-level signal materialized under the
-    /// qualified name (`Manager.Cyc`, `Subordinate.Adr`) so two instances
-    /// of the same generic package stay distinct. `None` when the item
-    /// matches nothing.
-    fn pkg_item_expr(&mut self, p: Rc<PackageIr>, pkg: &str, item: &str) -> Option<Expr> {
-        if let Some((_, v)) = p.consts.iter().find(|(n, _)| *n == item) {
-            return Some(Expr::Lit(v.clone()));
-        }
-        if let Some(f) = p
-            .functions
-            .iter()
-            .find(|f| f.name.to_ascii_lowercase() == item)
-        {
-            return Some(Expr::Call {
-                name: f.name.clone(),
-                args: vec![Expr::Lit(Value::x(32)); f.args.len()],
-                shapes: Vec::new(),
-            });
-        }
-        if p.types.iter().any(|(n, _)| *n == item) {
-            return Some(Expr::Lit(Value::x(32)));
-        }
-        let tn = p
-            .sig_types
-            .iter()
-            .find(|(n, _)| *n == item)
-            .map(|(_, tn)| tn.clone())?;
-        let w = p
-            .sig_widths
-            .iter()
-            .find(|(n, _)| *n == item)
-            .map(|(_, w)| *w)
-            .unwrap_or(0)
-            .max(match self.types.get(&tn) {
-                Some(TypeInfo::Vector { .. }) => {
-                    self.type_widths.get(&tn).copied().unwrap_or(1).max(1)
-                }
-                Some(TypeInfo::Record { fields, .. }) => {
-                    fields.iter().map(|f| f.1).sum::<usize>().max(1)
-                }
-                _ => 1,
-            });
-        let qname = format!("{pkg}.{item}");
-        let id = self.ensure_global_sig(&qname);
-        self.sig_width.insert(id, w);
-        if let Some(rn) = self.as_record(&tn) {
-            self.sig_rec.insert(id, rn);
-        }
-        Some(Expr::Sig(id))
-    }
-
-    /// Bare physical unit name (`ns`, `ps`, …) as a literal of one
-    /// unit, in femtoseconds; user-declared units (`mm`, `cm`,
-    /// `angstrom`, ...) in base units.
-    fn unit_literal(&self, key: &str) -> Option<Expr> {
-        if matches!(
-            key,
-            "fs" | "ps"
-                | "ns"
-                | "us"
-                | "ms"
-                | "sec"
-                | "s"
-                | "min"
-                | "hr"
-                | "um"
-                | "hz"
-                | "khz"
-                | "mhz"
-                | "ghz"
-        ) {
-            // Physical unit constants (`ns`, `ms`, ...) are values of
-            // type `time` — 64-bit, else `30 ms` truncates to µs.
-            return Some(Expr::Lit(Value::from_u64(64, time_unit_fs(key))));
-        }
-        self.phys_units
-            .get(key)
-            .copied()
-            .map(|v| Expr::Lit(Value::from_u64(64, v)))
-    }
-
-    /// Protected/package tail of plain resolution: a bare state-variable
-    /// reference inside a protected-type body, a package-level shared
-    /// variable, and the protected-body catch-all placeholder.
-    fn prot_or_pkg_placeholder(&self, key: &str) -> Option<Expr> {
-        // Bare state-variable reference inside a protected-type body:
-        // read the field of `$this` (`$getf::t::field@lsb,w`).
-        if let Some(t) = self.prot_body_ctx.clone() {
-            if let Some(pt) = self.prot_types.get(&t) {
-                if let Some((_, w, lsb, _)) = pt.fields.iter().find(|(n, _, _, _)| *n == key) {
-                    return Some(Expr::Call {
-                        name: format!("$getf::{}::{}@{},{}", t, key, lsb, w),
-                        args: vec![Expr::Call {
-                            name: "$this".into(),
-                            args: vec![],
-                            shapes: Vec::new(),
-                        }],
-                        shapes: Vec::new(),
-                    });
-                }
-            }
-        }
-        // Package-level shared variable read from a package-body
-        // subprogram: placeholder (not simulated).
-        if self.pkg_sig_types.contains_key(key) {
-            return Some(Expr::Lit(Value::x(1)));
-        }
-        // Inside a protected-type body, unresolved names are common
-        // (conversions to the protected object, use'd package items,
-        // access-type fields): placeholder, no diagnostic.
-        self.prot_body_ctx
-            .is_some()
-            .then(|| Expr::Lit(Value::x(32)))
     }
 }
 

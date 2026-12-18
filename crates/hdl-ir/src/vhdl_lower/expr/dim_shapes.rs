@@ -85,6 +85,18 @@ impl<'a> Lower<'a> {
                 self.lit_dims(&dims)
             }
             Expr::Concat(_) | Expr::Lit(_) => {
+                // A folded composite constant keeps its DECLARED element
+                // shape: the recorded (low, count) dims under the actual's
+                // name beat the flat bit-width estimate, whose count is the
+                // BIT width — wrong for multi-bit elements (an
+                // `arr_t(0 to 3)` of 128-bit records is 512 bits wide, not
+                // 4 elements, and the callee's `arg'range` loop then spans
+                // 512 entries and reads past the value).
+                if let Some(dims) = self.obj_dims.get(&self.obj_name(node)) {
+                    if !dims.is_empty() {
+                        return self.lit_dims(dims);
+                    }
+                }
                 let n = self.expr_width_est(a).max(1) as u64;
                 self.lit_dims(&[(0, n as usize)])
             }
