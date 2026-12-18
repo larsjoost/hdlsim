@@ -310,10 +310,17 @@ impl<'a> Lower<'a> {
                 shapes: Vec::new(),
             });
         }
+        // `expr_is_signed` only sees marker expressions and per-signal
+        // slots; a record-field select (`shr(l.data, 1)` — the vendor
+        // idiom for dividing a fixed-point record's signed field) or a
+        // `signed`-typed formal carries no marker. The declared mark
+        // decides: ieee.std_logic_arith's SHR on SIGNED sign-fills, so a
+        // logical fold silently flips the sign of every negative operand.
+        let signed = self.expr_is_signed(&args[0]) || self.actual_type_mark(&args[0]) == "signed";
         Some(Expr::Bin {
             op: if fname == "shl" {
                 BinOp::Shl
-            } else if self.expr_is_signed(&args[0]) {
+            } else if signed {
                 BinOp::Sar
             } else {
                 BinOp::Shr

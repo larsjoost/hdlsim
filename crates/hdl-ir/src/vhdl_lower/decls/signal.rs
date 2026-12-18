@@ -5,6 +5,7 @@
 use super::*;
 use crate::vhdl_lower::types::MultiDimObject;
 
+mod default_composite;
 mod default_init;
 
 /// Resolved shape of one signal declaration, shared by every declared name.
