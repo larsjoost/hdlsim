@@ -187,6 +187,24 @@ pub fn span_loc(db: &hdl_syntax::source::SourceDb, span: hdl_syntax::source::Spa
     format!("{}:{}", f.name(), f.line_col(span.end.saturating_sub(1)).0)
 }
 
+/// The first failure's locus for the FAILED summaries (`run`/`debug`):
+/// `file:line`, plus the instance path it executed in — `file:line, scope
+/// tb.uut` — so a failure inside a duplicated component is attributable. The
+/// scope part is dropped when the kernel could not latch one (top-level
+/// statement, concurrent assign); the whole locus is `None` when the
+/// failure carries neither span nor scope.
+pub fn failure_locus(
+    sim: &hdl_sim::Simulator,
+    db: &hdl_syntax::source::SourceDb,
+) -> Option<String> {
+    let loc = sim.first_failure_span().map(|sp| span_loc(db, sp));
+    let scope = sim.first_failure_scope().map(|s| format!("scope {s}"));
+    match (loc, scope) {
+        (Some(l), Some(s)) => Some(format!("{l}, {s}")),
+        (l, s) => l.or(s),
+    }
+}
+
 /// Remap a CLI file argument into the bundle extraction root when it does not
 /// exist on disk but does inside the bundle.
 pub fn remap_into_bundle(f: &Path, root: &Option<PathBuf>) -> PathBuf {

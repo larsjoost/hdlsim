@@ -110,7 +110,10 @@ path from "something is wrong" to "here is the line":
    reproducible.
 4. On a test failure, the transcript line now carries a `file:line:` prefix
    (e.g. `tb.vhd:42: assertion failed at t=...`) and the summary prints
-   `hdlsim: FAILED — N test failure(s) (first at tb.vhd:42)` — jump there.
+   `hdlsim: FAILED — N test failure(s) (first at tb.vhd:42, scope tb.uut)` —
+   jump there; the `scope` part (dropped for top-level statements) names the
+   instance path the first failure executed in, so a duplicated component is
+   attributable.
    A severity **failure** normally aborts the run at the first one; add
    `--no-abort-on-failure` to record every failing assert in one pass
    (exit code stays 1 via the FAILED summary) — that is the census mode:

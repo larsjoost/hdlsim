@@ -29,6 +29,7 @@ mod depend;
 mod eval;
 mod eval_call;
 mod eval_minmax;
+mod failures;
 mod fixpoint;
 mod fmtargs;
 mod fn_syscall;
@@ -376,10 +377,10 @@ pub struct Simulator {
     /// `Stmt::Spanned` arm of `exec_stmt` and attached to Message/TestFailed
     /// events, so a transcript line can point at the responsible source.
     cur_span: Option<Span>,
-    /// Span of the first failing statement (latched by `fail`) — reported in
-    /// the CLI's FAILED summary so the failure has a jump-to location even if
-    /// the transcript line was missed.
+    /// First failure's jump-to info, latched by `fail` (see sim/failures.rs):
+    /// the failing statement's span and the instance path it ran in.
     first_failure_span: Option<Span>,
+    first_failure_scope: Option<String>,
     /// Per-signal last driver: (proc, time_fs). proc == u32::MAX = assign.
     last_driver: Vec<Option<(u32, u64)>>,
     /// "Parked at a wait" per process — O(1) park check and wake. The wait's
@@ -600,22 +601,8 @@ impl Simulator {
         }
     }
 
-    /// Record a test failure (emits [`SimEvent::TestFailed`]). The event
-    /// carries the currently executing statement's span, and the first
-    /// failure's span is latched for the CLI summary (see
-    /// [`Simulator::first_failure_span`]).
-    fn fail(&mut self, text: String) {
-        self.failures += 1;
-        let time_fs = self.time;
-        if self.first_failure_span.is_none() {
-            self.first_failure_span = self.cur_span;
-        }
-        self.emit(SimEvent::TestFailed {
-            text,
-            time_fs,
-            span: self.cur_span,
-        });
-    }
+    // Test-failure recording (fail + the first-failure accessors) lives in
+    // sim/failures.rs.
 
     // Checkpoint entry points live in sim/ckpt.rs (public surface):
     // save_checkpoint / save_checkpoint_bytes / restore_checkpoint /
