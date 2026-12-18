@@ -58,8 +58,11 @@ impl Simulator {
             // integer through `floor`/`ceil`/`round` cascaded garbage into
             // constant initializers. Variables and literals carry no type
             // metadata (frame slots are untyped), so the value's own width
-            // is the only available sign boundary; operands wider than
-            // 64 bits are physical/time values, which are non-negative.
+            // is the only available sign boundary. Operands wider than 64
+            // bits are widened `*` products (L+R+1, see `eval_bin_signed`);
+            // the low 64 bits of a 65-bit two's complement equal the
+            // 64-bit two's complement whenever the value fits in i63, so
+            // they decode SIGNED too.
             v.to_u64().map(|n| {
                 let w = v.width();
                 if w < 64 {
@@ -68,15 +71,12 @@ impl Simulator {
                     } else {
                         n as f64
                     }
-                } else if w == 64 {
-                    // A 64-bit integer operand converts as SIGNED: the
-                    // widened product `v * c` is 64 bits wide, and reading
-                    // its bits unsigned turned every negative value into
-                    // 2**64 + value. Wider operands are physical/time
-                    // values, which are non-negative.
-                    (n as i64) as f64
                 } else {
-                    n as f64
+                    // A 64-bit-or-wider integer operand converts as
+                    // SIGNED: the widened product `v * c` is 64/65 bits
+                    // wide, and reading its bits unsigned turned every
+                    // negative value into 2**64 + value.
+                    (n as i64) as f64
                 }
             })
         };

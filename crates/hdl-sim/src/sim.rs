@@ -20,6 +20,7 @@ use hdl_syntax::source::Span;
 
 mod assign;
 mod assign_mem;
+mod bin_ops;
 mod build;
 mod bytecode;
 mod ckpt;
@@ -153,11 +154,9 @@ enum Frame {
         deadline: u64,
         gen: u64,
     },
-    /// Procedure call in progress on the process frame stack. The body
-    /// executes as a Block frame pushed on top of this marker. When the body
-    /// block finishes, this frame is popped and copy-back runs. The
-    /// procedure's locals live in `ProcRt::locals_stack` (pushed alongside
-    /// this frame), not here.
+    /// Procedure call in progress on the process frame stack: the body
+    /// runs as a Block frame on top of this marker; copy-back runs when it
+    /// finishes. The procedure's locals live in `ProcRt::locals_stack`.
     ProcCall {
         fi: usize,
         modes: Vec<hdl_ir::ArgMode>,

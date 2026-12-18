@@ -19,7 +19,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
-use super::{fit_width, Simulator};
+use super::Simulator;
 use hdl_ir::elab::FlatSigId;
 use hdl_ir::value::Value;
 use hdl_ir::Expr;
@@ -179,7 +179,7 @@ impl Simulator {
         NbaGroup {
             drv,
             sig,
-            folded: fit_width(base, w),
+            folded: self.sig_fit_width(base, w, sig as usize),
         }
     }
 
@@ -247,6 +247,7 @@ mod tests {
             real_ranges: Vec::new(),
             res_fn,
             dims: Vec::new(),
+            is_vhdl: false,
         }
     }
 

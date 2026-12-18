@@ -9,7 +9,7 @@
 
 use super::local_slot::{assign_local_slot, target_root};
 use super::nba_merge::NbaTxn;
-use super::value_util::{eq_strict, fit_width, lhs_sig, truthy};
+use super::value_util::{eq_strict, lhs_sig, truthy};
 use super::{Control, Ev, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::value::Value;
@@ -377,8 +377,9 @@ impl<'a> ProcRunner<'a> {
             let reject = if transport { 0 } else { t };
             self.sim
                 .delete_pending_nba(sig, new_time, reject, self.sim.cur_proc);
+            let fv = self.sim.sig_fit_width(v, w, sig as usize);
             self.sim
-                .push_time_event(new_time, Ev::Nba(sig, fit_width(v, w), self.sim.cur_proc));
+                .push_time_event(new_time, Ev::Nba(sig, fv, self.sim.cur_proc));
         } else {
             let lhs = self.sim.concretize_target(lhs);
             self.sim
@@ -519,9 +520,11 @@ impl<'a> ProcRunner<'a> {
             if let Some(sig) = lhs_sig(lhs) {
                 let w = self.sim.flat.signals[sig as usize].width;
                 let v = self.sim.convert_for_target(lhs, rhs, v, Some(self.locals));
-                self.sim
-                    .nba
-                    .push(NbaTxn::Nba(sig, fit_width(v, w), self.sim.cur_proc));
+                self.sim.nba.push(NbaTxn::Nba(
+                    sig,
+                    self.sim.sig_fit_width(v, w, sig as usize),
+                    self.sim.cur_proc,
+                ));
             } else {
                 let lhs = self.sim.concretize_target(lhs);
                 self.sim.nba_apply_later(lhs, v);

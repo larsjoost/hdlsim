@@ -64,14 +64,14 @@ impl Value {
     pub fn binop(&self, op: BinOp, rhs: &Value) -> Value {
         use BinOp::*;
         // Shift/rotate results have the left operand's width — the shift
-        // amount must not widen the result. `*` widens to the sum of the
-        // operand widths (numeric_std "*" returns unsigned(L'LENGTH +
-        // R'LENGTH); integer/Verilog stores truncate to the target anyway,
-        // so keeping the full product is exact there too).
+        // amount must not widen. `*` widens to L+R+1 (vendor convention).
         let w = if matches!(op, Shl | Shr | Sar | Rol | Ror) {
             self.width().max(1)
         } else if op == Mul {
-            self.width().saturating_add(rhs.width()).max(1)
+            self.width()
+                .saturating_add(rhs.width())
+                .saturating_add(1)
+                .max(1)
         } else {
             self.width().max(rhs.width()).max(1)
         };

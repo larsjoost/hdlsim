@@ -161,6 +161,8 @@ fn read_signal_table(r: &mut R, v1: bool, n_sig: usize) -> Result<Vec<FlatSig>, 
             real_ranges: Vec::new(),
             dims: Vec::new(),
             res_fn: None,
+            // Display-only reconstruction; never assigns (see fst reader).
+            is_vhdl: false,
         });
     }
     Ok(signals)
@@ -259,6 +261,7 @@ mod tests {
                     res_fn: None,
 
                     dims: Vec::new(),
+                    is_vhdl: false,
                 },
                 FlatSig {
                     name: "q".to_string(),
@@ -272,6 +275,7 @@ mod tests {
                     res_fn: None,
 
                     dims: Vec::new(),
+                    is_vhdl: false,
                 },
             ],
             procs: Vec::new(),

@@ -106,12 +106,40 @@ pub(super) fn truthy(v: &Value) -> bool {
 /// Resize an owned value to `w` bits, moving it through when the width already
 /// matches — the hot case on the assign path (a same-width NBA write must not
 /// pay a repack/clone for a resize that is the identity).
-pub(super) fn fit_width(v: Value, w: usize) -> Value {
-    if v.width() == w.max(1) {
-        v
-    } else {
-        v.resize(w)
+///
+/// VHDL targets of mismatched length keep their LEFTMOST elements (LRM 1076
+/// left-to-right element correspondence; Questa applies the same lenient
+/// extension): the value's HIGH bits. Verilog truncates to the low bits.
+/// Real-marked values always take the plain resize — their bits are an f64
+/// and the width already matches the real target.
+///
+/// The keep-high rule applies only when the value's width is a true
+/// expression width: a widened `*` product (L+R+1, see `eval_bin_signed`).
+/// The lowerer's conv folds with an unfoldable size argument (a subprogram
+/// parameter) emit a 32-bit-width fallback resize, and an unconstrained
+/// return crosses the frame in a 32-bit slot — for those the low bits ARE
+/// the value, so they keep the plain resize. Values of 32 bits or fewer
+/// cannot be distinguished from those artifacts.
+///
+/// The target side needs the same suspicion: an integer target (32-bit
+/// slot) takes a scalar range truncation — the low bits — even when the
+/// RHS carried a widened product (`flat_o <= a + b * c` on integers). The
+/// flat signals carry no type class, so "target narrower than the
+/// integer slot" stands in for "array target": mismatched-length assigns
+/// in the sccore designs all target sub-32-bit vectors. A true 32-bit
+/// vector target of a wide product keeps the low bits (known limitation).
+pub(super) fn fit_width(v: Value, w: usize, vhdl: bool) -> Value {
+    let w = w.max(1);
+    if v.width() == w {
+        return v;
     }
+    if vhdl && !v.real && v.width() > 32 && v.width() > w && w < 32 {
+        let lo = v.width() - w;
+        let mut s = v.slice(v.width() - 1, lo);
+        s.real = v.real;
+        return s;
+    }
+    v.resize(w)
 }
 
 pub(super) fn eq_strict(a: &Value, b: &Value) -> bool {
