@@ -29,10 +29,13 @@ pub(super) fn build_primary(
         );
         merge_part_result(&mut primary, flat, plan, p, res);
     }
-    let (failures, first_failure_span, global_stop) = state.merge_summary();
+    let (failures, first_failure_span, first_failure_scope, global_stop) = state.merge_summary();
     primary.failures += failures;
     if primary.first_failure_span.is_none() {
         primary.first_failure_span = first_failure_span;
+    }
+    if primary.first_failure_scope.is_none() {
+        primary.first_failure_scope = first_failure_scope;
     }
     primary.stopped |= global_stop;
     if global_stop && primary.stop_cause.is_none() {
@@ -74,10 +77,14 @@ fn merge_part_result(
     // Failure tallying happens once, in the event pump (state.merge_summary
     // above): the wire event stream carries every TestFailed, so adding
     // res.failures here counted each foreign failure twice (734 vs 367 on
-    // the fpga_main math wrapper). res.first_failure_span stays as a
-    // fallback for a stream that missed the tail.
+    // the fpga_main math wrapper). res.first_failure_span and
+    // res.first_failure_scope stay as a fallback for a stream that missed
+    // the tail.
     if primary.first_failure_span.is_none() {
         primary.first_failure_span = res.first_failure_span;
+    }
+    if primary.first_failure_scope.is_none() {
+        primary.first_failure_scope = res.first_failure_scope.clone();
     }
 }
 

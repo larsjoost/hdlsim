@@ -97,6 +97,7 @@ pub(super) struct PartResult {
     pub(super) error_stopped: bool,
     pub(super) interrupt_info: Option<(String, i32)>,
     pub(super) first_failure_span: Option<hdl_syntax::source::Span>,
+    pub(super) first_failure_scope: Option<String>,
     /// The stopping partition's first-cause ledger entry; merged into the
     /// primary so the summary names the real cause of a parallel stop.
     pub(super) stop_reason: Option<super::super::stop::StopReason>,
@@ -284,6 +285,7 @@ fn take_result(sim: &mut Simulator) -> PartResult {
         error_stopped: sim.error_stopped,
         interrupt_info: sim.interrupt_info.clone(),
         first_failure_span: sim.first_failure_span,
+        first_failure_scope: sim.first_failure_scope.clone(),
         stop_reason: sim.stop_cause.clone(),
     }
 }
@@ -400,6 +402,7 @@ pub(super) struct DriverState {
     stop_seen: bool,
     failures: u64,
     first_failure_span: Option<hdl_syntax::source::Span>,
+    first_failure_scope: Option<String>,
     global_stop: bool,
     /// Boundary writes awaiting their delivery round: `(sig, range, value,
     /// round)`.
@@ -409,9 +412,17 @@ pub(super) struct DriverState {
 }
 
 impl DriverState {
-    /// `(failures, first_failure_span, global_stop)` merged into the primary.
-    pub(super) fn merge_summary(&self) -> (u64, Option<hdl_syntax::source::Span>, bool) {
-        (self.failures, self.first_failure_span, self.global_stop)
+    /// `(failures, first_failure_span, first_failure_scope, global_stop)`
+    /// merged into the primary.
+    pub(super) fn merge_summary(
+        &self,
+    ) -> (u64, Option<hdl_syntax::source::Span>, Option<String>, bool) {
+        (
+            self.failures,
+            self.first_failure_span,
+            self.first_failure_scope.clone(),
+            self.global_stop,
+        )
     }
 }
 
@@ -562,10 +573,13 @@ fn forward_events(msgs: &[Msg], observers: &mut [Box<dyn Observer>], state: &mut
             match ev {
                 SimEvent::Finish { .. } => state.finish_seen = true,
                 SimEvent::Stop { .. } => state.stop_seen = true,
-                SimEvent::TestFailed { span, .. } => {
+                SimEvent::TestFailed { span, scope, .. } => {
                     state.failures += 1;
                     if state.first_failure_span.is_none() {
                         state.first_failure_span = *span;
+                    }
+                    if state.first_failure_scope.is_none() {
+                        state.first_failure_scope = scope.clone();
                     }
                 }
                 _ => {}

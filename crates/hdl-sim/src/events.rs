@@ -81,11 +81,15 @@ pub enum SimEvent {
     },
     /// A test failed: `assert`/`report` with severity `error`/`failure`, or a
     /// Verilog `$error`/`$fatal`. CLI runners exit non-zero when this fires.
-    /// `span` is the failing statement's source span when known.
+    /// `span` is the failing statement's source span when known. `scope` is
+    /// the instance path the failing statement executed in (dotted instance
+    /// labels, top-relative, matching signal names) — `None` when
+    /// unavailable, same rule as [`SimEvent::Message`].
     TestFailed {
         text: String,
         time_fs: u64,
         span: Option<Span>,
+        scope: Option<String>,
     },
     /// `$finish` / `std.env.finish` was called.
     Finish { time_fs: u64 },

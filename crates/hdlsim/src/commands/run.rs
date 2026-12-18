@@ -503,10 +503,11 @@ fn report_coverage(
 fn failures_exit(sim: &Simulator, db: &hdl_syntax::source::SourceDb) -> Option<i32> {
     (sim.failures() > 0).then(|| {
         let mut msg = format!("hdlsim: FAILED — {} test failure(s)", sim.failures());
-        // First failure gets a jump-to location when the kernel latched
-        // the failing statement's span.
-        if let Some(span) = sim.first_failure_span() {
-            msg = format!("{} (first at {})", msg, super::span_loc(db, span));
+        // First failure gets a jump-to location (and the instance path it
+        // executed in) when the kernel latched the failing statement's
+        // span/scope.
+        if let Some(locus) = super::failure_locus(sim, db) {
+            msg = format!("{} (first at {})", msg, locus);
         }
         println!(
             "{}",

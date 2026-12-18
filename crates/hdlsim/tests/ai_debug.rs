@@ -120,6 +120,61 @@ fn verilog_error_carries_source_location() {
 }
 
 #[test]
+fn failure_summary_names_failing_instance_scope() {
+    // tb_fail_scope.vhd: the failing assert lives in component instance
+    // `u_chk` — the summary must name the instance path so a duplicated
+    // component is attributable.
+    let out = hdlsim()
+        .args([
+            "run",
+            "--jobs",
+            "1",
+            "--top",
+            "tb_fail_scope",
+            "tests/fixtures/tb_fail_scope.vhd",
+        ])
+        .output()
+        .expect("runs");
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    // Serial run: u_chk elaborates first, so its failure latches first.
+    assert!(
+        stdout.contains("tb_fail_scope.vhd:8: [error] assertion failed")
+            && stdout.contains("(at u_chk)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("(first at ") && stdout.contains(", scope u_chk)"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn failure_summary_names_failing_instance_scope_in_parallel_run() {
+    // Same fixture under --jobs 2: the scope must survive the lockstep
+    // event merge (DriverState) into the primary's FAILED summary. Which
+    // instance latches "first" follows partition order, so only assert that
+    // the scope is one of the failing instances.
+    let out = hdlsim()
+        .args([
+            "run",
+            "--jobs",
+            "2",
+            "--top",
+            "tb_fail_scope",
+            "tests/fixtures/tb_fail_scope.vhd",
+        ])
+        .output()
+        .expect("runs");
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("(first at ") && stdout.contains(", scope u_chk"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn passing_run_has_no_failure_location() {
     let out = hdlsim()
         .args(["run", "--top", "tb_pass", "tests/fixtures/tb_pass.v"])

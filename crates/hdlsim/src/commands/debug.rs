@@ -201,11 +201,11 @@ fn attach_watchers(sim: &mut Simulator, watches: &[String], all: bool, db: &Sour
 }
 
 /// Exit code for a run with test failures: the FAILED line names the first
-/// failure's `file:line`.
+/// failure's `file:line` and the instance path it executed in.
 fn failure_exit(sim: &Simulator, db: &SourceDb) -> i32 {
     let mut msg = format!("hdlsim debug: FAILED — {} test failure(s)", sim.failures());
-    if let Some(span) = sim.first_failure_span() {
-        msg = format!("{} (first at {})", msg, super::span_loc(db, span));
+    if let Some(locus) = super::failure_locus(sim, db) {
+        msg = format!("{} (first at {})", msg, locus);
     }
     println!("{}", msg);
     1

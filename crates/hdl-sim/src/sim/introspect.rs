@@ -9,16 +9,9 @@ use super::Simulator;
 use hdl_ir::elab::{Flat, FlatSigId};
 use hdl_ir::value::Value;
 use hdl_ir::Sens;
-use hdl_syntax::source::Span;
 use std::fmt::Write;
 
 impl Simulator {
-    /// Span of the first test failure's statement, if any failed — the CLI
-    /// prints it in the FAILED summary so a failure has a jump-to location.
-    pub fn first_failure_span(&self) -> Option<Span> {
-        self.first_failure_span
-    }
-
     /// Number of test failures so far (severity error/failure, `$error`/`$fatal`).
     /// CLI runners exit non-zero when this is > 0 after `run`.
     pub fn failures(&self) -> u64 {
