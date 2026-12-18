@@ -36,6 +36,11 @@ fn run_color(args: &[&str], file: &PathBuf, envs: &[(&str, &str)]) -> (String, S
     let mut full = vec!["run", "--top", "tb"];
     full.extend_from_slice(args);
     c.args(&full).arg(file);
+    // Hermetic w.r.t. the ambient `NO_COLOR`: the default-color tests must
+    // observe the documented default (on unless NO_COLOR) regardless of the
+    // developer's shell; tests that exercise NO_COLOR set it explicitly
+    // below, and an explicit `--color` still wins over it.
+    c.env_remove("NO_COLOR");
     for (k, v) in envs {
         c.env(k, v);
     }

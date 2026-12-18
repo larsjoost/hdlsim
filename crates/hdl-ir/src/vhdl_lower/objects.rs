@@ -55,7 +55,7 @@ impl<'a> Lower<'a> {
             self.sig_dims.insert(id, dims);
         }
         if let Some(en) = elem_name {
-            if matches!(self.types.get(&en), Some(TypeInfo::Record { .. })) {
+            if let Some(en) = self.as_elem_record_merged(&en) {
                 self.sig_elem_rec.insert(id, en);
             }
         }
@@ -88,7 +88,10 @@ impl<'a> Lower<'a> {
             let Some(tn) = self.const_types.get(&n).cloned() else {
                 continue;
             };
-            let Some(ti) = self.types.get(&tn).cloned() else {
+            let Some(ti) = self
+                .resolve_type_base(&tn)
+                .or_else(|| self.types.get(&tn).cloned())
+            else {
                 continue;
             };
             let Some(val) = self.consts.get(&n).cloned() else {
@@ -117,7 +120,10 @@ impl<'a> Lower<'a> {
         tn: &str,
         orig_name: &str,
     ) {
-        let Some(TypeInfo::Record { fields, .. }) = self.types.get(tn) else {
+        let Some(TypeInfo::Record { fields, .. }) = self
+            .resolve_type_base(tn)
+            .filter(|t| matches!(t, TypeInfo::Record { .. }))
+        else {
             return;
         };
         let width = self
@@ -201,11 +207,11 @@ impl<'a> Lower<'a> {
         // unconstrained `std_ulogic_vector` formal also resolves to 32 —
         // absorb the call by registration order and `to_string(int_elem)`
         // binds the bit-rendering overload.
-        let int_elem = match self.types.get(&tn) {
+        let int_elem = match self.resolve_type_base(&tn) {
             Some(TypeInfo::Array {
                 elem_name: Some(en),
                 ..
-            }) => matches!(self.types.get(en), Some(TypeInfo::Integer { .. })),
+            }) => matches!(self.types.get(en.as_str()), Some(TypeInfo::Integer { .. })),
             _ => false,
         };
         // An element of an array-of-real constant is an f64 bit pattern:
@@ -213,11 +219,11 @@ impl<'a> Lower<'a> {
         // IEEE-754 (`LOG`'s 129-entry LOGF_HEAD table read ln(2) as
         // 2.2e18 otherwise).
         let mut val = val;
-        let real_elem = match self.types.get(&tn) {
+        let real_elem = match self.resolve_type_base(&tn) {
             Some(TypeInfo::Array {
                 elem_name: Some(en),
                 ..
-            }) => matches!(self.types.get(en), Some(TypeInfo::Real)),
+            }) => matches!(self.types.get(en.as_str()), Some(TypeInfo::Real)),
             _ => false,
         };
         if real_elem {
@@ -243,8 +249,8 @@ impl<'a> Lower<'a> {
     /// `TypeInfo::Array` carries it, the vector type marks resolve through
     /// `array_elem_width` (1-bit elements unless `string`).
     pub(super) fn const_elem_width(&self, tn: &str) -> Option<usize> {
-        match self.types.get(tn)? {
-            TypeInfo::Array { elem, .. } => Some(*elem),
+        match self.resolve_type_base(tn)? {
+            TypeInfo::Array { elem, .. } => Some(elem),
             TypeInfo::Vector { .. } => Some(self.array_elem_width(tn).unwrap_or(1)),
             _ => None,
         }
