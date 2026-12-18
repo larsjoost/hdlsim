@@ -12,8 +12,9 @@ use hdl_ir::Sens;
 use std::fmt::Write;
 
 impl Simulator {
-    /// Number of test failures so far (severity error/failure, `$error`/`$fatal`).
-    /// CLI runners exit non-zero when this is > 0 after `run`.
+    /// Number of test failures so far (severity failure assert/report,
+    /// `$fatal`, SVA assertions). CLI runners exit non-zero when this is
+    /// > 0 after `run`; severity error reports do not count.
     pub fn failures(&self) -> u64 {
         self.failures
     }

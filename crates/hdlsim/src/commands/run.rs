@@ -498,8 +498,8 @@ fn report_coverage(
 
 /// Exit 1 with the FAILED line (and the first failure's jump-to location)
 /// when a unit test failed: a failed test (assert/report severity
-/// error|failure, `$error`/`$fatal`) makes the whole run fail so CI and
-/// scripts catch it.
+/// **failure**, `$fatal`, SVA assertions) makes the whole run fail so CI
+/// and scripts catch it. Severity error prints but never fails the run.
 fn failures_exit(sim: &Simulator, db: &hdl_syntax::source::SourceDb) -> Option<i32> {
     (sim.failures() > 0).then(|| {
         let mut msg = format!("hdlsim: FAILED — {} test failure(s)", sim.failures());

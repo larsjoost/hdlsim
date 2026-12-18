@@ -4,7 +4,9 @@
 //! (warning yellow, error/failure red, note plain), and suffixed with the
 //! emitting instance's hierarchy path `(at inst.sub)` when the kernel knows
 //! it. A severity written as a named `severity_level` constant takes
-//! effect — it must not be silently dropped to note.
+//! effect — it must not be silently dropped to note. Verdict rule (the
+//! vendor convention): only severity **failure** fails the run and aborts;
+//! error prints and the run continues.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -85,12 +87,13 @@ fn warning_report_is_located_and_yellow() {
 }
 
 #[test]
-fn error_report_fails_run_in_red() {
+fn error_report_is_red_and_does_not_fail_run() {
     let f = sev_src("sev_err", "report \"boom\" severity error;");
     let (out, code) = run("sev_tb", &["--color", "always"], &f);
-    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("sev_err.vhd:6: [error] boom"), "{out}");
     assert!(out.contains("\x1b[1;31m"), "{out}");
+    assert!(!out.contains("FAILED"), "{out}");
     let _ = std::fs::remove_file(&f);
 }
 
@@ -107,12 +110,15 @@ fn failure_severity_aborts_simulation() {
 #[test]
 fn named_constant_severity_takes_effect() {
     // A severity written as a severity_level constant (`severity C_SEV`) is
-    // const-folded by the lowerer: error fails the run like the keyword does.
+    // const-folded by the lowerer: the folded error takes effect like the
+    // keyword does — red `[error]` in the transcript, and per the verdict
+    // rule it does NOT fail the run (nor is it dropped to note).
     let src = "entity sev_const_tb is end entity;\narchitecture a of sev_const_tb is\n  constant C_SEV : severity_level := error;\nbegin\n  process is\n  begin\n    report \"dyn boom\" severity C_SEV;\n    wait;\n  end process;\nend architecture;\n";
     let f = write_src("sev_const", src);
     let (out, code) = run("sev_const_tb", &["--no-color"], &f);
-    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("sev_const.vhd:7: [error] dyn boom"), "{out}");
+    assert!(!out.contains("FAILED"), "{out}");
     let _ = std::fs::remove_file(&f);
 }
 
@@ -129,13 +135,15 @@ fn assert_severity_follows_the_same_rules() {
     assert!(out.contains("\x1b[1;33m"), "{out}");
     let _ = std::fs::remove_file(&f);
 
-    // Default assert severity is error: fails the run, in red.
+    // Default assert severity is error (LRM 10.2): reported in red, and
+    // per the verdict rule the run still passes.
     let f = sev_src("sev_aerr", "assert 1 = 2 report \"hard\";");
     let (out, code) = run("sev_tb", &["--color", "always"], &f);
-    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(code, Some(0), "{out}");
     assert!(out.contains("sev_aerr.vhd:6: "), "{out}");
     assert!(out.contains("assertion failed"), "{out}");
     assert!(out.contains("\x1b[1;31m"), "{out}");
+    assert!(!out.contains("FAILED"), "{out}");
     let _ = std::fs::remove_file(&f);
 }
 

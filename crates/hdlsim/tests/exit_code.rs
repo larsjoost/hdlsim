@@ -35,13 +35,11 @@ fn passing_tests_exit_zero() {
 #[test]
 fn failing_tests_exit_nonzero() {
     let cases = [
-        ("tb_fail_err", "tests/fixtures/tb_fail_err.vhd", "FAIL"),
         (
             "tb_fail_fatal",
             "tests/fixtures/tb_fail_fatal.vhd",
             "assertion failed",
         ),
-        ("tb_fail_error", "tests/fixtures/tb_fail_error.v", "FAIL"),
         ("tb_fail_fatal_v", "tests/fixtures/tb_fail_fatal.v", "FAIL"),
     ];
     for (top, f, needle) in cases {
@@ -55,6 +53,37 @@ fn failing_tests_exit_nonzero() {
             stdout
         );
         assert!(stdout.contains(needle), "{}: {}", f, stdout);
+    }
+}
+
+#[test]
+fn severity_error_does_not_fail_run() {
+    // The vendor verdict rule (Questa parity): assert/report severity
+    // error and Verilog $error print in the transcript but never fail the
+    // run — only severity failure ($fatal) does.
+    for (top, f, line) in [
+        (
+            "tb_fail_err",
+            "tests/fixtures/tb_fail_err.vhd",
+            "tb_fail_err.vhd:7: [error] FAIL:",
+        ),
+        (
+            "tb_fail_error",
+            "tests/fixtures/tb_fail_error.v",
+            "tb_fail_error.v:3: [error] error:",
+        ),
+    ] {
+        let out = run(top, f);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{}: severity error must not fail the run, got {:?}\n{}",
+            f,
+            out.status,
+            stdout
+        );
+        assert!(stdout.contains(line), "{}: {}", f, stdout);
+        assert!(!stdout.contains("FAILED"), "{}: {}", f, stdout);
     }
 }
 
@@ -151,7 +180,7 @@ fn failures_print_report_hint() {
     assert!(err.contains("issues/new"), "{}", err);
 
     // Failing simulation (exit 1): hint as well.
-    let out = run("tb_fail_err", "tests/fixtures/tb_fail_err.vhd");
+    let out = run("tb_fail_fatal", "tests/fixtures/tb_fail_fatal.vhd");
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("issues/new"), "{}", err);

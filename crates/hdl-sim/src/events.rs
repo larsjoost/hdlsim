@@ -79,8 +79,9 @@ pub enum SimEvent {
         severity: Option<MessageSeverity>,
         scope: Option<String>,
     },
-    /// A test failed: `assert`/`report` with severity `error`/`failure`, or a
-    /// Verilog `$error`/`$fatal`. CLI runners exit non-zero when this fires.
+    /// A test failed: `assert`/`report` with severity `failure`, a Verilog
+    /// `$fatal`, or an SVA assertion. CLI runners exit non-zero when this
+    /// fires; severity `error` (and `$error`) print without failing.
     /// `span` is the failing statement's source span when known. `scope` is
     /// the instance path the failing statement executed in (dotted instance
     /// labels, top-relative, matching signal names) — `None` when
