@@ -413,6 +413,7 @@ mod tests {
                     res_fn: None,
 
                     dims: Vec::new(),
+                    is_vhdl: false,
                 },
                 FlatSig {
                     name: "tb.q".into(),
@@ -426,6 +427,7 @@ mod tests {
                     res_fn: None,
 
                     dims: Vec::new(),
+                    is_vhdl: false,
                 },
             ],
             procs: vec![],

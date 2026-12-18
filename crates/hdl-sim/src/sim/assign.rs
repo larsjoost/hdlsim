@@ -68,7 +68,7 @@ impl Simulator {
             self.mem_distribute(sig as usize, v)
         } else {
             let w = self.flat.signals[sig as usize].width.max(1);
-            let v = super::fit_width(v, w);
+            let v = self.sig_fit_width(v, w, sig as usize);
             // A procedural/NBA write to a resolved-subtype signal is one
             // more driver: record it, re-resolve over all drivers through
             // the user resolution function, and install the result (via
@@ -399,6 +399,7 @@ mod tests {
             real_ranges: Vec::new(),
             res_fn: None,
             dims: Vec::new(),
+            is_vhdl: false,
         };
         let flat = Flat {
             signals: vec![

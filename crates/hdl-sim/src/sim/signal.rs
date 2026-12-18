@@ -13,6 +13,19 @@ use hdl_ir::value::{Value, V0, V1, VX};
 use hdl_ir::Expr;
 
 impl Simulator {
+    /// The signal's module language: the `is_vhdl` flag from the flat
+    /// signature, read by every assign-path width fit (VHDL targets of a
+    /// mismatched-length assign keep the source's high bits, Verilog the low).
+    pub(super) fn sig_is_vhdl(&self, s: usize) -> bool {
+        self.flat.signals[s].is_vhdl
+    }
+
+    /// Width-fit an assigned value for signal `s` under its module's
+    /// language (see `fit_width` and `sig_is_vhdl`).
+    pub(super) fn sig_fit_width(&self, v: Value, w: usize, s: usize) -> Value {
+        super::fit_width(v, w, self.sig_is_vhdl(s))
+    }
+
     /// True while the signal's most recent change is current: LRM 8.1
     /// `'event` is only true in the simulation cycle the change took effect.
     /// The kernel applies an update in one pump iteration and runs the woken
@@ -202,7 +215,7 @@ impl Simulator {
         }
         let n = self.mems[i].len();
         let total = w * n;
-        let flat = super::fit_width(self.vals[i].clone(), total);
+        let flat = self.sig_fit_width(self.vals[i].clone(), total, i);
         for k in 0..n {
             let el = flat.slice(total - 1 - k * w, total - (k + 1) * w);
             let old = std::mem::replace(&mut self.mems[i][k], el);

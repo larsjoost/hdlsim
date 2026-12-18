@@ -400,6 +400,9 @@ fn build_signals(
             real_ranges: Vec::new(),
             dims: Vec::new(),
             res_fn: None,
+            // Wave files don't carry the source language; display-only
+            // reconstruction never assigns, so the default is fine.
+            is_vhdl: false,
         });
     }
     signals

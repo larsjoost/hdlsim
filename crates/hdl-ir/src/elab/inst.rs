@@ -100,6 +100,7 @@ impl Flat {
                 scope,
                 s.signed,
                 s.res_fn.clone(),
+                m.is_vhdl,
             );
             self.signals[id as usize].mem = s.mem;
             // Multi-dim shape for the runtime dim-shape reads (see
@@ -178,6 +179,7 @@ impl Flat {
                         scope,
                         psig.signed,
                         psig.res_fn.clone(),
+                        m.is_vhdl,
                     );
                     self.signals[imp as usize].mem = psig.mem;
                     map[port.sig as usize] = imp;
@@ -258,6 +260,7 @@ impl Flat {
             scope,
             psig.signed,
             psig.res_fn.clone(),
+            m.is_vhdl,
         );
         self.signals[imp as usize].mem = psig.mem;
         map[port.sig as usize] = imp;
@@ -342,6 +345,7 @@ impl Flat {
                     scope,
                     psig.signed,
                     psig.res_fn.clone(),
+                    m.is_vhdl,
                 );
                 // The bridge stands in for the port's whole object: a 2-D
                 // port bridged by an element-select actual would otherwise

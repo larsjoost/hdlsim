@@ -77,6 +77,13 @@ pub struct FlatSig {
     /// runtime `SigAttr` `dimK_lo`/`dimK_count` reads answer from here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dims: Vec<(i64, usize)>,
+    /// Source language of the object's declarations: VHDL assignment
+    /// targets of mismatched length keep their leftmost elements (LRM
+    /// 1076 left-to-right element correspondence, Questa's lenient
+    /// extension); Verilog keeps the low bits. Default false for
+    /// backwards-compatible deserialization.
+    #[serde(default)]
+    pub is_vhdl: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -377,6 +384,7 @@ impl Flat {
         scope: ScopeId,
         signed: bool,
         res_fn: Option<String>,
+        is_vhdl: bool,
     ) -> FlatSigId {
         let id = self.signals.len() as FlatSigId;
         self.signals.push(FlatSig {
@@ -390,6 +398,7 @@ impl Flat {
             scope,
             real_ranges: Vec::new(),
             dims: Vec::new(),
+            is_vhdl,
         });
         id
     }

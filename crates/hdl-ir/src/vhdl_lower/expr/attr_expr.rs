@@ -143,6 +143,21 @@ impl<'a> Lower<'a> {
                 }
             }
             if is_expr_node(k.kind()) && k.kind() != SyntaxKind::Others {
+                // Named association `0 => ad`: the choice expression
+                // immediately followed by `=` `>` selects the element —
+                // it is not a part. Emitting it padded the concat with a
+                // 32-bit index word (33-bit value for `unsigned'(0 => ad)`)
+                // that the old keep-low resize masked by truncation.
+                let next_is_arrow = inner
+                    .get(i + 1)
+                    .is_some_and(|n| n.kind() == SyntaxKind::Punct && self.text(n) == "=")
+                    && inner
+                        .get(i + 2)
+                        .is_some_and(|n| n.kind() == SyntaxKind::Punct && self.text(n) == ">");
+                if next_is_arrow {
+                    skip_until_arrow = true;
+                    continue;
+                }
                 parts.push(self.lower_expr(k, env));
             }
         }

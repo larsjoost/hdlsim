@@ -487,6 +487,7 @@ mod tests {
             real_ranges: Vec::new(),
             res_fn: None,
             dims: Vec::new(),
+            is_vhdl: false,
         }
     }
 

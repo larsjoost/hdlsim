@@ -14,7 +14,7 @@
 //! same pattern as `sim/ckpt.rs`.
 
 use super::nba_merge::NbaTxn;
-use super::{fit_width, lhs_sig, truthy, Control, Ev, Frame, Simulator, StmtMeta};
+use super::{lhs_sig, truthy, Control, Ev, Frame, Simulator, StmtMeta};
 use crate::events::{MessageSeverity, SimEvent};
 use hdl_ir::fmt_time;
 use hdl_ir::value::Value;
@@ -392,16 +392,7 @@ impl Simulator {
         let v = self.eval_expr(rhs, None);
         let t = self.eval_expr(delay, None).to_u64().unwrap_or(0);
         if t == 0 {
-            // Memory-backed target: keep full width, see Stmt::Assign.
-            if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
-                let w = self.flat.signals[sig as usize].width;
-                let v = self.convert_for_target(lhs, rhs, v, None);
-                self.nba
-                    .push(NbaTxn::Nba(sig, fit_width(v, w), self.cur_proc));
-            } else {
-                let lhs = self.concretize_target(lhs);
-                self.nba_apply_later(lhs, v);
-            }
+            self.nba_assign_scalar(lhs, rhs, v);
         } else if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
             let w = self.flat.signals[sig as usize].width;
             let v = self.convert_for_target(lhs, rhs, v, None);
@@ -412,7 +403,7 @@ impl Simulator {
             // swallowed pulses (transport skips pulse rejection).
             let reject = if transport { 0 } else { t };
             self.delete_pending_nba(sig, new_time, reject, self.cur_proc);
-            let fv = fit_width(v, w);
+            let fv = self.sig_fit_width(v, w, sig as usize);
             self.push_time_event(new_time, Ev::Nba(sig, fv, self.cur_proc));
         } else {
             let lhs = self.concretize_target(lhs);
@@ -465,6 +456,24 @@ impl Simulator {
         Control::Done
     }
 
+    /// Assign `v` to a scalar signal target through the NBA region, or —
+    /// for a memory-backed target — route the write through the expression
+    /// path (see [`Self::stmt_assign_nba`], which shares this body).
+    fn nba_assign_scalar(&mut self, lhs: &Expr, rhs: &Expr, v: Value) {
+        if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
+            let w = self.flat.signals[sig as usize].width;
+            let v = self.convert_for_target(lhs, rhs, v, None);
+            self.nba.push(NbaTxn::Nba(
+                sig,
+                self.sig_fit_width(v, w, sig as usize),
+                self.cur_proc,
+            ));
+        } else {
+            let lhs = self.concretize_target(lhs);
+            self.nba_apply_later(lhs, v);
+        }
+    }
+
     /// The NBA arm of [`Self::stmt_assign`]: a memory-backed signal must not
     /// take the scalar NBA fast path — `vals` holds only the element width,
     /// so `v.resize(w)` would truncate a whole-array RHS
@@ -472,17 +481,7 @@ impl Simulator {
     /// `mem_distribute` ever sees it. Route it through the expression path,
     /// which distributes across words.
     fn stmt_assign_nba(&mut self, lhs: &Expr, rhs: &Expr, v: Value) {
-        if let Some(sig) = lhs_sig(lhs).filter(|&s| !self.is_mem[s as usize]) {
-            let w = self.flat.signals[sig as usize].width;
-            let v = self.convert_for_target(lhs, rhs, v, None);
-            self.nba
-                .push(NbaTxn::Nba(sig, fit_width(v, w), self.cur_proc));
-        } else {
-            // Memory/part write with NBA: capture the target
-            // address now, apply in the NBA region.
-            let lhs = self.concretize_target(lhs);
-            self.nba_apply_later(lhs, v);
-        }
+        self.nba_assign_scalar(lhs, rhs, v);
     }
 
     fn stmt_proc_cont_assign(&mut self, lhs: &Expr, rhs: &Expr) -> Control {

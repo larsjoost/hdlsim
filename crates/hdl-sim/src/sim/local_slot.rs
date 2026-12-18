@@ -5,7 +5,7 @@
 //! signal formal (out/inout) onto the caller's actual signal.
 
 use super::nba_merge::NbaTxn;
-use super::{fit_width, lhs_sig, Frame, Simulator};
+use super::{lhs_sig, Frame, Simulator};
 use hdl_ir::elab::FlatSigId;
 use hdl_ir::value::{Value, VX};
 use hdl_ir::{ArgMode, Expr};
@@ -181,7 +181,7 @@ pub(super) fn forward_signal_formal_nba(sim: &mut Simulator, pid: u32, lhs: &Exp
             .push(NbaTxn::NbaExpr(target, v.clone(), sim.cur_proc));
     } else {
         let w = sim.flat.signals[sig as usize].width;
-        let fv = fit_width(v.clone(), w);
+        let fv = sim.sig_fit_width(v.clone(), w, sig as usize);
         sim.nba.push(NbaTxn::Nba(sig, fv, sim.cur_proc));
     }
 }

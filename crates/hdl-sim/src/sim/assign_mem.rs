@@ -32,7 +32,7 @@ impl Simulator {
         }
         let n = self.mems[sig].len();
         let total = w * n;
-        let flat = super::fit_width(v, total);
+        let flat = self.sig_fit_width(v, total, sig);
         for i in 0..n {
             let el = flat.slice(total - 1 - i * w, total - (i + 1) * w);
             if self.mems[sig][i] != el {
