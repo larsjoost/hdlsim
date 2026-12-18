@@ -173,7 +173,9 @@ impl<'a> Lower<'a> {
                 // `r.field(…)` / a slice of it: the field's declared
                 // signedness answers (e.g. `conv_signed(a.mantissa(0 TO
                 // 16), w)` over an `unsigned` field must zero-extend).
-                Expr::Sel { .. } => self.sel_field_signed(&args[0]).unwrap_or(true),
+                // An untrackable Sel shape falls back to the vendor's
+                // untyped-source rule: zero-extend.
+                Expr::Sel { .. } => self.sel_field_signed(&args[0]).unwrap_or(false),
                 _ => true,
             };
             return Some(Expr::Resize {
@@ -183,6 +185,67 @@ impl<'a> Lower<'a> {
             });
         }
         None
+    }
+
+    /// Static type of a signal, if tracked (`sig_type` name → `types`).
+    fn sig_kind(&self, s: &SigId) -> Option<TypeInfo> {
+        let tn = self.sig_type.get(s)?;
+        self.types.get(tn).cloned()
+    }
+
+    /// Mixed vector×integer `*`: one side is an integer operand (a literal —
+    /// the universal-integer slot in VHDL lowering — or a 32-bit integer
+    /// signal/constant) and the other a vector signal. The vendor's
+    /// `*"(vector, integer)` overload returns the vector's own length
+    /// (`conv_integer(l) * r` then `conv_signed(.., l'length)`), so the
+    /// kernel's widened L+R+1 product must be trimmed to that width —
+    /// otherwise a mismatched-length assignment keeps the HIGH bits of a
+    /// product width the vendor never produced (tb_multi_phase_generator:
+    /// `phase_increment_i * channel` landed 0). Integer×integer muls keep
+    /// the widened product: `conv_unsigned(16#11111111# * (i+1), 32)` trims
+    /// value-wise at the conversion.
+    pub(super) fn wrap_mixed_int_mul(&self, op: BinOp, l: &Expr, r: &Expr) -> Option<Expr> {
+        if op != BinOp::Mul {
+            return None;
+        }
+        let int_side = |e: &Expr| match e {
+            Expr::Lit(_) => true,
+            // Integer constants fold to a signedness-marked literal
+            // (`G_MAX_SHIFT` → Signed{Lit(16)}); the arith-sign walk never
+            // marks a bare literal (sel_field_signed answers None for it),
+            // so Signed{Lit} is unambiguously the integer-constant fold.
+            Expr::Signed(inner) if matches!(&**inner, Expr::Lit(_)) => true,
+            Expr::Sig(s) => matches!(self.sig_kind(s), Some(TypeInfo::Integer { .. })),
+            _ => false,
+        };
+        let vec_side = |e: &Expr| match e {
+            Expr::Sig(s) => matches!(self.sig_kind(s), Some(TypeInfo::Vector { .. })),
+            _ => false,
+        };
+        let v = if int_side(l) && vec_side(r) {
+            r
+        } else if int_side(r) && vec_side(l) {
+            l
+        } else {
+            return None;
+        };
+        let Expr::Sig(id) = v else {
+            return None;
+        };
+        let width = (*self.sig_width.get(id)?).max(1);
+        let signed = match self.sig_kind(id) {
+            Some(TypeInfo::Vector { signed }) => signed,
+            _ => self.sig_signed.get(id).copied().unwrap_or(false),
+        };
+        Some(Expr::Resize {
+            e: Box::new(Expr::Bin {
+                op: BinOp::Mul,
+                l: Box::new(l.clone()),
+                r: Box::new(r.clone()),
+            }),
+            width,
+            signed,
+        })
     }
 
     /// Mark arithmetic operands of signed static type with the `Signed`
@@ -216,33 +279,86 @@ impl<'a> Lower<'a> {
     pub(super) fn sel_field_signed(&self, e: &Expr) -> Option<bool> {
         // Walk the Sel chain down to its record `Sig` base: `r.f(0 TO n)`
         // lowers to a slice Sel over the field-select Sel, and the FIELD
-        // is identified by the innermost Sel's exact bit window.
+        // is identified by the innermost Sel's exact bit window. An
+        // array-element select in between (`arr(i).field`) lowers to a
+        // Sel over an `Idx`; the window stays element-relative, so the
+        // walk continues through `Idx` and classifies against the
+        // array's element record type.
         let mut cur = e;
         loop {
             let Expr::Sel { e: base, msb, lsb } = cur else {
                 return None;
             };
-            if let Expr::Sig(s) = &**base {
-                let tn = self.sig_rec.get(s)?;
-                let TypeInfo::Record { fields, .. } = self.types.get(tn)? else {
-                    return None;
-                };
-                let env = HashMap::new();
-                let m = self.ce_env(msb, &env)?.to_u64()? as i64;
-                let l = self.ce_env(lsb, &env)?.to_u64()? as i64;
-                let total: i64 = fields.iter().map(|f| f.1 as i64).sum();
-                let mut hi = total - 1;
-                for (_, w, signed) in fields {
-                    let lo = hi - *w as i64 + 1;
-                    if m == hi && l == lo {
-                        return Some(*signed);
+            match &**base {
+                Expr::Sig(s) => {
+                    match self.sig_rec.get(s) {
+                        Some(tn) => match self.types.get(tn) {
+                            Some(TypeInfo::Record { fields, .. }) => {
+                                return self.field_signed_in(fields, msb, lsb)
+                            }
+                            _ => return None,
+                        },
+                        // A slice of a bare (non-record) signal keeps the
+                        // signal's own declared signedness: `u(0 TO n)`
+                        // over an `unsigned` signal is unsigned.
+                        None => return self.sig_signed.get(s).copied(),
                     }
-                    hi = lo - 1;
                 }
-                return None;
+                // A slice over a field select (`r.f(0 TO n)`) lowers to
+                // a slice Sel wrapping the field-select Sel; the inner
+                // field select's window already identifies the field,
+                // so continue the walk and classify on it.
+                Expr::Sel { .. } => cur = base,
+                Expr::Idx { e: arr, .. } => {
+                    if let Expr::Sig(s) = &**arr {
+                        // An array-of-records element select: the element
+                        // record type comes from `sig_elem_rec` (recorded
+                        // at the declaration); a record base (`sig_rec`)
+                        // means the Idx sat inside another field select.
+                        let tn = match self.sig_elem_rec.get(s) {
+                            Some(tn) => tn.clone(),
+                            None => {
+                                let an = self.sig_rec.get(s)?;
+                                let TypeInfo::Array { elem_name, .. } = self.types.get(an)? else {
+                                    return None;
+                                };
+                                elem_name.clone()?
+                            }
+                        };
+                        let TypeInfo::Record { fields, .. } = self.types.get(&tn)? else {
+                            return None;
+                        };
+                        return self.field_signed_in(fields, msb, lsb);
+                    }
+                    cur = arr;
+                }
+                _ => return None,
             }
-            cur = base;
         }
+    }
+
+    /// Which field of `fields` (packed first-declared = MSB) covers the
+    /// exact `msb/lsb` window, and its declared signedness. `None` when
+    /// the window matches no field — the caller falls back.
+    fn field_signed_in(
+        &self,
+        fields: &[(String, usize, bool)],
+        msb: &Expr,
+        lsb: &Expr,
+    ) -> Option<bool> {
+        let env = HashMap::new();
+        let m = self.ce_env(msb, &env)?.to_u64()? as i64;
+        let l = self.ce_env(lsb, &env)?.to_u64()? as i64;
+        let total: i64 = fields.iter().map(|f| f.1 as i64).sum();
+        let mut hi = total - 1;
+        for (_, w, signed) in fields {
+            let lo = hi - *w as i64 + 1;
+            if m == hi && l == lo {
+                return Some(*signed);
+            }
+            hi = lo - 1;
+        }
+        None
     }
 
     /// `resize(x, w)` — signedness inherited from the operand — and

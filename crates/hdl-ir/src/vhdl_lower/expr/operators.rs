@@ -46,6 +46,9 @@ impl<'a> Lower<'a> {
             // Arithmetic operands of signed static type carry the flag (convert.rs).
             let op = self.short_circuit_logical(op, &op_text, &le, &re);
             let (le, re) = self.mark_arith_operands(op, le, re);
+            if let Some(wrapped) = self.wrap_mixed_int_mul(op, &le, &re) {
+                return wrapped;
+            }
             self.mark_signed_compare(op, le, re)
         } else {
             Expr::Lit(Value::x(1))
