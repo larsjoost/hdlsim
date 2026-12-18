@@ -197,7 +197,11 @@ impl super::Parser<'_> {
         if self.at_punct('-') || self.at_punct('+') {
             self.start(SyntaxKind::UnaryExpr);
             self.bump();
-            self.parse_unary();
+            // LRM 1076 §7.2 grammar: `simple_expression ::= [sign] term` —
+            // the sign prefixes a *term*, so `**` (and `*`, `/`, mod, rem)
+            // bind tighter than unary ±: `- 2 ** 4` is −(2**4) = −16, not
+            // (−2)**4 = 16. Parse the operand at the multiplying level.
+            self.parse_expr_prec(5);
             self.builder.finish_node();
         } else if self.peek_text() == "?" && self.peek2_text() == "?" {
             // VHDL-2008 condition operator `??x` (boolean conversion).
