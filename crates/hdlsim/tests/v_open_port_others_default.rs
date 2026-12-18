@@ -36,6 +36,9 @@ fn run_probe() -> (String, String, bool) {
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
         .args(["run", "--top", "others_default_open_tb"])
+        // Bounded run: the tb's std.env.finish ends it at 20 ns; the wall
+        // cap only guards against a pathological hang failing the suite.
+        .args(["--max-time", "10us", "--max-wall", "60s"])
         .arg(&f)
         .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .output()

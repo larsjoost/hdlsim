@@ -92,6 +92,6 @@ BEGIN
       REPORT "open-others-default: captured " & to_string(q_o) & ", expected 01"
       SEVERITY failure;
     REPORT "open-others-default: captured " & to_string(q_o);
-    WAIT;
+    std.env.finish;                     -- the clock loops forever: end the tb
   END PROCESS;
 END ARCHITECTURE sim;
