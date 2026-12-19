@@ -47,14 +47,14 @@ fn search_roots_resolve_units_outside_libraries_with_hint() {
     // No libraries registered; the project root is only a search root.
     mgr.add_search_root(&dir);
     let mut design = Design::default();
-    // Miss: found by searching the project roots, with a W0502 hint.
+    // Miss: found by searching the project roots, with a W0702 hint.
     assert!(mgr.resolve(&mut design, "my_pkg").unwrap());
     assert!(design.packages.contains_key("my_pkg"));
     let warned = mgr
         .diags()
         .items
         .iter()
-        .any(|d| d.code == "W0502" && d.message.contains("hdlsim init"));
+        .any(|d| d.code == "W0702" && d.message.contains("hdlsim init"));
     assert!(warned, "{:?}", mgr.diags().items);
     // Total miss: error names libraries, roots, and the remedy.
     let err = mgr.resolve(&mut design, "nope").unwrap_err();

@@ -3,7 +3,7 @@
 //! declaration), `ieee.numeric_std_unsigned` (transitive re-export of
 //! ieee.numeric_std plus `to_slv`), and `ieee_proposed.standard_additions`
 //! (decl-only `to_*` family; `to_string` of a real formats as decimal).
-//! All three used to warn W0501 (unresolved library unit) / misbehave.
+//! All three used to warn W0701 (unresolved library unit) / misbehave.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -37,8 +37,8 @@ fn std_context_numeric_std_unsigned_standard_additions_resolve() {
         stdout
     );
     assert!(
-        !stderr.contains("W0501"),
-        "standard units must resolve without W0501: {}",
+        !stderr.contains("W0701"),
+        "standard units must resolve without W0701: {}",
         stderr
     );
 }

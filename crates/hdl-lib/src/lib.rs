@@ -424,7 +424,7 @@ impl LibraryManager {
                 continue;
             }
             self.diags.push(Diagnostic::warning(
-                "W0501",
+                "W0701",
                 None,
                 format!("`use` of unresolved library unit '{unit}' has no effect: {msg}"),
             ));

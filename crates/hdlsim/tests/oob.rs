@@ -55,7 +55,7 @@ fn check_resolves_project_units_without_any_setup() {
     );
     assert!(stdout.contains("ok"), "{}{}", stdout, stderr);
     assert!(!stderr.contains("error["), "{}", stderr);
-    assert!(!stderr.contains("W0501"), "{}", stderr);
+    assert!(!stderr.contains("W0701"), "{}", stderr);
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn init_writes_hdlsim_ini_and_check_then_passes() {
 #[test]
 fn search_fallback_warns_when_unit_found_outside_libraries() {
     // With an explicit -L mapping, `work = .` is not auto-added; the unit in
-    // rtl/ is then found by the project search, with a W0502 hint.
+    // rtl/ is then found by the project search, with a W0702 hint.
     let dir = make_project("search");
     std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
     std::fs::write(dir.join("elsewhere/x.v"), "// empty\n").unwrap();
@@ -120,7 +120,7 @@ fn search_fallback_warns_when_unit_found_outside_libraries() {
         stderr
     );
     assert!(stdout.contains("ok"), "{}{}", stdout, stderr);
-    assert!(stderr.contains("W0502"), "{}", stderr);
+    assert!(stderr.contains("W0702"), "{}", stderr);
     assert!(stderr.contains("hdlsim init"), "{}", stderr);
     assert!(
         stderr.contains("rtl/my_pkg.vhd") || stderr.contains("rtl\\my_pkg.vhd"),

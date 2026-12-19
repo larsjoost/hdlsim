@@ -369,7 +369,7 @@ a library named after it) and Xilinx auto-detection via `HDLSIM_XILINX_LIBS`,
 ...). Without any config, hdlsim already indexes the current directory as
 `work`, auto-detects those Xilinx roots, and falls back to searching the
 project (plus any `-S DIR` search roots) for unknown units (warning
-`W0502`/`W0501` tells you to run `hdlsim init` or add `-L name=dir`).
+`W0702`/`W0701` tells you to run `hdlsim init` or add `-L name=dir`).
 Resolution is by design-unit name across all libraries, so `library X;`
 clauses in sources never need to match the ini names. Library-wide
 `use lib.all;` compiles every unit of library `lib`. The config is found by
