@@ -132,6 +132,18 @@ pub fn apply_global_args(
                     std::process::exit(2);
                 }
             });
+        } else if a == "--transcript-format" || a.starts_with("--transcript-format=") {
+            let v = flag_value(args, &mut i, a, "--transcript-format");
+            hdl_sim::set_transcript_format(match v.as_str() {
+                "human" => hdl_sim::TranscriptFormat::Human,
+                "json" => hdl_sim::TranscriptFormat::Json,
+                _ => {
+                    eprintln!(
+                        "error: invalid value '{v}' for '--transcript-format' (expected human|json)"
+                    );
+                    std::process::exit(2);
+                }
+            });
         } else if !parse_run_option(a, args, &mut i, &mut ro) {
             rest.push(a.clone());
             i += 1;

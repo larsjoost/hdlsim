@@ -73,6 +73,10 @@ impl Observer for Transcript {
         false
     }
     fn on_event(&mut self, ev: &SimEvent) {
+        if hdl_sim::transcript_json() {
+            self.on_event_json(ev);
+            return;
+        }
         // `color_enabled` is only consulted for message lines: with the
         // default color mode it reads NO_COLOR and probes the terminal per
         // call, and this observer sees one event per timestamp — hoisting
@@ -113,5 +117,55 @@ impl Observer for Transcript {
         }
         // TestFailed is not printed here: its text also arrives as a
         // Message (colorized above) — printing both would duplicate it.
+    }
+}
+
+impl Transcript {
+    /// JSON Lines rendering of transcript events: one object per line, so
+    /// agents can parse run output without scraping prose or stripping ANSI.
+    /// The JSON writers live in `transcript_json` — this dispatches to them.
+    fn on_event_json(&mut self, ev: &SimEvent) {
+        match ev {
+            SimEvent::Message {
+                text,
+                time_fs,
+                span,
+                severity,
+                scope,
+            } => {
+                let loc = span.map(|sp| span_loc(&self.db, sp));
+                let sev = severity.map(|s| s.name()).unwrap_or("note");
+                println!(
+                    "{}",
+                    super::transcript_json::message_event(
+                        *time_fs,
+                        sev,
+                        text,
+                        loc.as_deref(),
+                        scope.as_deref(),
+                    )
+                );
+            }
+            SimEvent::TestFailed {
+                text,
+                time_fs,
+                span,
+                scope,
+            } => {
+                let loc = span.map(|sp| span_loc(&self.db, sp));
+                println!(
+                    "{}",
+                    super::transcript_json::failure_event(
+                        *time_fs,
+                        text,
+                        loc.as_deref(),
+                        scope.as_deref(),
+                    )
+                );
+            }
+            _ => {}
+        }
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
     }
 }
