@@ -80,11 +80,13 @@ impl<'a> Lower<'a> {
             assigns: Vec::new(),
             processes: Vec::new(),
             functions: Vec::new(),
+            proc_dyn_locals: Vec::new(),
             instances: Vec::new(),
             time_unit_fs: self.time_unit_fs,
             time_precision_fs: self.time_precision_fs,
             is_vhdl: false,
             real_ranges: HashMap::new(),
+            elem_dims: HashMap::new(),
             sig_dims_debug: None,
         };
         // The name map is per-module: without this, a declaration in the second

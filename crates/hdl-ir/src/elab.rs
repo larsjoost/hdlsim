@@ -23,6 +23,7 @@ mod funcs;
 mod generics;
 mod inst;
 mod inst_bind;
+pub(in crate::elab) mod inst_conn;
 mod params;
 mod remap;
 mod resolve_targets;
@@ -161,6 +162,19 @@ pub struct Flat {
     pub functions: Vec<FlatFunc>,
     pub scopes: Vec<Scope>,
     pub top_scope: ScopeId,
+    /// Flat signal id → per-dim (low, count) of ONE element of an
+    /// array-of-array (mem) signal (see `ModuleIr::elem_dims`), for
+    /// `bind_connected_port`: a port bound to a mem-word element adopts
+    /// the element's index shape on its bridge (an unconstrained port
+    /// records none, and the child's runtime dim reads would answer 0).
+    #[serde(skip)]
+    pub elem_dims: HashMap<FlatSigId, Vec<(i64, usize)>>,
+    /// Flat signal ids of process-local variables with runtime-valued array
+    /// constraints (see `ModuleIr::proc_dyn_locals`), with their remapped
+    /// `(bit-width expr, init expr)`, in registration order. The simulator
+    /// folds the width once at startup and re-evaluates the init over it.
+    #[serde(skip)]
+    pub proc_dyn_locals: Vec<(FlatSigId, Expr, Option<Expr>)>,
 }
 
 /// Elaborate `design` with `top` as the root. Params use defaults (overrides are applied per-instance during instantiation by the lowerer). Resolution seam: when elaboration meets a design unit that is not in the `Design` yet, it asks the resolver to compile/load it into `design` (e.g. by searching libraries). Returns `Ok(true)` if the unit is now available and elaboration should retry.
@@ -476,6 +490,8 @@ mod tests {
             instances: vec![],
             time_unit_fs: 1000,
             is_vhdl: false,
+            elem_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             real_ranges: HashMap::new(),
             sig_dims_debug: None,
             time_precision_fs: 1_000_000,

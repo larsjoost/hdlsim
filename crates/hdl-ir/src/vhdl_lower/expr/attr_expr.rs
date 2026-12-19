@@ -190,21 +190,14 @@ impl<'a> Lower<'a> {
 
     /// `name'attr` — only 'length/'high/'low/'range supported statically.
     pub(super) fn lower_attr(&mut self, e: &SyntaxNode) -> Expr {
+        let Some((bn, attr)) = self.attr_parts(e) else {
+            return Expr::Lit(Value::x(1));
+        };
         let kids = real_children(e);
-        let base = kids.iter().find(|k| k.kind() == SyntaxKind::Name);
-        let attr = kids
-            .iter()
-            .rfind(|k| k.kind() == SyntaxKind::Ident)
-            .map(|k| self.kw(k));
-        let Some(attr) = attr else {
-            return Expr::Lit(Value::x(1));
-        };
-        let Some(b) = base else {
-            return Expr::Lit(Value::x(1));
-        };
-        let bn = self.text(b);
         match attr.as_str() {
-            "length" | "high" | "low" | "left" | "right" => self.obj_dim_attr(&bn, &attr),
+            "length" | "high" | "low" | "left" | "right" => {
+                self.lower_bound_attr(&kids, &bn, &attr)
+            }
             // `s'range` in expression position is only meaningful in a
             // for-spec (handled there); as a value it is X.
             "range" | "reverse_range" => Expr::Lit(Value::x(32)),
@@ -219,19 +212,7 @@ impl<'a> Lower<'a> {
             // `sig'last_value` — value before the current delta.
             "last_value" => self.prev_attr(e, &bn, &attr),
             // `sig'delayed(T)` — value at time T ago: a $delayed call.
-            "delayed" => {
-                let kids = real_children(e);
-                let arg = kids.iter().rev().find(|k| is_expr_node(k.kind())).cloned();
-                let t = arg
-                    .map(|a| self.lower_expr(&a, &self.consts.clone()))
-                    .unwrap_or_else(|| Expr::Lit(Value::from_u64(64, 0)));
-                let sig = self.sig_id(&bn).unwrap_or(0);
-                Expr::Call {
-                    name: "$delayed".into(),
-                    args: vec![Expr::Sig(sig), t],
-                    shapes: Vec::new(),
-                }
-            }
+            "delayed" => self.delayed_attr(e, &bn),
             // `sig'stable` — no event this delta: NOT (rising OR falling).
             "stable" => self.stable_attr(e, &bn, &attr),
             // `sig'event` — true on any value change of sig this delta:
@@ -248,89 +229,60 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// `s'length` / `s'high` / `s'low` / `s'left` / `s'right` — fold from
-    /// the object's recorded dims, the signal's shape, a record field's
-    /// offset, a field/slice alias, or finally the type mark.
-    fn obj_dim_attr(&mut self, bn: &str, attr: &str) -> Expr {
-        // Constants/generics: the object's recorded dims (decl
-        // constraint or initializer shape) fold the attribute
-        // even when the type mark is unconstrained. Checked
-        // before the signal path: generic names also sit in
-        // the signal table carrying only their packed slot
-        // width, which would fold `s'length` of a string
-        // generic to 1.
-        if let Some(ex) = self.obj_attr_expr(bn, attr) {
-            return ex;
-        }
-        // Statically known for signals: arrays → element count
-        // (mem depth), vectors → bit width.
-        if let Some(id) = self.sig_id(bn) {
-            return self.sig_dim_attr(id, attr);
-        }
-        // `sig.field[.field...]'length` — record field select on a
-        // record-typed signal/port or record alias: the field's
-        // packed width (first field = MSB).
-        if let Some((b0, rest)) = bn.split_once('.') {
-            if let Some(ex) = self.record_field_attr(b0, rest, attr) {
+    /// The attribute's base object name and attribute identifier.
+    fn attr_parts(&self, e: &SyntaxNode) -> Option<(String, String)> {
+        let kids = real_children(e);
+        let base = kids.iter().find(|k| k.kind() == SyntaxKind::Name)?;
+        let attr = kids
+            .iter()
+            .rfind(|k| k.kind() == SyntaxKind::Ident)
+            .map(|k| self.kw(k))?;
+        Some((self.text(base), attr))
+    }
+
+    /// The dimension-bound arm of [`Self::lower_attr`]:
+    /// `base(idx…)'length(n)` — the attribute applies to the postfix
+    /// read's ELEMENT type, not the base object: walk the base's type one
+    /// array level per index group and fold the bound from that element
+    /// type's static dims.
+    fn lower_bound_attr(&mut self, kids: &[SyntaxNode], bn: &str, attr: &str) -> Expr {
+        if let (Some(np), Some(ap)) = (
+            kids.iter().position(|k| k.kind() == SyntaxKind::Name),
+            kids.iter().rposition(|k| k.kind() == SyntaxKind::Ident),
+        ) {
+            let dim = kids[ap + 1..]
+                .iter()
+                .find(|k| is_expr_node(k.kind()))
+                .map(|d| self.lower_expr(d, &HashMap::new()))
+                .and_then(|de| self.ce_env(&de, &HashMap::new()))
+                .and_then(|v| v.to_u64())
+                .unwrap_or(1) as usize;
+            let suffix: Vec<&SyntaxNode> = kids[np + 1..ap].iter().collect();
+            if let Some(ex) = self.elem_dim_attr(bn, &suffix, attr, dim) {
                 return ex;
             }
         }
-        // `alias'length` where the alias targets a field/slice
-        // select with literal bounds.
-        if let Some(ex) = self.alias_sel_attr(bn, attr) {
-            return ex;
-        }
-        // Constants/generics: the object's recorded dims
-        // (decl constraint or initializer shape) fold the
-        // attribute even when the type mark is unconstrained.
-        if let Some(ex) = self.obj_attr_expr(bn, attr) {
-            return ex;
-        }
-        // Type marks and subtypes: `integer'high`, `my_arr'length`, ...
-        self.type_attr(bn, attr)
+        // The bare-object flow stays with obj_dim_attr: its SigAttr form is
+        // answered by the const-eval frame AND the runtime shape bind, so
+        // `formal'length` inside a function folds in const-eval too (a shape
+        // slot read here would X — const-eval binds no shape slots). The
+        // per-dim slot reads live in attr_dim_call's explicit-dim form only.
+        self.obj_dim_attr(bn, attr)
     }
 
-    /// `sig.field[.field...]'length` / `'high` / `'low` / `'left` / `'right`
-    /// — record field select on a record-typed signal/port, record alias,
-    /// or record-typed constant/generic root. `high`/`low`/`left`/`right`
-    /// fold to the field's bit-window positions; `'length` folds to the
-    /// element count for an array-typed field (LRM: 'length of an array is
-    /// its element count — a `string(1 to 8)` field is 8, not its 64 packed
-    /// bits). `None` falls through.
-    fn record_field_attr(&self, b0: &str, rest: &str, attr: &str) -> Option<Expr> {
-        let path: Vec<&str> = rest.split('.').collect();
-        let tn = self
-            .sig_id(b0)
-            .and_then(|i| self.sig_rec.get(&i).cloned())
-            .or_else(|| self.alias_rec.get(b0).cloned())
-            .or_else(|| self.const_record_ty_of(b0))?;
-        let (lsb, w) = self.record_field_offset(&tn, &path)?;
-        let v = match attr {
-            "length" => self.record_field_elem_count(&tn, &path).unwrap_or(w as u64),
-            "high" | "left" => (lsb + w - 1) as u64,
-            _ => lsb as u64, // low | right
-        };
-        Some(Expr::Lit(Value::from_u64(32, v)))
-    }
-
-    /// `alias'length` where the alias targets a field/slice
-    /// select with literal bounds. `None` falls through.
-    fn alias_sel_attr(&self, bn: &str, attr: &str) -> Option<Expr> {
-        let (msb, lsb) = match self.aliases.get(&bn.to_ascii_lowercase()) {
-            Some(Expr::Sel { msb, lsb, .. }) => (msb, lsb),
-            _ => return None,
-        };
-        if let (Some(m), Some(l)) = (self.ce(msb), self.ce(lsb)) {
-            if let (Some(m), Some(l)) = (m.to_u64(), l.to_u64()) {
-                let v = match attr {
-                    "length" => (m as i64 - l as i64).unsigned_abs() + 1,
-                    "high" | "left" => m,
-                    _ => l, // low | right
-                };
-                return Some(Expr::Lit(Value::from_u64(32, v)));
-            }
+    /// `sig'delayed(T)` — value at time T ago: a `$delayed` call.
+    fn delayed_attr(&mut self, e: &SyntaxNode, bn: &str) -> Expr {
+        let kids = real_children(e);
+        let arg = kids.iter().rev().find(|k| is_expr_node(k.kind())).cloned();
+        let t = arg
+            .map(|a| self.lower_expr(&a, &self.consts.clone()))
+            .unwrap_or_else(|| Expr::Lit(Value::from_u64(64, 0)));
+        let sig = self.sig_id(bn).unwrap_or(0);
+        Expr::Call {
+            name: "$delayed".into(),
+            args: vec![Expr::Sig(sig), t],
+            shapes: Vec::new(),
         }
-        None
     }
 
     /// `sig'quiet` = no event this delta.
@@ -464,44 +416,4 @@ impl<'a> Lower<'a> {
         }
         None
     }
-
-    /// Array attributes with an explicit dimension — `A'length(1)`,
-    /// `A'high(2)` (LRM 1076 §5.2.1) arrive as Call(Attr(prefix, attr),
-    /// [dim]). Fold when the dimension's bounds are statically known
-    /// (signals, constants/generics with known dims, array types and
-    /// subtypes); otherwise X.
-    fn attr_dim_call(
-        &mut self,
-        kids: &[SyntaxNode],
-        ap: usize,
-        ak: &[SyntaxNode],
-        env: &HashMap<String, Value>,
-        attr_name: &str,
-    ) -> Option<Expr> {
-        let arg = kids
-            .iter()
-            .enumerate()
-            .find(|(i, k)| *i != ap && is_expr_node(k.kind()))
-            .map(|(_, k)| k)?;
-        let dim_e = self.lower_expr(arg, env);
-        let dim = self.ce(&dim_e).and_then(|v| v.to_u64()).unwrap_or(1).max(1) as usize;
-        let base = ak
-            .iter()
-            .find(|k| k.kind() == SyntaxKind::Name)
-            .map(|k| self.kw(k))
-            .unwrap_or_default();
-        if let Some(v) = self.attr_dim_value(&base, attr_name, dim) {
-            if attr_name == "ascending" {
-                return Some(Expr::Lit(Value::from_u64(1, v)));
-            }
-            return Some(Expr::Lit(Value::from_u64(32, v)));
-        }
-        Some(Expr::Lit(Value::x(if attr_name == "ascending" {
-            1
-        } else {
-            32
-        })))
-    }
-
-    // `type'val(x)` / `type'pos(x)` folds live in `attr_pos.rs`.
 }

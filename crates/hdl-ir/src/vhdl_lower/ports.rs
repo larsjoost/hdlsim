@@ -195,31 +195,66 @@ impl<'a> Lower<'a> {
                 self.sig_elem_rec.insert(id, en);
                 self.sig_arr_type.insert(id, tn.clone());
             }
-            if let Some(TypeInfo::Array { dims, .. }) = self.types.get(&tn) {
-                if !dims.is_empty() {
-                    let d = match constraint {
-                        Some(c) => self.constraint_dims(c),
-                        None => dims.clone(),
-                    };
-                    self.sig_dims.insert(id, d);
-                } else if let Some(td) = self.type_dims.get(&tn).cloned() {
-                    // Vector subtype carrying its own range
-                    // (`subtype r is slv(0 to W-1)`).
-                    self.sig_dims.insert(id, td);
-                } else if let Some(c) = constraint {
-                    // Unconstrained array base with an inline object
-                    // constraint: the dims belong to the object (see
-                    // the signal-decl site for the 1-D caveat).
-                    if !self.text(c).contains("<>") {
-                        let cd = self.constraint_dims(c);
-                        if !cd.is_empty() {
-                            self.set_sig_dims_from_constraint(id, cd, name);
-                        }
-                    }
-                }
+            let dims = self.array_type_dims(&tn);
+            if !dims.is_empty() {
+                self.port_array_dims(id, name, constraint, &tn, &dims);
             } else if let Some(td) = self.type_dims.get(&tn).cloned() {
                 self.sig_dims.insert(id, td);
             }
+        }
+    }
+
+    /// The array-type arm of [`Self::port_shape_maps`]: record the port's
+    /// per-dim (lo, size) shape — from the constraint, the type's own
+    /// dims, or the type's carried range — and the array-of-array
+    /// element's index shape (see the signal-decl site in
+    /// `sig_array_dims`).
+    fn port_array_dims(
+        &mut self,
+        id: SigId,
+        name: &str,
+        constraint: Option<&SyntaxNode>,
+        tn: &str,
+        dims: &[(i64, usize)],
+    ) {
+        if !dims.is_empty() {
+            let d = match constraint {
+                Some(c) => self.constraint_dims(c),
+                None => dims.to_vec(),
+            };
+            self.sig_dims.insert(id, d);
+            self.port_elem_dims(id, tn);
+        } else if let Some(td) = self.type_dims.get(tn).cloned() {
+            // Vector subtype carrying its own range
+            // (`subtype r is slv(0 to W-1)`).
+            self.sig_dims.insert(id, td);
+        } else if let Some(c) = constraint {
+            // Unconstrained array base with an inline object
+            // constraint: the dims belong to the object (see
+            // the signal-decl site for the 1-D caveat).
+            if !self.text(c).contains("<>") {
+                let cd = self.constraint_dims(c);
+                if !cd.is_empty() {
+                    self.set_sig_dims_from_constraint(id, cd, name);
+                    self.port_elem_dims(id, tn);
+                }
+            }
+        }
+    }
+
+    /// The array-typed element's own index shape (array-of-array port;
+    /// see the signal-decl site in `sig_array_dims`).
+    fn port_elem_dims(&mut self, id: SigId, tn: &str) {
+        if let Some(ed) = self.type_elem_dims.get(tn) {
+            self.sig_elem_dims.insert(id, ed.clone());
+        }
+    }
+
+    /// The array type's own dims under `tn`, or empty.
+    fn array_type_dims(&self, tn: &str) -> Vec<(i64, usize)> {
+        match self.types.get(tn) {
+            Some(TypeInfo::Array { dims, .. }) => dims.clone(),
+            _ => Vec::new(),
         }
     }
 }

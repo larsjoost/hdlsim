@@ -431,6 +431,8 @@ mod tests {
     fn counter_module() -> ModuleIr {
         ModuleIr {
             name: "counter".to_string(),
+            elem_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             params: vec![ParamIr {
                 name: "WIDTH".to_string(),
                 default: Value::from_u64(8, 8),

@@ -4,9 +4,8 @@
 //! standards baseline.
 
 use super::funcs::flat_func_from;
-use super::inst_bind::{
-    apply_config_blocks, bind_child_params, push_wildcard_conns, shorthand_conn,
-};
+use super::inst_bind::{apply_config_blocks, bind_child_params};
+use super::inst_conn::{conn_base_name, conn_for, conn_index, const_bound, port_dir_kind};
 use super::*;
 
 use std::sync::Arc;
@@ -106,11 +105,33 @@ impl Flat {
             // Multi-dim shape for the runtime dim-shape reads (see
             // `bind_connected_port`).
             self.signals[id as usize].dims = s.dims.clone();
+            // Array-of-array signals: the element's own index shape, for
+            // the port bridge (see `Flat::elem_dims`).
+            if let Some(ed) = m.elem_dims.get(&s.name) {
+                self.elem_dims.insert(id, ed.clone());
+            }
             // Real-typed record fields decode as IEEE-754 in the simulator.
             if let Some(r) = m.real_ranges.get(&s.name) {
                 self.signals[id as usize].real_ranges = r.clone();
             }
             map.push(id);
+        }
+        // Process-local variables with runtime-valued array constraints
+        // (see `ModuleIr::proc_dyn_locals`): remap the recorded width/init
+        // expressions to flat ids, preserving registration order (a later
+        // variable's constraint may read an earlier one's `'length`).
+        for (name, wexpr, iexpr) in &m.proc_dyn_locals {
+            if let Some(i) = m.signals.iter().position(|s| &s.name == name) {
+                if let Some(&fid) = map.get(i) {
+                    if fid != FlatSigId::MAX {
+                        self.proc_dyn_locals.push((
+                            fid,
+                            remap_expr(wexpr, &map),
+                            iexpr.as_ref().map(|e| remap_expr(e, &map)),
+                        ));
+                    }
+                }
+            }
         }
         map
     }
@@ -210,6 +231,35 @@ impl Flat {
             bits.push(VX);
         }
         Some(Value::from_bits(bits))
+    }
+
+    /// Width estimate of a port actual over the parent's signal table, for
+    /// sizing the bridge signal. Only shapes elab can resolve exactly
+    /// (literals, mem-word element selects, literal field splices, concats
+    /// of those) grow the bridge; anything else returns 0 and leaves the
+    /// port's declared width in charge.
+    fn bridge_actual_width(&self, e: &Expr) -> usize {
+        match e {
+            Expr::Lit(v) => v.width(),
+            Expr::Real(_) => 64,
+            Expr::Idx { e: base, .. } => match &**base {
+                // A mem signal's element select reads one word.
+                Expr::Sig(s) if self.signals[*s as usize].mem.is_some() => {
+                    self.signals[*s as usize].width.max(1)
+                }
+                _ => 1,
+            },
+            Expr::Sel { msb, lsb, .. } => match (const_bound(msb), const_bound(lsb)) {
+                (Some(hi), Some(lo)) => hi.abs_diff(lo) + 1,
+                _ => 1,
+            },
+            Expr::Concat(parts) => parts
+                .iter()
+                .map(|p| self.bridge_actual_width(p))
+                .fold(0usize, usize::saturating_add),
+            Expr::Signed(e) | Expr::Resize { e, .. } => self.bridge_actual_width(e),
+            _ => 0,
+        }
     }
 
     /// A port with an actual: alias a plain signal actual (the child port
@@ -318,46 +368,7 @@ impl Flat {
                 map[port.sig as usize] = *ps;
             }
             _ => {
-                let imp_name = format!("{}.{}", where_, port.name);
-                // The hidden bridge signal inherits a real port's type
-                // marker: `port_dir_kind` alone would make it an integer
-                // object and the kernel's `convert_for_target` would
-                // quantize every f64 actual to an integer.
-                let psig = &m.signals[port.sig as usize];
-                let kind = if psig.kind == SigKind::Real {
-                    SigKind::Real
-                } else {
-                    port_dir_kind(port.dir)
-                };
-                // A simple (unconverted) association mirrors the actual in
-                // both directions, so the bridge must START at the actual's
-                // default value, not the port type's X default. A slice
-                // actual (`q => rec.phase`) otherwise lends the bridge's X
-                // init to the record field at the first settle wave,
-                // clobbering the field's LRM default init before the
-                // child's driver settles (designs assert on that transient).
-                let init = self.slice_actual_init(&expr, psig.width.max(1));
-                let imp = self.new_sig(
-                    imp_name,
-                    psig.width.max(1),
-                    kind,
-                    init,
-                    scope,
-                    psig.signed,
-                    psig.res_fn.clone(),
-                    m.is_vhdl,
-                );
-                // The bridge stands in for the port's whole object: a 2-D
-                // port bridged by an element-select actual would otherwise
-                // flatten to 1 element. Copy mem + dims as the open-port
-                // path does.
-                self.signals[imp as usize].mem = psig.mem;
-                self.signals[imp as usize].dims = psig.dims.clone();
-                // Record-typed port bridged by an expression: keep
-                // the real-field layout for field selects.
-                if let Some(r) = m.real_ranges.get(&m.signals[port.sig as usize].name) {
-                    self.signals[imp as usize].real_ranges = r.clone();
-                }
+                let imp = self.bridge_port_signal(m, port, &expr, scope, where_);
                 map[port.sig as usize] = imp;
                 match port.dir {
                     Dir::In => self.assigns.push(FlatAssign {
@@ -375,6 +386,82 @@ impl Flat {
                 }
             }
         }
+    }
+
+    /// Create the hidden bridge signal that stands in for a connected
+    /// (non-alias) port, sized and typed from the port and its actual.
+    fn bridge_port_signal(
+        &mut self,
+        m: &ModuleIr,
+        port: &PortIr,
+        expr: &Expr,
+        scope: ScopeId,
+        where_: &str,
+    ) -> FlatSigId {
+        // The hidden bridge signal inherits a real port's type
+        // marker: `port_dir_kind` alone would make it an integer
+        // object and the kernel's `convert_for_target` would
+        // quantize every f64 actual to an integer.
+        let psig = &m.signals[port.sig as usize];
+        let kind = if psig.kind == SigKind::Real {
+            SigKind::Real
+        } else {
+            port_dir_kind(port.dir)
+        };
+        // An unconstrained port's declared width is a placeholder
+        // (1 bit); the actual's shape is the real contract. Size
+        // the bridge from the widest of the two so the direction
+        // assigns don't truncate (e.g. an out port bound to a
+        // mem-word element actual: a 1-bit bridge would drop every
+        // bit past the first — same principle as
+        // `connect_indexed_port`'s widest-actual row sizing).
+        let bw = psig.width.max(self.bridge_actual_width(expr)).max(1);
+        // A simple (unconverted) association mirrors the actual in
+        // both directions, so the bridge must START at the actual's
+        // default value, not the port type's X default. A slice
+        // actual (`q => rec.phase`) otherwise lends the bridge's X
+        // init to the record field at the first settle wave,
+        // clobbering the field's LRM default init before the
+        // child's driver settles (designs assert on that transient).
+        let init = self.slice_actual_init(expr, bw);
+        let imp_name = format!("{}.{}", where_, port.name);
+        let imp = self.new_sig(
+            imp_name.clone(),
+            bw,
+            kind,
+            init,
+            scope,
+            psig.signed,
+            psig.res_fn.clone(),
+            m.is_vhdl,
+        );
+        // The bridge stands in for the port's whole object: a 2-D
+        // port bridged by an element-select actual would otherwise
+        // flatten to 1 element. Copy mem + dims as the open-port
+        // path does.
+        self.signals[imp as usize].mem = psig.mem;
+        self.signals[imp as usize].dims = psig.dims.clone();
+        // A mem-word element actual (`mv(j) => a`, `a` an
+        // unconstrained array-of-array port): the port's declared
+        // dims are a placeholder (empty); the element's own index
+        // shape is the real contract — the child's runtime
+        // dim-shape reads (`SigAttr` `dimK_*`) answer from the
+        // bridge, and without it every dim read folds to 0.
+        if psig.dims.is_empty() {
+            if let Expr::Idx { e, .. } = expr {
+                if let Expr::Sig(s) = &**e {
+                    if let Some(ed) = self.elem_dims.get(s) {
+                        self.signals[imp as usize].dims = ed.clone();
+                    }
+                }
+            }
+        }
+        // Record-typed port bridged by an expression: keep
+        // the real-field layout for field selects.
+        if let Some(r) = m.real_ranges.get(&m.signals[port.sig as usize].name) {
+            self.signals[imp as usize].real_ranges = r.clone();
+        }
+        imp
     }
 
     /// Lower the module's processes into flat processes, remapping signal
@@ -482,114 +569,4 @@ impl Flat {
         }
         Ok(())
     }
-
-    /// Expand `.name` shorthand and `.*` wildcards in an instance's port
-    /// connections against the parent's visible signals (SV LRM 23.3.2.4):
-    /// explicit connections win, everything else binds to the same-named
-    /// signal — an unmatched port is an error.
-    // One signature listing the expansion inputs; a params struct would just
-    // relocate the same fields (same rationale as `instantiate` above).
-    #[allow(clippy::too_many_arguments)]
-    fn resolve_conns(
-        &mut self,
-        design: &Design,
-        child_id: usize,
-        conns: &[Conn],
-        map: &[FlatSigId],
-        parent: &ModuleIr,
-        child_prefix: &str,
-        where_: &str,
-    ) -> Result<Vec<Conn>, String> {
-        let has = |c: &Conn| matches!(c, Conn::ByName(_) | Conn::Wildcard);
-        if !conns.iter().any(has) {
-            return Ok(conns
-                .iter()
-                .map(|c| match c {
-                    Conn::Named(n, e) => Conn::Named(n.clone(), remap_expr(e, map)),
-                    Conn::Positional(e) => Conn::Positional(remap_expr(e, map)),
-                    // Excluded by the `any` guard above; pass through unchanged.
-                    Conn::ByName(_) | Conn::Wildcard => c.clone(),
-                })
-                .collect());
-        }
-        // Parent in-scope signal names → flat ids (the parent's own ports
-        // alias their incoming nets, so they are in scope too).
-        let by_name: HashMap<&str, FlatSigId> = parent
-            .signals
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.name.as_str(), map[i]))
-            .collect();
-        let child = &design.modules[child_id];
-        let mut out: Vec<Conn> = Vec::new();
-        for c in conns {
-            match c {
-                Conn::ByName(n) => out.push(shorthand_conn(n, &by_name, where_)?),
-                Conn::Wildcard => {
-                    push_wildcard_conns(child, conns, &by_name, child_prefix, where_, &mut out)?
-                }
-                Conn::Named(n, e) => out.push(Conn::Named(n.clone(), remap_expr(e, map))),
-                Conn::Positional(e) => out.push(Conn::Positional(remap_expr(e, map))),
-            }
-        }
-        Ok(out)
-    }
-}
-
-/// Base name of a formal connection: strips any index/slice suffix
-/// (`i_data(0)` → `i_data`) so it matches the port name.
-fn conn_base_name(n: &str) -> &str {
-    let end = n.find('(').unwrap_or(n.len());
-    &n[..end]
-}
-
-/// The index part of an indexed formal (`i_data(0)` → `Some("0")`).
-fn conn_index(n: &str) -> Option<&str> {
-    let start = n.find('(')?;
-    let end = n.rfind(')')?;
-    if end > start + 1 {
-        Some(&n[start + 1..end])
-    } else {
-        None
-    }
-}
-
-fn conn_for<'a>(conns: &'a [Conn], ports: &[PortIr], i: usize) -> Option<&'a Expr> {
-    // Named connections match by name; positional fill in order.
-    let mut positional = 0;
-    for c in conns {
-        match c {
-            Conn::Named(n, e) => {
-                if ports.get(i).is_some_and(|p| p.name == conn_base_name(n)) {
-                    return Some(e);
-                }
-            }
-            Conn::Positional(e) => {
-                if positional == i {
-                    return Some(e);
-                }
-                positional += 1;
-            }
-            // Shorthand/wildcard conns are expanded to Named before the child
-            // is instantiated; treat any leftover as unconnected.
-            Conn::ByName(_) | Conn::Wildcard => {}
-        }
-    }
-    None
-}
-
-fn port_dir_kind(d: Dir) -> SigKind {
-    match d {
-        Dir::In => SigKind::Input,
-        Dir::Out => SigKind::Output,
-        Dir::Inout => SigKind::Inout,
-    }
-}
-
-/// Literal bound of a select/range bound expression, if constant. Field
-/// splices lower to literal constants; anything dynamic falls back to the
-/// bridge's X default.
-fn const_bound(e: &Expr) -> Option<usize> {
-    let Expr::Lit(v) = e else { return None };
-    usize::try_from(v.to_i64()?).ok()
 }

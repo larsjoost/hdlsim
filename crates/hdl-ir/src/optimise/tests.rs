@@ -2,6 +2,7 @@ use super::*;
 use crate::elab::{FlatSig, Scope};
 use crate::ir::{EdgeKind, ProcKind, SigKind};
 use crate::value::Value;
+use std::collections::HashMap;
 
 fn sig(name: &str) -> FlatSig {
     FlatSig {
@@ -48,6 +49,8 @@ fn proc(label: &str, sens: SigId, body: Stmt) -> FlatProc {
 /// the `__` rule; assign 0 drives q from clk, assign 1 drives unused.
 fn sample_flat() -> Flat {
     Flat {
+        elem_dims: HashMap::new(),
+        proc_dyn_locals: Vec::new(),
         signals: vec![
             sig("tb.clk"),
             sig("tb.q"),

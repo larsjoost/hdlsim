@@ -34,6 +34,7 @@
 
 use crate::sat::{is_neg, neg, var_of, Lit};
 use hdl_ir::elab::{Flat, FlatSigId};
+use hdl_ir::ir::{Conn, SignalIr};
 use hdl_ir::{Expr, SigKind};
 mod bitvec;
 mod builder;
@@ -202,32 +203,14 @@ fn build_cex_trace(
 /// this, elaborate `__hdlsim_prove_top` (with a [`hdl_ir::elab::UnitResolver`]
 /// if libraries are involved) and run [`prove`] on the result.
 pub fn wrap_top(design: &mut hdl_ir::Design, top: &str) -> Result<(), String> {
-    use hdl_ir::ir::{Conn, InstIr, ModuleIr, SignalIr};
+    use hdl_ir::ir::{InstIr, ModuleIr};
     let mi = design
         .modules
         .iter()
         .position(|m| m.name == top)
         .ok_or_else(|| format!("prove: top module '{}' not found", top))?;
     let m = &design.modules[mi];
-    let mut signals: Vec<SignalIr> = Vec::new();
-    let mut conns: Vec<Conn> = Vec::new();
-    for port in &m.ports {
-        let ps = &m.signals[port.sig as usize];
-        signals.push(SignalIr {
-            name: port.name.clone(),
-            width: ps.width,
-            kind: SigKind::Wire,
-            init: None,
-            mem: None,
-            signed: ps.signed,
-            res_fn: None,
-            dims: Vec::new(),
-        });
-        conns.push(Conn::Named(
-            port.name.clone(),
-            Expr::Sig((signals.len() - 1) as u32),
-        ));
-    }
+    let (signals, conns) = wrap_port_signals(m);
     let wrapper = ModuleIr {
         name: "__hdlsim_prove_top".to_string(),
         params: Vec::new(),
@@ -248,10 +231,37 @@ pub fn wrap_top(design: &mut hdl_ir::Design, top: &str) -> Result<(), String> {
         is_vhdl: m.is_vhdl,
         // The DUT's own real-field layout drives its signals' flat ranges.
         real_ranges: m.real_ranges.clone(),
+        proc_dyn_locals: m.proc_dyn_locals.clone(),
+        elem_dims: m.elem_dims.clone(),
         sig_dims_debug: None,
     };
     design.modules.push(wrapper);
     Ok(())
+}
+
+/// The wrapper's mirror signals for the DUT's ports, one named
+/// `Conn` per port (the wrapper's only DUT connections).
+fn wrap_port_signals(m: &hdl_ir::ir::ModuleIr) -> (Vec<SignalIr>, Vec<Conn>) {
+    let mut signals: Vec<SignalIr> = Vec::new();
+    let mut conns: Vec<Conn> = Vec::new();
+    for port in &m.ports {
+        let ps = &m.signals[port.sig as usize];
+        signals.push(SignalIr {
+            name: port.name.clone(),
+            width: ps.width,
+            kind: SigKind::Wire,
+            init: None,
+            mem: None,
+            signed: ps.signed,
+            res_fn: None,
+            dims: Vec::new(),
+        });
+        conns.push(Conn::Named(
+            port.name.clone(),
+            Expr::Sig((signals.len() - 1) as u32),
+        ));
+    }
+    (signals, conns)
 }
 
 // ---------------------------------------------------------------------------

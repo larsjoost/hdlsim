@@ -9,14 +9,17 @@ use super::*;
 
 pub(super) mod aggregate;
 mod attr_bounds;
+pub(in crate::vhdl_lower) mod attr_dim;
 mod attr_expr;
 mod attr_pos;
 mod call;
 pub(in crate::vhdl_lower) mod call_args;
+pub(in crate::vhdl_lower) mod call_dotted;
 mod call_marks;
 mod convert;
 mod dim_shapes;
 mod dispatch;
+pub(in crate::vhdl_lower) mod dispatch_shift;
 mod literal;
 mod name;
 mod name_pkg;
@@ -404,25 +407,7 @@ impl<'a> Lower<'a> {
     /// bit for bit.
     fn actual_shape(&self, a: &Expr, node: Option<&SyntaxNode>) -> Option<(Expr, Expr)> {
         match a {
-            Expr::Sig(s) => {
-                if let Some(&(flo, fasc)) = self.formal_dyn.get(s) {
-                    return Some((Expr::Sig(flo), Expr::Sig(fasc)));
-                }
-                if let Some(&(lo, asc)) = self.sig_asc.get(s) {
-                    return Some((
-                        Expr::Lit(Value::from_u64(32, lo.max(0) as u64)),
-                        Expr::Lit(Value::from_u64(32, asc as u64)),
-                    ));
-                }
-                // A constrained formal actual (subtype-typed, no constraint
-                // node): its addressing convention is the raw (0, descending).
-                self.fn_formals.contains(s).then(|| {
-                    (
-                        Expr::Lit(Value::from_u64(32, 0)),
-                        Expr::Lit(Value::from_u64(32, 0)),
-                    )
-                })
-            }
+            Expr::Sig(s) => self.signal_actual_shape(*s),
             // Concat / literal: the element order is statically known, no
             // recorded object needed — the (0, ascending) bind matches the
             // recorded ascending-signal convention the callee addresses
@@ -464,6 +449,37 @@ impl<'a> Lower<'a> {
                 ))
             }
         }
+    }
+
+    /// Signal arm of [`Self::actual_shape`]: the shape of a bare-signal
+    /// actual, by what is recorded about it.
+    fn signal_actual_shape(&self, s: SigId) -> Option<(Expr, Expr)> {
+        // A runtime-constrained array local has recorded per-dim
+        // (lo, size) expressions (fn_local_dims): its shape is
+        // exactly those, evaluable in this frame — the callee's
+        // hidden dim slots fold from them.
+        if let Some(dims) = self.fn_local_dims.get(&s) {
+            if let Some((lo, _)) = dims.first() {
+                return Some((lo.clone(), Expr::Lit(Value::from_u64(32, 1))));
+            }
+        }
+        if let Some(&(flo, fasc)) = self.formal_dyn.get(&s) {
+            return Some((Expr::Sig(flo), Expr::Sig(fasc)));
+        }
+        if let Some(&(lo, asc)) = self.sig_asc.get(&s) {
+            return Some((
+                Expr::Lit(Value::from_u64(32, lo.max(0) as u64)),
+                Expr::Lit(Value::from_u64(32, asc as u64)),
+            ));
+        }
+        // A constrained formal actual (subtype-typed, no constraint
+        // node): its addressing convention is the raw (0, descending).
+        self.fn_formals.contains(&s).then(|| {
+            (
+                Expr::Lit(Value::from_u64(32, 0)),
+                Expr::Lit(Value::from_u64(32, 0)),
+            )
+        })
     }
 
     /// Slice arm of [`Self::actual_shape`]: the actual's index range is its

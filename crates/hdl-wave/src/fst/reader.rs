@@ -13,6 +13,7 @@ use hdl_ir::value::Value;
 use hdl_ir::SigKind;
 use hdl_sim::events::SimEvent;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 mod vcblock;
 use vcblock::read_vc_block;
@@ -503,6 +504,8 @@ pub fn read_fst(bytes: &[u8]) -> Result<(Flat, Vec<SimEvent>), String> {
         scopes,
         top_scope: 0,
         time_precision_fs: 1_000_000,
+        elem_dims: HashMap::new(),
+        proc_dyn_locals: Vec::new(),
     };
     Ok((flat, events))
 }

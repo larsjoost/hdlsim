@@ -67,7 +67,9 @@ impl ChainRoot {
 /// Linearize a multi-dimensional index group against per-dimension
 /// `(low, size)` bounds: `(i-lo0)*n1*n2 + (j-lo1)*n2 + (k-lo2)`. Same
 /// formula as `lower_call`'s signal-array path and
-/// `lower_const_array_index`.
+/// `lower_const_array_index`. The kernel's values are unsigned, so a
+/// negative dimension base lowers as an ADD of its magnitude instead of
+/// a wrap-cast subtract.
 pub(super) fn flatten_dims(
     args: &[SyntaxNode],
     dims: &[(i64, usize)],
@@ -76,10 +78,15 @@ pub(super) fn flatten_dims(
 ) -> Expr {
     let mut flat: Option<Expr> = None;
     for (arg, (lo, n)) in args.iter().zip(dims.iter()) {
+        let (op, bound) = if *lo < 0 {
+            (BinOp::Add, (*lo).unsigned_abs())
+        } else {
+            (BinOp::Sub, *lo as u64)
+        };
         let a = Expr::Bin {
-            op: BinOp::Sub,
+            op,
             l: Box::new(lx.lower_expr(arg, env)),
-            r: Box::new(Expr::Lit(Value::from_u64(32, *lo as u64))),
+            r: Box::new(Expr::Lit(Value::from_u64(32, bound))),
         };
         flat = Some(match flat {
             None => a,

@@ -140,6 +140,8 @@ mod tests {
 
     fn sim_with(signals: &[(usize, bool)]) -> Simulator {
         let flat = Flat {
+            elem_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             signals: signals
                 .iter()
                 .map(|(w, sgn)| FlatSig {

@@ -319,9 +319,12 @@ mod tests {
     use hdl_ir::elab::{FlatSig, Scope};
     use hdl_ir::ir::SigKind;
     use hdl_ir::Value;
+    use std::collections::HashMap;
 
     fn flat1() -> Flat {
         Flat {
+            elem_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             signals: vec![FlatSig {
                 name: "tb.clk".into(),
                 width: 1,

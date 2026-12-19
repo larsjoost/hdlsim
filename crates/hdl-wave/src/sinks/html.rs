@@ -395,11 +395,14 @@ mod tests {
     use super::*;
     use hdl_ir::Value;
     use hdl_sim::events::SimEvent;
+    use std::collections::HashMap;
 
     fn flat_with_two_sigs() -> Flat {
         use hdl_ir::elab::{FlatSig, Scope};
         use hdl_ir::ir::SigKind;
         Flat {
+            elem_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             signals: vec![
                 FlatSig {
                     name: "tb.clk".into(),

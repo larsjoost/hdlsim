@@ -445,6 +445,13 @@ impl<'a> Lower<'a> {
                     None => dims.clone(),
                 };
                 self.sig_dims.insert(id, d);
+                // An array-of-array (mem) signal: the element's own index
+                // shape rides `type_elem_dims` (recorded at the element's
+                // type/constraint) — elaboration needs it to bridge a
+                // port bound to a mem-word element.
+                if let Some(ed) = self.type_elem_dims.get(tn) {
+                    self.sig_elem_dims.insert(id, ed.clone());
+                }
             } else if let Some(td) = self.type_dims.get(tn).cloned() {
                 self.sig_dims.insert(id, td);
             } else if let Some(c) = constraint {
@@ -458,6 +465,11 @@ impl<'a> Lower<'a> {
                     let cd = self.constraint_dims(c);
                     if !cd.is_empty() {
                         self.set_sig_dims_from_constraint(id, cd, n);
+                        // Array-of-array signal: the element's index
+                        // shape (see the type-dims arm above).
+                        if let Some(ed) = self.type_elem_dims.get(tn) {
+                            self.sig_elem_dims.insert(id, ed.clone());
+                        }
                     }
                 }
             }
