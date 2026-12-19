@@ -171,24 +171,64 @@ fn procedure_parameter_reaches_nested_finish() {
 }
 
 #[test]
-fn failures_print_report_hint() {
-    // Usage error (exit 2): hint with the bundle command and the issue link.
+fn user_errors_print_no_report_hint() {
+    // The issue-reporting hint fires only for internal tool errors (guard
+    // stops, panics). User-level diagnostics — usage errors, failed tests,
+    // compile errors — end with their own one-line summary and must not
+    // suggest uploading sources publicly via `--report`.
+
+    // Usage error (exit 2): no hint.
     let out = hdlsim().args(["frobnicate"]).output().expect("runs");
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("hdlsim bundle"), "{}", err);
-    assert!(err.contains("issues/new"), "{}", err);
+    assert!(!err.contains("issues/new"), "{}", err);
+    assert!(!err.contains("hdlsim bundle"), "{}", err);
 
-    // Failing simulation (exit 1): hint as well.
+    // Failing simulation (exit 1, severity failure): no hint — this is a
+    // design bug, not a tool defect.
     let out = run("tb_fail_fatal", "tests/fixtures/tb_fail_fatal.vhd");
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("issues/new"), "{}", err);
+    assert!(!err.contains("issues/new"), "{}", err);
+
+    // Compile error (exit 1): no hint.
+    let out = hdlsim()
+        .args(["check", "/nonexistent.vhd"])
+        .output()
+        .expect("runs");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("issues/new"), "{}", err);
 
     // Passing run: no hint.
     let out = run("tb_pass", "tests/fixtures/tb_pass.vhd");
     assert!(out.status.success());
     assert!(!String::from_utf8_lossy(&out.stderr).contains("issues/new"));
+}
+
+#[test]
+fn internal_guard_stop_prints_report_hint() {
+    // A delta-cycle limit stop is an internal guard — the tool detected a
+    // condition it cannot resolve. This is exactly the case the hint is for.
+    let dir = std::env::temp_dir().join("hdlsim_hint_delta_loop.vhd");
+    std::fs::write(
+        &dir,
+        "entity tb_hint_delta is\nend entity;\narchitecture sim of tb_hint_delta is\nbegin\n  p : PROCESS IS\n  BEGIN\n    LOOP\n      WAIT FOR 0 ns;\n    END LOOP;\n  END PROCESS p;\nend architecture;\n",
+    )
+    .expect("write fixture");
+    let out = hdlsim()
+        .args(["run", "--top", "tb_hint_delta", "--max-time", "1ms"])
+        .arg(&dir)
+        .output()
+        .expect("runs");
+    let _ = std::fs::remove_file(&dir);
+    assert!(!out.status.success());
+    // The guard's error line is on stdout (transcript); the hint is on stderr.
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stdout.contains("delta-cycle limit exceeded"), "{}", stdout);
+    assert!(stderr.contains("issues/new"), "{}", stderr);
+    assert!(stderr.contains("hdlsim bundle"), "{}", stderr);
 }
 
 #[test]

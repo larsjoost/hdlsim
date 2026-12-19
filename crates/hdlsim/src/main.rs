@@ -16,8 +16,12 @@ impl log::Log for StderrLogger {
 
 static LOGGER: StderrLogger = StderrLogger;
 
-/// Printed on every non-zero exit, so users know how to report the failure:
-/// pack a reproducer bundle, then open an issue with the error output.
+/// Printed only when hdlsim itself is at fault (internal guard stops,
+/// panics, scheduler dumps), so users know how to report the failure: pack
+/// a reproducer bundle, then open an issue with the error output. Ordinary
+/// diagnostics (compile errors, failed tests, usage errors) end with their
+/// own one-line summary — the hint must not fire for a design bug, and it
+/// must not suggest `--report` (which uploads sources publicly) for one.
 fn report_hint() {
     eprintln!(
         "note: hdlsim {} — to report this, attach a reproducer and open an issue:",
@@ -82,7 +86,14 @@ fn main() {
             // the tb author's verdict, not an hdlsim failure — so the
             // issue-reporting hint and auto-filing do not apply.
             if code != 0 && !hdlsim::commands::design_finish_exit() {
-                report_hint();
+                // The automatic hint fires only for internal tool errors
+                // (guard stops, panics): a compile error or failed test is a
+                // design bug, not an hdlsim defect, and must not suggest
+                // uploading sources publicly. An explicit `--report` flag
+                // still files an issue for any failure — the user asked.
+                if hdlsim::commands::internal_error_exit() {
+                    report_hint();
+                }
                 if let Some(req) = &report {
                     hdlsim::commands::report::maybe_file_issue(req, &args, code);
                 }
@@ -90,9 +101,11 @@ fn main() {
             std::process::exit(code)
         }
         Err(e) => {
+            // Usage errors (bad flags, unknown commands, missing files) are
+            // user errors, not tool defects: no automatic issue-reporting
+            // hint. An explicit `--report` still files.
             eprintln!("hdlsim: {:#}", e);
             eprintln!("try 'hdlsim --help'");
-            report_hint();
             if let Some(req) = &report {
                 hdlsim::commands::report::maybe_file_issue(req, &args, 2);
             }
