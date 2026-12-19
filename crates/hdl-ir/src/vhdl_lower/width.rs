@@ -239,6 +239,12 @@ impl<'a> Lower<'a> {
         if type_mark.is_none() {
             self.sig_type.remove(&id);
         }
+        // Same reuse hazard for the recorded direction: a previous body's
+        // object on this id may have been descending, and the type-mark
+        // insert below is gated on absence (a constraint's direction must
+        // win over the type's), so a stale entry would silence the fresh
+        // object's true direction and mirror its element addressing.
+        self.sig_asc.remove(&id);
         if let Some(c) = constraint {
             if let Some(asc) = self.constraint_ascending(c) {
                 // Fold the low bound directly (a dynamic high bound defeats
