@@ -8,9 +8,12 @@
 use super::{ProcRt, Simulator};
 use hdl_ir::elab::{Flat, FlatSigId};
 use hdl_ir::value::Value;
-use hdl_ir::{Edge, EdgeKind, Sens, Stmt};
+use hdl_ir::{Edge, EdgeKind, Expr, Sens, Stmt};
 use hdl_syntax::expect_invariant;
 use std::collections::HashMap;
+
+mod delayed;
+use delayed::{collect_delayed_sigs, collect_delayed_sigs_stmt};
 
 /// `$random`'s built-in seed (also the default for `--seed 0`).
 pub(super) const DEFAULT_RNG_SEED: u64 = 0x243F6A8885A308D3;
@@ -141,13 +144,45 @@ impl Simulator {
         sim.init_design_tables();
         sim.init_scalar_defaults();
         sim.prev = sim.vals.clone();
-        sim.sig_history = (0..sim.vals.len())
-            .map(|i| vec![(0, sim.vals[i].clone())])
-            .collect();
+        sim.init_sig_history();
         sim.init_func_registry();
         sim.init_proc_sensitivity();
         sim.build_stmt_arena();
         sim
+    }
+
+    /// Initialize the `'delayed(T)` value history — but ONLY for signals
+    /// the design actually reads with `'delayed`. Scanning every assign
+    /// RHS/LHS, process body, and function body for `$delayed` calls at
+    /// build time keeps `set_sig_force` free of history recording for the
+    /// (overwhelmingly common) designs that never use the attribute. The
+    /// inner Vec stays empty for other signals, and `set_sig_force` gates
+    /// on `!sig_history[sig].is_empty()`.
+    fn init_sig_history(&mut self) {
+        let n = self.flat.signals.len();
+        let mut needs: Vec<bool> = vec![false; n];
+        let scan_expr = |e: &Expr, needs: &mut Vec<bool>| {
+            collect_delayed_sigs(e, needs);
+        };
+        for a in &self.flat.assigns {
+            scan_expr(&a.lhs, &mut needs);
+            scan_expr(&a.rhs, &mut needs);
+        }
+        for p in &self.flat.procs {
+            collect_delayed_sigs_stmt(&p.body, &mut needs);
+        }
+        for f in &self.flat.functions {
+            collect_delayed_sigs_stmt(&f.body, &mut needs);
+        }
+        self.sig_history = (0..n)
+            .map(|i| {
+                if needs[i] {
+                    vec![(0, self.vals[i].clone())]
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
     }
 
     /// The design-sized tables: per-signal value/epoch/memory/driver

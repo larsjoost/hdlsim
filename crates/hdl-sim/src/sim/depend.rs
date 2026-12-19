@@ -47,6 +47,22 @@ pub(super) struct FuncDep {
     pub(super) reads: Vec<SigId>,
 }
 
+/// Static schedule for the assign fixpoint (Verilator-style static
+/// ordering): per-assign topological rank, assigns grouped by rank, and
+/// the generation-stamp dedup array. `ok` is true when the assign graph
+/// is acyclic and fully classifiable — the fixpoint then evaluates each
+/// pending assign exactly once in rank order (a single pass) instead of
+/// iterating sort+dedup wavefronts. Derived from `flat`, never
+/// checkpointed: rebuilt lazily with the worklist index.
+#[derive(Default)]
+pub(super) struct StaticSchedule {
+    pub(super) rank: Vec<u32>,
+    pub(super) buckets: Vec<Vec<usize>>,
+    pub(super) stamp: Vec<u64>,
+    pub(super) epoch: u64,
+    pub(super) ok: bool,
+}
+
 impl Simulator {
     /// Build the worklist index once. Lazily (re)run at every fixpoint
     /// entry: construction and checkpoint restore both leave it unbuilt,
@@ -99,7 +115,172 @@ impl Simulator {
         // resolved even with a single continuous assign (a procedural
         // driver may also write it), so it counts as multi-driven.
         self.init_driver_tables(assign_lists, n_sig);
+        self.compute_static_schedule();
         self.assign_index_built = true;
+    }
+
+    /// Compute the static schedule for the assign fixpoint: a topological
+    /// rank per assign (longest path from a source assign) and rank
+    /// buckets. When the assign graph is acyclic and fully classifiable,
+    /// the fixpoint evaluates each pending assign exactly once in rank
+    /// order — a single pass that converges immediately, instead of
+    /// repeated sort+dedup wavefronts (Verilator-style static ordering).
+    ///
+    /// Falls back (`static_sched.ok = false`) when: any assign is eager,
+    /// any LHS target shape is unclassifiable, any assign reads a signal
+    /// it also writes (direct combinational loop), Kahn's algorithm leaves
+    /// assigns unprocessed (indirect cycle), any PCA is registered, any
+    /// memory signal is involved (element-level deps alias one signal id),
+    /// or any multi-driven signal lacks a resolution function
+    /// (last-write-wins depends on evaluation order). The wavefront path
+    /// covers all of these exactly as before.
+    fn compute_static_schedule(&mut self) {
+        let n = self.flat.assigns.len();
+        self.static_sched = StaticSchedule::default();
+        if n == 0 {
+            self.static_sched.ok = true;
+            return;
+        }
+        if !self.assign_eager.is_empty() || !self.proc_assigns.is_empty() {
+            return;
+        }
+        if self.static_schedule_has_unresolved_multi() {
+            return;
+        }
+        let Some(writers) = self.static_schedule_writers() else {
+            return;
+        };
+        let Some((in_degree, edges)) = self.static_schedule_edges(&writers) else {
+            return;
+        };
+        let Some((rank, buckets)) = Self::static_schedule_rank(in_degree, edges) else {
+            return;
+        };
+        self.static_sched.rank = rank;
+        self.static_sched.buckets = buckets;
+        self.static_sched.stamp = vec![0; n];
+        self.static_sched.ok = true;
+    }
+
+    /// True when any multi-driven signal lacks a resolution function
+    /// (last-write-wins would depend on evaluation order).
+    fn static_schedule_has_unresolved_multi(&self) -> bool {
+        (0..self.flat.signals.len()).any(|s| {
+            self.multi_driven.get(s).copied().unwrap_or(false)
+                && self.flat.signals[s].res_fn.is_none()
+        })
+    }
+
+    /// Signal → writer assigns, from the LHS target roots. Returns `None`
+    /// when any LHS target shape is unclassifiable or a memory signal is
+    /// involved (element-level deps alias one signal id, causing false
+    /// cycles at signal-level ranking).
+    fn static_schedule_writers(&self) -> Option<Vec<Vec<usize>>> {
+        let n_sig = self.flat.signals.len();
+        let mut writers: Vec<Vec<usize>> = vec![Vec::new(); n_sig];
+        for (ai, a) in self.flat.assigns.iter().enumerate() {
+            let mut targets = Vec::new();
+            if !Self::assign_target_sigs(&a.lhs, &mut targets) {
+                return None;
+            }
+            for s in targets {
+                if (s as usize) < n_sig {
+                    if self.is_mem[s as usize] {
+                        return None;
+                    }
+                    writers[s as usize].push(ai);
+                }
+            }
+        }
+        Some(writers)
+    }
+
+    /// Assign→assign edges: every writer of an input signal is a
+    /// predecessor of the reading assign. Returns `None` on unclassifiable
+    /// input, memory involvement, or a direct self-loop.
+    fn static_schedule_edges(&self, writers: &[Vec<usize>]) -> Option<(Vec<u32>, Vec<Vec<usize>>)> {
+        let n = self.flat.assigns.len();
+        let n_sig = self.flat.signals.len();
+        let mut in_degree = vec![0u32; n];
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (ai, a) in self.flat.assigns.iter().enumerate() {
+            let mut inputs = Vec::new();
+            if !self.assign_input_sigs(&a.rhs, &mut inputs) {
+                return None;
+            }
+            inputs.sort_unstable();
+            inputs.dedup();
+            for s in inputs {
+                if (s as usize) >= n_sig {
+                    continue;
+                }
+                if self.is_mem[s as usize] {
+                    return None;
+                }
+                for &w in &writers[s as usize] {
+                    if w == ai {
+                        return None; // direct self-loop
+                    }
+                    edges[w].push(ai);
+                    in_degree[ai] += 1;
+                }
+            }
+        }
+        Some((in_degree, edges))
+    }
+
+    /// Kahn's algorithm; rank = 1 + max(predecessor ranks). Returns `None`
+    /// when the graph has an indirect cycle (unprocessed assigns remain).
+    fn static_schedule_rank(
+        mut in_degree: Vec<u32>,
+        edges: Vec<Vec<usize>>,
+    ) -> Option<(Vec<u32>, Vec<Vec<usize>>)> {
+        let n = in_degree.len();
+        let mut rank = vec![0u32; n];
+        let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+        for (ai, &deg) in in_degree.iter().enumerate() {
+            if deg == 0 {
+                queue.push_back(ai);
+            }
+        }
+        let mut processed = 0usize;
+        while let Some(ai) = queue.pop_front() {
+            processed += 1;
+            for &succ in &edges[ai] {
+                rank[succ] = rank[succ].max(rank[ai].saturating_add(1));
+                in_degree[succ] -= 1;
+                if in_degree[succ] == 0 {
+                    queue.push_back(succ);
+                }
+            }
+        }
+        if processed != n {
+            return None; // indirect cycle
+        }
+        let max_rank = rank.iter().copied().max().unwrap_or(0) as usize;
+        let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); max_rank + 1];
+        for (ai, &r) in rank.iter().enumerate() {
+            buckets[r as usize].push(ai);
+        }
+        Some((rank, buckets))
+    }
+
+    /// Root signal ids an assign LHS writes, appended to `out`. Returns
+    /// false when the target shape is not statically classifiable (the
+    /// caller then keeps the wavefront path).
+    fn assign_target_sigs(lhs: &Expr, out: &mut Vec<SigId>) -> bool {
+        match lhs {
+            Expr::Sig(s) => {
+                out.push(*s);
+                true
+            }
+            Expr::Idx { e, .. } | Expr::Sel { e, .. } => Self::assign_target_sigs(e, out),
+            Expr::Concat(parts) => parts.iter().all(|p| Self::assign_target_sigs(p, out)),
+            Expr::Call { name, args, .. } if name == "$const_idx" => args
+                .first()
+                .is_some_and(|b| Self::assign_target_sigs(b, out)),
+            _ => false,
+        }
     }
 
     /// Per-signal driver bookkeeping for multi-driven (resolved-subtype)
@@ -178,6 +359,9 @@ impl Simulator {
     pub(super) fn register_pca(&mut self, sig: SigId, lhs: &Expr, rhs: &Expr, locals_len: usize) {
         self.remove_pca(sig);
         self.ensure_assign_index();
+        // A registered PCA makes the assign graph dynamic: the static
+        // schedule (computed over flat assigns only) no longer applies.
+        self.static_sched.ok = false;
         let mut raw = Vec::new();
         lhs.collect_sigs(&mut raw);
         rhs.collect_sigs(&mut raw);

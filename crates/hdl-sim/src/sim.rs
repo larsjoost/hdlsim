@@ -220,8 +220,7 @@ pub struct Simulator {
     flat: Flat,
     vals: Vec<Value>,
     prev: Vec<Value>,
-    /// Per-signal value history (time, value) for 'delayed(T) — only
-    /// populated when a 'delayed attribute is used somewhere.
+    /// Value history for 'delayed(T); inner Vec non-empty only when read.
     sig_history: Vec<Vec<(u64, Value)>>,
     /// Per-signal stamp of the pump iteration ("delta epoch") in which the
     /// signal last changed, and the never-reset epoch counter. Edge tests are
@@ -471,6 +470,7 @@ pub struct Simulator {
     sig_dependents: Vec<Vec<usize>>,
     assign_eager: Vec<usize>,
     assign_index_built: bool,
+    static_sched: depend::StaticSchedule,
     /// Multi-driven (resolved-subtype) signals: per-driver slots so the
     /// fixpoint resolves values per bit instead of last-write-wins.
     multi_driven: Vec<bool>,

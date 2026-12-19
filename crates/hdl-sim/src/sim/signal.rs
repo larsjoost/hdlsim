@@ -68,8 +68,10 @@ impl Simulator {
         let new_bit = v.bit(0);
         let old = std::mem::replace(&mut self.vals[sig as usize], v);
         self.prev[sig as usize] = old.clone();
-        // Record the new value in the history ring for 'delayed(T).
-        if !self.sig_history.is_empty() && (sig as usize) < self.sig_history.len() {
+        // Record the new value in the history ring for 'delayed(T) — only
+        // for signals the design actually reads with 'delayed (the inner
+        // Vec is non-empty only for those; see `build.rs::init_sig_history`).
+        if (sig as usize) < self.sig_history.len() && !self.sig_history[sig as usize].is_empty() {
             let h = &mut self.sig_history[sig as usize];
             h.push((self.time, self.vals[sig as usize].clone()));
             if h.len() > 1024 {
