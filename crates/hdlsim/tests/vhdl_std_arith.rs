@@ -33,7 +33,7 @@ fn std_logic_arith_package_resolves_and_simulates() {
     );
     assert!(stdout.contains("PASS: std_logic_arith"), "{}", stdout);
     // The `use ieee.std_logic_arith.all;` clause resolved: no warning.
-    assert!(!stderr.contains("W0501"), "{}", stderr);
+    assert!(!stderr.contains("W0701"), "{}", stderr);
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn unresolved_use_clause_warns_but_check_passes() {
         out.status,
         stderr
     );
-    assert!(stderr.contains("W0501"), "{}", stderr);
+    assert!(stderr.contains("W0701"), "{}", stderr);
     assert!(stderr.contains("no_such_package"), "{}", stderr);
 }
 

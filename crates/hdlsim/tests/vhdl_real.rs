@@ -37,7 +37,7 @@ fn real_fixed_float_simulation() {
     assert!(stdout.contains("PASS: vhdl real/fixed/float"), "{}", stdout);
     assert!(!stdout.contains("FAIL"), "{}", stdout);
     // ieee.fixed_pkg / ieee.float_pkg must resolve without warnings.
-    assert!(!stderr.contains("W0501"), "{}", stderr);
+    assert!(!stderr.contains("W0701"), "{}", stderr);
 }
 
 #[test]

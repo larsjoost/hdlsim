@@ -24,8 +24,13 @@ use hdl_syntax::verilog::{parser, preproc};
 impl LibraryManager {
     /// Compile one source file into `design` (at most once per session).
     pub fn compile_file(&mut self, design: &mut Design, path: &Path) -> Result<(), String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            format!(
+                "cannot read source file '{}': {}; check the file argument list",
+                path.display(),
+                e
+            )
+        })?;
         self.compile_text(design, path, &text)
     }
 

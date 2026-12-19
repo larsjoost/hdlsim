@@ -5,7 +5,7 @@
 /// from a corrupt cache collapse to "E0000").
 const KNOWN_CODES: &[&str] = &[
     "E0001", "E0002", "E0101", "E0102", "E0103", "E0104", "E0105", "E0106", "E0201", "E0202",
-    "E0301", "E0401", "E0501", "W0001", "W0401", "W0601",
+    "E0301", "E0401", "E0501", "W0001", "W0401", "W0601", "W0701", "W0702",
 ];
 
 pub(super) fn intern_code(s: &str) -> &'static str {
@@ -43,6 +43,8 @@ const CODE_EXPLAIN: &[(&str, &str)] = &[
     ("W0501", "analyze: signal is never driven anywhere in its module, so it stays X; check for a missing assignment or port connection"),
     ("W0502", "analyze: signal is never read (dead logic); remove it or wire it to an output/port"),
     ("W0601", "deps: design unit referenced by an instantiation was not found in any library, so the file list omits its sources; index the project (hdlsim init), add -L name=path, or generate the missing IP output products"),
+    ("W0701", "library manager: unresolved library unit in a `use` clause; add the missing source file or library mapping (`-L name=path`)"),
+    ("W0702", "library manager: design unit found by project search rather than a configured library; run `hdlsim init` or add `-L name=path` so it is indexed directly"),
 ];
 
 /// Explain a diagnostic or lint code (`hdlsim explain E0301`). Covers every

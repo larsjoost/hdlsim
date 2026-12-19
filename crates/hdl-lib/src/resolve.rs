@@ -314,7 +314,7 @@ impl LibraryManager {
                 .map(|r| r.display().to_string())
                 .unwrap_or_else(|| ".".to_string());
             self.diags.push(Diagnostic::warning(
-                "W0502",
+                "W0702",
                 None,
                 format!(
                     "design unit '{name}' not in any library; found by searching the project ({root}) at {} — run `hdlsim init` to write hdlsim.ini so it is indexed directly next time",
@@ -324,8 +324,13 @@ impl LibraryManager {
         }
         let requester = self.current_resolve_file();
         for path in &paths {
-            let text = std::fs::read_to_string(path)
-                .map_err(|e| format!("cannot read {}: {}", path.display(), e))?;
+            let text = std::fs::read_to_string(path).map_err(|e| {
+                format!(
+                    "cannot read source file '{}': {}; check the file argument list",
+                    path.display(),
+                    e
+                )
+            })?;
             self.compile_text(design, path, &text)?;
             if let Some(req) = &requester {
                 let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
