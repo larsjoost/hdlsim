@@ -475,7 +475,39 @@ fn run_exit_code(
     if let Some(code) = finish_status_exit(sim) {
         return Ok(code);
     }
+    verdict_line(sim);
     Ok(0)
+}
+
+/// Print the run's verdict line so success is greppable rather than
+/// inferred from the absence of FAILED. A run bounded by `--max-time`
+/// that stopped with events still pending did not finish — INCOMPLETE
+/// names that instead of reading as a silent green. A run that drained
+/// its event queue or ended via `$finish`/`std.env.finish` prints PASSED
+/// with the assertion count.
+fn verdict_line(sim: &Simulator) {
+    let failures = sim.failures();
+    let asserts = sim.assertions_evaluated();
+    match sim.stop_reason() {
+        Some(hdl_sim::StopReason::HorizonReached) => {
+            let pending = if sim.has_pending_events() {
+                "; events still pending"
+            } else {
+                ""
+            };
+            println!(
+                "hdlsim: INCOMPLETE — {} failure(s), {} assertion(s) evaluated, \
+                 but the testbench did not finish (max-time reached{})",
+                failures, asserts, pending
+            );
+        }
+        _ => {
+            println!(
+                "hdlsim: PASSED — {} failure(s) ({} assertion(s) evaluated)",
+                failures, asserts
+            );
+        }
+    }
 }
 
 /// The `--coverage` report: written to `--coverage-out`, or printed.

@@ -19,6 +19,21 @@ impl Simulator {
         self.failures
     }
 
+    /// Number of assertions evaluated so far (VHDL assert, Verilog assert,
+    /// SVA assertions). The CLI's PASSED verdict line reports this so a
+    /// green run is greppable rather than inferred from silence.
+    pub fn assertions_evaluated(&self) -> u64 {
+        self.assertions_evaluated
+    }
+
+    /// True when scheduled events remain beyond the current time (the time
+    /// wheel is non-empty) or work is pending in the active/NBA queues.
+    /// A run stopped by `--max-time` with pending events did not finish —
+    /// the CLI reports INCOMPLETE rather than a silent green.
+    pub fn has_pending_events(&self) -> bool {
+        !self.time_events.is_empty() || !self.active.is_empty() || !self.nba.is_empty()
+    }
+
     /// True when the run was stopped by an internal error guard
     /// (combinational loop, delta-cycle/process-step limit): exit nonzero.
     pub fn error_stopped(&self) -> bool {

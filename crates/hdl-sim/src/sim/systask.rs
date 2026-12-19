@@ -228,6 +228,7 @@ impl Simulator {
     }
 
     fn systask_assert(&mut self, args: &[Expr], locals: Option<&Vec<Value>>) {
+        self.assertions_evaluated += 1;
         // Fire only when definitely false; an X condition is unknown (no fire).
         let ok = args
             .first()
@@ -298,6 +299,7 @@ impl Simulator {
     }
 
     fn systask_sva_assert(&mut self, args: &[Expr], locals: Option<&Vec<Value>>) {
+        self.assertions_evaluated += 1;
         // SVA-lite assertion check: a false condition is always a
         // failed test (unlike VHDL's severity-gated `assert` above).
         let ok = args
