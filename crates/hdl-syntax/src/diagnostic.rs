@@ -28,6 +28,9 @@ impl Severity {
 mod cache;
 mod codes;
 mod color;
+mod dedup;
+
+use dedup::dedup_key;
 
 pub use cache::{decode_diags, encode_diags};
 pub use codes::{explain_code, explained_codes};
@@ -316,54 +319,57 @@ impl Diagnostics {
         out
     }
 
+    /// Dedup by (code, canonical path, span): the same diagnostic reached
+    /// through different library path mappings collapses to one entry.
+    /// Returns `(first-occurrence index, total count)` in first-seen order.
+    fn dedup_items(&self, db: &SourceDb) -> Vec<(usize, usize)> {
+        let mut first: std::collections::HashMap<(String, String, u32, u32), (usize, usize)> =
+            std::collections::HashMap::new();
+        let mut order: Vec<(String, String, u32, u32)> = Vec::new();
+        for (i, d) in self.items.iter().enumerate() {
+            let key = dedup_key(d, db);
+            match first.get_mut(&key) {
+                Some((_, count)) => *count += 1,
+                None => {
+                    first.insert(key.clone(), (i, 1));
+                    order.push(key);
+                }
+            }
+        }
+        order.iter().map(|key| first[key]).collect()
+    }
+
     fn render_all_plain(&self, db: &SourceDb, color: bool) -> String {
-        let mut out = self
-            .items
-            .iter()
-            .map(|d| d.render_with(db, color))
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        // rustc-style summary footer.
-        let errors = self
-            .items
-            .iter()
-            .filter(|d| d.severity == Severity::Error)
-            .count();
-        let warnings = self
-            .items
-            .iter()
-            .filter(|d| d.severity == Severity::Warning)
-            .count();
-        if errors > 0 {
-            out.push_str(&format!(
-                "\n{}",
-                paint(
-                    color,
-                    "1;31",
-                    &format!(
-                        "error: could not compile due to {} previous error{}",
-                        errors,
-                        if errors == 1 { "" } else { "s" }
+        let deduped = self.dedup_items(db);
+        let mut rendered = Vec::with_capacity(deduped.len());
+        let mut errors = 0;
+        let mut warnings = 0;
+        for (idx, count) in &deduped {
+            let d = &self.items[*idx];
+            match d.severity {
+                Severity::Error => errors += 1,
+                Severity::Warning => warnings += 1,
+                Severity::Note => {}
+            }
+            let mut text = d.render_with(db, color);
+            if *count > 1 {
+                let _ = write!(
+                    text,
+                    "\n{}",
+                    paint(
+                        color,
+                        "2",
+                        &format!(
+                            "note: repeated {}× (same location via different path mappings)",
+                            count - 1
+                        )
                     )
-                )
-            ));
+                );
+            }
+            rendered.push(text);
         }
-        if warnings > 0 {
-            out.push_str(&format!(
-                "\n{}",
-                paint(
-                    color,
-                    "1;33",
-                    &format!(
-                        "warning: {} warning{} generated",
-                        warnings,
-                        if warnings == 1 { "" } else { "s" }
-                    )
-                )
-            ));
-        }
-        // Terminate the last line so callers printing with `eprint!` do not
-        // glue the next output onto the summary.
+        let mut out = rendered.join("\n\n");
+        out.push_str(&summary_footer(color, errors, warnings));
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
@@ -376,12 +382,18 @@ impl Diagnostics {
     /// footer: a consumer counts severities itself. Empty list renders as an
     /// empty string, like [`Diagnostics::render_all_with`].
     pub fn render_all_json(&self, db: &SourceDb) -> String {
-        let mut out = self
-            .items
-            .iter()
-            .map(|d| d.render_json(db))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let deduped = self.dedup_items(db);
+        let mut lines = Vec::with_capacity(deduped.len());
+        for (idx, count) in &deduped {
+            let d = &self.items[*idx];
+            let mut line = d.render_json(db);
+            if *count > 1 {
+                line.pop();
+                let _ = write!(line, ",\"repeated\":{}}}", count - 1);
+            }
+            lines.push(line);
+        }
+        let mut out = lines.join("\n");
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
@@ -394,176 +406,41 @@ impl Diagnostics {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn capture_collects_rendered_output() {
-        let mut db = SourceDb::new();
-        let id = db
-            .add_file("t.vhd".to_string(), "entity e is end;\n".to_string())
-            .unwrap();
-        let mut ds = Diagnostics::new();
-        ds.push(Diagnostic::error("E0401", None, "unknown identifier 'x'"));
-        set_capture(false);
-        assert_eq!(take_capture(), "");
-        set_capture(true);
-        let rendered = ds.render_all(&db);
-        assert!(rendered.contains("unknown identifier 'x'"));
-        let cap = take_capture();
-        assert!(cap.contains("unknown identifier 'x'"));
-        assert_eq!(take_capture(), ""); // taken
-        set_capture(false);
-        ds.render_all(&db);
-        assert_eq!(take_capture(), "");
-        let _ = id;
-    }
-
-    use crate::source::FileId;
-
-    #[test]
-    fn renders_location_and_caret() {
-        let mut db = SourceDb::new();
-        db.add_file("t.v", "module m;\n  wire x\nendmodule\n")
-            .unwrap();
-        let d = Diagnostic::error(
-            "E0001",
-            Some(Span::new(FileId(0), 13, 16)),
-            "missing semicolon",
-        )
-        .with_help("add `;` here");
-        let out = d.render_with(&db, false);
-        // Exact rustc layout: header, --> line, gutter, source, carets, help.
-        let expected = "error[E0001]: missing semicolon\n  --> t.v:2:4\n   |\n 2 |   wire x\n   |    ^^^\n   |\n   = help: add `;` here";
-        assert_eq!(out, expected);
-    }
-
-    #[test]
-    fn render_colorizes_by_severity_when_enabled() {
-        let mut db = SourceDb::new();
-        db.add_file("t.v", "module m;\n  wire x\nendmodule\n")
-            .unwrap();
-        let mut ds = Diagnostics::new();
-        ds.push(Diagnostic::error(
-            "E0301",
-            Some(crate::source::Span::new(crate::source::FileId(0), 12, 17)),
-            "expected `;`",
-        ));
-        ds.push(Diagnostic::warning("W0001", None, "careful"));
-        // Use the explicit on/off variants so the test does not race on the
-        // global color mode with other tests.
-        let plain = ds.render_all_with(&db, false);
-        assert!(!plain.contains("\x1b["), "{}", plain);
-        let colored = ds.render_all_with(&db, true);
-        assert!(
-            colored.contains("\x1b[1;31merror[E0301]:\x1b[0m"),
-            "{}",
-            colored
-        );
-        assert!(colored.contains("\x1b[1;31m^^^^^\x1b[0m"), "{}", colored);
-        assert!(
-            colored.contains("\x1b[1;33mwarning[W0001]:\x1b[0m"),
-            "{}",
-            colored
-        );
-        assert!(
-            colored.contains("\x1b[1;31merror: could not compile due to 1 previous error\x1b[0m"),
-            "{}",
-            colored
-        );
-        assert!(
-            colored.contains("\x1b[1;33mwarning: 1 warning generated\x1b[0m"),
-            "{}",
-            colored
-        );
-        // Forced off: no escapes.
-        let off = ds.render_all_with(&db, false);
-        assert!(!off.contains("\x1b["), "{}", off);
-    }
-
-    #[test]
-    fn render_all_appends_rustc_style_summary() {
-        let mut db = SourceDb::new();
-        db.add_file("t.v", "module m;\nendmodule\n").unwrap();
-        let mut ds = Diagnostics::new();
-        ds.push(Diagnostic::error("E0001", None, "e1"));
-        ds.push(Diagnostic::error("E0002", None, "e2"));
-        ds.push(Diagnostic::warning("W0001", None, "w"));
-        let out = ds.render_all(&db);
-        assert!(
-            out.contains("error: could not compile due to 2 previous errors"),
-            "{}",
-            out
-        );
-        assert!(out.contains("warning: 1 warning generated"), "{}", out);
-    }
-
-    #[test]
-    fn render_all_ends_with_newline() {
-        let db = SourceDb::new();
-        let mut ds = Diagnostics::new();
-        ds.push(Diagnostic::error("E0001", None, "e1"));
-        let out = ds.render_all_with(&db, false);
-        assert!(
-            out.ends_with("error: could not compile due to 1 previous error\n"),
-            "{}",
-            out
-        );
-        // Empty diagnostics still render as an empty string.
-        assert_eq!(Diagnostics::new().render_all_with(&db, false), "");
-    }
-
-    #[test]
-    fn render_json_emits_stable_fields() {
-        let mut db = SourceDb::new();
-        db.add_file("t.v", "module m;\n  wire x\nendmodule\n")
-            .unwrap();
-        let d = Diagnostic::error(
-            "E0001",
-            Some(Span::new(FileId(0), 13, 16)),
-            "missing semicolon",
-        )
-        .with_help("add `;` here");
-        assert_eq!(
-            d.render_json(&db),
-            r#"{"code":"E0001","severity":"error","message":"missing semicolon","file":"t.v","line":2,"column":4,"byte_start":13,"byte_end":16,"help":"add `;` here"}"#
+/// rustc-style summary footer: error and warning counts, painted by severity.
+fn summary_footer(color: bool, errors: usize, warnings: usize) -> String {
+    let mut out = String::new();
+    if errors > 0 {
+        let _ = write!(
+            out,
+            "\n{}",
+            paint(
+                color,
+                "1;31",
+                &format!(
+                    "error: could not compile due to {} previous error{}",
+                    errors,
+                    if errors == 1 { "" } else { "s" }
+                )
+            )
         );
     }
-
-    #[test]
-    fn render_json_nulls_without_span_and_escapes() {
-        let db = SourceDb::new();
-        let d = Diagnostic::warning("W0001", None, "trailing \"ws\"\n\tline");
-        assert_eq!(
-            d.render_json(&db),
-            r#"{"code":"W0001","severity":"warning","message":"trailing \"ws\"\n\tline","file":null,"line":null,"column":null,"byte_start":null,"byte_end":null,"help":null}"#
+    if warnings > 0 {
+        let _ = write!(
+            out,
+            "\n{}",
+            paint(
+                color,
+                "1;33",
+                &format!(
+                    "warning: {} warning{} generated",
+                    warnings,
+                    if warnings == 1 { "" } else { "s" }
+                )
+            )
         );
     }
-
-    #[test]
-    fn render_all_json_is_json_lines() {
-        let mut db = SourceDb::new();
-        db.add_file("t.v", "module m;\nendmodule\n").unwrap();
-        let mut ds = Diagnostics::new();
-        ds.push(Diagnostic::error("E0001", None, "e1"));
-        ds.push(Diagnostic::warning("W0001", None, "w1"));
-        let out = ds.render_all_json(&db);
-        let lines: Vec<&str> = out.trim_end().split('\n').collect();
-        assert_eq!(lines.len(), 2);
-        assert!(lines[0].starts_with(r#"{"code":"E0001","severity":"error""#));
-        assert!(lines[1].starts_with(r#"{"code":"W0001","severity":"warning""#));
-        assert!(out.ends_with('\n'));
-        assert_eq!(Diagnostics::new().render_all_json(&db), "");
-    }
-
-    #[test]
-    fn has_errors_tracks_severity() {
-        let mut ds = Diagnostics::new();
-        assert!(!ds.has_errors());
-        ds.push(Diagnostic::warning("W0001", None, "w"));
-        assert!(!ds.has_errors());
-        ds.push(Diagnostic::error("E0001", None, "e"));
-        assert!(ds.has_errors());
-    }
+    out
 }
+
+#[cfg(test)]
+mod tests;
