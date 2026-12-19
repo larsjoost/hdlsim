@@ -140,6 +140,7 @@ fn configure_partition(
     if let Some(s) = seed {
         sim.set_seed(s);
     }
+    sim.set_no_abort_on_failure(a.no_abort_on_failure);
     if opts.progress && idx == 0 {
         sim.set_progress_ticks(true);
     }

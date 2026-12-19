@@ -199,6 +199,17 @@ enum Control {
     Continue(u32),
 }
 
+/// A report/assert statement fired while executing a subprogram body,
+/// latched by `FnRunner` (`&Simulator` cannot emit) and drained by the
+/// pump's latch gates (`report_fn_reports`). Span and scope are captured
+/// at fire time: the drain runs after the firing process is gone.
+struct LatchedReport {
+    text: String,
+    severity: crate::events::MessageSeverity,
+    span: Option<hdl_syntax::source::Span>,
+    scope: Option<String>,
+}
+
 /// The simulation kernel state. A flat record of the scheduler, signal
 /// storage, and runtime configuration: most fields are their own
 /// documentation. `Default` gives the empty-design state (every table
@@ -315,18 +326,7 @@ pub struct Simulator {
     /// Latched when `fn_depth` passes the budget: the name of the function
     /// at detection. The pump reports it and stops the simulation.
     fn_recursion: std::cell::RefCell<Option<String>>,
-    /// Report/assert statements fired while executing a subprogram body
-    /// (latched by `FnRunner` — `&Simulator` cannot emit): `(text,
-    /// severity, span-at-fire)` in fire order. The pump drains it
-    /// (`report_fn_reports`) and records a test failure for
-    /// error/failure, with the fire-time span locating the statement.
-    fn_reports: std::cell::RefCell<
-        Vec<(
-            String,
-            crate::events::MessageSeverity,
-            Option<hdl_syntax::source::Span>,
-        )>,
-    >,
+    fn_reports: std::cell::RefCell<Vec<LatchedReport>>,
     /// Latched by `slot_splice` when dropping a write whose offset would
     /// grow the slot into a multi-gigabit allocation; the pump reports it
     /// (`&Simulator` cannot emit from inside one evaluation).
