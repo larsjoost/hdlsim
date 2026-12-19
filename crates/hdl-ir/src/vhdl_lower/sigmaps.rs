@@ -28,6 +28,9 @@ pub struct SigMaps {
     /// Element index shape of array-of-array signals (see
     /// [`Lower::sig_elem_dims`]), snapshotted with the entity's maps.
     pub(super) sig_elem_dims: HashMap<SigId, Vec<(i64, usize)>>,
+    /// Per-dim enumeration literal lists of enum-indexed array signals
+    /// (see [`Lower::sig_index_enums`]), snapshotted with the entity's maps.
+    pub(super) sig_index_enums: HashMap<SigId, Vec<Vec<String>>>,
     pub(super) sig_asc: HashMap<SigId, (i64, bool)>,
     /// Element width in bits for multi-bit-element vectors (`string`: 8) —
     /// see [`Lower::sig_elem`]. Mirrored with the entity's other signal maps
@@ -63,6 +66,7 @@ impl SigMaps {
             "sig_width": self.sig_width,
             "sig_dims": self.sig_dims,
             "sig_elem_dims": self.sig_elem_dims,
+            "sig_index_enums": self.sig_index_enums,
             "mems": self.mems,
             "sig_asc": self.sig_asc,
             "sig_signed": self.sig_signed,
@@ -90,6 +94,13 @@ impl<'a> Lower<'a> {
         for (id, dims) in &self.sig_elem_dims {
             if let Some(s) = module.signals.get(*id as usize) {
                 module.elem_dims.insert(s.name.clone(), dims.clone());
+            }
+        }
+        // Enum-indexed array signals: the per-dim literal lists, for the
+        // watch element lines (see `Flat::index_enums`).
+        for (id, lits) in &self.sig_index_enums {
+            if let Some(s) = module.signals.get(*id as usize) {
+                module.index_enums.insert(s.name.clone(), lits.clone());
             }
         }
     }
@@ -130,6 +141,12 @@ pub enum TypeInfo {
         elem: usize,
         depth: usize,
         dims: Vec<(i64, usize)>,
+        /// Per-index-dimension enumeration literal lists, aligned with the
+        /// declaration's index-def order (empty vec = a numeric dim). An
+        /// enum-indexed element read (`ok_i(float_to_integer_truncate)`)
+        /// renders the literal, not the flat position — the watch element
+        /// lines answer from this through the flat signal's copy.
+        index_enums: Vec<Vec<String>>,
         /// Number of index dimensions: `dims.len()` when constrained, the
         /// declaration's comma-separated index-range count when
         /// unconstrained (an unconstrained type records no dims).

@@ -212,6 +212,7 @@ pub fn wrap_top(design: &mut hdl_ir::Design, top: &str) -> Result<(), String> {
     let m = &design.modules[mi];
     let (signals, conns) = wrap_port_signals(m);
     let wrapper = ModuleIr {
+        index_enums: std::collections::HashMap::new(),
         name: "__hdlsim_prove_top".to_string(),
         params: Vec::new(),
         ports: Vec::new(),

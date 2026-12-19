@@ -110,6 +110,11 @@ impl Flat {
             if let Some(ed) = m.elem_dims.get(&s.name) {
                 self.elem_dims.insert(id, ed.clone());
             }
+            // Enum-indexed array signals: the per-dim literal lists, for
+            // the watch element lines (see `Flat::index_enums`).
+            if let Some(ie) = m.index_enums.get(&s.name) {
+                self.index_enums.insert(id, ie.clone());
+            }
             // Real-typed record fields decode as IEEE-754 in the simulator.
             if let Some(r) = m.real_ranges.get(&s.name) {
                 self.signals[id as usize].real_ranges = r.clone();

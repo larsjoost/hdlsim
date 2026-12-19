@@ -341,6 +341,7 @@ mod tests {
         ModuleIr {
             name: "m".to_string(),
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             proc_dyn_locals: Vec::new(),
             params: vec![],
             ports: vec![port("clk", Dir::In, 0), port("q", Dir::Out, 1)],

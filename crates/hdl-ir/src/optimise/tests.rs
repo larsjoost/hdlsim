@@ -50,6 +50,7 @@ fn proc(label: &str, sens: SigId, body: Stmt) -> FlatProc {
 fn sample_flat() -> Flat {
     Flat {
         elem_dims: HashMap::new(),
+        index_enums: HashMap::new(),
         proc_dyn_locals: Vec::new(),
         signals: vec![
             sig("tb.clk"),

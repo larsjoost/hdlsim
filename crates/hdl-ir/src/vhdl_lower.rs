@@ -215,6 +215,7 @@ impl<'a> Lower<'a> {
             sig_width: HashMap::new(),
             sig_dims: HashMap::new(),
             sig_elem_dims: HashMap::new(),
+            sig_index_enums: HashMap::new(),
             obj_dims: HashMap::new(),
             obj_asc: HashMap::new(),
             sig_asc: HashMap::new(),
@@ -320,6 +321,7 @@ impl<'a> Lower<'a> {
             sig_width: self.sig_width.clone(),
             sig_dims: self.sig_dims.clone(),
             sig_elem_dims: self.sig_elem_dims.clone(),
+            sig_index_enums: self.sig_index_enums.clone(),
             sig_asc: self.sig_asc.clone(),
             sig_elem: self.sig_elem.clone(),
             uncon_ports: self.uncon_ports.clone(),
@@ -347,6 +349,7 @@ impl<'a> Lower<'a> {
         self.sig_width.clear();
         self.sig_dims.clear();
         self.sig_elem_dims.clear();
+        self.sig_index_enums.clear();
         self.sig_asc.clear();
         self.sig_elem.clear();
         self.uncon_ports.clear();
@@ -383,6 +386,7 @@ impl<'a> Lower<'a> {
         self.sig_width = m.sig_width;
         self.sig_dims = m.sig_dims;
         self.sig_elem_dims = m.sig_elem_dims;
+        self.sig_index_enums = m.sig_index_enums;
         self.sig_asc = m.sig_asc;
         self.sig_elem = m.sig_elem;
         self.uncon_ports = m.uncon_ports;

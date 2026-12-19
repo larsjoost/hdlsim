@@ -402,6 +402,7 @@ mod tests {
         use hdl_ir::ir::SigKind;
         Flat {
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             proc_dyn_locals: Vec::new(),
             signals: vec![
                 FlatSig {

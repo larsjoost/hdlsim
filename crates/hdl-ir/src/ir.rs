@@ -95,6 +95,14 @@ pub struct ModuleIr {
     /// answer 0.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub elem_dims: HashMap<String, Vec<(i64, usize)>>,
+    /// Signal name → per-dim enumeration literal lists of an enum-indexed
+    /// array signal (`type grid_t is array (unit_k) of std_ulogic` —
+    /// dim 0's list is `["u_alpha", …]`). The watch element lines render
+    /// the index's literal instead of the flat integer position. Recorded
+    /// from the array type's index defs (see `TypeInfo::Array
+    /// index_enums`); empty vec = a numeric dim.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub index_enums: HashMap<String, Vec<Vec<String>>>,
     /// Process-local variables whose array constraint reads signals at
     /// runtime (registered at the element width): `(flat signal name,
     /// bit-width expr, init expr)`, in registration order. The simulator
@@ -135,6 +143,7 @@ impl Default for ModuleIr {
             is_vhdl: false,
             real_ranges: HashMap::new(),
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             proc_dyn_locals: Vec::new(),
             sig_dims_debug: None,
         }

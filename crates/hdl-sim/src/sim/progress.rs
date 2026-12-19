@@ -236,6 +236,7 @@ mod tests {
     fn sim() -> Simulator {
         let flat = Flat {
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             proc_dyn_locals: Vec::new(),
             signals: vec![FlatSig {
                 name: "s".to_string(),

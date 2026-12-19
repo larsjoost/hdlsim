@@ -1,6 +1,7 @@
 //! Entity port-clause lowering: port declarations, defaults, shapes.
 
 use super::*;
+use crate::vhdl_lower::attrs::constraint_ranges;
 
 /// Vector/memory type marks whose unconstrained objects elaboration sizes.
 const UNCON_VECTOR_TYPES: [&str; 5] = [
@@ -223,6 +224,7 @@ impl<'a> Lower<'a> {
                 None => dims.to_vec(),
             };
             self.sig_dims.insert(id, d);
+            self.port_index_enums(id, tn, constraint);
             self.port_elem_dims(id, tn);
         } else if let Some(td) = self.type_dims.get(tn).cloned() {
             // Vector subtype carrying its own range
@@ -236,9 +238,29 @@ impl<'a> Lower<'a> {
                 let cd = self.constraint_dims(c);
                 if !cd.is_empty() {
                     self.set_sig_dims_from_constraint(id, cd, name);
+                    self.port_index_enums(id, tn, constraint);
                     self.port_elem_dims(id, tn);
                 }
             }
+        }
+    }
+
+    /// The array type's per-dim enumeration literal lists (see the
+    /// signal-decl site in `sig_array_dims`): the type's index defs, or
+    /// the port's own constraint when it re-dims the object.
+    fn port_index_enums(&mut self, id: SigId, tn: &str, constraint: Option<&SyntaxNode>) {
+        let ie = match constraint {
+            Some(c) => constraint_ranges(c)
+                .iter()
+                .map(|r| self.constraint_index_enum(r))
+                .collect(),
+            None => match self.types.get(tn) {
+                Some(TypeInfo::Array { index_enums, .. }) => index_enums.clone(),
+                _ => Vec::new(),
+            },
+        };
+        if ie.iter().any(|l| !l.is_empty()) {
+            self.sig_index_enums.insert(id, ie);
         }
     }
 

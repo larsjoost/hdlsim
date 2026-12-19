@@ -40,6 +40,20 @@ impl<'a> Lower<'a> {
         (unconstrained, ndims, dims)
     }
 
+    /// Per-index-dim enumeration literal lists of the type's index defs
+    /// (see [`Self::lower_array_type`]): a mark resolving to an enum
+    /// contributes its literals, any other index def is a numeric dim.
+    fn array_index_enums(&mut self, range: Option<&SyntaxNode>) -> Vec<Vec<String>> {
+        range
+            .map(|r| {
+                constraint_ranges(r)
+                    .iter()
+                    .map(|rd| self.constraint_index_enum(rd))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub(in crate::vhdl_lower) fn lower_array_type(
         &mut self,
         d: &SyntaxNode,
@@ -58,6 +72,11 @@ impl<'a> Lower<'a> {
         // no dims: the object's constraint or the folded value sizes it
         // (see `array_index_dims`).
         let (_, decl_ndims, dims) = self.array_index_dims(range);
+        // Per-index-dim enumeration literal lists, aligned with the
+        // index-def order: an enum-mark index def (`array (unit_k) of
+        // …`) indexes by the enum's literals — the watch element lines
+        // render the literal, not the flat position.
+        let index_enums = self.array_index_enums(range);
         let depth = if dims.is_empty() {
             range.map(|r| self.constraint_width(r)).unwrap_or(1).max(1)
         } else {
@@ -97,6 +116,7 @@ impl<'a> Lower<'a> {
                 elem: elem.width,
                 depth,
                 dims,
+                index_enums,
                 ndims,
                 elem_name: elem.name,
                 asc,

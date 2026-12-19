@@ -169,6 +169,11 @@ pub struct Flat {
     /// records none, and the child's runtime dim reads would answer 0).
     #[serde(skip)]
     pub elem_dims: HashMap<FlatSigId, Vec<(i64, usize)>>,
+    /// Flat signal id → per-dim enumeration literal lists of an
+    /// enum-indexed array signal (see `ModuleIr::index_enums`): the watch
+    /// element lines render the literal, not the flat integer position.
+    #[serde(skip)]
+    pub index_enums: HashMap<FlatSigId, Vec<Vec<String>>>,
     /// Flat signal ids of process-local variables with runtime-valued array
     /// constraints (see `ModuleIr::proc_dyn_locals`), with their remapped
     /// `(bit-width expr, init expr)`, in registration order. The simulator
@@ -491,6 +496,7 @@ mod tests {
             time_unit_fs: 1000,
             is_vhdl: false,
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             proc_dyn_locals: Vec::new(),
             real_ranges: HashMap::new(),
             sig_dims_debug: None,

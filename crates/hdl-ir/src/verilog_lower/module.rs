@@ -87,6 +87,7 @@ impl<'a> Lower<'a> {
             is_vhdl: false,
             real_ranges: HashMap::new(),
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             sig_dims_debug: None,
         };
         // The name map is per-module: without this, a declaration in the second

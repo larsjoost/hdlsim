@@ -349,6 +349,27 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// The index definition's enumeration literal list: a subtype-mark
+    /// index def resolving to an enum type (`array (unit_k) of …`) indexes
+    /// by the enum's literals — positions stay base-aligned, so a
+    /// sub-range (`unit_k range u_beta to u_delta`) maps flat index `a` to
+    /// `lits[a - low]`. Anything else (numeric marks, unmarked bounds,
+    /// box constraints) is a numeric dim: an empty vec.
+    pub(super) fn constraint_index_enum(&mut self, r: &SyntaxNode) -> Vec<String> {
+        if self.text(r).contains("<>") {
+            return Vec::new();
+        }
+        let rk = real_children(r);
+        let Some(n) = rk.iter().find(|k| k.kind() == SyntaxKind::Name) else {
+            return Vec::new();
+        };
+        let tn = self.text(n).to_ascii_lowercase();
+        match self.types.get(&tn) {
+            Some(TypeInfo::Enum(lits)) => lits.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     /// (low, size) of one constraint range: an enum type name gives its
     /// literal count; a subtype-mark index definition
     /// (`natural RANGE 0 TO 1`) folds the bounds that follow the mark —

@@ -443,6 +443,7 @@ mod tests {
     fn empty_flat() -> Flat {
         Flat {
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             proc_dyn_locals: Vec::new(),
             signals: Vec::new(),
             procs: Vec::new(),

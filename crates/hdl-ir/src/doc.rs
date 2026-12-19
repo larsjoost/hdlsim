@@ -432,6 +432,7 @@ mod tests {
         ModuleIr {
             name: "counter".to_string(),
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             proc_dyn_locals: Vec::new(),
             params: vec![ParamIr {
                 name: "WIDTH".to_string(),

@@ -521,6 +521,7 @@ mod tests {
         // u0/u1) write their own c reading clk.
         Flat {
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             proc_dyn_locals: Vec::new(),
             signals: vec![sig("clk"), sig("u0.c"), sig("u1.c")],
             procs: vec![proc("", 0, &[0]), proc("u0", 1, &[0]), proc("u1", 2, &[0])],
