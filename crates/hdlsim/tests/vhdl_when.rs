@@ -102,16 +102,37 @@ fn examine_without_time_prints_end_of_run_value() {
     );
 }
 
-/// A time point the bounded run never reached reports the end-of-run value
-/// and says the requested time was not reached — never a silent miss. With
-/// --max-time 15ns the last applied event is the t=10ns change to "xxxx"
-/// (the t=20ns restore never runs).
+/// A time point the bounded run never reached is a usage error (exit 2) —
+/// never a silent end-of-run value substitution. With --max-time 15ns the
+/// last applied event is the t=10ns change to "xxxx" (the t=20ns restore
+/// never runs), so q@1us was never reached.
 #[test]
 fn examine_past_a_bounded_run_reports_not_reached() {
-    let (_, err) = run(&["--max-time", "15ns", "--examine", "q@1us"]);
-    assert!(err.contains("examine t=1us q=\"xxxx\""), "{err}");
+    let out = hdlsim()
+        .args([
+            "run",
+            "--top",
+            "watch_tb",
+            "--max-time",
+            "15ns",
+            "--examine",
+            "q@1us",
+        ])
+        .arg(fixture("watch_tb.vhd"))
+        .output()
+        .expect("runs");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "unreached --examine time must exit 2"
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("(end-of-run value; t=1us not reached)"),
-        "{err}"
+        err.contains("not reached"),
+        "error must name the unreached time: {err}"
+    );
+    assert!(
+        !err.contains("end-of-run value"),
+        "must not silently substitute the end-of-run value: {err}"
     );
 }

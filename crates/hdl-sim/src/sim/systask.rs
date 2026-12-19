@@ -479,10 +479,15 @@ impl Simulator {
             // declares no procedure bodies).
             self.systask_uniform(args, locals);
         } else {
+            // An unresolved call statement: a VHDL procedure call or a
+            // Verilog system task the simulator does not implement. Name
+            // the construct and the fix — "unsupported system task" sent
+            // debuggers looking at the wrong language for VHDL procedures.
             self.emit(SimEvent::Message {
                 scope: self.cur_scope(),
                 text: format!(
-                    "warning: unsupported system task ${} at t={}",
+                    "warning: unresolved procedure call or system task '{}' at t={} — \
+                     the procedure/task is not registered; check the name or inline the body",
                     name,
                     fmt_time(self.time)
                 ),
