@@ -286,6 +286,8 @@ pub struct Simulator {
     /// Number of test failures seen (severity error/failure, `$error`/`$fatal`).
     failures: u64,
     assertions_evaluated: u64,
+    /// `--examine` rules past the final time: (name, time_fs); CLI exits 2.
+    unreached_examines: Vec<(String, u64)>,
     /// `--no-abort-on-failure`: record severity failures without stopping (census mode).
     no_abort_on_failure: bool,
     /// Wake-token counter for `wait until` parks (see `Frame::WaitUntilCheck`).

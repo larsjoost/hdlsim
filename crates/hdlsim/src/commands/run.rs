@@ -455,6 +455,9 @@ fn run_exit_code(
         println!("hdlsim: {reason} — exit code {rc}");
         return Ok(rc);
     }
+    if let Some(code) = unreached_examines_exit(sim) {
+        return Ok(code);
+    }
     if let Some(p) = &a.checkpoint {
         sim.save_checkpoint(p)
             .map_err(|e| anyhow::anyhow!("cannot write checkpoint {}: {}", p.display(), e))?;
@@ -511,6 +514,24 @@ fn verdict_line(sim: &Simulator) {
             );
         }
     }
+}
+
+/// `--examine` rules whose requested time was never reached: a usage error
+/// (exit 2), never a silent end-of-run value substitution. Shared by `run`
+/// and `debug`.
+pub(super) fn unreached_examines_exit(sim: &Simulator) -> Option<i32> {
+    if sim.unreached_examines().is_empty() {
+        return None;
+    }
+    for (name, at) in sim.unreached_examines() {
+        eprintln!(
+            "error: --examine: t={} not reached for '{}'; run stopped at t={}",
+            hdl_ir::fmt_time(*at),
+            name,
+            hdl_ir::fmt_time(sim.time())
+        );
+    }
+    Some(2)
 }
 
 /// The `--coverage` report: written to `--coverage-out`, or printed.

@@ -81,10 +81,13 @@ impl Command for Debug {
             Err(code) => return Ok(code),
         };
         let opts = a.common.into_opts()?;
-        let top = a.top.ok_or(
-            "debug needs --top TB (file arguments may be omitted when libraries are configured)",
-        )
-        .map_err(anyhow::Error::msg)?;
+        let top = a
+            .top
+            .clone()
+            .ok_or(
+                "debug needs --top TB (file arguments may be omitted when libraries are configured)",
+            )
+            .map_err(anyhow::Error::msg)?;
         let max_time_fs = match &a.max_time {
             Some(v) => parse_time(v)?,
             None => u64::MAX,
@@ -116,18 +119,33 @@ impl Command for Debug {
             print!("{}", sim.dump_design());
         }
         attach_watchers(&mut sim, &a.watch, a.all, mgr.db());
-        let sim_phase = crate::phase::Phase::start("simulate");
-        sim.run(max_time_fs);
-        sim.examine_flush_final();
-        sim_phase.done(format!("t={}", fmt_time(sim.time())));
-        println!("hdlsim debug: stopped at t={}", fmt_time(sim.time()));
-        if sim.failures() > 0 {
-            return Ok(failure_exit(&sim, mgr.db()));
-        }
-        report_drivers(&sim, &a.driver);
-        dump_mems(&sim, &a.mem);
-        Ok(0)
+        finish_run(&mut sim, max_time_fs, &a, mgr.db())
     }
+}
+
+/// Post-elaboration tail of `debug`: run the simulation, flush examines,
+/// then report the stop, any unreached examine times, failures, drivers,
+/// and memories.
+fn finish_run(
+    sim: &mut Simulator,
+    max_time_fs: u64,
+    a: &DebugArgs,
+    db: &hdl_syntax::source::SourceDb,
+) -> anyhow::Result<i32> {
+    let sim_phase = crate::phase::Phase::start("simulate");
+    sim.run(max_time_fs);
+    sim.examine_flush_final();
+    sim_phase.done(format!("t={}", fmt_time(sim.time())));
+    println!("hdlsim debug: stopped at t={}", fmt_time(sim.time()));
+    if let Some(code) = super::run::unreached_examines_exit(sim) {
+        return Ok(code);
+    }
+    if sim.failures() > 0 {
+        return Ok(failure_exit(sim, db));
+    }
+    report_drivers(sim, &a.driver);
+    dump_mems(sim, &a.mem);
+    Ok(0)
 }
 
 /// Compile the files and elaborate `top`, printing the compile/elaborate

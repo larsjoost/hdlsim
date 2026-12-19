@@ -185,9 +185,11 @@ impl Simulator {
     }
 
     /// End-of-run flush for `--examine` rules the settle points never
-    /// printed: the run stopped before the requested time, or no settle
-    /// point ran (no events, or an interrupt mid-timestamp). Every line
-    /// shows the end-of-run value and says so.
+    /// printed. Rules whose requested time lies beyond the final simulation
+    /// time are collected into `unreached_examines` — the CLI turns them
+    /// into an exit-2 error rather than silently substituting the end-of-run
+    /// value. Rules at or before the end that no settle point printed (no
+    /// events, interrupt mid-timestamp) fall back to the end-of-run value.
     pub fn examine_flush_final(&mut self) {
         if self.examine_rules.iter().all(|r| r.printed) {
             return;
@@ -197,25 +199,30 @@ impl Simulator {
             if r.printed {
                 continue;
             }
-            let v = self.vals[r.sig as usize].fmt_value();
             match r.at {
-                Some(at) if at > end => eprintln!(
-                    "examine t={} {}={} (end-of-run value; t={} not reached)",
-                    fmt_time(at),
-                    r.name,
-                    v,
-                    fmt_time(at)
-                ),
+                Some(at) if at > end => {
+                    self.unreached_examines.push((r.name.clone(), at));
+                }
                 // At or before the end: the settle point should have printed
                 // it — this is the no-settle fallback (no events, interrupt).
-                other => eprintln!(
-                    "examine t={} {}={} (end-of-run value)",
-                    fmt_time(other.unwrap_or(end)),
-                    r.name,
-                    v
-                ),
+                other => {
+                    let v = self.vals[r.sig as usize].fmt_value();
+                    eprintln!(
+                        "examine t={} {}={} (end-of-run value)",
+                        fmt_time(other.unwrap_or(end)),
+                        r.name,
+                        v
+                    );
+                }
             }
         }
+    }
+
+    /// `--examine` rules whose requested time was never reached: (name, time_fs).
+    /// The CLI reports these as an error (exit 2) instead of silently
+    /// substituting the end-of-run value.
+    pub fn unreached_examines(&self) -> &[(String, u64)] {
+        &self.unreached_examines
     }
 }
 
