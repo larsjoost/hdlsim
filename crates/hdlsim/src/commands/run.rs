@@ -415,6 +415,10 @@ fn simulate_phase(sim: &mut Simulator, max_time_fs: u64) {
     sim.run(max_time_fs);
     sim.examine_flush_final();
     sim_phase.done(format!("t={}", hdl_ir::fmt_time(sim.time())));
+    if hdl_sim::transcript_json() {
+        println!("{}", super::transcript_json::stop_event(sim, None));
+        return;
+    }
     let mut line = format!(
         "hdlsim: simulation stopped at t={} ({} signals, {} processes)",
         hdl_ir::fmt_time(sim.time()),
@@ -481,39 +485,8 @@ fn run_exit_code(
     if let Some(code) = finish_status_exit(sim) {
         return Ok(code);
     }
-    verdict_line(sim);
+    super::transcript_json::print_verdict(sim);
     Ok(0)
-}
-
-/// Print the run's verdict line so success is greppable rather than
-/// inferred from the absence of FAILED. A run bounded by `--max-time`
-/// that stopped with events still pending did not finish — INCOMPLETE
-/// names that instead of reading as a silent green. A run that drained
-/// its event queue or ended via `$finish`/`std.env.finish` prints PASSED
-/// with the assertion count.
-fn verdict_line(sim: &Simulator) {
-    let failures = sim.failures();
-    let asserts = sim.assertions_evaluated();
-    match sim.stop_reason() {
-        Some(hdl_sim::StopReason::HorizonReached) => {
-            let pending = if sim.has_pending_events() {
-                "; events still pending"
-            } else {
-                ""
-            };
-            println!(
-                "hdlsim: INCOMPLETE — {} failure(s), {} assertion(s) evaluated, \
-                 but the testbench did not finish (max-time reached{})",
-                failures, asserts, pending
-            );
-        }
-        _ => {
-            println!(
-                "hdlsim: PASSED — {} failure(s) ({} assertion(s) evaluated)",
-                failures, asserts
-            );
-        }
-    }
 }
 
 /// `--examine` rules whose requested time was never reached: a usage error
@@ -558,16 +531,11 @@ fn report_coverage(
 /// and scripts catch it. Severity error prints but never fails the run.
 fn failures_exit(sim: &Simulator, db: &hdl_syntax::source::SourceDb) -> Option<i32> {
     (sim.failures() > 0).then(|| {
-        let mut msg = format!("hdlsim: FAILED — {} test failure(s)", sim.failures());
-        // First failure gets a jump-to location (and the instance path it
-        // executed in) when the kernel latched the failing statement's
-        // span/scope.
-        if let Some(locus) = super::failure_locus(sim, db) {
-            msg = format!("{} (first at {})", msg, locus);
-        }
-        println!(
-            "{}",
-            hdl_syntax::diagnostic::paint(hdl_syntax::diagnostic::color_enabled(), "1;31", &msg)
+        let locus = super::failure_locus(sim, db);
+        super::transcript_json::print_failed_verdict(
+            sim.failures(),
+            sim.assertions_evaluated(),
+            locus.as_deref(),
         );
         1
     })

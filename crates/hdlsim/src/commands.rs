@@ -38,6 +38,7 @@ mod run_build;
 mod run_par;
 mod run_query;
 mod transcript;
+mod transcript_json;
 mod wave;
 
 use self::help::{Help, HelpCmd};
