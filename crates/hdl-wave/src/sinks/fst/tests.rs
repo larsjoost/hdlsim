@@ -30,6 +30,7 @@ fn sig(name: &str, width: usize, kind: SigKind, init: Option<Value>, scope: u32)
 fn flat() -> Flat {
     Flat {
         elem_dims: HashMap::new(),
+        index_enums: HashMap::new(),
         proc_dyn_locals: Vec::new(),
         signals: vec![
             sig("tb.clk", 1, SigKind::Wire, Some(Value::from_bit(V0)), 0),

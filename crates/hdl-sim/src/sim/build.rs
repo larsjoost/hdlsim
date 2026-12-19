@@ -420,6 +420,7 @@ mod tests {
     fn flat_with(widths_mems: &[(usize, Option<usize>)]) -> Flat {
         Flat {
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             proc_dyn_locals: Vec::new(),
             signals: widths_mems
                 .iter()

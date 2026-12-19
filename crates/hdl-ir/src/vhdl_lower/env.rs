@@ -146,6 +146,11 @@ pub(super) struct Lower<'a> {
     /// mem-word element with these dims (an unconstrained port records
     /// none); see `ModuleIr::elem_dims`.
     pub(super) sig_elem_dims: HashMap<SigId, Vec<(i64, usize)>>,
+    /// Per-dim enumeration literal lists of enum-indexed array signals
+    /// (`type grid_t is array (unit_k) of std_ulogic`): the watch element
+    /// lines render the literal, not the flat position. Snapshotted with
+    /// the entity's maps like `sig_elem_dims`.
+    pub(super) sig_index_enums: HashMap<SigId, Vec<Vec<String>>>,
     /// Constant/generic name → array dimensions [(low, size), …] from its
     /// decl constraint, default, or aggregate actual — lets `'length(d)` /
     /// `'high(d)` fold on multidimensional constants and generics (the

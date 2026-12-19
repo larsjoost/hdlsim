@@ -48,6 +48,7 @@ fn func(name: &str, arity: usize, body: Stmt) -> FlatFunc {
 fn sim_with(functions: Vec<FlatFunc>, assigns: Vec<FlatAssign>) -> Simulator {
     let flat = Flat {
         elem_dims: HashMap::new(),
+        index_enums: HashMap::new(),
         proc_dyn_locals: Vec::new(),
         signals: (0..8).map(|i| sig(&format!("s{i}"), 32)).collect(),
         procs: Vec::new(),

@@ -52,6 +52,7 @@ impl<'a> Lower<'a> {
             is_vhdl: true,
             real_ranges: HashMap::new(),
             elem_dims: HashMap::new(),
+            index_enums: HashMap::new(),
             sig_dims_debug: None,
         };
         self.names.clear();

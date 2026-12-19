@@ -84,6 +84,27 @@ fn watch_prints_mem_element_writes_and_snapshot_reads_whole_value() {
     assert!(snap.contains("done_i=0b110"), "{snap}");
 }
 
+/// Element writes on an enumeration-indexed array attribute the changed
+/// element by the index type's literal (`flag_i(u_beta)`), not the flat
+/// integer position — the position is unreadable without the enum
+/// declaration in hand. A numeric-indexed control keeps the integer.
+#[test]
+fn watch_enum_indexed_element_writes_render_the_literal() {
+    let out = hdlsim()
+        .args(["run", "--top", "watch_enum_tb", "--watch", "flag_i,vec_i"])
+        .arg(fixture("watch_enum_tb.vhd"))
+        .output()
+        .expect("runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run failed:\n{stderr}");
+    // The enum-indexed writes render their literals.
+    assert!(stderr.contains("flag_i(u_beta)"), "{stderr}");
+    assert!(stderr.contains("flag_i(u_eps)"), "{stderr}");
+    assert!(!stderr.contains("flag_i(1)"), "{stderr}");
+    // The numeric-indexed control keeps the integer.
+    assert!(stderr.contains("vec_i(2)"), "{stderr}");
+}
+
 /// A name that matches nothing is a hard error before the run starts —
 /// the CLI flag must not fail silently the way an environment variable
 /// would.

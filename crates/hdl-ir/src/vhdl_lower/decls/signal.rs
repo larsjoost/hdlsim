@@ -3,6 +3,7 @@
 //! `decls.rs` to keep every function at its standards baseline.
 
 use super::*;
+use crate::vhdl_lower::attrs::constraint_ranges;
 use crate::vhdl_lower::types::MultiDimObject;
 
 mod default_composite;
@@ -438,13 +439,32 @@ impl<'a> Lower<'a> {
     /// array base with an inline object constraint records the dims on the
     /// object; a vector subtype carrying its own range keeps it.
     fn sig_array_dims(&mut self, id: SigId, n: &str, tn: &str, constraint: Option<&SyntaxNode>) {
-        if let Some(TypeInfo::Array { dims, .. }) = self.types.get(tn) {
+        if let Some((dims, index_enums)) = match self.types.get(tn) {
+            Some(TypeInfo::Array {
+                dims, index_enums, ..
+            }) => Some((dims.clone(), index_enums.clone())),
+            _ => None,
+        } {
             if !dims.is_empty() {
                 let d = match constraint {
                     Some(c) => self.constraint_dims(c),
                     None => dims.clone(),
                 };
                 self.sig_dims.insert(id, d);
+                // Enum-indexed dims: the literal lists ride the recorded
+                // dims — from the object's own constraint when it re-dims
+                // the object, else the type's index defs (see
+                // `TypeInfo::Array::index_enums`).
+                let ie = match constraint {
+                    Some(c) => constraint_ranges(c)
+                        .iter()
+                        .map(|r| self.constraint_index_enum(r))
+                        .collect(),
+                    None => index_enums.clone(),
+                };
+                if ie.iter().any(|l| !l.is_empty()) {
+                    self.sig_index_enums.insert(id, ie);
+                }
                 // An array-of-array (mem) signal: the element's own index
                 // shape rides `type_elem_dims` (recorded at the element's
                 // type/constraint) — elaboration needs it to bridge a
@@ -465,6 +485,14 @@ impl<'a> Lower<'a> {
                     let cd = self.constraint_dims(c);
                     if !cd.is_empty() {
                         self.set_sig_dims_from_constraint(id, cd, n);
+                        // Enum-indexed dims: the type's index defs carry
+                        // the literal lists even when the base records no
+                        // dims (see the type-dims arm above).
+                        if let Some(TypeInfo::Array { index_enums, .. }) = self.types.get(tn) {
+                            if index_enums.iter().any(|l| !l.is_empty()) {
+                                self.sig_index_enums.insert(id, index_enums.clone());
+                            }
+                        }
                         // Array-of-array signal: the element's index
                         // shape (see the type-dims arm above).
                         if let Some(ed) = self.type_elem_dims.get(tn) {

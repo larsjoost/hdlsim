@@ -375,6 +375,7 @@ impl Simulator {
         } else {
             self.flat.signals[sig as usize].name.clone()
         };
+        let idx = self.elem_index_label(sig, a);
         let driver = self.driver_suffix();
         eprintln!(
             "watch t={} d{} {}{}({}) {}->{}{}",
@@ -382,11 +383,38 @@ impl Simulator {
             self.delta_no,
             proc_prefix,
             name,
-            a,
+            idx,
             old_flat.fmt_value(),
             new_flat.fmt_value(),
             driver
         );
+    }
+
+    /// The element label of a mem element write: an enum-indexed dim
+    /// renders the literal at the flat position (`flag_i(u_beta)`), any
+    /// other shape the flat integer. A position outside the literal list
+    /// (or a multi-dim flat ordinal, which does not decompose here) falls
+    /// back to the integer.
+    fn elem_index_label(&self, sig: FlatSigId, a: usize) -> String {
+        let Some(lits) = self.flat.index_enums.get(&sig) else {
+            return a.to_string();
+        };
+        let [d0] = lits.as_slice() else {
+            return a.to_string();
+        };
+        if d0.is_empty() {
+            return a.to_string();
+        }
+        let lo = self.flat.signals[sig as usize]
+            .dims
+            .first()
+            .map(|d| d.0)
+            .unwrap_or(0)
+            .max(0) as usize;
+        match d0.get(a.saturating_sub(lo)) {
+            Some(l) => l.clone(),
+            None => a.to_string(),
+        }
     }
 
     /// Whether a mem element write should build whole-array images for a

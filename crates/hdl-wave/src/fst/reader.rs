@@ -505,6 +505,7 @@ pub fn read_fst(bytes: &[u8]) -> Result<(Flat, Vec<SimEvent>), String> {
         top_scope: 0,
         time_precision_fs: 1_000_000,
         elem_dims: HashMap::new(),
+        index_enums: HashMap::new(),
         proc_dyn_locals: Vec::new(),
     };
     Ok((flat, events))
