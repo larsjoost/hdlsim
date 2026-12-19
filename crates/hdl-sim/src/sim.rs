@@ -209,8 +209,14 @@ pub struct Simulator {
     flat: Flat,
     vals: Vec<Value>,
     prev: Vec<Value>,
-    /// Per-signal value history (time, value) for 'delayed(T) — only
-    /// populated when a 'delayed attribute is used somewhere.
+    /// Per-signal value history (time, value) for 'delayed(T). The outer
+    /// Vec has one entry per signal, but a signal's inner Vec is non-empty
+    /// ONLY when the design actually reads `'delayed` on that signal
+    /// (scanned at build time, see `build.rs`). `set_sig_force` gates the
+    /// history recording on the inner Vec being non-empty — populating
+    /// history for every signal unconditionally put a Value clone + Vec
+    /// push + periodic O(n) front-removal on every signal change in every
+    /// design, a measured 6x slowdown on the 10M-cycle perf gate.
     sig_history: Vec<Vec<(u64, Value)>>,
     /// Per-signal stamp of the pump iteration ("delta epoch") in which the
     /// signal last changed, and the never-reset epoch counter. Edge tests are
