@@ -95,30 +95,7 @@ pub(super) fn run_parallel_or_serial(
     match hdl_sim::sim::par::run_parallel(&flat, jobs, max_time_fs, observers, &setup) {
         Ok(primary) => {
             sim_phase.done(format!("t={}", hdl_ir::fmt_time(primary.time())));
-            let mut line = format!(
-                "hdlsim: simulation stopped at t={} ({} signals, {} processes, {} partitions)",
-                hdl_ir::fmt_time(primary.time()),
-                primary.flat().signals.len(),
-                primary.flat().procs.len(),
-                primary.parallel_partitions(),
-            );
-            // Same cause ledger as the serial path: the stopping
-            // partition's reason is merged into the primary.
-            match primary.stop_reason() {
-                None
-                | Some(hdl_sim::StopReason::HorizonReached)
-                | Some(hdl_sim::StopReason::Interrupt) => {}
-                Some(reason) => {
-                    line.push_str(&format!(" — {reason}"));
-                    if max_time_fs != u64::MAX {
-                        line.push_str(&format!(
-                            "; requested horizon t={}",
-                            hdl_ir::fmt_time(max_time_fs)
-                        ));
-                    }
-                }
-            }
-            println!("{line}");
+            print_parallel_stop(&primary, max_time_fs);
             (primary, true)
         }
         Err(observers) => {
@@ -204,4 +181,37 @@ pub(super) fn dispatch(
         interrupt_flag,
     };
     Ok(run_parallel_or_serial(sim, flat, jobs, max_time_fs, &env))
+}
+
+/// Print the post-run stop line for the parallel path: JSON stop event with
+/// `--transcript-format json`, else the human line with the cause ledger.
+fn print_parallel_stop(primary: &Simulator, max_time_fs: u64) {
+    if hdl_sim::transcript_json() {
+        println!(
+            "{}",
+            super::transcript_json::stop_event(primary, Some(primary.parallel_partitions()))
+        );
+        return;
+    }
+    let mut line = format!(
+        "hdlsim: simulation stopped at t={} ({} signals, {} processes, {} partitions)",
+        hdl_ir::fmt_time(primary.time()),
+        primary.flat().signals.len(),
+        primary.flat().procs.len(),
+        primary.parallel_partitions(),
+    );
+    match primary.stop_reason() {
+        None | Some(hdl_sim::StopReason::HorizonReached) | Some(hdl_sim::StopReason::Interrupt) => {
+        }
+        Some(reason) => {
+            line.push_str(&format!(" — {reason}"));
+            if max_time_fs != u64::MAX {
+                line.push_str(&format!(
+                    "; requested horizon t={}",
+                    hdl_ir::fmt_time(max_time_fs)
+                ));
+            }
+        }
+    }
+    println!("{line}");
 }
