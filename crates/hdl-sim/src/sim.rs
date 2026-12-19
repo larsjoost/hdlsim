@@ -285,6 +285,7 @@ pub struct Simulator {
     finish_status: Option<i32>,
     /// Number of test failures seen (severity error/failure, `$error`/`$fatal`).
     failures: u64,
+    assertions_evaluated: u64,
     /// `--no-abort-on-failure`: record severity failures without stopping (census mode).
     no_abort_on_failure: bool,
     /// Wake-token counter for `wait until` parks (see `Frame::WaitUntilCheck`).
