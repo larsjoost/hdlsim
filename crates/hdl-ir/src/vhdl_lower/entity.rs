@@ -45,11 +45,13 @@ impl<'a> Lower<'a> {
             assigns: Vec::new(),
             processes: Vec::new(),
             functions: Vec::new(),
+            proc_dyn_locals: Vec::new(),
             instances: Vec::new(),
             time_unit_fs: 1_000_000,
             time_precision_fs: 1_000_000,
             is_vhdl: true,
             real_ranges: HashMap::new(),
+            elem_dims: HashMap::new(),
             sig_dims_debug: None,
         };
         self.names.clear();
@@ -71,6 +73,7 @@ impl<'a> Lower<'a> {
         // snapshot_entity_maps clears the per-signal maps (the arch path
         // re-installs the entity's maps via install_entity_maps).
         module.sig_dims_debug = Some(self.sig_dims.clone());
+        module.proc_dyn_locals = std::mem::take(&mut self.proc_dyn_locals);
         self.store_sig_dims(&mut module);
         self.snapshot_entity_maps(&module.name);
         if let Some(v) = &self.variant {

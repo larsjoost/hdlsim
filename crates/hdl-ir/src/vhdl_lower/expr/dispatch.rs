@@ -6,6 +6,7 @@
 //! order; each returns `None` when its name/arity guard does not hold,
 //! reproducing the match's fall-through.
 
+use super::dispatch_shift::lit_dim_pairs;
 use super::*;
 use crate::vhdl_lower::width::remapped_sel_bounds;
 use hdl_syntax::expect_invariant;
@@ -140,6 +141,14 @@ impl<'a> Lower<'a> {
                 i: Box::new(k.clone()),
             };
         }
+        // A partial index (`sig(i)` on a 2-D signal — a row select) folds
+        // the leading indices to a flat start ordinal and selects the
+        // trailing dims' product as one element. Without this the select
+        // falls to the unresolved-call fallback, whose write path the
+        // kernel cannot target (the write is silently dropped).
+        if let Some(ex) = self.partial_index_sel(base, args) {
+            return ex;
+        }
         if let Some(ex) = self.flat_index_call(base, args) {
             return ex;
         }
@@ -161,9 +170,9 @@ impl<'a> Lower<'a> {
         }
         if let Some(bd) = self.formal_dims.get(&base) {
             if bd.len() == args.len() {
-                let pairs: Vec<(Expr, Expr)> = bd
+                let pairs: Vec<(BinOp, Expr, Expr)> = bd
                     .iter()
-                    .map(|&(lo, n)| (Expr::Sig(lo), Expr::Sig(n)))
+                    .map(|&(lo, n)| (BinOp::Sub, Expr::Sig(lo), Expr::Sig(n)))
                     .collect();
                 // The fold yields a flat element POSITION; a formal's frame
                 // image is canonical (element 'left at the MSB end), so the
@@ -187,17 +196,85 @@ impl<'a> Lower<'a> {
             }
         }
         if let Some(dims) = self.sig_dims.get(&base) {
-            // Mem-backed signal: the flat fold is a raw word index.
             if dims.len() != args.len() {
                 return None;
             }
             let pairs = lit_dim_pairs(dims);
-            return Some(Expr::Idx {
+            let flat = self.fold_flat_args(args, &pairs);
+            // Mem-backed signal: the flat fold is a raw word index (each
+            // word's bits are already MSB-first). A flat slot's image is
+            // canonical, so the flat element position wraps in the same
+            // direction-independent window the formal arm above produces.
+            if self.mems.contains_key(&base) {
+                return Some(Expr::Idx {
+                    e: Box::new(Expr::Sig(base)),
+                    i: Box::new(flat),
+                });
+            }
+            let ew = self.sig_elem.get(&base).copied().unwrap_or(1).max(1) as u64;
+            let (msb, lsb) =
+                remapped_sel_bounds(self.slot_width_expr(base), ew, 0, true, flat.clone(), flat);
+            return Some(Expr::Sel {
                 e: Box::new(Expr::Sig(base)),
-                i: Box::new(self.fold_flat_args(args, &pairs)),
+                msb: Box::new(msb),
+                lsb: Box::new(lsb),
             });
         }
-        self.slot_type_fold(base, args)
+        self.fn_local_dims_fold(base, args)
+            .or_else(|| self.slot_type_fold(base, args))
+    }
+
+    /// A partial index — fewer indices than the base has dimensions
+    /// (`sig(i)` on a 2-D signal, a row select) — selects the trailing
+    /// dimensions' product as one element starting at the leading fold.
+    /// A flat slot wraps the span in the canonical mirrored window; a
+    /// mem-backed base (one word per innermost element) is a word index
+    /// when the span is one element, else a word range over the flat
+    /// mirror image. Returns `None` when the base's dims don't cover the
+    /// case (unknown dims): the caller's fallback keeps the call form.
+    fn partial_index_sel(&self, base: SigId, args: &[Expr]) -> Option<Expr> {
+        if args.is_empty() {
+            return None;
+        }
+        let dims: Vec<(i64, usize)> = match self.sig_dims.get(&base) {
+            Some(d) => d.clone(),
+            None => {
+                let tn = self.sig_type.get(&base)?;
+                match self.types.get(tn) {
+                    Some(TypeInfo::Array { dims, .. }) if !dims.is_empty() => dims.clone(),
+                    _ => return None,
+                }
+            }
+        };
+        if dims.len() <= args.len() {
+            return None;
+        }
+        let pairs = lit_dim_pairs(&dims[..args.len()]);
+        let flat = self.fold_flat_args(args, &pairs);
+        let trail: u64 = dims[args.len()..]
+            .iter()
+            .map(|&(_, n)| n as u64)
+            .product::<u64>()
+            .max(1);
+        let ew = self.sig_elem.get(&base).copied().unwrap_or(1).max(1) as u64;
+        // The row is one element of `trail * ew` bits at position `flat`
+        // (row units): a flat slot's width expr carries the span; a
+        // mem-backed base's mirror image is word-wide, so the window runs
+        // over the whole mirror (the kernel's slice write redistributes
+        // the covered words).
+        let ew_span = trail * ew;
+        let w_expr = if self.mems.contains_key(&base) {
+            let total: u64 = dims.iter().map(|&(_, n)| n as u64).product::<u64>().max(1) * ew;
+            Expr::Lit(Value::from_u64(32, total))
+        } else {
+            self.slot_width_expr(base)
+        };
+        let (msb, lsb) = remapped_sel_bounds(w_expr, ew_span, 0, true, flat.clone(), flat);
+        Some(Expr::Sel {
+            e: Box::new(Expr::Sig(base)),
+            msb: Box::new(msb),
+            lsb: Box::new(lsb),
+        })
     }
 
     /// Multi-dim fold for a subprogram formal/local slot: those carry no
@@ -229,17 +306,45 @@ impl<'a> Lower<'a> {
         })
     }
 
+    /// Multi-dim fold for a local slot whose array constraint is
+    /// runtime-valued (`variable m : matrix_t(0 to cx-1, 0 to cy-1)`): the
+    /// declared type's dims are empty (unconstrained mark), so the fold
+    /// reads the per-dimension (lo, size) expressions recorded at
+    /// registration (`fn_local_dims`). Same flat-position-then-mirror shape
+    /// as `slot_type_fold`.
+    fn fn_local_dims_fold(&self, base: SigId, args: &[Expr]) -> Option<Expr> {
+        let pairs = self.fn_local_dims.get(&base)?;
+        if pairs.len() != args.len() {
+            return None;
+        }
+        let pairs: Vec<(BinOp, Expr, Expr)> = pairs
+            .iter()
+            .map(|(lo, n)| (BinOp::Sub, lo.clone(), n.clone()))
+            .collect();
+        let flat = self.fold_flat_args(args, &pairs);
+        let ew = self.sig_elem.get(&base).copied().unwrap_or(1).max(1) as u64;
+        let (msb, lsb) =
+            remapped_sel_bounds(self.slot_width_expr(base), ew, 0, true, flat.clone(), flat);
+        Some(Expr::Sel {
+            e: Box::new(Expr::Sig(base)),
+            msb: Box::new(msb),
+            lsb: Box::new(lsb),
+        })
+    }
+
     /// The fold body shared by the static (literal) and shape-bound
     /// (hidden-slot) dimension sources: each step multiplies the
     /// accumulated flat index by this dimension's size and adds the
-    /// rebased argument, yielding the flat element position.
-    fn fold_flat_args(&self, args: &[Expr], pairs: &[(Expr, Expr)]) -> Expr {
+    /// rebased argument, yielding the flat element position. Rebase ops
+    /// ride with the bounds: a negative dimension base is an ADD of its
+    /// magnitude (the kernel's values are unsigned).
+    pub(super) fn fold_flat_args(&self, args: &[Expr], pairs: &[(BinOp, Expr, Expr)]) -> Expr {
         let mut flat: Option<Expr> = None;
-        for (arg, (lo, n)) in args.iter().zip(pairs.iter()) {
+        for (arg, (op, bound, n)) in args.iter().zip(pairs.iter()) {
             let a = Expr::Bin {
-                op: BinOp::Sub,
+                op: *op,
                 l: Box::new(arg.clone()),
-                r: Box::new(lo.clone()),
+                r: Box::new(bound.clone()),
             };
             flat = Some(match flat {
                 None => a,
@@ -259,265 +364,4 @@ impl<'a> Lower<'a> {
             "dims.len() == args.len() and args is non-empty, so the fold assigned flat"
         )
     }
-
-    /// Shift/rotate function forms from std_logic_arith & co.
-    fn shift_call(&self, fname: &str, args: &[Expr]) -> Option<Expr> {
-        let op = match fname {
-            "shift_left" | "sll" | "sla" if args.len() == 2 => BinOp::Shl,
-            "shift_right" if args.len() == 2 => {
-                if self.expr_is_signed(&args[0]) {
-                    BinOp::Sar
-                } else {
-                    BinOp::Shr
-                }
-            }
-            "srl" if args.len() == 2 => BinOp::Shr,
-            "sra" if args.len() == 2 => BinOp::Sar,
-            "rotate_left" | "rol" if args.len() == 2 => BinOp::Rol,
-            "rotate_right" | "ror" if args.len() == 2 => BinOp::Ror,
-            _ => return None,
-        };
-        Some(Expr::Bin {
-            op,
-            l: Box::new(args[0].clone()),
-            r: Box::new(args[1].clone()),
-        })
-    }
-
-    /// Vendor-package vector shifts: `SHR(vec, n)` / `SHL(vec, n)`
-    /// from the std_logic_arith idiom play the same role as
-    /// shift_right/shift_left — fold them to plain shifts so they
-    /// never reach runtime dispatch. Delegating overload bodies
-    /// (`RETURN SHR(arg, conv_unsigned(count, arg'length))`) have no
-    /// type-correct dispatch target — the visible overloads are the
-    /// delegators themselves — and a folded shift terminates by
-    /// construction. A record-typed first actual
-    /// (shr(float_t, natural) families) must stay a real call: the
-    /// record's flattened width can coincide with a vector's, and a
-    /// folded shift would mangle the record's fields.
-    fn vendor_shift_call(&self, fname: &str, args: &[Expr]) -> Option<Expr> {
-        if !matches!(fname, "shr" | "shl") || args.len() != 2 {
-            return None;
-        }
-        let record = match &args[0] {
-            Expr::Sig(s) => self.sig_rec.contains_key(s),
-            _ => false,
-        };
-        if record {
-            return Some(Expr::Call {
-                name: fname.to_string(),
-                args: args.to_vec(),
-                shapes: Vec::new(),
-            });
-        }
-        // `expr_is_signed` only sees marker expressions and per-signal
-        // slots; a record-field select (`shr(l.data, 1)` — the vendor
-        // idiom for dividing a fixed-point record's signed field) or a
-        // `signed`-typed formal carries no marker. The declared mark
-        // decides: ieee.std_logic_arith's SHR on SIGNED sign-fills, so a
-        // logical fold silently flips the sign of every negative operand.
-        let signed = self.expr_is_signed(&args[0]) || self.actual_type_mark(&args[0]) == "signed";
-        Some(Expr::Bin {
-            op: if fname == "shl" {
-                BinOp::Shl
-            } else if signed {
-                BinOp::Sar
-            } else {
-                BinOp::Shr
-            },
-            l: Box::new(args[0].clone()),
-            r: Box::new(args[1].clone()),
-        })
-    }
-
-    /// Operator-symbol call: `"<"(a, b)`, `"+"(x, y)`. A record-typed
-    /// operand diverts to the user's overload exactly like the infix form
-    /// (`lower_bin_expr`): the named and infix forms must agree — the
-    /// kernel's flat BinOp over packed record bits has no VHDL meaning.
-    fn operator_call(
-        &mut self,
-        fname: &str,
-        args: &[Expr],
-        arg_nodes: &[SyntaxNode],
-    ) -> Option<Expr> {
-        let op_text = fname.trim_matches('"');
-        let op = vhdl_binop(op_text)?;
-        if args.len() != 2 {
-            return None;
-        }
-        if arg_nodes.len() == 2 {
-            if let Some(cname) =
-                self.record_op_call_name(op_text, &arg_nodes[0], &arg_nodes[1], &args[0], &args[1])
-            {
-                let shapes = self.call_shape_binds(&cname, args, arg_nodes);
-                return Some(Expr::Call {
-                    name: cname,
-                    args: args.to_vec(),
-                    shapes,
-                });
-            }
-        }
-        Some(self.mark_signed_compare(op, args[0].clone(), args[1].clone()))
-    }
-
-    /// Unary operator-designator call with one argument (`"ABS"(Z)`,
-    /// `"-"(Z)`): the operator symbol is itself a function designator
-    /// (LRM 1076 §4.5.2), so a record-typed operand must resolve the
-    /// user's overload exactly like the prefix form (`abs Z`) — the
-    /// quoted name never matches a flat-pool entry, and the fallback
-    /// would run the predefined op over the packed record bits. Only a
-    /// resolved overload diverts; anything else keeps the existing
-    /// lowering (the arity-2 binary form is `operator_call`'s).
-    fn unary_op_call(
-        &mut self,
-        fname: &str,
-        args: &[Expr],
-        arg_nodes: &[SyntaxNode],
-    ) -> Option<Expr> {
-        if args.len() != 1 || arg_nodes.len() != 1 {
-            return None;
-        }
-        let op = fname.trim_matches('"');
-        vhdl_unop(op)?;
-        if let Some(cname) = self.record_unary_op_call_name(op, &arg_nodes[0]) {
-            let shapes = self.call_shape_binds(&cname, args, arg_nodes);
-            return Some(Expr::Call {
-                name: cname,
-                args: args.to_vec(),
-                shapes,
-            });
-        }
-        // No lowering-time overload match — e.g. the matching body lowers
-        // later in the same package (ieee.math_complex's
-        // COMPLEX_TO_POLAR calls "ABS" five lines before ABS's body
-        // lowers), so only bodiless spec stubs are in the candidate table.
-        // An operator designator is itself a function designator (LRM
-        // 1076 §4.5.2): emit the bare runtime call and let the flattened
-        // pool dispatch — its stub rules keep a real body ahead of a spec
-        // stub, and same-width overloads resolve in declaration order.
-        // Only when some visible function carries the name; otherwise the
-        // quoted name keeps its existing (predefined/fallback) lowering.
-        if self.has_visible_fn(op) || self.funcs_ce.contains_key(op) {
-            let shapes = self.call_shape_binds(op, args, arg_nodes);
-            return Some(Expr::Call {
-                name: op.to_string(),
-                args: args.to_vec(),
-                shapes,
-            });
-        }
-        None
-    }
-
-    /// Alias to a subprogram: `alias a is f[...];` — calls to `a(...)`
-    /// become calls to the target `f(...)`.
-    fn alias_call(&mut self, fname: &str, args: &[Expr], arg_nodes: &[SyntaxNode]) -> Option<Expr> {
-        if !self
-            .aliases
-            .get(fname)
-            .is_some_and(|a| matches!(a, Expr::Call { .. }))
-        {
-            return None;
-        }
-        let target = match expect_invariant!(
-            self.aliases.get(fname),
-            "arm guard checked that this alias is a Call"
-        ) {
-            Expr::Call { name: target, .. } => target.clone(),
-            _ => unreachable!(),
-        };
-        let key = self.resolved_fn_key(&target);
-        let shapes = self.call_shape_binds(&key, args, arg_nodes);
-        Some(Expr::Call {
-            name: key,
-            args: args.to_vec(),
-            shapes,
-        })
-    }
-
-    /// Every other name: a runtime call with the resolved shape binds.
-    /// Named associations (`f(pc => 1)`) bind by formal name first — the
-    /// parser's flat argument tokens would otherwise bind the actual
-    /// positionally — and fall back positionally when the callee is
-    /// unknown or a formal cannot be resolved.
-    fn plain_call(
-        &mut self,
-        fname: String,
-        args: Vec<Expr>,
-        arg_nodes: &[SyntaxNode],
-        named: &NamedArgs,
-    ) -> Expr {
-        // The emitted name must match the callee's flat-pool entry:
-        // unit-local functions register under their unit-qualified key
-        // (see `unit_fn_key`), everything else stays bare.
-        let mut key = self.resolved_fn_key(&fname);
-        // Overloads differing only in return type (LRM 2.3/10.5): when the
-        // context expects a specific type and exactly one bodied candidate
-        // returns it, emit a specialization keyed to that candidate so
-        // runtime dispatch cannot land on the wrong-return overload.
-        if let Some(ety) = self.expected_ret_ty.clone() {
-            if let Some((ck, cands)) = self.func_cands(&fname) {
-                let matching: Vec<FuncIr> = cands
-                    .iter()
-                    .filter(|f| {
-                        !crate::ir::is_bodiless(&f.body) && f.ret_ty.eq_ignore_ascii_case(&ety)
-                    })
-                    .cloned()
-                    .collect();
-                if matching.len() == 1 {
-                    key = format!("{}#{}", ck, ety.to_ascii_lowercase());
-                    self.register_ret_specialization(&ck, &matching[0], &ety);
-                }
-            }
-        }
-        if let Some((ordered, nodes)) = self.order_named_call_args(&key, &args, arg_nodes, named) {
-            let shapes = self.call_shape_binds_opt(&key, &ordered, &nodes);
-            self.trace_untyped_dispatch(&fname, &ordered, &nodes);
-            return Expr::Call {
-                name: key,
-                args: ordered,
-                shapes,
-            };
-        }
-        let shapes = self.call_shape_binds(&key, &args, arg_nodes);
-        let nodes: Vec<Option<SyntaxNode>> =
-            (0..args.len()).map(|i| arg_nodes.get(i).cloned()).collect();
-        self.trace_untyped_dispatch(&fname, &args, &nodes);
-        Expr::Call {
-            name: key,
-            args,
-            shapes,
-        }
-    }
-
-    /// Register a clone of `taker` under `key#ret_ty` so runtime dispatch
-    /// lands on the return-type-matching overload (LRM 2.3/10.5).
-    fn register_ret_specialization(&mut self, key: &str, taker: &FuncIr, ret_ty: &str) {
-        let mangled = format!("{}#{}", key, ret_ty.to_ascii_lowercase());
-        let mut spec = taker.clone();
-        spec.name = mangled.clone();
-        self.pending_funcs.push(spec.clone());
-        if !self.funcs.contains_key(&mangled) {
-            self.funcs.entry(mangled.clone()).or_default().push(spec);
-            let mut ce_spec = taker.clone();
-            ce_spec.name = mangled.clone();
-            std::rc::Rc::make_mut(&mut self.funcs_ce)
-                .entry(mangled.clone())
-                .or_default()
-                .push(std::rc::Rc::new(ce_spec));
-            self.invalidate_suspends_for(&mangled);
-        }
-    }
-}
-
-/// Literal `(low, size)` pairs of a recorded dimension list, for the static
-/// flat folds: `lo` clamped to 0, `n` to at least 1.
-fn lit_dim_pairs(dims: &[(i64, usize)]) -> Vec<(Expr, Expr)> {
-    dims.iter()
-        .map(|&(lo, n)| {
-            (
-                Expr::Lit(Value::from_u64(32, lo.max(0) as u64)),
-                Expr::Lit(Value::from_u64(32, n.max(1) as u64)),
-            )
-        })
-        .collect()
 }

@@ -24,7 +24,7 @@ impl<'a> Lower<'a> {
     /// width is the sum of its fields, and a record-element constraint
     /// (`t_node(name(1 to n))`) selects field ranges — lowering its element
     /// name as an identifier would misfire E0401.
-    fn resolve_fn_local_width(
+    pub(in crate::vhdl_lower) fn resolve_fn_local_width(
         &mut self,
         tmark: Option<&SyntaxNode>,
         constraint: Option<&SyntaxNode>,
@@ -163,9 +163,17 @@ impl<'a> Lower<'a> {
         let (w, signed, real, dyn_w) =
             self.resolve_fn_local_width(tmark, constraint, d.span(), &fd.dyn_const_inits);
         let init_ex = self.lower_fn_local_init(&dk, colon, tmark, w, &dyn_w);
+        // A runtime-constrained array local records its per-dimension
+        // (lo, size) expressions so multi-dimensional element addressing in
+        // the body folds flat through them (slot_type_fold).
+        let dim_pairs = if dyn_w.is_some() {
+            self.fn_local_dim_pairs(constraint, &fd.dyn_const_inits)
+        } else {
+            Vec::new()
+        };
         for n in names {
             self.register_fn_local_slot(
-                fd, n, tmark, constraint, w, signed, real, &dyn_w, &init_ex,
+                fd, n, tmark, constraint, w, signed, real, &dyn_w, &init_ex, &dim_pairs,
             );
         }
     }
@@ -235,6 +243,7 @@ impl<'a> Lower<'a> {
         real: bool,
         dyn_w: &Option<Expr>,
         init_ex: &Option<Expr>,
+        dim_pairs: &[(Expr, Expr)],
     ) {
         let id = fd.slots.len() as SigId;
         // This scope's slot extent grows with its locals — keep the
@@ -280,6 +289,9 @@ impl<'a> Lower<'a> {
             // The addressing remaps must size slices from the
             // per-call width, not the registration fallback.
             self.sig_dynw.insert(id, wexpr.clone());
+            if !dim_pairs.is_empty() {
+                self.fn_local_dims.insert(id, dim_pairs.to_vec());
+            }
         }
         if let Some(ex) = &init_ex {
             fd.pending_const_inits.push((id, ex.clone()));

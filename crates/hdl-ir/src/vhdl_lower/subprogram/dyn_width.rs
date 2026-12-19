@@ -30,6 +30,17 @@ impl<'a> Lower<'a> {
         // element width (an `integer` array element is 32 bits), unconstrained
         // vectors are bit arrays.
         let elem = self.array_elem_width(&tn).unwrap_or(1);
+        // A multi-dimensional constraint's bit width is the product of the
+        // per-dimension counts (each resolved at frame time), times the
+        // element width — the same flat layout the 2-D element addressing
+        // folds to. Any dimension that cannot resolve keeps the X fallback.
+        let ranges: Vec<SyntaxNode> = real_children(c)
+            .into_iter()
+            .filter(|k| k.kind() == SyntaxKind::Range)
+            .collect();
+        if ranges.len() > 1 {
+            return self.multi_dim_width(&ranges, dyn_inits, elem);
+        }
         let r = match self.dyn_range_of(c) {
             Ok(r) => r,
             Err(done) => return done,
@@ -37,7 +48,60 @@ impl<'a> Lower<'a> {
         if let Some(e) = self.dyn_attr_length(&r, elem as u64) {
             return e;
         }
-        let Some((hi, lo)) = self.dyn_range_bounds(&r, dyn_inits) else {
+        self.single_dim_width(&r, dyn_inits, elem)
+    }
+
+    /// The multi-dimension arm of [`Self::dyn_width_expr`]: the product of
+    /// the per-dimension counts, times the element width. Any dimension
+    /// that cannot resolve keeps the X fallback.
+    fn multi_dim_width(
+        &mut self,
+        ranges: &[SyntaxNode],
+        dyn_inits: &HashMap<SigId, Expr>,
+        elem: usize,
+    ) -> Expr {
+        let mut total: Option<Expr> = None;
+        for r in ranges {
+            let Some((hi, lo)) = self.dyn_range_bounds(r, dyn_inits) else {
+                return Expr::Lit(Value::x(32));
+            };
+            let count = Expr::Bin {
+                op: BinOp::Add,
+                l: Box::new(Expr::Bin {
+                    op: BinOp::Sub,
+                    l: Box::new(hi),
+                    r: Box::new(lo),
+                }),
+                r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
+            };
+            total = Some(match total {
+                None => count,
+                Some(t) => Expr::Bin {
+                    op: BinOp::Mul,
+                    l: Box::new(t),
+                    r: Box::new(count),
+                },
+            });
+        }
+        let Some(counts) = total else {
+            return Expr::Lit(Value::x(32));
+        };
+        Expr::Bin {
+            op: BinOp::Mul,
+            l: Box::new(counts),
+            r: Box::new(Expr::Lit(Value::from_u64(32, elem as u64))),
+        }
+    }
+
+    /// The single-dimension arm of [`Self::dyn_width_expr`]: the count
+    /// (hi − lo + 1) times the element width.
+    fn single_dim_width(
+        &mut self,
+        r: &SyntaxNode,
+        dyn_inits: &HashMap<SigId, Expr>,
+        elem: usize,
+    ) -> Expr {
+        let Some((hi, lo)) = self.dyn_range_bounds(r, dyn_inits) else {
             return Expr::Lit(Value::x(32));
         };
         let count = Expr::Bin {
@@ -205,6 +269,43 @@ impl<'a> Lower<'a> {
             1 => Some((exprs[0].clone(), Expr::Lit(Value::from_u64(32, 1)))),
             _ => None,
         }
+    }
+
+    /// Per-dimension `(lo, size)` width expressions of a local's runtime
+    /// array constraint, for `slot_type_fold`'s flat element addressing:
+    /// each Range contributes `(lo, hi - lo + 1)` (direction-independent
+    /// count, the same shape `dyn_width_expr`'s width product folds). Empty
+    /// when the constraint has no explicit ranges (a bare attribute range
+    /// routes through the formal's shape slots instead).
+    pub(in crate::vhdl_lower) fn fn_local_dim_pairs(
+        &mut self,
+        constraint: Option<&SyntaxNode>,
+        dyn_inits: &HashMap<SigId, Expr>,
+    ) -> Vec<(Expr, Expr)> {
+        let Some(c) = constraint else {
+            return Vec::new();
+        };
+        let ranges: Vec<SyntaxNode> = real_children(c)
+            .into_iter()
+            .filter(|k| k.kind() == SyntaxKind::Range)
+            .collect();
+        let mut out = Vec::new();
+        for r in &ranges {
+            let Some((hi, lo)) = self.dyn_range_bounds(r, dyn_inits) else {
+                return Vec::new();
+            };
+            let size = Expr::Bin {
+                op: BinOp::Add,
+                l: Box::new(Expr::Bin {
+                    op: BinOp::Sub,
+                    l: Box::new(hi),
+                    r: Box::new(lo.clone()),
+                }),
+                r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
+            };
+            out.push((lo, size));
+        }
+        out
     }
 
     /// Re-emit an OTHERS aggregate initializer for a dynamic-width local:

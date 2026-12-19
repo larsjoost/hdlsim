@@ -62,6 +62,7 @@ pub use context::{
 mod agg_shape;
 mod arch;
 mod attrs;
+pub(in crate::vhdl_lower) mod attrs_image;
 mod call_refs;
 mod chains;
 mod char_lits;
@@ -209,9 +210,11 @@ impl<'a> Lower<'a> {
             sig_elem_rec: HashMap::new(),
             sig_elem_arr: HashMap::new(),
             sig_arr_type: HashMap::new(),
+            formal_ty_name: HashMap::new(),
             fn_open_slot_lens: Vec::new(),
             sig_width: HashMap::new(),
             sig_dims: HashMap::new(),
+            sig_elem_dims: HashMap::new(),
             obj_dims: HashMap::new(),
             obj_asc: HashMap::new(),
             sig_asc: HashMap::new(),
@@ -231,6 +234,8 @@ impl<'a> Lower<'a> {
             fn_formals: std::collections::HashSet::new(),
             formal_dyn: HashMap::new(),
             formal_dims: HashMap::new(),
+            fn_local_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             aliases: HashMap::new(),
             alias_rec: HashMap::new(),
             suppress_err: 0,
@@ -314,6 +319,7 @@ impl<'a> Lower<'a> {
             sig_arr_type: self.sig_arr_type.clone(),
             sig_width: self.sig_width.clone(),
             sig_dims: self.sig_dims.clone(),
+            sig_elem_dims: self.sig_elem_dims.clone(),
             sig_asc: self.sig_asc.clone(),
             sig_elem: self.sig_elem.clone(),
             uncon_ports: self.uncon_ports.clone(),
@@ -340,6 +346,7 @@ impl<'a> Lower<'a> {
         self.sig_arr_type.clear();
         self.sig_width.clear();
         self.sig_dims.clear();
+        self.sig_elem_dims.clear();
         self.sig_asc.clear();
         self.sig_elem.clear();
         self.uncon_ports.clear();
@@ -375,6 +382,7 @@ impl<'a> Lower<'a> {
         self.sig_arr_type = m.sig_arr_type;
         self.sig_width = m.sig_width;
         self.sig_dims = m.sig_dims;
+        self.sig_elem_dims = m.sig_elem_dims;
         self.sig_asc = m.sig_asc;
         self.sig_elem = m.sig_elem;
         self.uncon_ports = m.uncon_ports;

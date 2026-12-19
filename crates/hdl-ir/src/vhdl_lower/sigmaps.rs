@@ -25,6 +25,9 @@ pub struct SigMaps {
     pub(super) sig_arr_type: HashMap<SigId, String>,
     pub(super) sig_width: HashMap<SigId, usize>,
     pub(super) sig_dims: HashMap<SigId, Vec<(i64, usize)>>,
+    /// Element index shape of array-of-array signals (see
+    /// [`Lower::sig_elem_dims`]), snapshotted with the entity's maps.
+    pub(super) sig_elem_dims: HashMap<SigId, Vec<(i64, usize)>>,
     pub(super) sig_asc: HashMap<SigId, (i64, bool)>,
     /// Element width in bits for multi-bit-element vectors (`string`: 8) —
     /// see [`Lower::sig_elem`]. Mirrored with the entity's other signal maps
@@ -59,6 +62,7 @@ impl SigMaps {
         serde_json::json!({
             "sig_width": self.sig_width,
             "sig_dims": self.sig_dims,
+            "sig_elem_dims": self.sig_elem_dims,
             "mems": self.mems,
             "sig_asc": self.sig_asc,
             "sig_signed": self.sig_signed,
@@ -79,6 +83,13 @@ impl<'a> Lower<'a> {
         for (id, dims) in &self.sig_dims {
             if let Some(s) = module.signals.get_mut(*id as usize) {
                 s.dims = dims.clone();
+            }
+        }
+        // Array-of-array signals: the element's own index shape, for the
+        // elaboration port bridge (see `ModuleIr::elem_dims`).
+        for (id, dims) in &self.sig_elem_dims {
+            if let Some(s) = module.signals.get(*id as usize) {
+                module.elem_dims.insert(s.name.clone(), dims.clone());
             }
         }
     }

@@ -6,6 +6,7 @@
 //! shifts, conversions, resizes, operator symbols, aliases) — split out
 //! of `expr.rs` to keep every function at its standards baseline.
 
+use super::dispatch_shift::lit_dim_pairs;
 use super::*;
 
 impl<'a> Lower<'a> {
@@ -31,6 +32,12 @@ impl<'a> Lower<'a> {
         // only the callee Attr is excluded — and only when it appears before
         // the callee Name (`a(a'high)` has the Attr as an *argument*).
         let name_pos0 = kids.iter().position(|k| k.kind() == SyntaxKind::Name);
+        // A Name child that FOLLOWS an expression child is a postfix
+        // index, not a callee (`C_TEST_VECTOR(0)(i)`: the inner Call is
+        // the callee expression, the trailing Name is the runtime index).
+        // Treating it as a callee dispatched the postfix read as a call
+        // to the index name, indexing the loop variable by the row read.
+        let name_pos0 = name_pos0.filter(|&np| !kids[..np].iter().any(|k| is_expr_node(k.kind())));
         let attr_pos = kids
             .iter()
             .position(|k| k.kind() == SyntaxKind::Attr)
@@ -65,6 +72,11 @@ impl<'a> Lower<'a> {
         }
         if let Some(ex) = self.lower_attr_callee(e, env, &kids, attr_pos) {
             return ex;
+        }
+        if attr_pos.is_none() {
+            if let Some(ex) = self.unwrapped_attr_dim_call(&kids, env) {
+                return ex;
+            }
         }
         let (name, _, arg_nodes, args, named) = self.call_callee_args(&kids, attr_pos, env);
         if named.is_empty() {
@@ -170,6 +182,31 @@ impl<'a> Lower<'a> {
         env: &HashMap<String, Value>,
     ) -> Option<Expr> {
         let cur = self.lower_expr(exprs[0], env);
+        // A constant root (`const_arr(a)(b)` over an array-of-array
+        // CONSTANT): the base lowers to a `$const_idx` row read, and the
+        // postfix index strides the row by the row type's element width —
+        // the single-bit `Idx` fallback read one bit of the row word
+        // (`C_TEST_VECTOR(1)(1)` of a natural-matrix constant read bit 1
+        // of the row's first element).
+        if matches!(&cur, Expr::Call { name, .. } if name == "$const_idx") {
+            return self.postfix_const_chain(cur, exprs, env);
+        }
+        // A shape-bound formal's element window (`g(k)(r, c)` on an
+        // array-of-arrays formal: the first level lowered to the mirrored
+        // `Sel` window over the formal — `flat_index_call`'s formal arm).
+        // The trailing indexes address the ELEMENT type: flatten each
+        // group of the element type's index dimensions to one flat
+        // ordinal and stride by `$const_idx` (the canonical image's
+        // element window), stepping the walked type per level. The
+        // single-bit nested-`Idx` fallback read bit `r` then bit `c` of
+        // the 6-bit row instead of its (r, c) element.
+        if let Expr::Sel { e: be, .. } = &cur {
+            if let Expr::Sig(sid) = &**be {
+                if let Some(out) = self.postfix_sel_elem_chain(cur.clone(), *sid, exprs, env) {
+                    return Some(out);
+                }
+            }
+        }
         let Expr::Idx { e: be, .. } = &cur else {
             return None;
         };
@@ -204,6 +241,181 @@ impl<'a> Lower<'a> {
             }
         }
         Some(out)
+    }
+
+    /// The Sel-window arm of [`Self::postfix_elem_chain`]: the base's first
+    /// index group lowered to the mirrored `Sel` element window over a
+    /// shape-bound formal (`flat_index_call`'s formal arm). The trailing
+    /// index groups address the element type the window selects: each group
+    /// of the element type's `ndims` indexes flattens to one flat ordinal
+    /// (the element type's recorded dims), and the read strides the
+    /// canonical value image by `$const_idx`, stepping the walked type per
+    /// level. `None` keeps the caller's fallback (unconstrained element
+    /// types, a shorter chain than the type's index dimensions).
+    fn postfix_sel_elem_chain(
+        &mut self,
+        cur: Expr,
+        sid: SigId,
+        exprs: &[&SyntaxNode],
+        env: &HashMap<String, Value>,
+    ) -> Option<Expr> {
+        // The `Sel` applied one index group to the formal's own type, so the
+        // addressed type is its element type — the same step the Idx-rooted
+        // arm derives. A formal records its type mark on `sig_type` (shape
+        // binds), a declared object on `sig_arr_type`; try both.
+        let mut ty = self
+            .sig_arr_type
+            .get(&sid)
+            .cloned()
+            .or_else(|| self.sig_type.get(&sid).cloned())
+            .and_then(|tn| self.as_elem_array(&tn))?;
+        let mut out = cur;
+        let mut n = 0;
+        while n < exprs.len() - 1 {
+            let Some(TypeInfo::Array {
+                elem,
+                elem_name,
+                dims,
+                ndims,
+                ..
+            }) = self.types.get(&ty).cloned()
+            else {
+                return None;
+            };
+            let take = if dims.is_empty() { 0 } else { ndims.max(1) };
+            if take == 0 || n + take > exprs.len() - 1 {
+                return None;
+            }
+            let group: Vec<Expr> = exprs[1 + n..1 + n + take]
+                .iter()
+                .map(|g| self.lower_expr(g, env))
+                .collect();
+            let pairs = lit_dim_pairs(&dims);
+            let ord = self.fold_flat_args(&group, &pairs);
+            out = Expr::Call {
+                name: "$const_idx".into(),
+                args: vec![out, ord, Expr::Lit(Value::from_u64(32, elem.max(1) as u64))],
+                shapes: Vec::new(),
+            };
+            let stepped =
+                elem_name.filter(|en| matches!(self.types.get(en), Some(TypeInfo::Array { .. })));
+            match (stepped, n + take < exprs.len() - 1) {
+                (Some(en), _) => ty = en,
+                (None, true) => return None,
+                (None, false) => {}
+            }
+            n += take;
+        }
+        Some(out)
+    }
+
+    /// The constant-root arm of [`Self::postfix_elem_chain`]: the base
+    /// lowered to a `$const_idx` read over an array-of-array CONSTANT
+    /// (`const_arr(a)(b)`). Each postfix index strides the currently
+    /// addressed level by its element width (`$const_idx` chain), the
+    /// walked type stepping to the element type per level exactly like
+    /// the signal-rooted walk. The root const's type mark comes from the
+    /// base syntax's designator (`const_types`); the number of indexes
+    /// `exprs[0]` already applied is its postfix nesting depth.
+    fn postfix_const_chain(
+        &mut self,
+        base: Expr,
+        exprs: &[&SyntaxNode],
+        env: &HashMap<String, Value>,
+    ) -> Option<Expr> {
+        let root_ty = {
+            let designator = self.postfix_root_designator(exprs[0])?;
+            let tn = self
+                .const_types
+                .get(&designator.to_ascii_lowercase())
+                .cloned()?;
+            let mut ty = tn;
+            for _ in 0..self.postfix_index_depth(exprs[0]) {
+                let en = match self.types.get(&ty)? {
+                    TypeInfo::Array { elem_name, .. } => elem_name.clone()?,
+                    _ => return None,
+                };
+                ty = en;
+            }
+            ty
+        };
+        let mut ty = root_ty;
+        let mut out = base;
+        for (n, idx) in exprs[1..].iter().enumerate() {
+            let Some(TypeInfo::Array {
+                elem, elem_name, ..
+            }) = self.types.get(&ty).cloned()
+            else {
+                return None;
+            };
+            let i = self.lower_expr(idx, env);
+            out = Expr::Call {
+                name: "$const_idx".into(),
+                args: vec![out, i, Expr::Lit(Value::from_u64(32, elem.max(1) as u64))],
+                shapes: Vec::new(),
+            };
+            let stepped =
+                elem_name.filter(|en| matches!(self.types.get(en), Some(TypeInfo::Array { .. })));
+            match (stepped, n + 2 < exprs.len()) {
+                (Some(en), _) => ty = en,
+                (None, true) => return None,
+                (None, false) => {}
+            }
+        }
+        Some(out)
+    }
+
+    /// The postfix nesting depth of an index chain node: `m(a)(b)` nests
+    /// one Call per applied index, the innermost carrying the designator
+    /// Name.
+    fn postfix_index_depth(&self, e: &SyntaxNode) -> usize {
+        let mut depth = 0;
+        let mut cur = e.clone();
+        loop {
+            let kids = real_children(&cur);
+            let expr_kids: Vec<_> = kids.iter().filter(|k| is_expr_node(k.kind())).collect();
+            let has_callee = kids
+                .iter()
+                .any(|k| matches!(k.kind(), SyntaxKind::Name | SyntaxKind::Attr))
+                && depth == 0;
+            let inner = expr_kids.first().map(|n| (*n).clone());
+            match inner {
+                Some(n) if !has_callee && n.kind() == SyntaxKind::Call => {
+                    depth += 1;
+                    cur = n;
+                }
+                _ => {
+                    depth += 1;
+                    break;
+                }
+            }
+        }
+        depth
+    }
+
+    /// The root designator of a postfix index chain: descend the nested
+    /// Calls to the innermost one and read its first Name child
+    /// (`work.pkg.c_arr(0)(1)` → `c_arr`).
+    fn postfix_root_designator(&self, e: &SyntaxNode) -> Option<String> {
+        let mut cur = e.clone();
+        loop {
+            let kids = real_children(&cur);
+            let name = kids
+                .iter()
+                .find(|k| k.kind() == SyntaxKind::Name)
+                .map(|k| self.text(k));
+            let inner = kids
+                .iter()
+                .find(|k| is_expr_node(k.kind()) && k.kind() == SyntaxKind::Call)
+                .cloned();
+            match (name, inner) {
+                (Some(n), _) if !n.is_empty() => {
+                    return Some(n.rsplit('.').next().unwrap_or(&n).to_string());
+                }
+                (_, Some(next)) => cur = next,
+                _ => return None,
+            }
+        }
     }
 
     /// Element reads over a lowered call result (`F(a, b)(i)`): when the
@@ -327,264 +539,5 @@ impl<'a> Lower<'a> {
             }
         }
         Some(cur)
-    }
-
-    /// `c_vec(0).f(0)` — a selected-name chain as the callee: the parser
-    /// folds the prefix into one dotted Name, so only the call path sees
-    /// it. Route const-rooted chains through the chain walker (it rejects
-    /// function roots), which interleaves field and index segments over
-    /// the constant's flat value — the same expression the runtime and
-    /// const-eval already fold. Signal/alias roots keep their existing
-    /// per-shape handling below.
-    fn const_chain_call(
-        &mut self,
-        e: &SyntaxNode,
-        env: &HashMap<String, Value>,
-        name: &str,
-    ) -> Option<Expr> {
-        if !name.contains('.') {
-            return None;
-        }
-        let root = name
-            .split(['.', '('])
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if root.is_empty() || !self.consts.contains_key(&root) || self.has_visible_fn(&root) {
-            return None;
-        }
-        self.lower_selected_chain(e, env)
-    }
-
-    /// `.all(i)` dereference of an access-to-array: `L.all(i)` -> L(i).
-    fn all_deref_index(&self, name: &str, fname: &str, args: &[Expr]) -> Option<Expr> {
-        if fname != "all"
-            || name.len() <= 4
-            || name.as_bytes()[name.len() - 4] != b'.'
-            || args.is_empty()
-        {
-            return None;
-        }
-        let prefix = &name[..name.len() - 4];
-        let id = self.sig_id(prefix)?;
-        Some(Expr::Idx {
-            e: Box::new(Expr::Sig(id)),
-            i: Box::new(args[0].clone()),
-        })
-    }
-
-    /// A record/array-typed constant element read routes through
-    /// `lower_const_array_index` below (`$const_idx` over the literal —
-    /// the const-eval cannot see a materialized hidden signal).
-    fn base_signal_id(&self, name: &str, fname: &str) -> Option<SigId> {
-        self.sig_id(name).or_else(|| match self.aliases.get(fname) {
-            Some(Expr::Sig(id)) => Some(*id),
-            _ => None,
-        })
-    }
-
-    /// Dotted callee `rec.field(args)` or `pkg_var.method(args)`: if the
-    /// base names a signal/record or a package-level signal, this is a
-    /// method call — lower as a plain call of the field name.
-    fn dotted_callee_call(&mut self, name: &str, fname: &str, args: &[Expr]) -> Option<Expr> {
-        let base = name.split('.').next().unwrap_or(name);
-        // `rec.field(i)` where `field` is an array-typed field of a
-        // record signal: index the field's slice. Emitting the method
-        // call fallback here would call a function named after the
-        // field (→ X at runtime) and drop the select entirely.
-        if args.len() == 1 {
-            if let Some(ex) = self.dotted_field_index(name, &args[0]) {
-                return Some(ex);
-            }
-        }
-        if self.sig_id(base).is_some()
-            || self.pkg_sig_types.contains_key(&base.to_ascii_lowercase())
-        {
-            return Some(Expr::Call {
-                name: fname.to_string(),
-                args: args.to_vec(),
-                shapes: Vec::new(),
-            });
-        }
-        None
-    }
-
-    /// `rec.f1.f2(i)` on a record-typed signal: walk the dotted field
-    /// path, narrowing each segment to its field's slice of the flat
-    /// record vector (first field = MSB), then index the final field's
-    /// span. `None` falls through to the method-call fallback.
-    fn dotted_field_index(&self, path: &str, k: &Expr) -> Option<Expr> {
-        let mut segs = path.split('.');
-        let base = segs.next()?;
-        let id = self.sig_id(base)?;
-        let mut cur = Expr::Sig(id);
-        let mut tn = self.sig_rec.get(&id).cloned()?;
-        let path_segs: Vec<&str> = segs.collect();
-        if path_segs.is_empty() {
-            return None;
-        }
-        let last = path_segs.len() - 1;
-        for (pos, seg) in path_segs.iter().enumerate() {
-            let fl = seg.to_ascii_lowercase();
-            let Some(TypeInfo::Record { fields, .. }) = self.types.get(&tn) else {
-                return None;
-            };
-            let total: usize = fields.iter().map(|f| f.1).sum();
-            let mut run = 0usize;
-            let mut hit: Option<(usize, usize, usize)> = None;
-            for (idx, (fn_, w, _)) in fields.iter().enumerate() {
-                let lsb = total - run - w;
-                run += w;
-                if fn_.to_ascii_lowercase() == fl {
-                    hit = Some((idx, lsb, *w));
-                    break;
-                }
-            }
-            let (idx, lsb, w) = hit?;
-            let sel = Expr::Sel {
-                e: Box::new(cur),
-                msb: Box::new(Expr::Lit(Value::from_u64(32, (lsb + w - 1) as u64))),
-                lsb: Box::new(Expr::Lit(Value::from_u64(32, lsb as u64))),
-            };
-            if pos == last {
-                return self.field_elem_expr(sel, &tn, idx, &fl, w, k);
-            }
-            cur = sel;
-            tn = self.rec_field_ty.get(&(tn.clone(), fl.clone()))?.clone();
-        }
-        None
-    }
-
-    /// Value-bit addressing of element `k` within field `idx`'s span
-    /// (`[lsb, lsb+w)` of the flat record vector). A raw `Idx` is exact
-    /// for a descending field from 0 with 1-bit elements; anything else
-    /// remaps through the field's recorded shape, same convention as
-    /// `elem_sel` on a plain signal (first declared field is the record's
-    /// MSB, so ascending fields address mirrored).
-    fn field_elem_expr(
-        &self,
-        sel: Expr,
-        tn: &str,
-        idx: usize,
-        fname: &str,
-        fw: usize,
-        k: &Expr,
-    ) -> Option<Expr> {
-        let asc = match self.types.get(tn) {
-            Some(TypeInfo::Record { field_asc, .. }) => field_asc.get(idx).copied().flatten(),
-            _ => None,
-        };
-        let key = (tn.to_string(), fname.to_string());
-        let ew = self
-            .rec_field_ty
-            .get(&key)
-            .and_then(|t| self.array_elem_width(t))
-            .unwrap_or(1)
-            .max(1) as u64;
-        let (flo, _) = self
-            .rec_field_dims
-            .get(&key)
-            .and_then(|d| d.first().copied())
-            .unwrap_or((0, fw));
-        if !asc.unwrap_or(false) && flo == 0 && ew == 1 {
-            return Some(Expr::Idx {
-                e: Box::new(sel),
-                i: Box::new(k.clone()),
-            });
-        }
-        let off = || Expr::Bin {
-            op: BinOp::Sub,
-            l: Box::new(k.clone()),
-            r: Box::new(Expr::Lit(Value::from_u64(32, flo.max(0) as u64))),
-        };
-        let (msb, flsb) =
-            super::part_sel::field_elem_window(off(), off(), fw as u64, ew, asc.unwrap_or(false));
-        Some(Expr::Sel {
-            e: Box::new(sel),
-            msb: Box::new(msb),
-            lsb: Box::new(flsb),
-        })
-    }
-
-    /// Fully-qualified call `work.pkg.f(...)` with no `use` clause for pkg:
-    /// pull the package's subprogram into scope so the call resolves (and
-    /// can be const-evaluated in a constant initializer).
-    fn merge_pkg_scope(&mut self, name: &str, fname: &str) {
-        if self.has_visible_fn(fname) || !name.contains('.') {
-            return;
-        }
-        let parts: Vec<&str> = name.split('.').collect();
-        if parts.len() < 3 {
-            return;
-        }
-        let unit = parts[parts.len() - 2].to_ascii_lowercase();
-        if let Some(p) = self.pkgs.get(&unit).cloned() {
-            self.merge_package(&p, Some(fname), false);
-        }
-    }
-
-    /// `obj.m(args)` on a protected-type object → `$method::t::m(obj, …)`.
-    /// `None` falls through to the remaining routes.
-    fn prot_member_call(&mut self, name: &str, args: &[Expr]) -> Option<Expr> {
-        let dot = name.find('.')?;
-        let (base, m) = (&name[..dot], name[dot + 1..].to_ascii_lowercase());
-        if let Some(id) = self.sig_id(base) {
-            let t = self.sig_prot.get(&id).cloned()?;
-            let is_method = self
-                .prot_types
-                .get(&t)
-                .is_some_and(|p| p.methods.contains(&m));
-            if is_method {
-                let mut args2 = vec![Expr::Sig(id)];
-                args2.extend(args.iter().cloned());
-                return Some(Expr::Call {
-                    name: format!("$method::{}::{}", t, m),
-                    args: args2,
-                    shapes: Vec::new(),
-                });
-            }
-            // Unknown member on a protected object — or any member of
-            // a protected type from a use'd package: placeholder.
-            return Some(Expr::Lit(Value::x(32)));
-        }
-        if let Some(tn) = self.pkg_sig_types.get(base) {
-            // Package-level shared variable of protected type: placeholder.
-            return matches!(self.types.get(tn), Some(TypeInfo::Handle))
-                .then(|| Expr::Lit(Value::x(32)));
-        }
-        let t = self.prot_body_ctx.clone()?;
-        // `st.field(args)` rooted at a protected-type state variable:
-        // placeholder (not simulated).
-        self.prot_types
-            .get(&t)
-            .is_some_and(|pt| {
-                pt.fields
-                    .iter()
-                    .any(|(n, _, _, _)| n.eq_ignore_ascii_case(base))
-            })
-            .then(|| Expr::Lit(Value::x(32)))
-    }
-
-    /// Bare `m(args)` inside a protected-type body → self-call on `$this`.
-    fn prot_self_call(&mut self, fname: &str, args: &[Expr]) -> Option<Expr> {
-        let t = self.prot_body_ctx.clone()?;
-        if !self
-            .prot_types
-            .get(&t)
-            .is_some_and(|p| p.methods.iter().any(|m| m == fname))
-        {
-            return None;
-        }
-        let mut args2 = vec![Expr::Call {
-            name: "$this".into(),
-            args: vec![],
-            shapes: Vec::new(),
-        }];
-        args2.extend(args.iter().cloned());
-        Some(Expr::Call {
-            name: format!("$method::{}::{}", t, fname),
-            args: args2,
-            shapes: Vec::new(),
-        })
     }
 }

@@ -22,8 +22,16 @@ impl<'a> Lower<'a> {
 
     /// A bare signal actual: the signal's recorded dims when known
     /// (`sig_dims`), else runtime dim-shape reads the simulator answers
-    /// from the flat signal's elaboration-populated dim table.
+    /// from the flat signal's elaboration-populated dim table. A
+    /// runtime-constrained array local (fn_local_dims) binds its recorded
+    /// per-dim expressions directly — a local has no elaboration dim table,
+    /// so the SigAttr reads would stay X in the frame.
     fn sig_actual_dims(&self, s: SigId, formal_dims_n: usize) -> Vec<(Expr, Expr)> {
+        if let Some(dims) = self.fn_local_dims.get(&s) {
+            if !dims.is_empty() {
+                return dims.clone();
+            }
+        }
         if let Some(dims) = self.sig_dims.get(&s) {
             return self.lit_dims(dims);
         }

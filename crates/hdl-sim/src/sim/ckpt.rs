@@ -301,6 +301,7 @@ mod tests {
     use super::*;
     use hdl_ir::value::Value;
     use hdl_ir::{BinOp, UnOp};
+    use std::collections::HashMap;
 
     fn roundtrip_expr(e: &Expr) -> Expr {
         let mut buf = Vec::new();
@@ -441,6 +442,8 @@ mod tests {
 
     fn empty_flat() -> Flat {
         Flat {
+            elem_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             signals: Vec::new(),
             procs: Vec::new(),
             assigns: Vec::new(),

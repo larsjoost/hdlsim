@@ -64,6 +64,8 @@ pub(super) struct FnSlotScope {
     saved_formals: std::collections::HashSet<SigId>,
     saved_formal_dyn: HashMap<SigId, (SigId, SigId)>,
     saved_formal_dims: HashMap<SigId, Vec<(SigId, SigId)>>,
+    saved_fn_local_dims: HashMap<SigId, Vec<(Expr, Expr)>>,
+    saved_formal_ty_name: HashMap<String, String>,
 }
 
 impl FnSlotScope {
@@ -72,6 +74,8 @@ impl FnSlotScope {
         lx.fn_formals = self.saved_formals;
         lx.formal_dyn = self.saved_formal_dyn;
         lx.formal_dims = self.saved_formal_dims;
+        lx.fn_local_dims = self.saved_fn_local_dims;
+        lx.formal_ty_name = self.saved_formal_ty_name;
         lx.fn_open_slot_lens.pop();
     }
 }
@@ -398,6 +402,11 @@ impl<'a> Lower<'a> {
         self.fn_formals = (1..slots.len()).map(|i| i as SigId).collect();
         let saved_formal_dyn = std::mem::take(&mut self.formal_dyn);
         let saved_formal_dims = std::mem::take(&mut self.formal_dims);
+        let saved_fn_local_dims = std::mem::take(&mut self.fn_local_dims);
+        let saved_formal_ty_name = std::mem::take(&mut self.formal_ty_name);
+        for (n, _, ty) in args {
+            self.formal_ty_name.insert(n.clone(), ty.clone());
+        }
         // Capture the pre-call shape/record state and clear the shape
         // entries under this subprogram's slot ids — a stale entry would
         // mis-address this one's slices and fold its attributes from another
@@ -451,6 +460,8 @@ impl<'a> Lower<'a> {
             saved_formals,
             saved_formal_dyn,
             saved_formal_dims,
+            saved_fn_local_dims,
+            saved_formal_ty_name,
         };
         FnSpace {
             slots,

@@ -297,16 +297,23 @@ impl<'a> Lower<'a> {
         let (flo, few, fw, f_asc) = base
             .as_ref()
             .and_then(|b| self.field_array_shape(&self.text(b)))?;
+        // The kernel's values are unsigned: a negative field base rebases
+        // by ADDING its magnitude, not subtracting a wrap-cast literal.
+        let (rb_op, rb_bound) = if flo < 0 {
+            (BinOp::Add, flo.unsigned_abs())
+        } else {
+            (BinOp::Sub, flo as u64)
+        };
         let (msb_e, lsb_e) = field_elem_window(
             Expr::Bin {
-                op: BinOp::Sub,
+                op: rb_op,
                 l: Box::new(self.lower_expr(lsb, env)),
-                r: Box::new(Expr::Lit(Value::from_u64(32, flo.max(0) as u64))),
+                r: Box::new(Expr::Lit(Value::from_u64(32, rb_bound))),
             },
             Expr::Bin {
-                op: BinOp::Sub,
+                op: rb_op,
                 l: Box::new(self.lower_expr(msb, env)),
-                r: Box::new(Expr::Lit(Value::from_u64(32, flo.max(0) as u64))),
+                r: Box::new(Expr::Lit(Value::from_u64(32, rb_bound))),
             },
             fw,
             few,

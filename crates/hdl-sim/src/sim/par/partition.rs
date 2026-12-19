@@ -520,6 +520,8 @@ mod tests {
         // top: clk(0), u0.c(1), u1.c(2); procs: p0 writes clk, p1/p2 (scopes
         // u0/u1) write their own c reading clk.
         Flat {
+            elem_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             signals: vec![sig("clk"), sig("u0.c"), sig("u1.c")],
             procs: vec![proc("", 0, &[0]), proc("u0", 1, &[0]), proc("u1", 2, &[0])],
             assigns: Vec::new(),

@@ -13,6 +13,7 @@ use hdl_ir::elab::{Flat, FlatSig};
 use hdl_ir::value::Value;
 use hdl_ir::SigKind;
 use hdl_sim::events::SimEvent;
+use std::collections::HashMap;
 use std::io::Write;
 
 const MAGIC: &[u8; 8] = b"HDLHWF02";
@@ -236,6 +237,8 @@ pub fn read_hwf(bytes: &[u8]) -> Result<(Flat, Vec<SimEvent>), String> {
         scopes: Vec::new(),
         top_scope: 0,
         time_precision_fs: 1_000_000,
+        elem_dims: HashMap::new(),
+        proc_dyn_locals: Vec::new(),
     };
     Ok((flat, events))
 }
@@ -248,6 +251,8 @@ mod tests {
 
     fn flat() -> Flat {
         Flat {
+            elem_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             signals: vec![
                 FlatSig {
                     name: "clk".to_string(),

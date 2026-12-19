@@ -5,6 +5,7 @@
 //! every module at its standards baseline.
 
 use super::*;
+use crate::vhdl_lower::width::remapped_sel_bounds;
 
 impl<'a> Lower<'a> {
     /// Flatten a multi-dimensional index group against the signal's
@@ -19,9 +20,28 @@ impl<'a> Lower<'a> {
         if sd.len() != args.len() {
             return None;
         }
-        Some(Expr::Idx {
+        let ord = flatten_dims(args, &sd, env, self);
+        // A flat slot's image is canonical (element 'left at the MSB end),
+        // so the flat element position wraps in a direction-independent
+        // window — the same wrap `flat_index_call` and `slot_type_fold`
+        // produce. A raw `Idx` would address bit `ord` of the flat value,
+        // mirrored against every whole-image reader (row windows, whole
+        // copies), so element writes land row-reversed. Mem-backed arrays
+        // keep the raw fold: `Idx` on a memory reads whole words by
+        // element ordinal, and each word's bits are already MSB-first.
+        if self.mems.contains_key(&sid) {
+            return Some(Expr::Idx {
+                e: Box::new(Expr::Sig(sid)),
+                i: Box::new(ord),
+            });
+        }
+        let ew = self.sig_elem.get(&sid).copied().unwrap_or(1).max(1) as u64;
+        let (msb, lsb) =
+            remapped_sel_bounds(self.slot_width_expr(sid), ew, 0, true, ord.clone(), ord);
+        Some(Expr::Sel {
             e: Box::new(Expr::Sig(sid)),
-            i: Box::new(flatten_dims(args, &sd, env, self)),
+            msb: Box::new(msb),
+            lsb: Box::new(lsb),
         })
     }
 

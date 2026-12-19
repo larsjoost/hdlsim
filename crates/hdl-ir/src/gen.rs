@@ -275,6 +275,8 @@ mod tests {
     fn counter() -> ModuleIr {
         ModuleIr {
             name: "counter".to_string(),
+            elem_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             params: vec![],
             ports: vec![
                 PortIr {

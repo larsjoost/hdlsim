@@ -219,6 +219,8 @@ mod tests {
             pkg_funcs: Default::default(),
             configurations: Default::default(),
             modules: vec![ModuleIr {
+                elem_dims: HashMap::new(),
+                proc_dyn_locals: Vec::new(),
                 name: "m".into(),
                 params: vec![],
                 ports: vec![],

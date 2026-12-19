@@ -9,6 +9,7 @@ use crate::fst::read_fst;
 use hdl_ir::elab::{Flat, FlatSig, Scope};
 use hdl_ir::value::{Value, V0, V1, VX};
 use hdl_ir::SigKind;
+use std::collections::HashMap;
 
 fn sig(name: &str, width: usize, kind: SigKind, init: Option<Value>, scope: u32) -> FlatSig {
     FlatSig {
@@ -28,6 +29,8 @@ fn sig(name: &str, width: usize, kind: SigKind, init: Option<Value>, scope: u32)
 
 fn flat() -> Flat {
     Flat {
+        elem_dims: HashMap::new(),
+        proc_dyn_locals: Vec::new(),
         signals: vec![
             sig("tb.clk", 1, SigKind::Wire, Some(Value::from_bit(V0)), 0),
             sig("tb.dut.q", 8, SigKind::Reg, Some(Value::x(8)), 1),

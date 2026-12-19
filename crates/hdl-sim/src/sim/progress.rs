@@ -229,11 +229,14 @@ mod tests {
     use hdl_ir::elab::{Flat, FlatSig};
     use hdl_ir::SigKind;
     use std::cell::Cell;
+    use std::collections::HashMap;
     use std::time::{Duration, Instant};
 
     /// The smallest simulable design: one wire, no processes.
     fn sim() -> Simulator {
         let flat = Flat {
+            elem_dims: HashMap::new(),
+            proc_dyn_locals: Vec::new(),
             signals: vec![FlatSig {
                 name: "s".to_string(),
                 width: 1,

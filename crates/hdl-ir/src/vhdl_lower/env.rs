@@ -140,6 +140,12 @@ pub(super) struct Lower<'a> {
     pub(super) sig_width: HashMap<SigId, usize>,
     /// Signal id → array dimensions [(low, size), …] (for `m(i, j)` flat index).
     pub(super) sig_dims: HashMap<SigId, Vec<(i64, usize)>>,
+    /// Signal id → per-dim (low, size) of ONE element of an array-of-array
+    /// (mem) signal — the element's own index shape from
+    /// `type_elem_dims`. Elaboration bridges a port whose actual is a
+    /// mem-word element with these dims (an unconstrained port records
+    /// none); see `ModuleIr::elem_dims`.
+    pub(super) sig_elem_dims: HashMap<SigId, Vec<(i64, usize)>>,
     /// Constant/generic name → array dimensions [(low, size), …] from its
     /// decl constraint, default, or aggregate actual — lets `'length(d)` /
     /// `'high(d)` fold on multidimensional constants and generics (the
@@ -226,6 +232,23 @@ pub(super) struct Lower<'a> {
     /// them (see `flat_index_call`); taken and restored with the slot
     /// scope — ids alias across subprograms.
     pub(super) formal_dims: HashMap<SigId, Vec<(SigId, SigId)>>,
+    /// Formal name → declared type-mark name (lowercase). Lets the
+    /// element-dimension attribute fold (`g(k)'length(2)`) walk the
+    /// formal's static type chain when the shape-bound formal has no
+    /// recorded array type.
+    pub(super) formal_ty_name: HashMap<String, String>,
+    /// Function-local slot id → per-dimension (lo, size) width expressions
+    /// for a local whose array constraint is runtime-valued (`variable m :
+    /// matrix_t(0 to cx-1, 0 to cy-1)`). The body's multi-dimensional
+    /// element addressing folds flat through them (see `slot_type_fold`);
+    /// taken and restored with the slot scope — ids alias across
+    /// subprograms.
+    pub(super) fn_local_dims: HashMap<SigId, Vec<(Expr, Expr)>>,
+    /// Process-local variables with runtime-valued array constraints,
+    /// recorded at registration in order: `(flat signal name, bit-width
+    /// expr, init expr)`. Snapshot into `ModuleIr::proc_dyn_locals` at the
+    /// end of the unit; the simulator folds the width once at startup.
+    pub(super) proc_dyn_locals: Vec<(String, Expr, Option<Expr>)>,
     /// `alias name is <expr>;` — name → lowered expression (slice/index
     /// aliases can't be a plain SigId). Whole-signal aliases are additionally
     /// inserted into `names`.

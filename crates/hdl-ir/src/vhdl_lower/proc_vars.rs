@@ -4,6 +4,17 @@
 
 use super::*;
 
+/// One resolved process variable's registration shape: the width and
+/// type markers, the dynamic-width expression when the constraint is
+/// runtime-valued, and that width's per-dim (lo, size) expressions.
+struct ProcVarShape {
+    width: usize,
+    signed: bool,
+    real: bool,
+    dyn_w: Option<Expr>,
+    dim_pairs: Vec<(Expr, Expr)>,
+}
+
 impl<'a> Lower<'a> {
     /// A process-local variable becomes a (hidden) signal — VHDL variables
     /// keep their value between activations, exactly like a signal. The
@@ -47,33 +58,140 @@ impl<'a> Lower<'a> {
         let init = self.init_expr_node(after);
         let span = d.span();
         let type_name = type_mark.map(|tm| self.text(tm).to_ascii_lowercase());
-        let (width, signed, _, real) = match type_mark {
-            Some(tm) => self.proc_var_shape(tm, constraint, span),
-            None => (32, false, None, false),
-        };
+        let shape = self.resolve_proc_var_shape(type_mark, constraint, span);
         let init_v = init
             .as_ref()
-            .and_then(|e| self.var_init_value(e, width, type_mark, constraint, span));
+            .and_then(|e| self.var_init_value(e, shape.width, type_mark, constraint, span));
+        // The dynamic init stays an expression: re-evaluated over the folded
+        // width at startup (a static const-eval at the fallback width would
+        // miss, e.g. an `(others => '1')` aggregate over a runtime size).
+        // An `(others => x)` replicate re-derives its count from the dynamic
+        // width expression (the generic lowering baked the fallback width).
+        let init_ex = match (&shape.dyn_w, init.as_ref()) {
+            (Some(wexpr), Some(node)) => {
+                self.dyn_proc_var_init(node, shape.width, type_mark, wexpr)
+            }
+            _ => None,
+        };
         for n in &names {
-            let id = module.signals.len() as SigId;
-            // Key the elab real-range map by the flat signal name.
-            let flat = format!("__p{}_var_{}", proc_idx, n);
-            module.signals.push(SignalIr {
-                name: flat.clone(),
-                width,
-                kind: if real { SigKind::Real } else { SigKind::Wire },
-                init: init_v.clone(),
-                mem: None,
-                signed,
-                res_fn: None,
-                dims: Vec::new(),
-            });
-            self.sig_signed.insert(id, signed);
-            self.sig_width.insert(id, width);
-            self.record_obj_shape(id, type_mark, constraint);
-            self.record_var_object_shape(module, id, &flat, type_name.as_ref(), constraint);
-            bound.push((n.clone(), self.names.insert(n.clone(), id)));
+            self.register_proc_var(
+                module,
+                proc_idx,
+                n,
+                &shape,
+                init_v.clone(),
+                init_ex.clone(),
+                type_mark,
+                constraint,
+                type_name.as_ref(),
+                bound,
+            );
         }
+    }
+
+    /// Resolve a process variable's registration shape from its type mark
+    /// and constraint: width, type markers, and the dynamic-width/dim
+    /// expressions when the constraint is runtime-valued.
+    fn resolve_proc_var_shape(
+        &mut self,
+        type_mark: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+        span: Span,
+    ) -> ProcVarShape {
+        // A runtime-valued array constraint (`0 TO n-1` over signals) keeps
+        // the element width as the registration fallback and records the
+        // bit-width expression: the simulator folds it once at startup and
+        // element addressing/shape binds read the same expressions (the
+        // subprogram-local fold's maps serve process slots too).
+        let dyn_inits = HashMap::new();
+        let (width, signed, real, dyn_w) = match type_mark {
+            Some(_) => self.resolve_fn_local_width(type_mark, constraint, span, &dyn_inits),
+            None => (32, false, false, None),
+        };
+        let dim_pairs = if dyn_w.is_some() {
+            self.fn_local_dim_pairs(constraint, &dyn_inits)
+        } else {
+            Vec::new()
+        };
+        ProcVarShape {
+            width,
+            signed,
+            real,
+            dyn_w,
+            dim_pairs,
+        }
+    }
+
+    /// A dynamic process variable's initializer as an expression,
+    /// re-evaluated over the folded width at startup.
+    fn dyn_proc_var_init(
+        &mut self,
+        node: &SyntaxNode,
+        width: usize,
+        type_mark: Option<&SyntaxNode>,
+        wexpr: &Expr,
+    ) -> Option<Expr> {
+        let saved_w = self.agg_target_w;
+        let saved_str = self.str_ctx;
+        // A string-typed variable's initializer lowers alphabet
+        // literals as text (see `lower_fn_local_init`).
+        if type_mark.is_some_and(|tm| self.string_typed(tm)) {
+            self.str_ctx = true;
+        }
+        if node.kind() == SyntaxKind::Aggregate {
+            self.agg_target_w = Some(width);
+        }
+        let ex = self.lower_expr(node, &self.consts.clone());
+        self.str_ctx = saved_str;
+        self.agg_target_w = saved_w;
+        self.dyn_others_init(node, wexpr).or(Some(ex))
+    }
+
+    /// Register one process variable signal and its shape maps.
+    #[allow(clippy::too_many_arguments)]
+    fn register_proc_var(
+        &mut self,
+        module: &mut ModuleIr,
+        proc_idx: usize,
+        n: &str,
+        shape: &ProcVarShape,
+        init_v: Option<Value>,
+        init_ex: Option<Expr>,
+        type_mark: Option<&SyntaxNode>,
+        constraint: Option<&SyntaxNode>,
+        type_name: Option<&String>,
+        bound: &mut Vec<(String, Option<SigId>)>,
+    ) {
+        let id = module.signals.len() as SigId;
+        // Key the elab real-range map by the flat signal name.
+        let flat = format!("__p{}_var_{}", proc_idx, n);
+        module.signals.push(SignalIr {
+            name: flat.clone(),
+            width: shape.width,
+            kind: if shape.real {
+                SigKind::Real
+            } else {
+                SigKind::Wire
+            },
+            init: init_v,
+            mem: None,
+            signed: shape.signed,
+            res_fn: None,
+            dims: Vec::new(),
+        });
+        self.sig_signed.insert(id, shape.signed);
+        self.sig_width.insert(id, shape.width);
+        self.record_obj_shape(id, type_mark, constraint);
+        self.record_var_object_shape(module, id, &flat, type_name, constraint);
+        if let Some(wexpr) = &shape.dyn_w {
+            self.sig_dynw.insert(id, wexpr.clone());
+            if !shape.dim_pairs.is_empty() {
+                self.fn_local_dims.insert(id, shape.dim_pairs.clone());
+            }
+            self.proc_dyn_locals
+                .push((flat.clone(), wexpr.clone(), init_ex));
+        }
+        bound.push((n.to_string(), self.names.insert(n.to_string(), id)));
     }
 
     /// A process variable's `:=` initializer, const-evaled. A string-typed
@@ -123,34 +241,6 @@ impl<'a> Lower<'a> {
         };
         self.agg_target_w = saved_w;
         self.ce(&ex)
-    }
-
-    /// A process variable's resolved (width, signed, mem, real): an
-    /// unconstrained array mark with a static object constraint
-    /// (`variable arr : cpx_arr_t(0 TO 3)`) spans every element —
-    /// resolve_type returns the bare element width, so multiply in the
-    /// constraint's element count (the same rule subprogram locals
-    /// follow, resolve_fn_local_width).
-    fn proc_var_shape(
-        &mut self,
-        tm: &SyntaxNode,
-        constraint: Option<&SyntaxNode>,
-        span: Span,
-    ) -> (usize, bool, Option<usize>, bool) {
-        let (w, s, m, r) = self.resolve_type(tm, constraint, span);
-        let w = match constraint {
-            Some(c)
-                if matches!(
-                    self.types.get(&self.kw(tm)),
-                    Some(TypeInfo::Array { dims, .. }) if dims.is_empty()
-                ) && !self.text(c).contains("<>")
-                    && self.constraint_folds(c) =>
-            {
-                w.max(1) * self.constraint_width(c).max(1)
-            }
-            _ => w,
-        };
-        (w, s, m, r)
     }
 
     /// An array-of-records whose every field is a 64-bit real: the flat
