@@ -339,6 +339,18 @@ pub(super) struct TraceAssign {
 fn assign_target_sig(lhs: &Expr) -> Option<FlatSigId> {
     match lhs {
         Expr::Sig(s) => Some(*s),
+        // Element/part select writes (e.g. `arr(i) <= …`) drive their base
+        // signal: trace them like whole-signal assigns.
+        Expr::Idx { e, .. } | Expr::Sel { e, .. } => {
+            let mut cur = e.as_ref();
+            loop {
+                match cur {
+                    Expr::Sig(s) => return Some(*s),
+                    Expr::Idx { e, .. } | Expr::Sel { e, .. } => cur = e.as_ref(),
+                    _ => return None,
+                }
+            }
+        }
         _ => None,
     }
 }
