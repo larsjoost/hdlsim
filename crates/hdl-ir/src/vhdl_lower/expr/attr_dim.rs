@@ -346,18 +346,38 @@ impl<'a> Lower<'a> {
         let (lo, n) = dims.get(dim.checked_sub(1)?)?;
         let lo_e = Expr::Sig(*lo);
         let n_e = Expr::Sig(*n);
+        let hi_e = Expr::Bin {
+            op: BinOp::Sub,
+            l: Box::new(Expr::Bin {
+                op: BinOp::Add,
+                l: Box::new(lo_e.clone()),
+                r: Box::new(n_e.clone()),
+            }),
+            r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
+        };
         match attr {
             "length" => Some(n_e),
-            "low" | "left" => Some(lo_e),
-            "high" | "right" => Some(Expr::Bin {
-                op: BinOp::Sub,
-                l: Box::new(Expr::Bin {
-                    op: BinOp::Add,
-                    l: Box::new(lo_e),
-                    r: Box::new(n_e),
-                }),
-                r: Box::new(Expr::Lit(Value::from_u64(32, 1))),
-            }),
+            "low" => Some(lo_e),
+            "high" => Some(hi_e),
+            // The primary range keeps the actual's direction: 'left/'right
+            // pick the end under a Cond on the formal's asc slot (the same
+            // form `shape_slot_bound` emits). Per-dim slots (d > 1) carry
+            // no direction — the multi-dim fold normalizes each dim
+            // ascending, so only 'length/'low/'high fold there.
+            "left" | "right" if dim == 1 => {
+                let asc_slot = self.formal_dyn.get(&id).map(|&(_, a)| a)?;
+                let asc = Expr::Sig(asc_slot);
+                let (t, e) = if attr == "left" {
+                    (lo_e, hi_e)
+                } else {
+                    (hi_e, lo_e)
+                };
+                Some(Expr::Cond {
+                    c: Box::new(asc),
+                    t: Box::new(t),
+                    e: Box::new(e),
+                })
+            }
             // `ascending(d)` — no per-dim direction slot exists; the
             // formal-level fallback in `attr_dim_call` answers it.
             _ => None,
