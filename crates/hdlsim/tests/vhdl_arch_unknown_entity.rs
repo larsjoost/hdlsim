@@ -1,8 +1,8 @@
 //! Regression test for the reported `architecture for unknown entity` error:
 //! the caret must point at the entity name (not the whole architecture line),
 //! a `did you mean` help must suggest the similarly named entity from the
-//! other file, and the rustc-style summary must end with a newline so the
-//! report hint is not glued onto it.
+//! other file, and the rustc-style summary must end with a newline. A compile
+//! error is a user-level diagnostic: the issue-reporting hint must not follow.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -92,16 +92,17 @@ fn unknown_entity_error_points_at_name_and_ends_with_newline() {
         stderr
     );
 
-    // The summary line ends with a newline: the report hint starts on its
-    // own line instead of being glued onto `... previous error`.
+    // The summary line ends with a newline. A compile error is a user-level
+    // diagnostic, not a tool defect: the issue-reporting hint must not
+    // follow it.
     assert!(
         stderr.contains("error: could not compile due to 1 previous error\n"),
         "{}",
         stderr
     );
     assert!(
-        stderr.contains("previous error\nnote: hdlsim"),
-        "summary not newline-terminated:\n{}",
+        !stderr.contains("note: hdlsim"),
+        "compile error must not print the issue-reporting hint:\n{}",
         stderr
     );
 }

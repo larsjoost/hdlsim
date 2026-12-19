@@ -108,7 +108,10 @@ fn assert_dry_run_issue_body(all: &str) {
 }
 
 #[test]
-fn without_report_only_the_hint_is_printed() {
+fn without_report_no_hint_for_compile_errors() {
+    // A compile error is a user-level diagnostic, not a tool defect: the
+    // issue-reporting hint (and its `--report` suggestion, which uploads
+    // sources publicly) must not fire for it.
     let dir = make_failing_project("plain");
     let out = hdlsim()
         .args(["check", "bad.vhd"])
@@ -117,8 +120,8 @@ fn without_report_only_the_hint_is_printed() {
         .expect("runs");
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("issues/new"), "{}", stderr);
-    assert!(stderr.contains("--report"), "{}", stderr);
+    assert!(!stderr.contains("issues/new"), "{}", stderr);
+    assert!(!stderr.contains("--report"), "{}", stderr);
     assert!(!stderr.contains("hdlsim report:"), "{}", stderr);
 }
 

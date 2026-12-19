@@ -470,6 +470,9 @@ fn run_exit_code(
         // Stopped by an internal guard (combinational loop, delta-cycle or
         // process-step limit): the transcript already carries the `error:`
         // line — fail the run so CI does not read a truncated run as pass.
+        // This is a tool defect, not a design bug: mark it so `main` prints
+        // the issue-reporting hint.
+        super::mark_internal_error_exit();
         return Ok(1);
     }
     if let Some(code) = finish_status_exit(sim) {

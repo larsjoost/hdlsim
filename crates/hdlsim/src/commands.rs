@@ -72,6 +72,25 @@ pub fn design_finish_exit() -> bool {
     DESIGN_FINISH_EXIT.load(Ordering::Relaxed)
 }
 
+/// Set when a subcommand stops on an internal error — a guard stop
+/// (combinational loop, delta-cycle limit, recursion), a scheduler dump, or
+/// an invariant violation — rather than a user-level diagnostic (compile
+/// error, failed test, usage error). `main` prints the "to report this"
+/// issue hint only for these: ordinary diagnostics end with their own
+/// one-line summary, and the hint (which suggests uploading sources
+/// publicly via `--report`) must not fire for a design bug.
+static INTERNAL_ERROR_EXIT: AtomicBool = AtomicBool::new(false);
+
+/// Mark the exit code about to be returned as an internal tool error.
+pub(crate) fn mark_internal_error_exit() {
+    INTERNAL_ERROR_EXIT.store(true, Ordering::Relaxed);
+}
+
+/// True when the last dispatch stopped on an internal tool error.
+pub fn internal_error_exit() -> bool {
+    INTERNAL_ERROR_EXIT.load(Ordering::Relaxed)
+}
+
 /// Extension seam: implement for a new subcommand, add one entry to [`COMMANDS`].
 pub trait Command {
     fn name(&self) -> &'static str;

@@ -102,6 +102,10 @@ fn script_exit_code(sim: Option<&Simulator>, quit_code: i32) -> i32 {
     if quit_code != 0 {
         return quit_code;
     }
+    if sim.map(|s| s.error_stopped()).unwrap_or(false) {
+        super::mark_internal_error_exit();
+        return 1;
+    }
     if sim.map(|s| s.failures()).unwrap_or(0) > 0 {
         return 1;
     }
