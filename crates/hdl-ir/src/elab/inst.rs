@@ -420,7 +420,19 @@ impl Flat {
         // mem-word element actual: a 1-bit bridge would drop every
         // bit past the first — same principle as
         // `connect_indexed_port`'s widest-actual row sizing).
-        let bw = psig.width.max(self.bridge_actual_width(expr)).max(1);
+        let aw = self.bridge_actual_width(expr);
+        // A mem-backed port's `width` is the per-word width, not the
+        // object's total (matrix_t(0 to 4, 0 to 7) of std_ulogic
+        // registers w=1, mem=40). Spreading the actual's total width
+        // across the port's words keeps one mem word per element: a
+        // 40x1-bit port bridged by a 40-bit matrix actual must stay 40
+        // words of 1 bit — sizing the bridge at 40 bits per word makes
+        // `mem_flat` build a 1600-bit image and every function reading
+        // the port sees garbage rows.
+        let bw = match psig.mem {
+            Some(words) if words > 1 => psig.width.max(aw / words).max(1),
+            _ => psig.width.max(aw).max(1),
+        };
         // A simple (unconverted) association mirrors the actual in
         // both directions, so the bridge must START at the actual's
         // default value, not the port type's X default. A slice
