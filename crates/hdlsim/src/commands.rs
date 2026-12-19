@@ -10,6 +10,7 @@
 //! work before the subcommand name.
 
 mod analyze;
+mod aot;
 mod assist;
 mod ast;
 mod bundle;

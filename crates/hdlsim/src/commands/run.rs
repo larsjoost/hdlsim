@@ -155,6 +155,13 @@ pub(super) struct RunArgs {
     /// The run still exits 1 via the FAILED summary when any test failed.
     #[arg(long)]
     pub(super) no_abort_on_failure: bool,
+    /// AOT backend: compile the design to a standalone Rust binary via
+    /// rustc, then run it. Verilator-style ahead-of-time compilation.
+    /// Currently supports a subset: 2-state, signals ≤64 bits, no
+    /// continuous assigns or functions. Falls back to the interpreter
+    /// with a diagnostic for unsupported designs.
+    #[arg(long)]
+    pub(super) aot: bool,
     /// Source files.
     pub(super) files: Vec<PathBuf>,
 }
@@ -186,6 +193,16 @@ impl Command for Run {
             Some(t) => t,
             None => return Ok(1),
         };
+        if a.aot {
+            match super::aot::run_aot(&flat, &a.top.clone().unwrap_or_default(), max_time_fs) {
+                Ok(2) => {
+                    // AOT not supported for this design — fall through to
+                    // the interpreter.
+                }
+                Ok(code) => return Ok(code),
+                Err(e) => return Err(e),
+            }
+        }
         let Some(mut sim) = run_build::build_sim(flat.clone(), a.restore.as_ref())? else {
             return Ok(1);
         };
