@@ -233,12 +233,44 @@ impl Simulator {
         let Some((msb, lsb)) = clamp_slice_bounds(msb, lsb, len) else {
             return false;
         };
+        // A mem-backed base's home is the words (the mirror may be stale
+        // after element writes): write through the words.
+        if self.is_mem[sig as usize] {
+            return self.assign_slice_mem(sig as usize, msb, lsb, v);
+        }
         let mut cur = self.vals[sig as usize].clone();
         let v = v.resize(msb - lsb + 1);
         for j in 0..=(msb - lsb) {
             cur.set_bit(lsb + j, v.bit(j));
         }
         self.set_sig(sig, cur)
+    }
+
+    /// The mem-backed arm of [`Self::assign_slice`]: build the image from
+    /// the words, write the window, then redistribute the covered words —
+    /// the mirror write alone would leave the words stale and the write
+    /// invisible to every element read. Only a whole-word-aligned window
+    /// tiles into words; anything else keeps the mirror-only write.
+    fn assign_slice_mem(&mut self, sig: usize, msb: usize, lsb: usize, v: Value) -> bool {
+        let ew = self.flat.signals[sig].width.max(1);
+        let mut cur = self.mem_flat(sig);
+        let total = cur.width();
+        if let Some((msb, lsb)) = clamp_slice_bounds(msb, lsb, total) {
+            if (msb - lsb + 1) % ew == 0 {
+                let v = v.resize(msb - lsb + 1);
+                for j in 0..=(msb - lsb) {
+                    cur.set_bit(lsb + j, v.bit(j));
+                }
+                let first = (total - 1 - msb) / ew;
+                let last = (total - 1 - lsb) / ew;
+                for k in first..=last {
+                    let elem = cur.slice(total - 1 - k * ew, total - (k + 1) * ew);
+                    self.assign_mem_word(sig, k as u64, elem);
+                }
+                return self.set_sig(sig as FlatSigId, cur);
+            }
+        }
+        self.set_sig(sig as FlatSigId, cur)
     }
 
     /// `{a, b} <= v`: split v across parts; parts[0] takes the

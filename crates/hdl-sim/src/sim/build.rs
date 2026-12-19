@@ -180,6 +180,39 @@ impl Simulator {
         self.park_seq = 0;
         self.in_active = vec![false; np];
         self.objmem = build_objmem(&self.flat);
+        self.fold_proc_dyn_locals();
+    }
+
+    /// Process-local variables with runtime-valued array constraints:
+    /// the subtype is fixed at elaboration (LRM 1076 §12.3), so the
+    /// signals' initial values are the contract. Fold the recorded
+    /// bit-width with them and re-evaluate the init over the folded
+    /// width, in registration order (a later variable's constraint may
+    /// read an earlier one's `'length`). An unfolded or oversized width
+    /// keeps the registration fallback (the body folds to X on use).
+    /// After the table build: the width expr evaluates through the
+    /// normal signal-read paths, which consult `is_mem`/`vals`.
+    fn fold_proc_dyn_locals(&mut self) {
+        for (id, wexpr, iexpr) in self.flat.proc_dyn_locals.clone() {
+            let Some(w) = self
+                .eval_expr(&wexpr, None)
+                .to_u64()
+                .filter(|w| *w <= 1 << 24)
+            else {
+                continue;
+            };
+            let iv = iexpr.as_ref().map(|e| self.eval_expr(e, None));
+            self.vals[id as usize] = match iv {
+                Some(v) => v.resize(w.max(1) as usize),
+                None => Value::x(w.max(1) as usize),
+            };
+            // Publish the folded width on the flat signal itself: the
+            // whole-object assign paths fit the value to
+            // `flat.signals[].width` (the element-width fallback here), so
+            // without it the first whole copy shrinks the slot back to 1
+            // bit and every element window drops.
+            self.flat.signals[id as usize].width = w.max(1) as usize;
+        }
     }
 
     /// The scalar fields whose defaults differ from `Default`: the built-in
@@ -315,7 +348,15 @@ fn init_vals(flat: &Flat) -> Vec<Value> {
     flat.signals
         .iter()
         .map(|s| {
-            let mut v = s.init.clone().unwrap_or_else(|| Value::x(s.width.max(1)));
+            let w = s.width.max(1);
+            let mut v = s.init.clone().unwrap_or_else(|| Value::x(w));
+            // The declared width is the slot's contract: an init built at a
+            // narrower width (a nested-aggregate initializer const-evaled at
+            // a coarser shape) must not shrink the live slot, or every
+            // element window past the init's bits drops.
+            if v.width() != w {
+                v = v.resize(w);
+            }
             if s.kind == hdl_ir::SigKind::Real {
                 v.real = true;
             }
