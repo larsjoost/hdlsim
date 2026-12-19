@@ -8,6 +8,27 @@
 use super::*;
 use crate::vhdl_lower::sigmaps::{enum_char_pos, enum_char_pos_disabled};
 
+/// Static bit width of a lowered expression, when the shape determines it:
+/// literals, resizes, replicates over a literal count, and concats. Used to
+/// size an `(others => x)` replicate by the element value's own width when
+/// the element is not a plain literal (a nested others-replicate folds to a
+/// `Replicate`, not a `Lit`).
+fn static_expr_width(e: &Expr) -> Option<usize> {
+    match e {
+        Expr::Lit(v) => Some(v.width().max(1)),
+        Expr::Resize { width, .. } => Some(*width),
+        Expr::Replicate { count, e } => {
+            let c = match count.as_ref() {
+                Expr::Lit(v) => v.to_u64()? as usize,
+                _ => return None,
+            };
+            Some(c.checked_mul(static_expr_width(e)?)?)
+        }
+        Expr::Concat(parts) => parts.iter().map(static_expr_width).sum::<Option<usize>>(),
+        _ => None,
+    }
+}
+
 /// Classified array-aggregate elements: named index choices (choice value,
 /// value-node index), positional value indexes, and the `others` value index.
 pub(in crate::vhdl_lower) struct AggScan {
@@ -91,7 +112,10 @@ impl<'a> Lower<'a> {
                 self.agg_target_w = saved_inner_w;
                 let iw = match &inner {
                     Expr::Lit(v) => v.width().max(1),
-                    _ => 1,
+                    // A nested others-replicate (or any const-shaped inner)
+                    // is not a Lit: count from its own static width, or the
+                    // count below degenerates to width/1.
+                    _ => static_expr_width(&inner).unwrap_or(1).max(1),
                 };
                 Expr::Replicate {
                     count: Box::new(Expr::Lit(Value::from_u64(32, (width / iw).max(1) as u64))),

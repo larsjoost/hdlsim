@@ -249,7 +249,22 @@ impl<'a> Lower<'a> {
         let saved_str = self.str_ctx;
         let saved_ty = self.expected_ret_ty.take();
         if let Some(id) = self.assign_target_sig(lhs) {
-            if rhs.kind() == SyntaxKind::Aggregate && self.sig_elem.get(&id) == Some(&8) {
+            // A whole-object target (bare name, no element/field select)
+            // gives the aggregate its true bit width: `(others => x)` must
+            // replicate over the OBJECT's width, not the 32-bit fallback —
+            // a function-local array assign (`v := (others => (others =>
+            // '0'))`) otherwise folds to one element short and the
+            // unwritten elements read X (see `static_expr_width`).
+            let whole = lhs.kind() == SyntaxKind::Name
+                && !self.text(lhs).contains('(')
+                && !self.text(lhs).contains('.');
+            if whole {
+                if let Some(w) = self.sig_width.get(&id) {
+                    if rhs.kind() == SyntaxKind::Aggregate {
+                        self.agg_target_w = Some(*w);
+                    }
+                }
+            } else if rhs.kind() == SyntaxKind::Aggregate && self.sig_elem.get(&id) == Some(&8) {
                 if let Some(w) = self.sig_width.get(&id) {
                     self.agg_target_w = Some(*w);
                 }
