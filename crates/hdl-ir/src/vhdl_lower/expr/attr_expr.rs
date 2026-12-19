@@ -261,13 +261,12 @@ impl<'a> Lower<'a> {
             if let Some(ex) = self.elem_dim_attr(bn, &suffix, attr, dim) {
                 return ex;
             }
-            // A shape-bound formal's per-dim bounds are only known
-            // at the call: read the call's per-dim shape slots (the
-            // same fold `attr_dim_call` uses for the wrapped shape).
-            if let Some(ex) = self.formal_dim_attr_expr(bn, attr, dim) {
-                return ex;
-            }
         }
+        // The bare-object flow stays with obj_dim_attr: its SigAttr form is
+        // answered by the const-eval frame AND the runtime shape bind, so
+        // `formal'length` inside a function folds in const-eval too (a shape
+        // slot read here would X — const-eval binds no shape slots). The
+        // per-dim slot reads live in attr_dim_call's explicit-dim form only.
         self.obj_dim_attr(bn, attr)
     }
 
