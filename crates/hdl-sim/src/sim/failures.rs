@@ -12,20 +12,28 @@ use hdl_syntax::source::Span;
 
 impl Simulator {
     /// Record a test failure (emits [`SimEvent::TestFailed`], latching its
-    /// span + instance scope for the CLI summary).
+    /// statement span + instance scope for the CLI summary). The location
+    /// comes from the active context — statement execution sites.
     pub(super) fn fail(&mut self, text: String) {
+        self.fail_in(text, self.cur_span, self.cur_scope());
+    }
+
+    /// Same as [`fail`] with an explicit fire-time location: the latched
+    /// subprogram reports drain from the pump's latch gates, after the
+    /// firing process is gone, so their span and scope ride in the latch.
+    pub(super) fn fail_in(&mut self, text: String, span: Option<Span>, scope: Option<String>) {
         self.failures += 1;
         if self.first_failure_span.is_none() {
-            self.first_failure_span = self.cur_span;
+            self.first_failure_span = span;
         }
         if self.first_failure_scope.is_none() {
-            self.first_failure_scope = self.cur_scope();
+            self.first_failure_scope = scope.clone();
         }
         self.emit(SimEvent::TestFailed {
             text,
             time_fs: self.time,
-            span: self.cur_span,
-            scope: self.cur_scope(),
+            span,
+            scope,
         });
     }
 

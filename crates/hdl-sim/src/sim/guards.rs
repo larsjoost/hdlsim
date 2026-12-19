@@ -8,7 +8,7 @@
 //! same pattern as `sim/ckpt.rs`.
 
 use super::stop;
-use super::Simulator;
+use super::{LatchedReport, Simulator};
 use crate::events::{MessageSeverity, SimEvent};
 use crate::sim::value_util::string_of;
 use hdl_ir::fmt_time;
@@ -292,9 +292,12 @@ impl Simulator {
         } else {
             format!("{}{}\n", if msg.is_empty() { "" } else { ": " }, msg)
         };
-        self.fn_reports
-            .borrow_mut()
-            .push((text, severity, span.or(self.cur_span)));
+        self.fn_reports.borrow_mut().push(LatchedReport {
+            text,
+            severity,
+            span: span.or(self.cur_span),
+            scope: self.cur_scope(),
+        });
     }
 
     /// Drain the subprogram-body reports latched by
@@ -311,38 +314,44 @@ impl Simulator {
             return false;
         }
         let mut abort = false;
-        for (text, severity, span) in reports {
+        for LatchedReport {
+            text,
+            severity,
+            span,
+            scope,
+        } in reports
+        {
             self.emit(SimEvent::Message {
-                scope: self.cur_scope(),
+                scope: scope.clone(),
                 text: text.clone(),
                 time_fs: self.time,
                 span,
                 severity: Some(severity),
             });
             if severity == MessageSeverity::Failure {
-                self.fail(text.trim_end().to_string());
+                self.fail_in(text.trim_end().to_string(), span, scope.clone());
             }
             if severity == MessageSeverity::Failure {
                 if self.no_abort_on_failure {
                     self.emit(SimEvent::Message {
-                        scope: self.cur_scope(),
+                        scope: scope.clone(),
                         text: format!(
                             "severity failure at t={} recorded; continuing (--no-abort-on-failure)\n",
                             fmt_time(self.time)
                         ),
                         time_fs: self.time,
-                        span: self.cur_span,
+                        span,
                         severity: Some(MessageSeverity::Warning),
                     });
                 } else {
                     self.emit(SimEvent::Message {
-                        scope: self.cur_scope(),
+                        scope: scope.clone(),
                         text: format!(
                             "error: severity failure at t={}; simulation stopped\n",
                             fmt_time(self.time)
                         ),
                         time_fs: self.time,
-                        span: self.cur_span,
+                        span,
                         severity: Some(MessageSeverity::Error),
                     });
                     self.stopped = true;
