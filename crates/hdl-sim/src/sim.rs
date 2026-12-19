@@ -209,14 +209,7 @@ pub struct Simulator {
     flat: Flat,
     vals: Vec<Value>,
     prev: Vec<Value>,
-    /// Per-signal value history (time, value) for 'delayed(T). The outer
-    /// Vec has one entry per signal, but a signal's inner Vec is non-empty
-    /// ONLY when the design actually reads `'delayed` on that signal
-    /// (scanned at build time, see `build.rs`). `set_sig_force` gates the
-    /// history recording on the inner Vec being non-empty — populating
-    /// history for every signal unconditionally put a Value clone + Vec
-    /// push + periodic O(n) front-removal on every signal change in every
-    /// design, a measured 6x slowdown on the 10M-cycle perf gate.
+    /// Value history for 'delayed(T); inner Vec non-empty only when read.
     sig_history: Vec<Vec<(u64, Value)>>,
     /// Per-signal stamp of the pump iteration ("delta epoch") in which the
     /// signal last changed, and the never-reset epoch counter. Edge tests are
@@ -477,18 +470,7 @@ pub struct Simulator {
     sig_dependents: Vec<Vec<usize>>,
     assign_eager: Vec<usize>,
     assign_index_built: bool,
-    /// Static schedule for the assign fixpoint (see `sim/depend.rs`):
-    /// per-assign topological rank, assigns grouped by rank, and the
-    /// generation-stamp dedup array. `static_sched_ok` is true when the
-    /// assign graph is acyclic and fully classifiable — the fixpoint then
-    /// evaluates each pending assign exactly once in rank order (a single
-    /// pass) instead of iterating sort+dedup wavefronts. Derived from
-    /// `flat`, never checkpointed: rebuilt lazily with the worklist index.
-    assign_rank: Vec<u32>,
-    rank_buckets: Vec<Vec<usize>>,
-    assign_stamp: Vec<u64>,
-    assign_epoch: u64,
-    static_sched_ok: bool,
+    static_sched: depend::StaticSchedule,
     /// Multi-driven (resolved-subtype) signals: per-driver slots so the
     /// fixpoint resolves values per bit instead of last-write-wins.
     multi_driven: Vec<bool>,

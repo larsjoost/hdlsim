@@ -122,7 +122,14 @@ impl Simulator {
                               // every wavefront, so their type flags memoize across delta cycles.
         let saved_memo = self.expr_memo.replace(true);
         self.ensure_assign_index();
-        if self.static_sched_ok && self.proc_assigns.is_empty() {
+        // The first settle uses the wavefront path: its multi-sweep,
+        // index-order evaluation is what delivers the LRM initialization
+        // semantics (same-delta readers observe mirrored defaults, not
+        // fully-propagated values). The static schedule's single
+        // topological pass would propagate everything before any process
+        // runs, breaking t=0 read ordering. From the second settle on,
+        // the design is in steady state and the static schedule is safe.
+        if self.static_sched.ok && self.proc_assigns.is_empty() && self.assigns_ever_settled {
             return self.eval_assigns_static(saved_memo);
         }
         // The wavefront buffer is the kernel's scratch, put back at every
@@ -139,28 +146,24 @@ impl Simulator {
     /// once and one pass converges — no wavefront iteration, no
     /// sort+dedup. Dedup is an O(1) generation-stamp test per assign.
     ///
+    /// Only called after the first settle (the first settle always uses
+    /// the wavefront path for LRM init semantics), so seeding is always
+    /// from dirty signals — never "evaluate everything".
+    ///
     /// Returns true if any signal changed (which may have scheduled
-    /// processes). Restores `expr_memo` and `rank_buckets` on every exit.
+    /// processes). Restores `expr_memo` and `static_sched.buckets` on
+    /// every exit.
     fn eval_assigns_static(&mut self, saved_memo: bool) -> bool {
-        self.assign_epoch += 1;
-        let epoch = self.assign_epoch;
-        // Seed the pending set.
+        self.static_sched.epoch += 1;
+        let epoch = self.static_sched.epoch;
         let dirty = std::mem::take(&mut self.dirty_sigs);
-        let all = !std::mem::replace(&mut self.assigns_ever_settled, true);
         let mut any_pending = false;
-        if all {
-            for ai in 0..self.flat.assigns.len() {
-                self.assign_stamp[ai] = epoch;
-            }
-            any_pending = !self.flat.assigns.is_empty();
-        } else {
-            for &s in &dirty {
-                if (s as usize) < self.sig_dependents.len() {
-                    for &ai in &self.sig_dependents[s as usize] {
-                        if self.assign_stamp[ai] != epoch {
-                            self.assign_stamp[ai] = epoch;
-                            any_pending = true;
-                        }
+        for &s in &dirty {
+            if (s as usize) < self.sig_dependents.len() {
+                for &ai in &self.sig_dependents[s as usize] {
+                    if self.static_sched.stamp[ai] != epoch {
+                        self.static_sched.stamp[ai] = epoch;
+                        any_pending = true;
                     }
                 }
             }
@@ -174,9 +177,9 @@ impl Simulator {
         }
         // Take the buckets out so the loop can call &mut self methods;
         // restored below on every exit.
-        let buckets = std::mem::take(&mut self.rank_buckets);
+        let buckets = std::mem::take(&mut self.static_sched.buckets);
         let result = self.static_pass(&buckets, epoch);
-        self.rank_buckets = buckets;
+        self.static_sched.buckets = buckets;
         self.cur_proc = None;
         self.expr_memo.set(saved_memo);
         result
@@ -193,7 +196,7 @@ impl Simulator {
         self.fix_sweep = 1;
         for bucket in buckets {
             for &ai in bucket {
-                if self.assign_stamp[ai] != epoch {
+                if self.static_sched.stamp[ai] != epoch {
                     continue;
                 }
                 if self.fix_eval_assign(ai, &mut n_changed) {
@@ -213,7 +216,7 @@ impl Simulator {
                 for s in new_dirty {
                     if (s as usize) < self.sig_dependents.len() {
                         for &dep in &self.sig_dependents[s as usize] {
-                            self.assign_stamp[dep] = epoch;
+                            self.static_sched.stamp[dep] = epoch;
                         }
                     }
                 }
