@@ -461,7 +461,10 @@ fn collect_delayed_sigs_stmt(s: &Stmt, needs: &mut Vec<bool>) {
             }
         }
         Stmt::Case {
-            expr, items, default, ..
+            expr,
+            items,
+            default,
+            ..
         } => {
             collect_delayed_sigs(expr, needs);
             for (conds, body) in items {
@@ -479,10 +482,7 @@ fn collect_delayed_sigs_stmt(s: &Stmt, needs: &mut Vec<bool>) {
             collect_delayed_sigs(rhs, needs);
         }
         Stmt::AssignDelayed {
-            lhs,
-            rhs,
-            delay,
-            ..
+            lhs, rhs, delay, ..
         } => {
             collect_delayed_sigs(lhs, needs);
             collect_delayed_sigs(rhs, needs);

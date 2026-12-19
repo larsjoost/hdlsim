@@ -102,6 +102,17 @@ impl Simulator {
     /// until a full change-free pass. Returns true if any signal changed
     /// (which may have scheduled processes).
     pub(super) fn eval_assigns_fixpoint(&mut self) -> bool {
+        // Idle fast-out: no assigns, no PCAs, nothing dirtied since the
+        // last settle, and the first settle already happened — there is
+        // nothing to evaluate. Skips the entire setup (cur_proc/cur_span
+        // saves, expr_memo swap, index check, epoch bump) on the hot path.
+        if self.flat.assigns.is_empty()
+            && self.proc_assigns.is_empty()
+            && self.dirty_sigs.is_empty()
+            && self.assigns_ever_settled
+        {
+            return false;
+        }
         self.cur_proc = Some(u32::MAX);
         // The sweep is not a source statement: messages emitted here must not
         // inherit the last process statement's span.
@@ -111,10 +122,105 @@ impl Simulator {
                               // every wavefront, so their type flags memoize across delta cycles.
         let saved_memo = self.expr_memo.replace(true);
         self.ensure_assign_index();
+        if self.static_sched_ok && self.proc_assigns.is_empty() {
+            return self.eval_assigns_static(saved_memo);
+        }
         // The wavefront buffer is the kernel's scratch, put back at every
         // exit so the next fixpoint reuses it instead of allocating.
         let mut wave = std::mem::take(&mut self.wave_scratch);
         self.fixpoint_loop(&mut wave, saved_memo)
+    }
+
+    /// Single-pass static-schedule evaluation (Verilator-style static
+    /// ordering): seed the pending set from the dirty signals, then
+    /// evaluate pending assigns in topological rank order. Evaluating an
+    /// assign can only dirty signals read by *higher-rank* assigns (rank
+    /// is longest-path from sources), so each assign is evaluated exactly
+    /// once and one pass converges — no wavefront iteration, no
+    /// sort+dedup. Dedup is an O(1) generation-stamp test per assign.
+    ///
+    /// Returns true if any signal changed (which may have scheduled
+    /// processes). Restores `expr_memo` and `rank_buckets` on every exit.
+    fn eval_assigns_static(&mut self, saved_memo: bool) -> bool {
+        self.assign_epoch += 1;
+        let epoch = self.assign_epoch;
+        // Seed the pending set.
+        let dirty = std::mem::take(&mut self.dirty_sigs);
+        let all = !std::mem::replace(&mut self.assigns_ever_settled, true);
+        let mut any_pending = false;
+        if all {
+            for ai in 0..self.flat.assigns.len() {
+                self.assign_stamp[ai] = epoch;
+            }
+            any_pending = !self.flat.assigns.is_empty();
+        } else {
+            for &s in &dirty {
+                if (s as usize) < self.sig_dependents.len() {
+                    for &ai in &self.sig_dependents[s as usize] {
+                        if self.assign_stamp[ai] != epoch {
+                            self.assign_stamp[ai] = epoch;
+                            any_pending = true;
+                        }
+                    }
+                }
+            }
+        }
+        // Nothing seeded and nothing in flight: skip the bucket scan
+        // entirely (the common case between events on idle designs).
+        if !any_pending {
+            self.cur_proc = None;
+            self.expr_memo.set(saved_memo);
+            return false;
+        }
+        // Take the buckets out so the loop can call &mut self methods;
+        // restored below on every exit.
+        let buckets = std::mem::take(&mut self.rank_buckets);
+        let result = self.static_pass(&buckets, epoch);
+        self.rank_buckets = buckets;
+        self.cur_proc = None;
+        self.expr_memo.set(saved_memo);
+        result
+    }
+
+    /// The rank-ordered evaluation loop of [`Self::eval_assigns_static`].
+    /// After each rank bucket, harvest the signals dirtied during that
+    /// bucket and stamp their dependents — all of which have strictly
+    /// higher rank, so they are reached later in the same pass.
+    fn static_pass(&mut self, buckets: &[Vec<usize>], epoch: u64) -> bool {
+        let mut any = false;
+        let mut n_changed = 0u64;
+        let mut evals = 0u64;
+        self.fix_sweep = 1;
+        for bucket in buckets {
+            for &ai in bucket {
+                if self.assign_stamp[ai] != epoch {
+                    continue;
+                }
+                if self.fix_eval_assign(ai, &mut n_changed) {
+                    any = true;
+                }
+                evals += 1;
+                if evals % 64 == 0 {
+                    self.fix_changed = n_changed;
+                    if self.report_fn_runaway() || self.stop_requested() {
+                        return any;
+                    }
+                    self.maybe_heartbeat();
+                }
+            }
+            if !self.dirty_sigs.is_empty() {
+                let new_dirty = std::mem::take(&mut self.dirty_sigs);
+                for s in new_dirty {
+                    if (s as usize) < self.sig_dependents.len() {
+                        for &dep in &self.sig_dependents[s as usize] {
+                            self.assign_stamp[dep] = epoch;
+                        }
+                    }
+                }
+            }
+        }
+        self.fix_changed = n_changed;
+        any
     }
 
     /// The sweep loop of [`Simulator::eval_assigns_fixpoint`], split out to

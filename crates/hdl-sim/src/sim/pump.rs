@@ -233,16 +233,22 @@ impl Simulator {
         if self.eval_assigns_fixpoint() {
             return Step::Again; // assigns scheduled processes into active
         }
-        self.check_monitors();
+        if !self.monitor.is_empty() {
+            self.check_monitors();
+        }
         if !self.active.is_empty() {
             return Step::Again;
         }
         // The timestamp has settled: drain done, scheduled assigns and
         // the fixpoint applied, no runnable processes left.
-        self.watch_snapshot();
+        if self.watch_snapshots && !self.watch.is_empty() {
+            self.watch_snapshot();
+        }
         // Advance time to the next event.
         let next = self.time_events.keys().next().copied();
-        self.examine_settle(next);
+        if !self.examine_rules.is_empty() {
+            self.examine_settle(next);
+        }
         self.pump_settle_next(next, max_time_fs, soft)
     }
 
@@ -283,9 +289,24 @@ impl Simulator {
 
     /// Loop-top gate: terminal states and the latches reported with
     /// `&mut self` available. Returns true when the pump loop must break.
+    ///
+    /// Fast path: six immutable-borrow emptiness checks (no `take`, no
+    /// mutable borrow) — the common case where no guard ever latched costs
+    /// a handful of flag loads instead of six `borrow_mut`+`take` round
+    /// trips per pump iteration. The draining reports run only when a
+    /// latch is actually pending.
     fn pump_latch_gate(&mut self) -> bool {
         if self.finished || self.stopped {
             return true;
+        }
+        if self.fn_reports.borrow().is_empty()
+            && self.fn_recursion.borrow().is_none()
+            && self.slot_spill.borrow().is_none()
+            && self.loop_guard_hits.borrow().is_empty()
+            && self.no_body_calls.borrow().is_empty()
+            && self.fn_runaway.borrow().is_none()
+        {
+            return false;
         }
         // Function recursion latched while evaluating expressions (the
         // guard itself only unwinds with X — reporting needs &mut).

@@ -477,6 +477,18 @@ pub struct Simulator {
     sig_dependents: Vec<Vec<usize>>,
     assign_eager: Vec<usize>,
     assign_index_built: bool,
+    /// Static schedule for the assign fixpoint (see `sim/depend.rs`):
+    /// per-assign topological rank, assigns grouped by rank, and the
+    /// generation-stamp dedup array. `static_sched_ok` is true when the
+    /// assign graph is acyclic and fully classifiable — the fixpoint then
+    /// evaluates each pending assign exactly once in rank order (a single
+    /// pass) instead of iterating sort+dedup wavefronts. Derived from
+    /// `flat`, never checkpointed: rebuilt lazily with the worklist index.
+    assign_rank: Vec<u32>,
+    rank_buckets: Vec<Vec<usize>>,
+    assign_stamp: Vec<u64>,
+    assign_epoch: u64,
+    static_sched_ok: bool,
     /// Multi-driven (resolved-subtype) signals: per-driver slots so the
     /// fixpoint resolves values per bit instead of last-write-wins.
     multi_driven: Vec<bool>,
