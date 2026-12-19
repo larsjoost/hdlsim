@@ -329,39 +329,48 @@ impl Simulator {
                 severity: Some(severity),
             });
             if severity == MessageSeverity::Failure {
-                self.fail_in(text.trim_end().to_string(), span, scope.clone());
-            }
-            if severity == MessageSeverity::Failure {
-                if self.no_abort_on_failure {
-                    self.emit(SimEvent::Message {
-                        scope: scope.clone(),
-                        text: format!(
-                            "severity failure at t={} recorded; continuing (--no-abort-on-failure)\n",
-                            fmt_time(self.time)
-                        ),
-                        time_fs: self.time,
-                        span,
-                        severity: Some(MessageSeverity::Warning),
-                    });
-                } else {
-                    self.emit(SimEvent::Message {
-                        scope: scope.clone(),
-                        text: format!(
-                            "error: severity failure at t={}; simulation stopped\n",
-                            fmt_time(self.time)
-                        ),
-                        time_fs: self.time,
-                        span,
-                        severity: Some(MessageSeverity::Error),
-                    });
-                    self.stopped = true;
-                    self.note_stop(stop::StopReason::SeverityFailure(
-                        text.trim_end().to_string(),
-                    ));
-                    abort = true;
-                }
+                abort |= self.report_latched_failure(text.trim_end(), span, scope);
             }
         }
         abort
+    }
+
+    /// The failure-severity half of a latched report: record the test
+    /// failure with its fire-time location, then either continue under
+    /// `--no-abort-on-failure` (a warning note marks it) or stop the run.
+    /// Returns true when the run must stop.
+    fn report_latched_failure(
+        &mut self,
+        text: &str,
+        span: Option<hdl_syntax::source::Span>,
+        scope: Option<String>,
+    ) -> bool {
+        self.fail_in(text.to_string(), span, scope.clone());
+        if self.no_abort_on_failure {
+            self.emit(SimEvent::Message {
+                scope,
+                text: format!(
+                    "severity failure at t={} recorded; continuing (--no-abort-on-failure)\n",
+                    fmt_time(self.time)
+                ),
+                time_fs: self.time,
+                span,
+                severity: Some(MessageSeverity::Warning),
+            });
+            return false;
+        }
+        self.emit(SimEvent::Message {
+            scope,
+            text: format!(
+                "error: severity failure at t={}; simulation stopped\n",
+                fmt_time(self.time)
+            ),
+            time_fs: self.time,
+            span,
+            severity: Some(MessageSeverity::Error),
+        });
+        self.stopped = true;
+        self.note_stop(stop::StopReason::SeverityFailure(text.to_string()));
+        true
     }
 }
