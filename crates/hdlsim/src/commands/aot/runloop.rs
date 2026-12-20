@@ -1,7 +1,7 @@
 //! Run loop emission: the event-driven simulation loop.
 
 use super::codegen::Codegen;
-use hdl_ir::{EdgeKind, Sens, Stmt};
+use hdl_ir::{EdgeKind, ProcKind, Sens, Stmt};
 use std::fmt::Write as _;
 
 impl Codegen<'_> {
@@ -9,11 +9,16 @@ impl Codegen<'_> {
         let n_sig = self.flat.signals.len();
         let n_proc = self.flat.procs.len();
         let has_assigns = !self.assign_schedule.is_empty();
+        let start_list = initial_active_procs(self.flat)
+            .iter()
+            .map(|pid| pid.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
         writeln!(self.out, "    fn run(&mut self) {{").expect("write to String is infallible");
         writeln!(
             self.out,
-            "        let mut active: Vec<usize> = (0..{n_proc}).collect();"
+            "        let mut active: Vec<usize> = vec![{start_list}];"
         )
         .expect("write to String is infallible");
         writeln!(self.out, "        let mut head: usize = 0;")
@@ -323,6 +328,25 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
     }
+}
+
+/// Processes that run once at t=0, mirroring the interpreter's start rule
+/// (sim/pump.rs ensure_started): Initial procs, always @*, bare always
+/// blocks, and VHDL processes (initial flag) run at t=0; Verilog
+/// edge-triggered always blocks wait for their first edge.
+fn initial_active_procs(flat: &hdl_ir::elab::Flat) -> Vec<usize> {
+    flat.procs
+        .iter()
+        .enumerate()
+        .filter_map(|(pid, p)| {
+            let start = match (&p.kind, &p.sens) {
+                (ProcKind::Initial, _) => true,
+                (ProcKind::Always, Sens::All) => true,
+                (ProcKind::Always, Sens::List(es)) => es.is_empty() || p.initial,
+            };
+            start.then_some(pid)
+        })
+        .collect()
 }
 
 /// Collect signal IDs from all Wait statement edge lists in a statement tree.
