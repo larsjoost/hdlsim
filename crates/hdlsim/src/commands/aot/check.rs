@@ -1,6 +1,7 @@
 //! Capability checking: determine whether a design fits the AOT subset.
 
 use hdl_ir::elab::Flat;
+use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::{Expr, Stmt};
 
 /// Check whether a design is within the AOT prototype's subset.
@@ -106,11 +107,65 @@ fn check_syscall(name: &str, args: &[Expr]) -> Result<(), String> {
     Ok(())
 }
 
+/// Binary operators the AOT codegen emits. Anything else is rejected here
+/// so unsupported designs fall back to the interpreter — gen_bin has no
+/// safe catch-all (it previously emitted the left operand silently).
+fn check_binop(op: BinOp) -> Result<(), String> {
+    match op {
+        BinOp::Add
+        | BinOp::Sub
+        | BinOp::Mul
+        | BinOp::Div
+        | BinOp::Mod
+        | BinOp::Rem
+        | BinOp::Shl
+        | BinOp::Shr
+        | BinOp::BAnd
+        | BinOp::BOr
+        | BinOp::BXor
+        | BinOp::BNand
+        | BinOp::BNor
+        | BinOp::BXnor
+        | BinOp::Eq
+        | BinOp::Ne
+        | BinOp::EqStrict
+        | BinOp::NeStrict
+        | BinOp::Lt
+        | BinOp::Le
+        | BinOp::Gt
+        | BinOp::Ge
+        | BinOp::LogAnd
+        | BinOp::LogOr => Ok(()),
+        _ => Err(format!("binop '{op:?}'")),
+    }
+}
+
+/// Unary operators the AOT codegen emits (see check_binop for why).
+fn check_unop(op: UnOp) -> Result<(), String> {
+    match op {
+        UnOp::Not
+        | UnOp::BNot
+        | UnOp::Neg
+        | UnOp::Pos
+        | UnOp::RedAnd
+        | UnOp::RedOr
+        | UnOp::RedXor
+        | UnOp::RedNand
+        | UnOp::RedNor
+        | UnOp::RedXnor => Ok(()),
+        _ => Err(format!("unop '{op:?}'")),
+    }
+}
+
 fn check_expr(e: &Expr) -> Result<(), String> {
     match e {
         Expr::Lit(_) | Expr::Sig(_) => Ok(()),
-        Expr::Un { e, .. } => check_expr(e),
-        Expr::Bin { l, r, .. } => {
+        Expr::Un { op, e } => {
+            check_unop(*op)?;
+            check_expr(e)
+        }
+        Expr::Bin { op, l, r } => {
+            check_binop(*op)?;
             check_expr(l)?;
             check_expr(r)
         }
