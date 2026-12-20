@@ -69,12 +69,19 @@ fn check_stmt(s: &Stmt) -> Result<(), String> {
             step,
             body,
         } => check_for(init, cond, step, body),
-        Stmt::Break { .. } => Err("break not yet supported".into()),
-        Stmt::Continue { .. } => Err("continue not yet supported".into()),
+        Stmt::Break { depth } => check_loop_depth(*depth, "break"),
+        Stmt::Continue { depth } => check_loop_depth(*depth, "continue"),
         Stmt::SysCall { name, args, .. } => check_syscall(name, args),
         Stmt::Null => Ok(()),
         _ => Err("unsupported statement".into()),
     }
+}
+
+fn check_loop_depth(depth: u32, keyword: &str) -> Result<(), String> {
+    if depth == 0 {
+        return Err(format!("{keyword} with depth 0"));
+    }
+    Ok(())
 }
 
 fn check_wait(sens: &[hdl_ir::Edge], body: &Stmt) -> Result<(), String> {

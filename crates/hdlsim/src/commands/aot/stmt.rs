@@ -30,6 +30,30 @@ impl Codegen<'_> {
                 step,
                 body,
             } => self.emit_for(init, cond, step, body, indent, &pad),
+            Stmt::Break { depth } => {
+                let target = if *depth as usize <= self.loop_labels.len() {
+                    let idx = self.loop_labels.len() - *depth as usize;
+                    self.loop_labels[idx].0.clone()
+                } else {
+                    // No enclosing loop — emit a comment (shouldn't happen
+                    // since check rejects break outside loops).
+                    writeln!(self.out, "{pad}// break outside loop")
+                        .expect("write to String is infallible");
+                    return;
+                };
+                writeln!(self.out, "{pad}break {target};").expect("write to String is infallible");
+            }
+            Stmt::Continue { depth } => {
+                let target = if *depth as usize <= self.loop_labels.len() {
+                    let idx = self.loop_labels.len() - *depth as usize;
+                    self.loop_labels[idx].1.clone()
+                } else {
+                    writeln!(self.out, "{pad}// continue outside loop")
+                        .expect("write to String is infallible");
+                    return;
+                };
+                writeln!(self.out, "{pad}break {target};").expect("write to String is infallible");
+            }
             Stmt::SysCall { name, args, .. } => self.emit_syscall(name, args, &pad),
             _ => {
                 writeln!(self.out, "{pad}// unsupported").expect("write to String is infallible");
@@ -41,13 +65,20 @@ impl Codegen<'_> {
         let rhs_code = self.gen_expr(rhs);
         match lhs {
             Expr::Sig(sid) => {
+                let width = self.flat.signals[*sid as usize].width;
+                let masked_rhs = if width < 128 {
+                    let mask = (1u128 << width) - 1;
+                    format!("({rhs_code}) & {mask}")
+                } else {
+                    rhs_code.clone()
+                };
                 if nba {
-                    writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({rhs_code});")
+                    writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({masked_rhs});")
                         .expect("write to String is infallible");
                 } else {
                     writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
                         .expect("write to String is infallible");
-                    writeln!(self.out, "{pad}self.sig[{sid}] = {rhs_code};")
+                    writeln!(self.out, "{pad}self.sig[{sid}] = {masked_rhs};")
                         .expect("write to String is infallible");
                 }
             }
@@ -131,14 +162,28 @@ impl Codegen<'_> {
         pad: &str,
     ) {
         let cond_code = self.gen_expr(cond);
+        let label_id = self.loop_counter;
+        self.loop_counter += 1;
+        let outer_label = format!("'for_outer_{label_id}");
+        let body_label = format!("'for_body_{label_id}");
+
         writeln!(self.out, "{pad}{{").expect("write to String is infallible");
         let inner_pad = format!("{pad}    ");
         self.emit_stmt(init, indent + 1);
-        writeln!(self.out, "{inner_pad}loop {{").expect("write to String is infallible");
+        writeln!(self.out, "{inner_pad}{outer_label}: loop {{")
+            .expect("write to String is infallible");
         let loop_pad = format!("{inner_pad}    ");
         writeln!(self.out, "{loop_pad}if {cond_code} == 0 {{ break; }}")
             .expect("write to String is infallible");
-        self.emit_stmt(body, indent + 3);
+
+        // Push loop context so Break/Continue inside the body emit correct targets.
+        self.loop_labels
+            .push((outer_label.clone(), body_label.clone()));
+        writeln!(self.out, "{loop_pad}{body_label}: {{").expect("write to String is infallible");
+        self.emit_stmt(body, indent + 4);
+        writeln!(self.out, "{loop_pad}}}").expect("write to String is infallible");
+        self.loop_labels.pop();
+
         self.emit_stmt(step, indent + 3);
         writeln!(self.out, "{inner_pad}}}").expect("write to String is infallible");
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
