@@ -43,9 +43,7 @@ fn check_stmt(s: &Stmt) -> Result<(), String> {
             Ok(())
         }
         Stmt::Assign { lhs, rhs, .. } => {
-            if !matches!(lhs, Expr::Sig(_)) {
-                return Err("non-signal lhs".into());
-            }
+            check_lhs(lhs)?;
             check_expr(rhs)
         }
         Stmt::If { cond, then, els } => {
@@ -142,6 +140,30 @@ fn check_const_expr(e: &Expr) -> Result<(), String> {
             check_const_expr(r)
         }
         _ => Err("non-constant index/count".into()),
+    }
+}
+
+/// Check that an LHS expression is supported: bare signal, part-select,
+/// bit-select, or concatenation of those.
+fn check_lhs(e: &Expr) -> Result<(), String> {
+    match e {
+        Expr::Sig(_) => Ok(()),
+        Expr::Sel { e, msb, lsb } => {
+            check_lhs(e)?;
+            check_const_expr(msb)?;
+            check_const_expr(lsb)
+        }
+        Expr::Idx { e, i } => {
+            check_lhs(e)?;
+            check_expr(i)
+        }
+        Expr::Concat(parts) => {
+            for p in parts {
+                check_lhs(p)?;
+            }
+            Ok(())
+        }
+        _ => Err("unsupported lhs".into()),
     }
 }
 

@@ -352,6 +352,25 @@ fn collect_wait_signals(s: &Stmt, sigs: &mut std::collections::BTreeSet<u32>) {
     }
 }
 
+/// Collect the base signal IDs from an LHS expression (handles
+/// Sig, Sel, Idx, and Concat).
+fn collect_lhs_base_signals(e: &hdl_ir::Expr, sigs: &mut std::collections::BTreeSet<u32>) {
+    match e {
+        hdl_ir::Expr::Sig(sid) => {
+            sigs.insert(*sid);
+        }
+        hdl_ir::Expr::Sel { e, .. } | hdl_ir::Expr::Idx { e, .. } => {
+            collect_lhs_base_signals(e, sigs);
+        }
+        hdl_ir::Expr::Concat(parts) => {
+            for p in parts {
+                collect_lhs_base_signals(p, sigs);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Collect signal IDs that are targets of non-blocking assignments.
 fn collect_nba_from_stmt(s: &Stmt, sigs: &mut std::collections::BTreeSet<u32>) {
     match s {
@@ -367,18 +386,11 @@ fn collect_nba_from_stmt(s: &Stmt, sigs: &mut std::collections::BTreeSet<u32>) {
                 collect_nba_from_stmt(e, sigs);
             }
         }
-        Stmt::Assign {
-            lhs: hdl_ir::Expr::Sig(sid),
-            nba: true,
-            ..
-        } => {
-            sigs.insert(*sid);
+        Stmt::Assign { lhs, nba: true, .. } => {
+            collect_lhs_base_signals(lhs, sigs);
         }
-        Stmt::AssignDelayed {
-            lhs: hdl_ir::Expr::Sig(sid),
-            ..
-        } => {
-            sigs.insert(*sid);
+        Stmt::AssignDelayed { lhs, .. } => {
+            collect_lhs_base_signals(lhs, sigs);
         }
         Stmt::Delay { stmt, .. } => collect_nba_from_stmt(stmt, sigs),
         Stmt::Wait { body, .. } => collect_nba_from_stmt(body, sigs),
