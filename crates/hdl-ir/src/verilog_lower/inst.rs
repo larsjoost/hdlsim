@@ -208,11 +208,21 @@ impl<'a> Lower<'a> {
             .enumerate()
             .find(|(i, k)| Some(*i) != name_pos && is_expr_node(k.kind()))
             .map(|(_, k)| self.lower_expr(k, env));
+        // A leading `.` distinguishes the shorthand `.name` from a
+        // positional connection whose expression is itself a bare name:
+        // `u(c_sig)` is positional (port 0 <- c_sig), `.c` is the
+        // same-named shorthand (IEEE 1364-2005 12.3.7 / 1800-2017 23.3.2).
+        let dot_pos = kids
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ".");
+        let shorthand = matches!((dot_pos, name_pos), (Some(dp), Some(np)) if dp < np);
         match (name, expr) {
             (Some(n), Some(e)) => Conn::Named(n, e),
             (None, Some(e)) => Conn::Positional(e),
-            // `.name` shorthand: bind to the same-named signal in scope.
-            (Some(n), None) => Conn::ByName(n),
+            (Some(n), None) if shorthand => Conn::ByName(n),
+            (Some(n), None) => {
+                Conn::Positional(self.lower_expr(&kids[name_pos.unwrap()], env))
+            }
             (None, None) => Conn::Positional(Expr::Lit(Value::x(1))),
         }
     }

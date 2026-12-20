@@ -41,4 +41,54 @@ impl super::Parser<'_> {
         }
         self.builder.finish_node();
     }
+
+    /// `modport name ( ports ) [, name ( ports )]* ;` — SystemVerilog
+    /// interface modports (IEEE 1800-2017 25.5.4). The port group is a
+    /// comma list whose items are bare member names or a direction
+    /// prefixing a list of member names (`output a, b, c` — the direction
+    /// holds until the next direction or the closing paren). Modports are
+    /// access annotations; lowering keeps the unqualified members.
+    pub(super) fn parse_modport_decl(&mut self) {
+        self.builder.start_node(SyntaxKind::Modport);
+        self.bump(); // `modport`
+        loop {
+            if self.peek().kind == TokenKind::Ident {
+                self.bump_name_node();
+            } else {
+                self.error_here("expected a modport name");
+                break;
+            }
+            if self.eat_punct('(') {
+                while !self.at_punct(')') && self.peek().kind != TokenKind::Eof {
+                    if self.at_kw("input")
+                        || self.at_kw("output")
+                        || self.at_kw("inout")
+                        || self.at_kw("ref")
+                    {
+                        self.bump();
+                    }
+                    if self.peek().kind == TokenKind::Ident {
+                        self.bump_name_node();
+                    } else {
+                        self.error_here("expected a member name in the modport group");
+                        if self.at_punct(')') {
+                            break;
+                        }
+                        self.bump();
+                    }
+                    if !self.eat_punct(',') {
+                        break;
+                    }
+                }
+                self.expect_punct(')', "to close the modport group");
+            } else {
+                self.error_here("expected `(` after the modport name");
+            }
+            if !self.eat_punct(',') {
+                break;
+            }
+        }
+        self.expect_punct(';', "to end the modport declaration");
+        self.builder.finish_node();
+    }
 }

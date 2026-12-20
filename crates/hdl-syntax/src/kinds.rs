@@ -253,6 +253,9 @@ pub enum SyntaxKind {
     Udp,
     /// SystemVerilog `interface [name] ... endinterface`.
     Interface,
+    /// SystemVerilog interface `modport name ( ports );` and the `.modport`
+    /// qualifier on an interface-typed port (`pkt_bus_if.dst b`).
+    Modport,
 }
 
 /// All variants in declaration order — index == `kind as u16`.
@@ -402,6 +405,7 @@ pub const ALL: &[SyntaxKind] = &[
     SyntaxKind::Constraint,
     SyntaxKind::Udp,
     SyntaxKind::Interface,
+    SyntaxKind::Modport,
 ];
 
 impl SyntaxKind {

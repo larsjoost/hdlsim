@@ -427,11 +427,23 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        // Optional user type name: `input data_t d_i` / `input data_t [7:0] d_i`.
+        // Optional user type name: `input data_t d_i` / `input data_t [7:0] d_i`,
+        // or an SV interface type with an optional modport qualifier:
+        // `pkt_bus_if.dst b` (IEEE 1800-2017 25.5). The modport restricts the
+        // access directions; it is kept as a Modport node and ignored by
+        // lowering, which expands the unqualified interface members.
         if self.peek().kind == TokenKind::Ident
-            && (self.peek2().kind == TokenKind::Ident || self.peek2_text() == "[")
+            && (self.peek2().kind == TokenKind::Ident
+                || self.peek2_text() == "["
+                || self.peek2_text() == ".")
         {
-            self.bump();
+            self.bump(); // type mark
+            if self.at_punct('.') && self.peek2().kind == TokenKind::Ident {
+                self.builder.start_node(SyntaxKind::Modport);
+                self.bump(); // .
+                self.bump(); // modport name
+                self.builder.finish_node();
+            }
         }
         self.parse_optional_range();
         if self.peek().kind == TokenKind::Ident {
@@ -652,6 +664,7 @@ impl<'a> Parser<'a> {
             "defparam" => self.parse_defparam(),
             "typedef" => self.parse_typedef(),
             "enum" => self.parse_enum_decl(),
+            "modport" => self.parse_modport_decl(),
             "class" => self.parse_class(),
             "import" => self.parse_import(false),
             "export" => self.parse_import(true),

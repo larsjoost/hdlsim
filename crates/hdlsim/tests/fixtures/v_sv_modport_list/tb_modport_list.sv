@@ -31,8 +31,8 @@ module tb_modport_list;
 
   chan_if u_if();
 
-  producer u_p(u_if);
-  consumer u_c(u_if);
+  producer u_p(.c(u_if));
+  consumer u_c(.c(u_if));
 
   initial begin
     #1;
