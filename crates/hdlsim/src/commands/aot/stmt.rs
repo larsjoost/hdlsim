@@ -303,60 +303,12 @@ impl Codegen<'_> {
     /// Evaluate a constant expression to a u128 value. Returns None if
     /// the expression is not compile-time constant.
     pub fn const_eval(&self, e: &Expr) -> Option<u128> {
-        match e {
-            Expr::Lit(v) => Some(super::codegen::value_to_u128(v)),
-            Expr::Un { op, e } => {
-                let val = self.const_eval(e)?;
-                match op {
-                    UnOp::BNot => Some(!val),
-                    UnOp::Neg => Some(val.wrapping_neg()),
-                    UnOp::Not => Some(u128::from(val == 0)),
-                    _ => Some(val),
-                }
-            }
-            Expr::Bin { op, l, r } => {
-                let lv = self.const_eval(l)?;
-                let rv = self.const_eval(r)?;
-                match op {
-                    BinOp::Add => Some(lv.wrapping_add(rv)),
-                    BinOp::Sub => Some(lv.wrapping_sub(rv)),
-                    BinOp::Mul => Some(lv.wrapping_mul(rv)),
-                    BinOp::BAnd => Some(lv & rv),
-                    BinOp::BOr => Some(lv | rv),
-                    BinOp::BXor => Some(lv ^ rv),
-                    BinOp::Eq | BinOp::EqStrict => Some(u128::from(lv == rv)),
-                    BinOp::Ne | BinOp::NeStrict => Some(u128::from(lv != rv)),
-                    BinOp::Lt => Some(u128::from(lv < rv)),
-                    BinOp::Le => Some(u128::from(lv <= rv)),
-                    BinOp::Gt => Some(u128::from(lv > rv)),
-                    BinOp::Ge => Some(u128::from(lv >= rv)),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
+        super::expr::const_eval(e)
     }
 
     /// Compute the bit width of an expression for masking purposes.
     pub fn expr_width(&self, e: &Expr) -> usize {
-        match e {
-            Expr::Sig(sid) => self.flat.signals[*sid as usize].width,
-            Expr::Lit(v) => v.width(),
-            Expr::Un { e, .. } => self.expr_width(e),
-            Expr::Bin { l, r, .. } => self.expr_width(l).max(self.expr_width(r)),
-            Expr::Cond { t, e, .. } => self.expr_width(t).max(self.expr_width(e)),
-            Expr::Concat(parts) => parts.iter().map(|p| self.expr_width(p)).sum(),
-            Expr::Sel { msb, lsb, .. } => match (self.const_eval(msb), self.const_eval(lsb)) {
-                (Some(m), Some(l)) => (m - l + 1) as usize,
-                _ => 64,
-            },
-            Expr::Idx { .. } => 1,
-            Expr::Replicate { count, e } => match self.const_eval(count) {
-                Some(n) => n as usize * self.expr_width(e),
-                None => 64,
-            },
-            _ => 64,
-        }
+        super::expr::expr_width(self.flat, e)
     }
 
     pub fn gen_expr(&self, e: &Expr) -> String {
@@ -370,6 +322,7 @@ impl Codegen<'_> {
             Expr::Sig(sid) => return format!("self.sig[{sid}]"),
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
+            Expr::Signed(e) => self.gen_expr(e),
             Expr::Cond { c, t, e } => {
                 let cond = self.gen_expr(c);
                 let then = self.gen_expr(t);
@@ -466,7 +419,11 @@ impl Codegen<'_> {
                     format!("(!{inner}) & {}{ty}", (1u128 << width) - 1)
                 }
             }
-            UnOp::Neg => format!("({inner}).wrapping_neg()"),
+            UnOp::Neg => super::expr::mask_width(
+                self.ty,
+                format!("({inner}).wrapping_neg()"),
+                self.expr_width(e),
+            ),
             UnOp::Not => format!("{ty}::from({inner} == 0)"),
             UnOp::Pos => inner,
             UnOp::RedAnd
@@ -502,56 +459,29 @@ impl Codegen<'_> {
     }
 
     fn gen_bin(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
-        let lhs = self.gen_expr(l);
-        let rhs = self.gen_expr(r);
-        let ty = self.ty;
+        let l_signed = super::check::expr_signed(self.flat, l);
+        let r_signed = super::check::expr_signed(self.flat, r);
+        if l_signed || r_signed {
+            return self.gen_bin_signed(op, l, r, l_signed, r_signed);
+        }
         match op {
-            BinOp::Add => format!("{lhs}.wrapping_add({rhs})"),
-            BinOp::Sub => format!("{lhs}.wrapping_sub({rhs})"),
-            BinOp::Mul => format!("{lhs}.wrapping_mul({rhs})"),
-            // Div/rem by zero stops the sim like the interpreter (math
-            // fault); the helpers are emitted by emit_math_helpers.
-            BinOp::Div => {
-                self.uses_divrem.set(true);
-                format!("self.hdl_div({lhs}, {rhs})")
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Mod => {
+                self.gen_bin_arith(op, l, r)
             }
-            BinOp::Rem | BinOp::Mod => {
-                self.uses_divrem.set(true);
-                format!("self.hdl_rem({lhs}, {rhs})")
+            BinOp::Shl | BinOp::Shr => self.gen_bin_shift(op, l, r),
+            BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BNand | BinOp::BNor | BinOp::BXnor => {
+                self.gen_bin_bitwise(op, l, r)
             }
-            // The try_from guard: a huge shift amount must not truncate
-            // when cast to u32 (2^40 as u32 == 0 would shift by 0).
-            BinOp::Shl => format!(
-                "({lhs}).checked_shl(u32::try_from({rhs}).unwrap_or(u32::MAX)).unwrap_or(0{ty})"
-            ),
-            BinOp::Shr => format!(
-                "({lhs}).checked_shr(u32::try_from({rhs}).unwrap_or(u32::MAX)).unwrap_or(0{ty})"
-            ),
-            BinOp::BAnd => format!("{lhs} & {rhs}"),
-            BinOp::BOr => format!("{lhs} | {rhs}"),
-            BinOp::BXor => format!("{lhs} ^ {rhs}"),
-            BinOp::BNand | BinOp::BNor | BinOp::BXnor => {
-                let w = self.expr_width(l).max(self.expr_width(r));
-                let inner = match op {
-                    BinOp::BNand => format!("!({lhs} & {rhs})"),
-                    BinOp::BNor => format!("!({lhs} | {rhs})"),
-                    _ => format!("!({lhs} ^ {rhs})"),
-                };
-                if w >= 128 {
-                    inner
-                } else {
-                    let mask = (1u128 << w) - 1;
-                    format!("({inner}) & {mask}{ty}")
-                }
-            }
-            BinOp::Eq | BinOp::EqStrict => format!("{ty}::from({lhs} == {rhs})"),
-            BinOp::Ne | BinOp::NeStrict => format!("{ty}::from({lhs} != {rhs})"),
-            BinOp::Lt => format!("{ty}::from({lhs} < {rhs})"),
-            BinOp::Le => format!("{ty}::from({lhs} <= {rhs})"),
-            BinOp::Gt => format!("{ty}::from({lhs} > {rhs})"),
-            BinOp::Ge => format!("{ty}::from({lhs} >= {rhs})"),
-            BinOp::LogAnd => format!("{ty}::from({lhs} != 0 && {rhs} != 0)"),
-            BinOp::LogOr => format!("{ty}::from({lhs} != 0 || {rhs} != 0)"),
+            BinOp::Eq
+            | BinOp::Ne
+            | BinOp::EqStrict
+            | BinOp::NeStrict
+            | BinOp::Lt
+            | BinOp::Le
+            | BinOp::Gt
+            | BinOp::Ge
+            | BinOp::LogAnd
+            | BinOp::LogOr => self.gen_bin_compare(op, l, r),
             _ => unreachable!("binop rejected by check_binop: {op:?}"),
         }
     }
