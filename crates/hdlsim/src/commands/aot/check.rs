@@ -92,7 +92,46 @@ fn check_expr(e: &Expr) -> Result<(), String> {
             check_expr(l)?;
             check_expr(r)
         }
+        Expr::Cond { c, t, e } => {
+            check_expr(c)?;
+            check_expr(t)?;
+            check_expr(e)
+        }
+        Expr::Concat(parts) => {
+            for p in parts {
+                check_expr(p)?;
+            }
+            Ok(())
+        }
+        Expr::Sel { e, msb, lsb } => {
+            check_expr(e)?;
+            check_const_expr(msb)?;
+            check_const_expr(lsb)
+        }
+        Expr::Idx { e, i } => {
+            check_expr(e)?;
+            check_const_expr(i)
+        }
+        Expr::Replicate { count, e } => {
+            check_const_expr(count)?;
+            check_expr(e)
+        }
         _ => Err("unsupported expr".into()),
+    }
+}
+
+/// Check that an expression is a compile-time constant (literal or
+/// constant-foldable binary/unary of literals). Required for part-select
+/// indices and replication counts in AOT codegen.
+fn check_const_expr(e: &Expr) -> Result<(), String> {
+    match e {
+        Expr::Lit(_) => Ok(()),
+        Expr::Un { e, .. } => check_const_expr(e),
+        Expr::Bin { l, r, .. } => {
+            check_const_expr(l)?;
+            check_const_expr(r)
+        }
+        _ => Err("non-constant index/count".into()),
     }
 }
 

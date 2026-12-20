@@ -116,6 +116,43 @@ impl Codegen<'_> {
         }
     }
 
+    /// Evaluate a constant expression to a u128 value. Returns None if
+    /// the expression is not compile-time constant.
+    pub fn const_eval(&self, e: &Expr) -> Option<u128> {
+        match e {
+            Expr::Lit(v) => Some(super::codegen::value_to_u128(v)),
+            Expr::Un { op, e } => {
+                let val = self.const_eval(e)?;
+                match op {
+                    UnOp::BNot => Some(!val),
+                    UnOp::Neg => Some(val.wrapping_neg()),
+                    UnOp::Not => Some(u128::from(val == 0)),
+                    _ => Some(val),
+                }
+            }
+            Expr::Bin { op, l, r } => {
+                let lv = self.const_eval(l)?;
+                let rv = self.const_eval(r)?;
+                match op {
+                    BinOp::Add => Some(lv.wrapping_add(rv)),
+                    BinOp::Sub => Some(lv.wrapping_sub(rv)),
+                    BinOp::Mul => Some(lv.wrapping_mul(rv)),
+                    BinOp::BAnd => Some(lv & rv),
+                    BinOp::BOr => Some(lv | rv),
+                    BinOp::BXor => Some(lv ^ rv),
+                    BinOp::Eq | BinOp::EqStrict => Some(u128::from(lv == rv)),
+                    BinOp::Ne | BinOp::NeStrict => Some(u128::from(lv != rv)),
+                    BinOp::Lt => Some(u128::from(lv < rv)),
+                    BinOp::Le => Some(u128::from(lv <= rv)),
+                    BinOp::Gt => Some(u128::from(lv > rv)),
+                    BinOp::Ge => Some(u128::from(lv >= rv)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// Compute the bit width of an expression for masking purposes.
     pub fn expr_width(&self, e: &Expr) -> usize {
         match e {
@@ -123,6 +160,17 @@ impl Codegen<'_> {
             Expr::Lit(v) => v.width(),
             Expr::Un { e, .. } => self.expr_width(e),
             Expr::Bin { l, r, .. } => self.expr_width(l).max(self.expr_width(r)),
+            Expr::Cond { t, e, .. } => self.expr_width(t).max(self.expr_width(e)),
+            Expr::Concat(parts) => parts.iter().map(|p| self.expr_width(p)).sum(),
+            Expr::Sel { msb, lsb, .. } => match (self.const_eval(msb), self.const_eval(lsb)) {
+                (Some(m), Some(l)) => (m - l + 1) as usize,
+                _ => 64,
+            },
+            Expr::Idx { .. } => 1,
+            Expr::Replicate { count, e } => match self.const_eval(count) {
+                Some(n) => n as usize * self.expr_width(e),
+                None => 64,
+            },
             _ => 64,
         }
     }
@@ -134,6 +182,85 @@ impl Codegen<'_> {
             Expr::Sig(sid) => format!("self.sig[{sid}]"),
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
+            Expr::Cond { c, t, e } => {
+                let cond = self.gen_expr(c);
+                let then = self.gen_expr(t);
+                let els = self.gen_expr(e);
+                format!("if {cond} != 0 {{ {then} }} else {{ {els} }}")
+            }
+            Expr::Concat(parts) => self.gen_concat(parts),
+            Expr::Sel { e, msb, lsb } => self.gen_sel(e, msb, lsb),
+            Expr::Idx { e, i } => self.gen_idx(e, i),
+            Expr::Replicate { count, e } => self.gen_replicate(count, e),
+            _ => format!("0{ty}"),
+        }
+    }
+
+    fn gen_concat(&self, parts: &[Expr]) -> String {
+        let ty = self.ty;
+        let mut result = String::new();
+        let widths: Vec<usize> = parts.iter().map(|p| self.expr_width(p)).collect();
+        for (i, part) in parts.iter().enumerate() {
+            let code = self.gen_expr(part);
+            let shift: usize = widths[i + 1..].iter().sum();
+            if i == 0 {
+                result = if shift == 0 {
+                    code
+                } else {
+                    format!("({code} << {shift})")
+                };
+            } else if shift == 0 {
+                result = format!("{result} | {code}");
+            } else {
+                result = format!("{result} | ({code} << {shift})");
+            }
+        }
+        if result.is_empty() {
+            format!("0{ty}")
+        } else {
+            result
+        }
+    }
+
+    fn gen_sel(&self, e: &Expr, msb: &Expr, lsb: &Expr) -> String {
+        let ty = self.ty;
+        let inner = self.gen_expr(e);
+        match (self.const_eval(msb), self.const_eval(lsb)) {
+            (Some(m), Some(l)) => {
+                let width = m - l + 1;
+                if width >= 128 {
+                    format!("({inner} >> {l})")
+                } else {
+                    let mask = (1u128 << width) - 1;
+                    format!("(({inner} >> {l}) & {mask}{ty})")
+                }
+            }
+            _ => format!("0{ty}"),
+        }
+    }
+
+    fn gen_idx(&self, e: &Expr, i: &Expr) -> String {
+        let ty = self.ty;
+        let inner = self.gen_expr(e);
+        match self.const_eval(i) {
+            Some(idx) => format!("(({inner} >> {idx}) & 1{ty})"),
+            None => format!("(({inner} >> {}) & 1{ty})", self.gen_expr(i)),
+        }
+    }
+
+    fn gen_replicate(&self, count: &Expr, e: &Expr) -> String {
+        let ty = self.ty;
+        let inner = self.gen_expr(e);
+        let w = self.expr_width(e);
+        match self.const_eval(count) {
+            Some(n) if n > 0 && w > 0 => {
+                let n = n as usize;
+                let mut result = format!("({inner})");
+                for i in 1..n {
+                    result = format!("{result} | (({inner}) << {})", i * w);
+                }
+                result
+            }
             _ => format!("0{ty}"),
         }
     }
