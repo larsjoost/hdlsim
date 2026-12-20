@@ -61,6 +61,8 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
             }
         }
         Expr::Cond { t, e, .. } => expr_width(flat, t).max(expr_width(flat, e)),
+        Expr::ToInt(_) => 32,
+        Expr::Resize { width, .. } => *width,
         Expr::Concat(parts) => parts.iter().map(|p| expr_width(flat, p)).sum(),
         Expr::Sel { e, msb, lsb } => match (const_eval(msb), const_eval(lsb)) {
             (Some(m), Some(l)) => (m - l + 1) as usize,
@@ -84,6 +86,14 @@ pub(super) fn mask_width(ty: &str, code: String, width: usize) -> String {
     format!("(({code}) & {mask})")
 }
 
+fn cast_width(ty: &str, code: String, width: usize) -> String {
+    if width >= 128 {
+        return format!("(({code}) as u128) as {ty}");
+    }
+    let mask = (1u128 << width) - 1;
+    format!("((({code}) as u128) & {mask}) as {ty}")
+}
+
 impl Codegen<'_> {
     pub(super) fn gen_bin_signed(
         &self,
@@ -99,14 +109,7 @@ impl Codegen<'_> {
         let w = signed_result_width(op, wl, wr).min(128);
         let le = self.signed_operand(&self.gen_expr(l), wl, l_signed, w);
         let re = self.signed_operand(&self.gen_expr(r), wr, r_signed, w);
-        let trunc = |code: String| {
-            if w >= 128 {
-                format!("(({code}) as u128) as {ty}")
-            } else {
-                let mask = (1u128 << w) - 1;
-                format!("((({code}) as u128) & {mask}) as {ty}")
-            }
-        };
+        let trunc = |code: String| cast_width(ty, code, w);
         match op {
             BinOp::Add => trunc(format!("({le}).wrapping_add({re})")),
             BinOp::Sub => trunc(format!("({le}).wrapping_sub({re})")),
@@ -151,6 +154,19 @@ impl Codegen<'_> {
             let sh = 128 - sign_from;
             format!("((({masked}) as u128) << {sh}) as i128 >> {sh}")
         }
+    }
+
+    pub(super) fn gen_resize(&self, e: &Expr, width: usize, signed: bool) -> String {
+        if width == 0 {
+            return format!("0{}", self.ty);
+        }
+        let code = self.gen_expr(e);
+        let from = self.expr_width(e);
+        if signed && from < width {
+            let extended = self.signed_operand(&code, from, true, width);
+            return cast_width(self.ty, extended, width);
+        }
+        mask_width(self.ty, code, from.min(width))
     }
 }
 

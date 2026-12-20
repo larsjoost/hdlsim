@@ -192,7 +192,8 @@ fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
             check_expr(flat, l)?;
             check_expr(flat, r)
         }
-        Expr::Signed(e) => check_expr(flat, e),
+        Expr::Signed(e) | Expr::ToInt(e) => check_expr(flat, e),
+        Expr::Resize { e, .. } => check_expr(flat, e),
         Expr::Cond { c, t, e } => {
             check_expr(flat, c)?;
             check_expr(flat, t)?;
