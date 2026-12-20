@@ -421,7 +421,16 @@ impl<'a> Lower<'a> {
         let is_type_param = kids
             .iter()
             .any(|k| k.kind() == SyntaxKind::Ident && self.text(k) == "type");
-        let mut i = 1;
+        // The `parameter`/`localparam` keyword is optional in a header
+        // parameter list (IEEE 1800-2017 A.2.1.1: `#( NAME = default , ... )`
+        // is legal for modules and interfaces) — the busdef vendor
+        // interfaces use the bare form. Only skip a leading keyword.
+        let first = if kids.first().is_some_and(|k| k.kind() == SyntaxKind::Ident) {
+            1
+        } else {
+            0
+        };
+        let mut i = first;
         while i < kids.len() {
             if kids[i].kind() == SyntaxKind::Name
                 && kids.get(i + 1).is_some_and(|k| self.text(k) == "=")
