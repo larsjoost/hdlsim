@@ -207,8 +207,13 @@ fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         }
         Expr::Sel { e, msb, lsb } => {
             check_expr(flat, e)?;
-            check_const_expr(msb)?;
-            check_const_expr(lsb)
+            check_expr(flat, msb)?;
+            check_expr(flat, lsb)?;
+            if super::select::select_width(flat, e, msb, lsb).is_some() {
+                Ok(())
+            } else {
+                Err("non-constant select width".into())
+            }
         }
         Expr::Idx { e, i } => {
             check_expr(flat, e)?;

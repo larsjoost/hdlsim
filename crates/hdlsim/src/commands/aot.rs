@@ -21,6 +21,7 @@ mod lhs;
 mod normalize;
 mod process;
 mod runloop;
+mod select;
 mod stmt;
 
 use hdl_ir::elab::Flat;

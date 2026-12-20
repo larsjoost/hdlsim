@@ -382,7 +382,13 @@ impl Codegen<'_> {
                     format!("(({inner} >> {l}) & {mask}{ty})")
                 }
             }
-            _ => format!("0{ty}"),
+            _ => {
+                self.uses_dynamic_sel.set(true);
+                let inner_width = self.expr_width(e);
+                let msb = self.gen_expr(msb);
+                let lsb = self.gen_expr(lsb);
+                format!("self.hdl_sel({inner}, {msb}, {lsb}, {inner_width})")
+            }
         }
     }
 
