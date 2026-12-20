@@ -22,7 +22,30 @@ impl<'a> Lower<'a> {
     }
 
     pub(super) fn sig_id(&self, name: &str) -> Option<SigId> {
-        self.names.get(name).copied()
+        self.local_scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+            .or_else(|| self.names.get(name).copied())
+    }
+
+    pub(super) fn alloc_statement_signal(&mut self, sig: SignalIr, name: &str) -> SigId {
+        let id = if self.in_function {
+            let id = self.fn_next_slot as SigId;
+            self.fn_next_slot += 1;
+            self.fn_extra_locals.push(sig);
+            id
+        } else {
+            let id = (self.extra_base + self.extra_signals.len()) as SigId;
+            self.extra_signals.push(sig);
+            id
+        };
+        if let Some(scope) = self.local_scopes.last_mut() {
+            scope.insert(name.to_string(), id);
+        } else {
+            self.names.insert(name.to_string(), id);
+        }
+        id
     }
 
     /// `import p::*;` / `import p::x;` — merge package scope into the module:

@@ -27,18 +27,19 @@ impl<'a> Lower<'a> {
         };
         let mut idxs: Vec<SigId> = Vec::new();
         for n in &idx_names {
-            let id = (self.extra_base + self.extra_signals.len()) as SigId;
-            self.extra_signals.push(SignalIr {
-                name: format!("__foreach_{}", n),
-                width: 32,
-                kind: SigKind::Wire,
-                init: None,
-                mem: None,
-                signed: false,
-                res_fn: None,
-                dims: Vec::new(),
-            });
-            self.names.insert(n.clone(), id);
+            let id = self.alloc_statement_signal(
+                SignalIr {
+                    name: format!("__foreach_{}", n),
+                    width: 32,
+                    kind: SigKind::Wire,
+                    init: None,
+                    mem: None,
+                    signed: false,
+                    res_fn: None,
+                    dims: Vec::new(),
+                },
+                n,
+            );
             idxs.push(id);
         }
         let arr = self.lower_expr(&arr_node, env);
@@ -105,6 +106,7 @@ impl<'a> Lower<'a> {
     }
 
     pub(super) fn lower_for_stmt(&mut self, s: &SyntaxNode, env: &HashMap<String, Value>) -> Stmt {
+        self.local_scopes.push(HashMap::new());
         let kids = real_children(s);
         let stmts: Vec<&SyntaxNode> = kids.iter().filter(|k| is_stmt_node(k.kind())).collect();
         // Lower the init first: `for (int i = 0; ...)` declares `i`,
@@ -118,7 +120,7 @@ impl<'a> Lower<'a> {
             .find(|k| is_expr_node(k.kind()))
             .map(|c| self.lower_expr(c, env))
             .unwrap_or_else(|| Expr::Lit(Value::from_u64(1, 1)));
-        if stmts.len() >= 3 {
+        let stmt = if stmts.len() >= 3 {
             Stmt::For {
                 init: Box::new(init),
                 cond,
@@ -127,7 +129,9 @@ impl<'a> Lower<'a> {
             }
         } else {
             Stmt::Null
-        }
+        };
+        self.local_scopes.pop();
+        stmt
     }
 
     /// Desugar `while (c) body` into a For loop with no init/step.

@@ -20,7 +20,13 @@ impl<'a> Lower<'a> {
     pub(super) fn lower_module(&mut self, m: &SyntaxNode) -> ModuleIr {
         crate::debug::trace_unit("module/package", m.span(), self.db);
         let (name, ports_node, item_nodes) = self.module_header(m);
-        let mut module = self.new_module_ir(name);
+        let module_name = self
+            .variant
+            .as_ref()
+            .filter(|variant| variant.target == name)
+            .map(|variant| format!("{}{}", name, variant.suffix))
+            .unwrap_or_else(|| name.clone());
+        let mut module = self.new_module_ir(module_name);
         // First pass: params (so ports and later items can use them in ranges).
         let mut env: HashMap<String, Value> = HashMap::new();
         self.module_param_pass(&mut module, &item_nodes, &mut env);
@@ -93,6 +99,9 @@ impl<'a> Lower<'a> {
         // The name map is per-module: without this, a declaration in the second
         // module of a file would be skipped as "already known" from the first.
         self.names.clear();
+        self.local_scopes.clear();
+        self.fn_next_slot = 0;
+        self.fn_extra_locals.clear();
         self.sig_types.clear();
         self.sig_dims.clear();
         self.sig_is_mem.clear();

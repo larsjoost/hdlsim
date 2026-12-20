@@ -78,8 +78,7 @@ pub struct ModuleIr {
     /// time scaled to the precision. Defaults to the unit.
     #[serde(default = "default_time_precision_fs")]
     pub time_precision_fs: u64,
-    /// Source language: VHDL modules can be re-lowered as elaboration
-    /// variants (generic-map overrides); Verilog modules cannot.
+    /// Source language, which controls elaboration and assignment semantics.
     pub is_vhdl: bool,
     /// Signal name → inclusive bit ranges of real-typed record fields
     /// (`type c is record re, im : real; end record;` → the whole signal).
