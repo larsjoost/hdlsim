@@ -94,6 +94,12 @@ impl super::Parser<'_> {
                     if (t.as_str() == "+" || t.as_str() == "-") && self.punct_after_is(':') {
                         break;
                     }
+                    // `| - >` — the SVA property implication, not a bitwise-or
+                    // chain member (IEEE 1800-2017 16.7): leave it for the
+                    // property grammar to consume.
+                    if t.as_str() == "|" && self.punct_after2_is('-', '>') {
+                        break;
+                    }
                     t
                 } else {
                     break;
@@ -303,13 +309,18 @@ impl super::Parser<'_> {
     /// (`pos` itself may sit on trivia, like `peek`.)
     fn punct_after_is(&self, c: char) -> bool {
         let cur = self.skip_trivia_from(self.pos);
+        self.punct_at(self.skip_trivia_from(cur + 1))
+            .is_some_and(|p| p == c.to_string())
+    }
+
+    /// Are the two non-trivia tokens after the current one the puncts `a`
+    /// then `b`? (Sibling of `punct_after_is`, used for two-punct lookahead.)
+    fn punct_after2_is(&self, a: char, b: char) -> bool {
+        let cur = self.skip_trivia_from(self.pos);
         let j = self.skip_trivia_from(cur + 1);
-        if j >= self.tokens.len() {
-            return false;
-        }
-        let t = &self.tokens[j];
-        t.kind == TokenKind::Punct
-            && self.src.text()[t.span.start as usize..t.span.end as usize] == c.to_string()
+        let k = self.skip_trivia_from(j + 1);
+        self.punct_at(j).is_some_and(|p| p == a.to_string())
+            && self.punct_at(k).is_some_and(|p| p == b.to_string())
     }
 
     /// Is the last non-trivia token before index `i` a `+` or `-` punct?
