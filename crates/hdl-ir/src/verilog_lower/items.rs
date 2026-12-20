@@ -350,30 +350,7 @@ impl<'a> Lower<'a> {
             // next (IEEE 1800-2017 16.7). The delay literal is not a property
             // operand; the consequent is checked after N clock waits.
             3 if self.is_cycle_delay(prop_node, exprs[1]) => {
-                let ante = self.lower_expr(exprs[0], env);
-                let cons = self.lower_expr(exprs[2], env);
-                let n = crate::verilog_lower::const_eval::const_eval(
-                    &self.lower_expr(exprs[1], env),
-                    env,
-                )
-                .and_then(|v| v.to_u64())
-                .unwrap_or(1);
-                let mut body = check(cons);
-                for _ in 0..n {
-                    body = Stmt::Wait {
-                        sens: edges.clone(),
-                        body: Box::new(body),
-                    };
-                }
-                Stmt::If {
-                    cond: ante,
-                    then: Box::new(if n == 0 {
-                        body
-                    } else {
-                        Stmt::Block(vec![body])
-                    }),
-                    els: None,
-                }
+                self.delayed_check_body(&exprs, env, edges)
             }
             _ => {
                 self.err(prop_node.span(), "malformed property expression");
@@ -385,6 +362,42 @@ impl<'a> Lower<'a> {
 
     /// Is `mid` the cycle-delay count of an `##N` between the property
     /// operators and the consequent — a literal following the `##` puncts?
+    /// The `##N` cycle-delay form: `ante |-> ##N cons` lowers to `if ante`,
+    /// then N clock waits, then the consequent check (`##0` = the antecedent
+    /// edge, matching `|->`). See [`Self::assert_body`].
+    fn delayed_check_body(
+        &mut self,
+        exprs: &[&SyntaxNode],
+        env: &HashMap<String, Value>,
+        edges: Vec<Edge>,
+    ) -> Stmt {
+        let ante = self.lower_expr(exprs[0], env);
+        let cons = self.lower_expr(exprs[2], env);
+        let n = crate::verilog_lower::const_eval::const_eval(&self.lower_expr(exprs[1], env), env)
+            .and_then(|v| v.to_u64())
+            .unwrap_or(1);
+        let mut body = Stmt::SysCall {
+            name: "sva_assert".to_string(),
+            args: vec![cons],
+            shapes: Vec::new(),
+        };
+        for _ in 0..n {
+            body = Stmt::Wait {
+                sens: edges.clone(),
+                body: Box::new(body),
+            };
+        }
+        Stmt::If {
+            cond: ante,
+            then: Box::new(if n == 0 {
+                body
+            } else {
+                Stmt::Block(vec![body])
+            }),
+            els: None,
+        }
+    }
+
     fn is_cycle_delay(&self, prop_node: &SyntaxNode, mid: &SyntaxNode) -> bool {
         if mid.kind() != SyntaxKind::Literal {
             return false;

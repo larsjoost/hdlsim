@@ -79,43 +79,50 @@ impl super::Parser<'_> {
             None
         };
         if imp.is_some() {
-            self.bump(); // |
-            self.bump(); // - or =
-            self.bump(); // >
-                         // Cycle delay: `##N` or `##[N:M]` (N may be an expression).
-            if self.at_punct('#') && self.peek2_text() == "#" {
-                self.bump();
-                self.bump();
-                if self.eat_punct('[') {
-                    self.parse_expression();
-                    if self.eat_punct(':') {
-                        self.parse_expression();
-                    }
-                    self.expect_punct(']', "to close the cycle-delay range");
-                } else {
-                    self.parse_unary();
-                }
-            }
-            let mark2 = self.builder.mark();
-            self.parse_unary();
-            self.parse_binops(mark2, 7);
-            // Sequence repetition: `[*N]`, `[*N:M]`, `[*]`, `[+]`.
-            if self.at_punct('[') && self.peek2_text() == "*" {
-                self.bump();
-                self.bump();
-                if !self.at_punct(']') {
-                    self.parse_expression();
-                    if self.eat_punct(':') {
-                        self.parse_expression();
-                    }
-                }
-                self.expect_punct(']', "to close the repetition range");
-            }
+            self.parse_implication();
         } else {
             // Plain boolean property: allow the remaining top-level `|`.
             self.parse_binops(mark, 6);
         }
         self.builder.finish_node();
+    }
+
+    /// After `|->`/`|=>` is consumed as a plain `|`/`-`/`=`/`>` punct run:
+    /// the optional cycle delay (`##N` / `##[N:M]`), the consequent, and its
+    /// optional sequence repetition (`[*N]` / `[*N:M]` / `[*]`).
+    fn parse_implication(&mut self) {
+        self.bump(); // |
+        self.bump(); // - or =
+        self.bump(); // >
+                     // Cycle delay: `##N` or `##[N:M]` (N may be an expression).
+        if self.at_punct('#') && self.peek2_text() == "#" {
+            self.bump();
+            self.bump();
+            if self.eat_punct('[') {
+                self.parse_expression();
+                if self.eat_punct(':') {
+                    self.parse_expression();
+                }
+                self.expect_punct(']', "to close the cycle-delay range");
+            } else {
+                self.parse_unary();
+            }
+        }
+        let mark2 = self.builder.mark();
+        self.parse_unary();
+        self.parse_binops(mark2, 7);
+        // Sequence repetition: `[*N]`, `[*N:M]`, `[*]`, `[+]`.
+        if self.at_punct('[') && self.peek2_text() == "*" {
+            self.bump();
+            self.bump();
+            if !self.at_punct(']') {
+                self.parse_expression();
+                if self.eat_punct(':') {
+                    self.parse_expression();
+                }
+            }
+            self.expect_punct(']', "to close the repetition range");
+        }
     }
 
     /// Does the paren group starting at the current `(` hold an implication
