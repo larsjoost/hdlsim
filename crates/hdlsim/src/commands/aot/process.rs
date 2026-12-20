@@ -145,21 +145,23 @@ impl Codegen<'_> {
         is_always: bool,
     ) {
         let next = self.next_pc(si, n_seg, is_always);
-        let ev: Vec<String> = edges
-            .iter()
-            .map(|(sid, kind)| {
-                let k = match kind {
-                    EdgeKind::Pos => 0u8,
-                    EdgeKind::Neg => 1u8,
-                    EdgeKind::Any => 2u8,
-                };
-                format!("({sid}, {k})")
-            })
-            .collect();
+        // Store edges in the fixed-size array (no heap allocation).
+        for (i, (sid, kind)) in edges.iter().enumerate() {
+            let k = match kind {
+                EdgeKind::Pos => 0u8,
+                EdgeKind::Neg => 1u8,
+                EdgeKind::Any => 2u8,
+            };
+            writeln!(
+                self.out,
+                "                    self.wait_edges[{pid}][{i}] = ({sid}, {k});"
+            )
+            .expect("write to String is infallible");
+        }
         writeln!(
             self.out,
-            "                    self.wait_edges[{pid}] = vec![{}];",
-            ev.join(", ")
+            "                    self.wait_edge_len[{pid}] = {};",
+            edges.len()
         )
         .expect("write to String is infallible");
         writeln!(self.out, "                    self.pc[{pid}] = {next};")

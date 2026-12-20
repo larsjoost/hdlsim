@@ -14,14 +14,50 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         .ok_or_else(|| "continuous assign cycle or unclassifiable".to_string())?;
     let max_width = flat.signals.iter().map(|s| s.width).max().unwrap_or(1);
     let ty = if max_width <= 64 { "u64" } else { "u128" };
+    let max_wait_edges = compute_max_wait_edges(flat);
     let mut cg = Codegen {
         flat,
         out: String::new(),
         assign_schedule: schedule,
         ty,
+        max_wait_edges,
     };
     cg.gen(top_name);
     Ok(cg.out)
+}
+
+/// Compute the maximum number of edges in any single Wait statement
+/// across all processes. Used to size the fixed wait-edge array.
+fn compute_max_wait_edges(flat: &Flat) -> usize {
+    let mut max_edges = 1;
+    for proc in &flat.procs {
+        max_wait_edges_stmt(&proc.body, &mut max_edges);
+    }
+    max_edges
+}
+
+fn max_wait_edges_stmt(s: &Stmt, max_edges: &mut usize) {
+    match s {
+        Stmt::Spanned { inner, .. } => max_wait_edges_stmt(inner, max_edges),
+        Stmt::Block(ss) => {
+            for s in ss {
+                max_wait_edges_stmt(s, max_edges);
+            }
+        }
+        Stmt::If { then, els, .. } => {
+            max_wait_edges_stmt(then, max_edges);
+            if let Some(e) = els {
+                max_wait_edges_stmt(e, max_edges);
+            }
+        }
+        Stmt::Wait { sens, body } => {
+            *max_edges = (*max_edges).max(sens.len());
+            max_wait_edges_stmt(body, max_edges);
+        }
+        Stmt::Delay { stmt, .. } => max_wait_edges_stmt(stmt, max_edges),
+        Stmt::Repeat { body, .. } => max_wait_edges_stmt(body, max_edges),
+        _ => {}
+    }
 }
 
 pub struct Codegen<'a> {
@@ -31,6 +67,9 @@ pub struct Codegen<'a> {
     /// Integer type for signal values: "u64" when all signals fit,
     /// "u128" when any signal is wider.
     pub ty: &'static str,
+    /// Maximum number of edges in any single Wait statement. Used to
+    /// size the fixed wait-edge array (avoids Vec heap allocation).
+    pub max_wait_edges: usize,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.
@@ -99,8 +138,17 @@ impl Codegen<'_> {
         writeln!(self.out, "    events: BTreeMap<u64, Vec<usize>>,")
             .expect("write to String is infallible");
         writeln!(self.out, "    pc: [usize; {n_proc}],").expect("write to String is infallible");
-        writeln!(self.out, "    wait_edges: [Vec<(u32, u8)>; {n_proc}],")
+        writeln!(
+            self.out,
+            "    wait_edges: [[(u32, u8); {max_edge}]; {n_proc}],",
+            max_edge = self.max_wait_edges
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "    wait_edge_len: [u8; {n_proc}],")
             .expect("write to String is infallible");
+        writeln!(self.out, "    pending_gen: [u64; {n_proc}],")
+            .expect("write to String is infallible");
+        writeln!(self.out, "    cur_gen: u64,").expect("write to String is infallible");
         writeln!(self.out, "    repeat_counts: [{ty}; {n_repeats}],")
             .expect("write to String is infallible");
         writeln!(self.out, "    finished: bool,").expect("write to String is infallible");
@@ -132,9 +180,15 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(
             self.out,
-            "            wait_edges: std::array::from_fn(|_| Vec::new()),"
+            "            wait_edges: [[(0, 0); {max_edge}]; {n_proc}],",
+            max_edge = self.max_wait_edges
         )
         .expect("write to String is infallible");
+        writeln!(self.out, "            wait_edge_len: [0; {n_proc}],")
+            .expect("write to String is infallible");
+        writeln!(self.out, "            pending_gen: [0; {n_proc}],")
+            .expect("write to String is infallible");
+        writeln!(self.out, "            cur_gen: 1,").expect("write to String is infallible");
         writeln!(self.out, "            repeat_counts: [0; {n_repeats}],")
             .expect("write to String is infallible");
         writeln!(self.out, "            finished: false,").expect("write to String is infallible");
