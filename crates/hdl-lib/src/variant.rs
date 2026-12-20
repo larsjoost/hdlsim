@@ -1,7 +1,7 @@
-//! Generic-map variant resolution: re-lowering an entity and its
-//! architectures with an instantiation's constant generics applied,
-//! registered as `<entity>#<k=v,...>` modules so elaboration binds the
-//! child's generics (generate ranges, port widths, ...).
+//! Parameter-variant resolution: re-lowering a VHDL entity/architecture or
+//! Verilog module with an instantiation's constant parameters applied,
+//! registered as `<unit>#<k=v,...>` so elaboration binds generate ranges,
+//! port widths, and dependent values.
 //!
 //! Source selection is provenance-first: the files the user actually
 //! compiled (recorded per module in `module_source`) win over same-named
@@ -14,6 +14,14 @@ use std::path::{Path, PathBuf};
 use super::LibraryManager;
 use hdl_ir::{Design, ModuleIr, Value};
 use hdl_syntax::cst::SyntaxNode;
+use hdl_syntax::source::FileId;
+
+struct VerilogSource {
+    id: FileId,
+    root: SyntaxNode,
+    time_unit_fs: u64,
+    time_precision_fs: u64,
+}
 
 /// Everything needed to name and look up one variant of a unit.
 struct VariantKey {
@@ -223,10 +231,9 @@ impl LibraryManager {
     }
 }
 
-/// Split the candidates into the entity declaration file (only when
+/// Split VHDL candidates into the entity declaration file (only when
 /// provenance found none — the first candidate wins, as before) and the
-/// architecture files. VHDL variants only: a Verilog `#(...)` override
-/// keeps the default-parameter behavior.
+/// architecture files.
 fn classify_candidates(
     cands: &[PathBuf],
     lname: &str,
@@ -266,9 +273,109 @@ fn classify_candidates(
     arch_files
 }
 
+fn parse_verilog_source(mgr: &mut LibraryManager, path: &Path) -> Result<VerilogSource, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let raw_id = mgr
+        .db
+        .add_file(path.display().to_string(), text)
+        .map_err(|e| e.to_string())?;
+    let mut macros = HashMap::new();
+    let mut parse_diags = Vec::new();
+    let expanded = hdl_syntax::verilog::preproc::preprocess(
+        raw_id,
+        mgr.db.file(raw_id),
+        &mgr.incdirs,
+        &mut macros,
+        &mut parse_diags,
+    );
+    let id = mgr
+        .db
+        .add_file(path.display().to_string(), expanded)
+        .map_err(|e| e.to_string())?;
+    let parsed = hdl_syntax::verilog::parser::parse_file(id, mgr.db.file(id));
+    mgr.diags.extend(parse_diags);
+    mgr.diags.extend(parsed.diags);
+    let ts = parsed.timescale.as_deref();
+    let time_unit_fs = ts
+        .map(hdl_syntax::verilog::parser::timescale_to_fs)
+        .unwrap_or(1_000_000);
+    let time_precision_fs = ts
+        .map(hdl_syntax::verilog::parser::timescale_precision_fs)
+        .unwrap_or(1_000_000);
+    Ok(VerilogSource {
+        id,
+        root: parsed.root,
+        time_unit_fs,
+        time_precision_fs,
+    })
+}
+
+fn lower_verilog_source(
+    mgr: &mut LibraryManager,
+    source: &VerilogSource,
+    unit: &str,
+    target: &str,
+    suffix: &str,
+    params: &HashMap<String, Value>,
+) -> Vec<ModuleIr> {
+    let mut lower_diags = Vec::new();
+    let mut scope = mgr.verilog_scope.clone();
+    mgr.set_stage(&format!("re-lowering {unit} (parameter variant)"));
+    let modules = hdl_ir::verilog_lower::lower_file_variant_with_time_scoped(
+        source.id,
+        &source.root,
+        &mgr.db,
+        &mut lower_diags,
+        source.time_unit_fs,
+        source.time_precision_fs,
+        &mut scope,
+        target,
+        suffix,
+        params,
+    );
+    mgr.set_stage("");
+    mgr.diags.extend(lower_diags);
+    modules
+}
+
+fn resolve_verilog_variant(
+    mgr: &mut LibraryManager,
+    design: &mut Design,
+    unit: &str,
+    params: &HashMap<String, Value>,
+    bound: usize,
+) -> Result<Option<String>, String> {
+    let Some(target) = design.modules.get(bound).map(|m| m.name.clone()) else {
+        return Ok(None);
+    };
+    let key = variant_key(unit, params);
+    let want = format!("{target}{}", key.suffix);
+    if design.modules.iter().any(|m| m.name == want) {
+        return Ok(Some(want));
+    }
+    let Some(path) = mgr.module_source.get(&bound).cloned() else {
+        return Ok(None);
+    };
+    let source = parse_verilog_source(mgr, &path)?;
+    let modules = lower_verilog_source(mgr, &source, unit, &target, &key.suffix, params);
+    let variants: Vec<ModuleIr> = modules.into_iter().filter(|m| m.name == want).collect();
+    if variants.is_empty() {
+        return Ok(None);
+    }
+    let base = design.modules.len();
+    design.modules.extend(variants);
+    crate::deps::stamp_module_source(
+        &mut mgr.module_source,
+        base,
+        design.modules.len() - base,
+        &path,
+    );
+    Ok(Some(want))
+}
+
 /// Entry point behind `UnitResolver::resolve_variant`: build (or find) the
-/// `<entity>#<k=v,...>[/<arch>]` variant modules for an instantiation whose
-/// target module is `bound`, and return the variant module name.
+/// `<unit>#<k=v,...>[/<arch>]` variant for the instantiation bound to
+/// `bound`, and return the variant module name.
 pub(crate) fn resolve_variant(
     mgr: &mut LibraryManager,
     design: &mut Design,
@@ -276,6 +383,9 @@ pub(crate) fn resolve_variant(
     params: &HashMap<String, Value>,
     bound: usize,
 ) -> Result<Option<String>, String> {
+    if design.modules.get(bound).is_some_and(|m| !m.is_vhdl) {
+        return resolve_verilog_variant(mgr, design, unit, params, bound);
+    }
     let key = variant_key(unit, params);
     if design.modules.iter().any(|m| m.name == key.want) {
         return Ok(Some(key.want));
