@@ -5,6 +5,7 @@
 //! lowerer turns assert-properties into checked always-processes.
 
 use crate::kinds::SyntaxKind;
+use crate::token::TokenKind;
 
 impl super::Parser<'_> {
     /// `assert|assume|cover property (@(sens) prop);` module item (SVA-lite),
@@ -56,8 +57,20 @@ impl super::Parser<'_> {
     pub(super) fn parse_property(&mut self) {
         self.builder.start_node(SyntaxKind::Property);
         let mark = self.builder.mark();
-        self.parse_unary();
-        self.parse_binops(mark, 7);
+        // A parenthesized nested property — `(a |-> b)` — opens a property,
+        // not an expression: `|->`/`|=>` are not expression operators, so a
+        // paren group containing an implication must be parsed recursively
+        // (IEEE 1800-2017 16.4: property_expr ::= '(' property_expr ')').
+        if self.at_punct('(') && self.paren_contains_imp() {
+            self.builder.start_node_at(mark, SyntaxKind::ParenExpr);
+            self.bump(); // (
+            self.parse_property();
+            self.expect_punct(')', "to close the parenthesized property");
+            self.builder.finish_node();
+        } else {
+            self.parse_unary();
+            self.parse_binops(mark, 7);
+        }
         let imp = if self.at_punct('|') && self.peek2_text() == "-" && self.peek3_text() == ">" {
             Some("|->")
         } else if self.at_punct('|') && self.peek2_text() == "=" && self.peek3_text() == ">" {
@@ -103,6 +116,58 @@ impl super::Parser<'_> {
             self.parse_binops(mark, 6);
         }
         self.builder.finish_node();
+    }
+
+    /// Does the paren group starting at the current `(` hold an implication
+    /// operator (`|->` / `|=>`) at its own level? Then the group is a nested
+    /// property, which the plain expression grammar cannot parse. The scan
+    /// tracks paren/bracket depth; a bare `| - >` sequence inside a group
+    /// (`a | -b > c`) would misfire, which no legal property does.
+    fn paren_contains_imp(&self) -> bool {
+        // self.pos may sit on trivia before the `(` — anchor on the token
+        // at_punct matched, then scan from the one after it.
+        let open = self.skip_trivia_from(self.pos);
+        let mut i = self.skip_trivia_from(open + 1);
+        let mut depth = 0usize;
+        while i < self.tokens.len() {
+            let t = &self.tokens[i];
+            i += 1;
+            if t.kind != TokenKind::Punct {
+                continue;
+            }
+            let text = &self.src.text()[t.span.start as usize..t.span.end as usize];
+            match text {
+                "(" | "[" => depth += 1,
+                ")" => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                "]" => depth = depth.saturating_sub(1),
+                "|" => {
+                    let mut j = i;
+                    let mut nxt = Vec::new();
+                    while nxt.len() < 2 && j < self.tokens.len() {
+                        let tk = &self.tokens[j];
+                        if tk.kind == TokenKind::Punct {
+                            nxt.push(
+                                self.src.text()[tk.span.start as usize..tk.span.end as usize]
+                                    .to_string(),
+                            );
+                        }
+                        j += 1;
+                    }
+                    if nxt.len() >= 2 && nxt[0] == "-" && nxt[1] == ">"
+                        || nxt.len() >= 2 && nxt[0] == "=" && nxt[1] == ">"
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// A named property declaration (IEEE 1800-2017 16.6):

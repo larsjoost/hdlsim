@@ -312,6 +312,14 @@ impl<'a> Lower<'a> {
             args: vec![cons],
             shapes: Vec::new(),
         };
+        // A property nested in parens is the whole body — `(... |-> ...)`
+        // with no outer operator: recurse into the inner property.
+        if exprs.len() == 1 && exprs[0].kind() == SyntaxKind::ParenExpr {
+            let inner = real_children(exprs[0]);
+            if let Some(p) = inner.iter().find(|k| k.kind() == SyntaxKind::Property) {
+                return self.assert_body(p, env, edges);
+            }
+        }
         let body = match exprs.len() {
             1 => check(self.lower_expr(exprs[0], env)),
             2 => {
