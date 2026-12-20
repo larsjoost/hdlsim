@@ -16,6 +16,7 @@ mod clockdetect;
 mod clockgen;
 mod codegen;
 mod fmt;
+mod lhs;
 mod process;
 mod runloop;
 mod stmt;

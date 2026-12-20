@@ -29,12 +29,19 @@ impl Codegen<'_> {
     fn emit_clock_initial_settlement(&mut self, clock: &ClockInfo) {
         writeln!(self.out, "        // Initial settlement at t=0")
             .expect("write to String is infallible");
-        for pid in 0..self.flat.procs.len() {
-            if clock.clock_gen_procs.contains(&pid) {
-                continue;
+        // Only call stimulus processes (initial blocks with clock waits).
+        // Edge-triggered processes (always @(posedge/negedge clk)) must NOT
+        // execute at t=0 — they only run on their respective clock edges.
+        // Calling them here would cause an extra execution before the first edge.
+        for c in &clock.clocks {
+            for &pid in c
+                .posedge_stimulus_procs
+                .iter()
+                .chain(c.negedge_stimulus_procs.iter())
+            {
+                writeln!(self.out, "        self.proc{pid}_step();")
+                    .expect("write to String is infallible");
             }
-            writeln!(self.out, "        self.proc{pid}_step();")
-                .expect("write to String is infallible");
         }
         self.emit_clock_apply_nba();
         writeln!(self.out, "        if self.finished {{ return; }}")

@@ -1,0 +1,251 @@
+//! LHS assignment codegen: part-select, bit-select, and concatenation
+//! targets with read-modify-write semantics.
+
+use super::codegen::Codegen;
+use hdl_ir::Expr;
+use std::fmt::Write as _;
+
+impl Codegen<'_> {
+    /// Extract just the base signal ID from an LHS expression,
+    /// ignoring any select/idx offsets.
+    pub fn lhs_sig_id(&self, e: &Expr) -> Option<u32> {
+        match e {
+            Expr::Sig(sid) => Some(*sid),
+            Expr::Sel { e, .. } | Expr::Idx { e, .. } => self.lhs_sig_id(e),
+            _ => None,
+        }
+    }
+
+    /// Find the base signal ID and bit offset for an LHS expression.
+    /// Returns (sig_id, lsb_offset, width) for Sel/Idx, or the signal for Sig.
+    pub fn lhs_base_sig(&self, e: &Expr) -> Option<(u32, u128, u128)> {
+        match e {
+            Expr::Sig(sid) => Some((*sid, 0, 0)),
+            Expr::Sel { e, msb, lsb } => {
+                let (sid, base_off, _) = self.lhs_base_sig(e)?;
+                let l = self.const_eval(lsb)?;
+                let m = self.const_eval(msb)?;
+                Some((sid, base_off + l, m - l + 1))
+            }
+            Expr::Idx { e, i } => {
+                let (sid, base_off, _) = self.lhs_base_sig(e)?;
+                let idx = self.const_eval(i)?;
+                Some((sid, base_off + idx, 1))
+            }
+            _ => None,
+        }
+    }
+
+    /// Compute the base offset from outer selects and the index code
+    /// for an Idx LHS. Returns (constant_base_offset, index_code_string).
+    pub fn lhs_idx_offset(&self, e: &Expr, i: &Expr) -> (u128, String) {
+        let index_code = self.gen_expr(i);
+        match e {
+            Expr::Sig(_) => (0, index_code),
+            Expr::Sel { e: inner, lsb, .. } => {
+                let (base, _) = self.lhs_idx_offset(inner, i);
+                let lsb_val = self.const_eval(lsb).unwrap_or(0);
+                (base + lsb_val, index_code)
+            }
+            Expr::Idx {
+                e: inner,
+                i: inner_i,
+            } => {
+                let (base, _) = self.lhs_idx_offset(inner, i);
+                let inner_val = self.const_eval(inner_i).unwrap_or(0);
+                (base + inner_val, index_code)
+            }
+            _ => (0, index_code),
+        }
+    }
+
+    pub fn emit_assign_sel(
+        &mut self,
+        e: &Expr,
+        msb: &Expr,
+        lsb: &Expr,
+        rhs_code: &str,
+        nba: bool,
+        pad: &str,
+    ) {
+        let ty = self.ty;
+        let Some((sid, offset, width)) = self.lhs_base_sig(&Expr::Sel {
+            e: Box::new(e.clone()),
+            msb: Box::new(msb.clone()),
+            lsb: Box::new(lsb.clone()),
+        }) else {
+            writeln!(self.out, "{pad}// unsupported sel lhs")
+                .expect("write to String is infallible");
+            return;
+        };
+        if width >= 128 {
+            writeln!(self.out, "{pad}// sel lhs too wide").expect("write to String is infallible");
+            return;
+        }
+        let mask = (1u128 << width) - 1;
+        let shifted_mask = mask << offset;
+        if nba {
+            self.emit_nba_read_old(sid, pad);
+            writeln!(
+                self.out,
+                "{pad}self.sig_nba[{sid}] = Some((old & !{shifted_mask}{ty}) | (({rhs_code} & {mask}{ty}) << {offset}));"
+            )
+            .expect("write to String is infallible");
+        } else {
+            self.emit_blocking_read_prev(sid, pad);
+            writeln!(
+                self.out,
+                "{pad}self.sig[{sid}] = (self.sig[{sid}] & !{shifted_mask}{ty}) | (({rhs_code} & {mask}{ty}) << {offset});"
+            )
+            .expect("write to String is infallible");
+        }
+    }
+
+    pub fn emit_assign_idx(&mut self, e: &Expr, i: &Expr, rhs_code: &str, nba: bool, pad: &str) {
+        let Some(sid) = self.lhs_sig_id(&Expr::Idx {
+            e: Box::new(e.clone()),
+            i: Box::new(i.clone()),
+        }) else {
+            writeln!(self.out, "{pad}// unsupported idx lhs")
+                .expect("write to String is infallible");
+            return;
+        };
+
+        if let Some(idx_const) = self.const_eval(i) {
+            let (base_offset, _) = self.lhs_idx_offset(e, i);
+            self.emit_assign_idx_const(sid, base_offset + idx_const, rhs_code, nba, pad);
+        } else {
+            self.emit_assign_idx_dynamic(sid, e, i, rhs_code, nba, pad);
+        }
+    }
+
+    fn emit_assign_idx_const(
+        &mut self,
+        sid: u32,
+        offset: u128,
+        rhs_code: &str,
+        nba: bool,
+        pad: &str,
+    ) {
+        let ty = self.ty;
+        let bit_mask = 1u128 << offset;
+        if nba {
+            self.emit_nba_read_old(sid, pad);
+            writeln!(
+                self.out,
+                "{pad}self.sig_nba[{sid}] = Some((old & !{bit_mask}{ty}) | (({rhs_code} & 1{ty}) << {offset}));"
+            )
+            .expect("write to String is infallible");
+        } else {
+            self.emit_blocking_read_prev(sid, pad);
+            writeln!(
+                self.out,
+                "{pad}self.sig[{sid}] = (self.sig[{sid}] & !{bit_mask}{ty}) | (({rhs_code} & 1{ty}) << {offset});"
+            )
+            .expect("write to String is infallible");
+        }
+    }
+
+    fn emit_assign_idx_dynamic(
+        &mut self,
+        sid: u32,
+        e: &Expr,
+        i: &Expr,
+        rhs_code: &str,
+        nba: bool,
+        pad: &str,
+    ) {
+        let ty = self.ty;
+        let (base_offset, index_code) = self.lhs_idx_offset(e, i);
+        let offset_expr = if base_offset == 0 {
+            index_code
+        } else {
+            format!("({index_code} + {base_offset})")
+        };
+        if nba {
+            self.emit_nba_read_old(sid, pad);
+            writeln!(self.out, "{pad}let idx: {ty} = {offset_expr};")
+                .expect("write to String is infallible");
+            writeln!(
+                self.out,
+                "{pad}self.sig_nba[{sid}] = Some((old & !({ty}::from(1u8) << idx)) | (({rhs_code} & 1{ty}) << idx));"
+            )
+            .expect("write to String is infallible");
+        } else {
+            self.emit_blocking_read_prev(sid, pad);
+            writeln!(self.out, "{pad}let idx: {ty} = {offset_expr};")
+                .expect("write to String is infallible");
+            writeln!(
+                self.out,
+                "{pad}self.sig[{sid}] = (self.sig[{sid}] & !({ty}::from(1u8) << idx)) | (({rhs_code} & 1{ty}) << idx);"
+            )
+            .expect("write to String is infallible");
+        }
+    }
+
+    pub fn emit_assign_concat(&mut self, parts: &[Expr], rhs_code: &str, nba: bool, pad: &str) {
+        let ty = self.ty;
+        let widths: Vec<usize> = parts.iter().map(|p| self.expr_width(p)).collect();
+        let total: usize = widths.iter().sum();
+        let mut offset = total;
+        writeln!(self.out, "{pad}{{").expect("write to String is infallible");
+        let inner_pad = format!("{pad}    ");
+        writeln!(self.out, "{inner_pad}let concat_val: {ty} = {rhs_code};")
+            .expect("write to String is infallible");
+        for (part, &w) in parts.iter().zip(widths.iter()) {
+            offset -= w;
+            let part_rhs = if offset == 0 {
+                "concat_val".to_string()
+            } else {
+                format!("(concat_val >> {offset})")
+            };
+            let mask = if w >= 128 {
+                format!("{}::MAX", ty)
+            } else {
+                format!("{} {ty}", (1u128 << w) - 1)
+            };
+            let masked_rhs = format!("({part_rhs} & {mask})");
+            self.emit_assign_expr_str(part, &masked_rhs, nba, &inner_pad);
+        }
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    /// Emit an assignment where the RHS is already a code string.
+    pub fn emit_assign_expr_str(&mut self, lhs: &Expr, rhs_code: &str, nba: bool, pad: &str) {
+        match lhs {
+            Expr::Sig(sid) => {
+                if nba {
+                    writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({rhs_code});")
+                        .expect("write to String is infallible");
+                } else {
+                    self.emit_blocking_read_prev(*sid, pad);
+                    writeln!(self.out, "{pad}self.sig[{sid}] = {rhs_code};")
+                        .expect("write to String is infallible");
+                }
+            }
+            Expr::Sel { e, msb, lsb } => {
+                self.emit_assign_sel(e, msb, lsb, rhs_code, nba, pad);
+            }
+            Expr::Idx { e, i } => {
+                self.emit_assign_idx(e, i, rhs_code, nba, pad);
+            }
+            _ => {
+                writeln!(self.out, "{pad}// unsupported concat part lhs")
+                    .expect("write to String is infallible");
+            }
+        }
+    }
+
+    fn emit_nba_read_old(&mut self, sid: u32, pad: &str) {
+        writeln!(
+            self.out,
+            "{pad}let old = self.sig_nba[{sid}].unwrap_or(self.sig[{sid}]);"
+        )
+        .expect("write to String is infallible");
+    }
+
+    fn emit_blocking_read_prev(&mut self, sid: u32, pad: &str) {
+        writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
+            .expect("write to String is infallible");
+    }
+}
