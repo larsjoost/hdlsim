@@ -39,12 +39,19 @@ interface-typed ports also need the bus definitions:\n\
 (`compileToIeee` 93-era, `compileToIeee_2008`, `compileToIeee_2019`); map\n\
 only the era the design uses - the whole tree pulls in units referencing\n\
 types the built-in ieee does not declare (e.g. std_logic_vector_93).\n\
+`--lib-dir NAME=DIR` (or bare DIR) maps exactly one directory as a library\n\
+named NAME (or the dir's last component); explicit entries override the\n\
+same name from the scan or a --lib-root, so exact-granularity vendor dirs\n\
+map in one command.\n\
 \n\
 Examples:\n  \
   hdlsim init                          # write ./hdlsim.ini\n  \
   hdlsim init --progress               # show scan progress on stderr\n  \
   hdlsim init --root ~/proj --force    # scan another tree, overwrite\n  \
-  hdlsim init --lib-root $XILINX_VIVADO/data/vhdl/src --lib-root $XILINX_VIVADO/data/ip/xpm"
+  hdlsim init --lib-root $XILINX_VIVADO/data/vhdl/src --lib-root $XILINX_VIVADO/data/ip/xpm\n  \
+  hdlsim init --lib-root $XILINX_VIVADO/data/ip/xpm \\\n  \
+              --lib-dir busdef=$XILINX_VIVADO/data/rsb/busdef \\\n  \
+              --lib-dir synopsys=$XILINX_VIVADO/data/vhdl/src/synopsys/compileToIeee"
 )]
 struct InitArgs {
     /// Overwrite an existing hdlsim.ini.
@@ -61,6 +68,15 @@ struct InitArgs {
     /// Repeatable. Env fallback: HDLSIM_XILINX_LIBS, XILINX_VIVADO, XILINX_HLS.
     #[arg(long, value_name = "DIR")]
     lib_root: Vec<PathBuf>,
+    /// Persist DIR itself as exactly one library, named after its last path
+    /// component or explicitly with NAME=DIR (e.g. --lib-dir
+    /// synopsys=$XILINX_VIVADO/data/vhdl/src/synopsys/compileToIeee). Use it
+    /// for vendor trees that need exact granularity — a --lib-root would map
+    /// the surrounding tree and mix LRM eras. Repeatable; repeating a name
+    /// keeps the last one, and an explicit entry overrides the same name
+    /// derived from the scan or a --lib-root.
+    #[arg(long, value_name = "NAME=DIR")]
+    lib_dir: Vec<String>,
 }
 
 pub struct Init;
@@ -91,6 +107,7 @@ impl Command for Init {
         let mut lib_roots = a.lib_root.clone();
         lib_roots.extend(hdl_lib::providers::xilinx_lib_roots_from_env());
         persist_lib_roots(&mut scan.lib_dirs, &lib_roots);
+        persist_lib_dirs(&mut scan.lib_dirs, &a.lib_dir).map_err(|e| anyhow::anyhow!("{e}"))?;
         let ini = render_ini(&scan.lib_dirs);
         std::fs::write(path, &ini)
             .map_err(|e| anyhow::anyhow!("cannot write hdlsim.ini: {}", e))?;
@@ -172,6 +189,45 @@ fn persist_lib_roots(lib_dirs: &mut BTreeMap<String, PathBuf>, lib_roots: &[Path
             lib_dirs.entry(name).or_insert(dir);
         }
     }
+}
+
+/// One `--lib-dir` value: `NAME=DIR` names the library explicitly, a bare
+/// `DIR` names it after the path's last component.
+fn parse_lib_dir(value: &str) -> (Option<String>, &str) {
+    match value.split_once('=') {
+        Some((name, path)) if !name.is_empty() && !path.is_empty() => {
+            (Some(name.to_string()), path)
+        }
+        _ => (None, value),
+    }
+}
+
+/// Persist explicit `--lib-dir` entries: DIR itself as exactly one library,
+/// overriding any mapping derived for the same name (the user asked for
+/// this exact directory — e.g. the Synopsys 93-era tree, where a broader
+/// mapping would mix LRM eras).
+fn persist_lib_dirs(
+    lib_dirs: &mut BTreeMap<String, PathBuf>,
+    entries: &[String],
+) -> Result<(), String> {
+    for e in entries {
+        let (explicit, raw) = parse_lib_dir(e);
+        let dir = PathBuf::from(raw)
+            .canonicalize()
+            .map_err(|err| format!("cannot resolve --lib-dir {raw}: {err}"))?;
+        let raw_name = explicit.unwrap_or_else(|| {
+            dir.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
+        let Some(name) = hdl_lib::providers::sanitize_library_name(&raw_name) else {
+            return Err(format!(
+                "--lib-dir {raw}: '{raw_name}' does not name a library (empty or reserved)"
+            ));
+        };
+        lib_dirs.insert(name, dir);
+    }
+    Ok(())
 }
 
 /// The ini text: `work = .` indexes the whole tree recursively; the
@@ -257,5 +313,62 @@ mod dedupe_tests {
         assert!(prefer_dir(copy, src));
         // Equal depth: keep the current one (first in sorted walk order).
         assert!(!prefer_dir(Path::new("a/x"), Path::new("b/x")));
+    }
+}
+
+#[cfg(test)]
+mod lib_dir_tests {
+    use super::*;
+
+    #[test]
+    fn parse_lib_dir_accepts_name_and_bare_path() {
+        assert_eq!(
+            parse_lib_dir("busdef=/x/rsb/busdef"),
+            (Some("busdef".to_string()), "/x/rsb/busdef")
+        );
+        assert_eq!(parse_lib_dir("/x/rsb/busdef"), (None, "/x/rsb/busdef"));
+        // A lone '=' or empty halves is not an explicit name.
+        assert_eq!(parse_lib_dir("=busdef"), (None, "=busdef"));
+        assert_eq!(parse_lib_dir("busdef="), (None, "busdef="));
+    }
+
+    #[test]
+    fn persist_lib_dirs_names_overrides_and_rejects() {
+        let base = std::env::temp_dir().join(format!("hdlsim-libdir-{}", std::process::id()));
+        let busdef = base.join("rsb/busdef");
+        let synopsys = base.join("vhdl/src/synopsys/compileToIeee");
+        let ieee = base.join("vhdl/src/ieee");
+        for d in [&busdef, &synopsys, &ieee] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let mut lib_dirs = BTreeMap::new();
+
+        // A bare path names the library after the last component.
+        persist_lib_dirs(&mut lib_dirs, &[format!("busdef={}", busdef.display())]).unwrap();
+        assert_eq!(
+            lib_dirs.get("busdef"),
+            Some(&busdef.canonicalize().unwrap())
+        );
+
+        // NAME=DIR maps under the explicit name, overriding a derived one.
+        persist_lib_dirs(&mut lib_dirs, &[format!("synopsys={}", synopsys.display())]).unwrap();
+        assert_eq!(
+            lib_dirs.get("synopsys"),
+            Some(&synopsys.canonicalize().unwrap())
+        );
+
+        // Repeating a name keeps the last entry.
+        persist_lib_dirs(&mut lib_dirs, &[format!("busdef={}", ieee.display())]).unwrap();
+        assert_eq!(lib_dirs.get("busdef"), Some(&ieee.canonicalize().unwrap()));
+
+        // Reserved names and missing dirs fail loudly.
+        let err =
+            persist_lib_dirs(&mut lib_dirs, &[format!("ieee={}", busdef.display())]).unwrap_err();
+        assert!(err.contains("does not name a library"), "{err}");
+        let err =
+            persist_lib_dirs(&mut lib_dirs, &["busdef=/no/such/dir".to_string()]).unwrap_err();
+        assert!(err.contains("cannot resolve"), "{err}");
+
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
