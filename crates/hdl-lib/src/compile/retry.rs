@@ -13,6 +13,12 @@ impl LibraryManager {
     /// Compile the defining files of the last lowering's missing interface
     /// templates and re-lower. Returns `Some(())` when the retry ran — its
     /// result is the file's verdict, so the caller returns immediately.
+    ///
+    /// The re-lower always runs: with the templates compiled it produces the
+    /// file's clean lowering; when a defining file cannot be found (the
+    /// interface library is not mapped), it still reports the file's real
+    /// diagnostics and registers its modules — an unresolved interface must
+    /// fail loudly, never silently drop the file from the design.
     pub(super) fn retry_missing_ifaces(
         &mut self,
         canon: &Path,
@@ -25,7 +31,6 @@ impl LibraryManager {
         if !lowered_ok || missing.is_empty() {
             return Ok(None);
         }
-        let mut compiled_any = false;
         for name in &missing {
             if self.verilog_scope.interfaces.contains_key(name) {
                 continue;
@@ -39,10 +44,6 @@ impl LibraryManager {
             let dep_canon = std::fs::canonicalize(&p).unwrap_or_else(|_| p.to_path_buf());
             self.record_file_dep(canon.to_path_buf(), dep_canon);
             self.compile_text(design, &p, &dep_text)?;
-            compiled_any = true;
-        }
-        if !compiled_any {
-            return Ok(None);
         }
         self.compiled.remove(canon);
         if let Some(w) = &self.watch {
