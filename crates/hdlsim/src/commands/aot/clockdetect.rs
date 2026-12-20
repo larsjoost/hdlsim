@@ -9,7 +9,7 @@
 //! vs 0.603s event-driven AOT vs 6.36s interpreter (636x speedup).
 
 use hdl_ir::elab::Flat;
-use hdl_ir::{Expr, ProcKind, Sens, Stmt};
+use hdl_ir::{EdgeKind, Expr, ProcKind, Sens, Stmt};
 
 /// Information about the detected clock.
 #[derive(Clone)]
@@ -22,8 +22,10 @@ pub struct ClockInfo {
     pub posedge_procs: Vec<usize>,
     /// Process IDs sensitive to negedge clk.
     pub negedge_procs: Vec<usize>,
-    /// Process IDs that are initial/stimulus (wait on clock edges).
-    pub stimulus_procs: Vec<usize>,
+    /// Stimulus process IDs that wait on posedge clk.
+    pub posedge_stimulus_procs: Vec<usize>,
+    /// Stimulus process IDs that wait on negedge clk.
+    pub negedge_stimulus_procs: Vec<usize>,
     /// Process ID of the clock generator (delay-based toggle).
     pub clock_gen_proc: usize,
 }
@@ -35,7 +37,8 @@ pub fn detect_clock(flat: &Flat) -> Option<ClockInfo> {
 
     let mut posedge_procs = Vec::new();
     let mut negedge_procs = Vec::new();
-    let mut stimulus_procs = Vec::new();
+    let mut posedge_stimulus_procs = Vec::new();
+    let mut negedge_stimulus_procs = Vec::new();
 
     for (pid, proc) in flat.procs.iter().enumerate() {
         if pid == clock_gen_proc {
@@ -45,24 +48,27 @@ pub fn detect_clock(flat: &Flat) -> Option<ClockInfo> {
         match &proc.sens {
             Sens::List(edges) if edges.len() == 1 && edges[0].sig == clk_sig => {
                 match edges[0].kind {
-                    hdl_ir::EdgeKind::Pos => posedge_procs.push(pid),
-                    hdl_ir::EdgeKind::Neg => negedge_procs.push(pid),
-                    hdl_ir::EdgeKind::Any => return None,
+                    EdgeKind::Pos => posedge_procs.push(pid),
+                    EdgeKind::Neg => negedge_procs.push(pid),
+                    EdgeKind::Any => return None,
                 }
             }
-            Sens::List(edges)
-                if edges.is_empty() && proc_has_only_clock_waits(&proc.body, clk_sig) =>
-            {
-                stimulus_procs.push(pid);
-            }
             Sens::List(edges) if edges.is_empty() => {
-                return None;
+                match stimulus_edge_kind(&proc.body, clk_sig) {
+                    Some(EdgeKind::Pos) => posedge_stimulus_procs.push(pid),
+                    Some(EdgeKind::Neg) => negedge_stimulus_procs.push(pid),
+                    _ => return None, // Mixed edges, no clock waits, or delays.
+                }
             }
             _ => return None,
         }
     }
 
-    if posedge_procs.is_empty() && negedge_procs.is_empty() && stimulus_procs.is_empty() {
+    if posedge_procs.is_empty()
+        && negedge_procs.is_empty()
+        && posedge_stimulus_procs.is_empty()
+        && negedge_stimulus_procs.is_empty()
+    {
         return None;
     }
 
@@ -71,7 +77,8 @@ pub fn detect_clock(flat: &Flat) -> Option<ClockInfo> {
         half_period_fs,
         posedge_procs,
         negedge_procs,
-        stimulus_procs,
+        posedge_stimulus_procs,
+        negedge_stimulus_procs,
         clock_gen_proc,
     })
 }
@@ -90,19 +97,39 @@ fn find_clock_generator(flat: &Flat) -> Option<(u32, u64, usize)> {
     None
 }
 
-/// Check if a statement is `Delay(t, Assign(sig, ~sig))` — a clock toggle.
+/// Check if a statement is a clock toggle: `Delay(t, Assign(sig, ~sig))`.
+/// Also looks inside Blocks for common variants:
+/// - `always begin #5 clk = ~clk; end` (single Delay in Block)
+/// - `always begin #5; clk = ~clk; end` (Delay + Assign as separate stmts)
 fn find_delay_toggle(s: &Stmt) -> Option<(u32, u64)> {
     match s {
         Stmt::Spanned { inner, .. } => find_delay_toggle(inner),
+        Stmt::Block(ss) => match ss.len() {
+            1 => find_delay_toggle(&ss[0]),
+            2 => {
+                let time_fs = match &ss[0] {
+                    Stmt::Spanned { inner, .. } => match &**inner {
+                        Stmt::Delay { time_fs, .. } => *time_fs,
+                        _ => return None,
+                    },
+                    Stmt::Delay { time_fs, .. } => *time_fs,
+                    _ => return None,
+                };
+                find_toggle_assign(&ss[1]).map(|sig| (sig, time_fs))
+            }
+            _ => None,
+        },
         Stmt::Delay { time_fs, stmt } => find_toggle_assign(stmt).map(|sig| (sig, *time_fs)),
         _ => None,
     }
 }
 
 /// Check if a statement is `Assign(sig, Un(BNot, Sig(same_sig)))`.
+/// Also looks inside single-statement Blocks.
 fn find_toggle_assign(s: &Stmt) -> Option<u32> {
     match s {
         Stmt::Spanned { inner, .. } => find_toggle_assign(inner),
+        Stmt::Block(ss) if ss.len() == 1 => find_toggle_assign(&ss[0]),
         Stmt::Assign {
             lhs,
             rhs,
@@ -131,23 +158,49 @@ fn find_toggle_assign(s: &Stmt) -> Option<u32> {
     }
 }
 
-/// Check that all Wait statements in a process body wait only on the
-/// given clock signal.
-fn proc_has_only_clock_waits(s: &Stmt, clk_sig: u32) -> bool {
+/// Analyze the edge kinds of all Wait statements in a stimulus process.
+/// Returns Some(kind) if all waits are on the clock with the same edge kind,
+/// None if waits are on other signals, have mixed edge kinds, or contain delays.
+fn stimulus_edge_kind(s: &Stmt, clk_sig: u32) -> Option<EdgeKind> {
+    let mut result: Option<EdgeKind> = None;
+    collect_wait_edges(s, clk_sig, &mut result)?;
+    result
+}
+
+/// Recursively collect edge kinds from Wait statements. Returns None if
+/// any wait is on a non-clock signal, has Any edge, or if a Delay is found.
+/// Returns Some(()) on success, updating `result` with the unified edge kind.
+fn collect_wait_edges(s: &Stmt, clk_sig: u32, result: &mut Option<EdgeKind>) -> Option<()> {
     match s {
-        Stmt::Spanned { inner, .. } => proc_has_only_clock_waits(inner, clk_sig),
-        Stmt::Block(ss) => ss.iter().all(|s| proc_has_only_clock_waits(s, clk_sig)),
+        Stmt::Spanned { inner, .. } => collect_wait_edges(inner, clk_sig, result),
+        Stmt::Block(ss) => {
+            for s in ss {
+                collect_wait_edges(s, clk_sig, result)?;
+            }
+            Some(())
+        }
         Stmt::If { then, els, .. } => {
-            proc_has_only_clock_waits(then, clk_sig)
-                && els
-                    .as_deref()
-                    .is_none_or(|e| proc_has_only_clock_waits(e, clk_sig))
+            collect_wait_edges(then, clk_sig, result)?;
+            if let Some(e) = els {
+                collect_wait_edges(e, clk_sig, result)?;
+            }
+            Some(())
         }
         Stmt::Wait { sens, body } => {
-            sens.iter().all(|e| e.sig == clk_sig) && proc_has_only_clock_waits(body, clk_sig)
+            for e in sens {
+                if e.sig != clk_sig || e.kind == EdgeKind::Any {
+                    return None;
+                }
+                match result {
+                    None => *result = Some(e.kind),
+                    Some(k) if *k != e.kind => return None, // Mixed edges.
+                    _ => {}
+                }
+            }
+            collect_wait_edges(body, clk_sig, result)
         }
-        Stmt::Delay { .. } => false,
-        Stmt::Repeat { body, .. } => proc_has_only_clock_waits(body, clk_sig),
-        _ => true,
+        Stmt::Delay { .. } => None, // Delays not supported in stimulus.
+        Stmt::Repeat { body, .. } => collect_wait_edges(body, clk_sig, result),
+        _ => Some(()),
     }
 }

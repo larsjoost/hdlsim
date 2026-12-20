@@ -56,7 +56,7 @@ impl Codegen<'_> {
             writeln!(self.out, "            self.proc{pid}_step();")
                 .expect("write to String is infallible");
         }
-        for &pid in &clock.stimulus_procs {
+        for &pid in &clock.posedge_stimulus_procs {
             writeln!(self.out, "            self.proc{pid}_step();")
                 .expect("write to String is infallible");
         }
@@ -70,13 +70,17 @@ impl Codegen<'_> {
         let clk = clock.clk_sig;
         let half_fs = clock.half_period_fs;
         let ty = self.ty;
-        if !clock.negedge_procs.is_empty() {
+        if !clock.negedge_procs.is_empty() || !clock.negedge_stimulus_procs.is_empty() {
             writeln!(self.out, "            // Negedge").expect("write to String is infallible");
             writeln!(self.out, "            self.time += {half_fs};")
                 .expect("write to String is infallible");
             writeln!(self.out, "            self.sig[{clk}] = 0{ty};")
                 .expect("write to String is infallible");
             for &pid in &clock.negedge_procs {
+                writeln!(self.out, "            self.proc{pid}_step();")
+                    .expect("write to String is infallible");
+            }
+            for &pid in &clock.negedge_stimulus_procs {
                 writeln!(self.out, "            self.proc{pid}_step();")
                     .expect("write to String is infallible");
             }
