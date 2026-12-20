@@ -8,6 +8,7 @@
 use super::*;
 use crate::vhdl_lower::sigmaps::{enum_char_pos, enum_char_pos_disabled};
 
+mod rows;
 /// Static bit width of a lowered expression, when the shape determines it:
 /// literals, resizes, replicates over a literal count, and concats. Used to
 /// size an `(others => x)` replicate by the element value's own width when
@@ -29,16 +30,34 @@ fn static_expr_width(e: &Expr) -> Option<usize> {
     }
 }
 
+/// Per-aggregate placement context shared by the static slot fill and the
+/// dynamic-choice wrap: the element syntax nodes, element type name and
+/// width, slot count, and the placement range.
+struct AggPlace<'a> {
+    kids: &'a [SyntaxNode],
+    elem_name: Option<&'a str>,
+    elem: usize,
+    n: usize,
+    rng: AggRange,
+}
+
 /// Classified array-aggregate elements: named index choices (choice value,
 /// value-node index), positional value indexes, and the `others` value index.
+/// Choices that do not constant-fold (LRM 9.3.3 allows any expression of the
+/// index subtype with a constrained target — a formal parameter, a local
+/// variable, an arbitrary expression) are kept as `dyn_named`: the lowered
+/// choice expression plus the value-node index, placed by the slots path at
+/// run time instead of dropping the aggregate to the legacy fallback.
 pub(in crate::vhdl_lower) struct AggScan {
     pub(in crate::vhdl_lower) named: Vec<(i64, usize)>,
+    pub(in crate::vhdl_lower) dyn_named: Vec<(Expr, usize)>,
     pub(in crate::vhdl_lower) positional: Vec<usize>,
     others: Option<usize>,
 }
 
 /// Placement range of an aggregate fold: the target's true low bound and
 /// its direction (`dir_down` = descending constraint).
+#[derive(Clone, Copy)]
 pub(in crate::vhdl_lower) struct AggRange {
     pub(in crate::vhdl_lower) lo: i64,
     pub(in crate::vhdl_lower) dir_down: bool,
@@ -128,10 +147,8 @@ impl<'a> Lower<'a> {
 
     /// Lower an aggregate against a record type `tn`, recursing into
     /// aggregate-typed fields with their own types (nested record/array
-    /// aggregates keep their layout instead of degrading to X). Falls back
-    /// to plain `lower_expr` per field when a field is not itself an
-    /// aggregate of an aggregate type — so behavior matches
-    /// [`Self::lower_record_aggregate`] for scalar fields.
+    /// aggregates keep their layout instead of degrading to X); plain
+    /// `lower_expr` per field otherwise, matching [`Self::lower_record_aggregate`].
     pub(super) fn typed_record_aggregate(
         &mut self,
         e: &SyntaxNode,
@@ -144,9 +161,8 @@ impl<'a> Lower<'a> {
     }
 
     /// Record-aggregate fold over an explicit element-child list — shared by
-    /// [`Self::typed_record_aggregate`] (an `Aggregate` node whose
-    /// children are the elements) and the qualified-record path (the parser
-    /// folds `T'(field => v, …)` directly into the `Qualified` node, so the
+    /// [`Self::typed_record_aggregate`] and the qualified-record path (the
+    /// parser folds `T'(field => v, …)` into the `Qualified` node, so the
     /// element children must be pre-extracted).
     pub(super) fn record_agg_kids(
         &mut self,
@@ -268,66 +284,16 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// Shape (per-dimension (low, size), nesting order) of a positional
-    /// aggregate initializer against an UNCONSTRAINED array type, from
-    /// the aggregate's own nesting. The type-derived `array_agg_len` n is
-    /// wrong here: the resolved width of an enum array is its element
-    /// width (n collapses to 1) and of a 2-D type its cell width (n is
-    /// the cell count, not the row count) — the slots path then rejects
-    /// the aggregate (`j >= n`) and the generic fallback packs char
-    /// literals as metabits/ASCII. Only a clean positional aggregate
-    /// takes this shape; named/others keep the legacy `array_agg_len`
-    /// path. `None` falls back to it.
-    pub(crate) fn positional_agg_dims(
-        &mut self,
-        e: &SyntaxNode,
-        tn: &str,
-    ) -> Option<Vec<(i64, usize)>> {
-        let Some(TypeInfo::Array { ndims, .. }) = self.types.get(tn).cloned() else {
-            return None;
-        };
-        let scan = self.array_agg_scan(&real_children(e), &HashMap::new())?;
-        if !scan.named.is_empty() || scan.others.is_some() || scan.positional.is_empty() {
-            return None;
-        }
-        self.nested_agg_dims(e, ndims)
-    }
-
-    /// Positional multi-dimensional aggregate (2-D+ table constant):
-    /// lower each outer row recursively as a 1-D aggregate and concat
-    /// rows (row-major, first row at the MSB end — the `i0 * n1 + i1`
-    /// index math). The generic slot path Resize-truncates each row to
-    /// the CELL width (`Array.elem`), keeping only each row's last cell.
-    /// `dims` = per-dimension (low, size) in nesting order. `None` keeps
-    /// the generic path.
-    pub(crate) fn const_agg_flat_rows(
-        &mut self,
-        e: &SyntaxNode,
-        tn: &str,
-        dims: &[(i64, usize)],
-        dir_down: bool,
-        env: &HashMap<String, Value>,
-    ) -> Option<Expr> {
-        let Some(TypeInfo::Array {
-            elem, elem_name, ..
-        }) = self.types.get(tn).cloned()
-        else {
-            return None;
-        };
-        self.const_agg_rows(e, elem.max(1), elem_name, dims, dir_down, env)
-    }
-
     /// Named/others array aggregate over a type with no textual decl
     /// constraint: LRM 9.3.3.1 — the aggregate's bounds come from its
     /// index choices, so the choice extent (min..max named index) sizes
     /// the value and places every named element at `iv - lo`; `others`
     /// fills the gaps. Row-typed elements recurse through
-    /// [`Self::lower_typed_field`]'s Array arm, so 2-D named tables
-    /// (`2 => (0, 0, 2, 1), 8 => (8, 6, 5, 4)`) place whole rows.
-    /// Positional choices start at the index subtype's left bound, which
-    /// an unconstrained subtype does not resolve, so any positional
-    /// choice keeps the constraint/nesting-derived paths. `None` falls
-    /// back to them.
+    /// [`Self::lower_typed_field`]'s Array arm, so 2-D named tables place
+    /// whole rows. Positional choices start at the index subtype's left
+    /// bound, which an unconstrained subtype does not resolve, so any
+    /// positional choice keeps the constraint/nesting-derived paths.
+    /// `None` falls back to them.
     pub(crate) fn const_agg_choices(
         &mut self,
         e: &SyntaxNode,
@@ -357,7 +323,7 @@ impl<'a> Lower<'a> {
         let scan = self.array_agg_scan(&real_children(e), env);
         self.suppress_err -= 1;
         let scan = scan?;
-        if scan.named.is_empty() || !scan.positional.is_empty() {
+        if scan.named.is_empty() || !scan.dyn_named.is_empty() || !scan.positional.is_empty() {
             return None;
         }
         let lo = scan.named.iter().map(|(iv, _)| *iv).min()?;
@@ -376,55 +342,13 @@ impl<'a> Lower<'a> {
         )
     }
 
-    fn const_agg_rows(
-        &mut self,
-        e: &SyntaxNode,
-        elem: usize,
-        elem_name: Option<String>,
-        dims: &[(i64, usize)],
-        dir_down: bool,
-        env: &HashMap<String, Value>,
-    ) -> Option<Expr> {
-        let (lo, n) = dims[0];
-        let n = n.max(1);
-        if dims.len() == 1 {
-            return self.array_aggregate_specs(
-                e,
-                n,
-                elem,
-                elem_name,
-                AggRange { lo, dir_down },
-                env,
-            );
-        }
-        let kids = real_children(e);
-        let scan = self.array_agg_scan(&kids, env)?;
-        if !scan.named.is_empty() || scan.others.is_some() || scan.positional.len() != n {
-            return None;
-        }
-        let mut parts = Vec::with_capacity(n);
-        for &pi in scan.positional.iter() {
-            let row = kids[pi].clone();
-            parts.push(self.const_agg_rows(
-                &row,
-                elem,
-                elem_name.clone(),
-                &dims[1..],
-                dir_down,
-                env,
-            )?);
-        }
-        Some(Expr::Concat(parts))
-    }
-
     /// Lower an enum-typed aggregate slot: a char literal folds to its
     /// declaration-order position (the generic lowering treats `'0'/'1'`
-    /// as 1-bit std_logic and any other char as 8-bit ASCII — wrong for
-    /// every other enum); a nested row aggregate (a 2-D table's rows
-    /// typed by the scalar enum OF-type) lowers as a typed aggregate of
-    /// the enum, its length from the row's own positional shape. The
-    /// std_logic alphabet, bit, and `character` keep their metabit/ASCII
-    /// lowering. `None` keeps the generic path.
+    /// as 1-bit std_logic — wrong for every other enum); a nested row
+    /// aggregate (a 2-D table's rows typed by the scalar enum OF-type)
+    /// lowers as a typed aggregate of the enum, its length from the row's
+    /// own positional shape. The std_logic alphabet, bit, and `character`
+    /// keep their metabit/ASCII lowering. `None` keeps the generic path.
     fn typed_enum_element(
         &mut self,
         vnode: &SyntaxNode,
@@ -446,6 +370,9 @@ impl<'a> Lower<'a> {
         }
         let kids = real_children(vnode);
         let scan = self.array_agg_scan(&kids, env)?;
+        if !scan.dyn_named.is_empty() {
+            return None; // dynamic choice in an enum row: generic path
+        }
         let named_len = scan
             .named
             .iter()
@@ -481,47 +408,107 @@ impl<'a> Lower<'a> {
         let elem = elem.max(1);
         let kids = real_children(e);
         let scan = self.array_agg_scan(&kids, env)?;
-        let others = scan.others;
-        // src[j] = source position j (concat position 0 = MSB). A
-        // positional element j is the j-th association from the left in
-        // every direction. A named element `iv` sits `d = iv - lo` steps
-        // from the low bound — its storage bit — at source position n-1-d
-        // for `downto` and d for `to`; `lo` must be the low bound.
-        let mut src: Vec<Option<usize>> = vec![None; n];
+        let p = AggPlace {
+            kids: &kids,
+            elem_name: elem_name.as_deref(),
+            elem,
+            n,
+            rng,
+        };
+        let mut parts = self.fill_static_slots(&scan, &p, env)?;
+        // Dynamic index choices (LRM 9.3.3: with a constrained target the
+        // choice may be any expression of the index subtype): each slot
+        // becomes a run-time select, outermost association last so a
+        // repeated index keeps the last association's value.
+        self.wrap_dynamic_choices(&mut parts, &scan, &p, env);
+        Some(Expr::Concat(parts))
+    }
+
+    /// Static placement and per-slot element lowering: named choices by the
+    /// placement walk (element `lo` sits `d = iv - rng.lo` steps from the low
+    /// bound — source position `n-1-d` for `downto`, `d` for `to` — so `lo`
+    /// must be the low bound), positional elements in source order, every
+    /// slot Resize'd to the element width; unwritten slots take `others`,
+    /// then X. `None` = choice outside the constraint or too many
+    /// positionals: legacy path.
+    fn fill_static_slots(
+        &mut self,
+        scan: &AggScan,
+        p: &AggPlace<'_>,
+        env: &HashMap<String, Value>,
+    ) -> Option<Vec<Expr>> {
+        let mut src: Vec<Option<usize>> = vec![None; p.n];
         for (iv, vi) in &scan.named {
-            let d = iv - rng.lo;
-            if d < 0 || d as usize >= n {
+            let d = iv - p.rng.lo;
+            if d < 0 || d as usize >= p.n {
                 return None; // choice outside the constraint: legacy path
             }
-            let j = if rng.dir_down {
-                n - 1 - d as usize
+            let j = if p.rng.dir_down {
+                p.n - 1 - d as usize
             } else {
                 d as usize
             };
             src[j] = Some(*vi);
         }
         for (j, &pi) in scan.positional.iter().enumerate() {
-            if j >= n {
+            if j >= p.n {
                 return None; // too many positionals: legacy path
             }
             src[j] = Some(pi);
         }
-        let mut parts: Vec<Expr> = Vec::with_capacity(n);
+        let mut parts: Vec<Expr> = Vec::with_capacity(p.n);
         for slot in src.iter() {
-            let raw = match slot.or(others) {
+            let raw = match slot.or(scan.others) {
                 Some(vi) => {
-                    let vnode = kids[vi].clone();
-                    self.lower_typed_field(&vnode, elem_name.as_deref(), elem, env)
+                    let vnode = p.kids[vi].clone();
+                    self.lower_typed_field(&vnode, p.elem_name, p.elem, env)
                 }
-                None => Expr::Lit(Value::x(elem)),
+                None => Expr::Lit(Value::x(p.elem)),
             };
             parts.push(Expr::Resize {
                 e: Box::new(raw),
-                width: elem,
+                width: p.elem,
                 signed: false,
             });
         }
-        Some(Expr::Concat(parts))
+        Some(parts)
+    }
+
+    /// Wrap every slot of a lowered array aggregate in a run-time select per
+    /// dynamic index choice. Slot j maps back to index `rng.lo + d` with `d`
+    /// the same placement walk the static path uses; the equality is
+    /// value-semantic (i128), so the choice expression's width need not match
+    /// the index literal's.
+    fn wrap_dynamic_choices(
+        &mut self,
+        parts: &mut [Expr],
+        scan: &AggScan,
+        p: &AggPlace<'_>,
+        env: &HashMap<String, Value>,
+    ) {
+        for (didx, vi) in &scan.dyn_named {
+            let vnode = p.kids[*vi].clone();
+            let val = self.lower_typed_field(&vnode, p.elem_name, p.elem, env);
+            let val = Expr::Resize {
+                e: Box::new(val),
+                width: p.elem,
+                signed: false,
+            };
+            for (j, part) in parts.iter_mut().enumerate() {
+                let d = if p.rng.dir_down { p.n - 1 - j } else { j } as i64;
+                let c = Expr::Bin {
+                    op: BinOp::Eq,
+                    l: Box::new(didx.clone()),
+                    r: Box::new(Expr::Lit(Value::from_u64(32, (p.rng.lo + d) as u64))),
+                };
+                let prev = part.clone();
+                *part = Expr::Cond {
+                    c: Box::new(c),
+                    t: Box::new(val.clone()),
+                    e: Box::new(prev),
+                };
+            }
+        }
     }
 
     /// Classify array-aggregate elements: named index choices (constant-
@@ -533,6 +520,7 @@ impl<'a> Lower<'a> {
         env: &HashMap<String, Value>,
     ) -> Option<AggScan> {
         let mut named: Vec<(i64, usize)> = Vec::new();
+        let mut dyn_named: Vec<(Expr, usize)> = Vec::new();
         let mut positional: Vec<usize> = Vec::new();
         let mut others: Option<usize> = None;
         let mut i = 0;
@@ -543,11 +531,16 @@ impl<'a> Lower<'a> {
                     others = Some(i + 3);
                 } else if is_expr_node(k.kind()) {
                     let cex = self.lower_expr(k, env);
-                    let iv = self
+                    match self
                         .ce_env(&cex, env)
                         .and_then(|v| v.to_u64())
-                        .map(|v| v as i64)?;
-                    named.push((iv, i + 3));
+                        .map(|v| v as i64)
+                    {
+                        Some(iv) => named.push((iv, i + 3)),
+                        // Not constant-foldable: a dynamic choice (LRM
+                        // 9.3.3). The slots path places it at run time.
+                        None => dyn_named.push((cex, i + 3)),
+                    }
                 }
                 i += 4;
             } else {
@@ -559,6 +552,7 @@ impl<'a> Lower<'a> {
         }
         Some(AggScan {
             named,
+            dyn_named,
             positional,
             others,
         })
