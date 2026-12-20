@@ -117,20 +117,22 @@ impl Codegen<'_> {
 
     fn emit_syscall(&mut self, name: &str, args: &[Expr], pad: &str) {
         match name {
-            "finish" => {
+            "finish" | "stop" => {
                 writeln!(self.out, "{pad}self.finished = true;")
                     .expect("write to String is infallible");
                 writeln!(self.out, "{pad}return;").expect("write to String is infallible");
             }
-            "display" => self.emit_display(args, false, pad),
-            "error" => {
-                self.emit_display(args, true, pad);
+            "display" => self.emit_display(args, false, true, pad),
+            "write" => self.emit_display(args, false, false, pad),
+            "error" | "fatal" => {
+                self.emit_display(args, true, true, pad);
                 writeln!(self.out, "{pad}self.exit_code = 1;")
                     .expect("write to String is infallible");
                 writeln!(self.out, "{pad}self.finished = true;")
                     .expect("write to String is infallible");
                 writeln!(self.out, "{pad}return;").expect("write to String is infallible");
             }
+            "warning" | "info" => self.emit_display(args, true, true, pad),
             "__repeat_load" => self.emit_repeat_load(args, pad),
             _ => {}
         }
@@ -145,9 +147,14 @@ impl Codegen<'_> {
         writeln!(self.out, "{pad}self.repeat_counts[{idx}] = {count_code};")
             .expect("write to String is infallible");
     }
-    /// Emit a $display/$error call. Prints raw u64 values space-separated.
-    fn emit_display(&mut self, args: &[Expr], is_error: bool, pad: &str) {
-        let macro_name = if is_error { "eprintln" } else { "println" };
+    /// Emit a $display/$write/$error call. Prints raw u64 values space-separated.
+    fn emit_display(&mut self, args: &[Expr], is_error: bool, newline: bool, pad: &str) {
+        let macro_name = match (is_error, newline) {
+            (true, true) => "eprintln",
+            (true, false) => "eprint",
+            (false, true) => "println",
+            (false, false) => "print",
+        };
         if let Some((rust_fmt, arg_offset)) = super::fmt::detect_format(args) {
             let parts: Vec<String> = args[arg_offset..]
                 .iter()

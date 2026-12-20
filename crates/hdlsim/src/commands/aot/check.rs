@@ -83,7 +83,7 @@ fn check_wait(sens: &[hdl_ir::Edge], body: &Stmt) -> Result<(), String> {
 
 fn check_syscall(name: &str, args: &[Expr]) -> Result<(), String> {
     match name {
-        "display" | "finish" | "error" => {}
+        "display" | "write" | "finish" | "error" | "fatal" | "warning" | "info" | "stop" => {}
         _ => return Err(format!("syscall '{name}'")),
     }
     for a in args {
