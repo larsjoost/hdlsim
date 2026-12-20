@@ -20,7 +20,7 @@ impl Codegen<'_> {
             Stmt::If { cond, then, els } => self.emit_if(cond, then, els.as_deref(), indent, &pad),
             Stmt::SysCall { name, args, .. } => self.emit_syscall(name, args, &pad),
             _ => {
-                writeln!(self.out, "{pad}// unsupported").unwrap();
+                writeln!(self.out, "{pad}// unsupported").expect("write to String is infallible");
             }
         }
     }
@@ -29,37 +29,43 @@ impl Codegen<'_> {
         if let Expr::Sig(sid) = lhs {
             let rhs_code = self.gen_expr(rhs);
             if nba {
-                writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({rhs_code});").unwrap();
+                writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({rhs_code});")
+                    .expect("write to String is infallible");
             } else {
-                writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];").unwrap();
-                writeln!(self.out, "{pad}self.sig[{sid}] = {rhs_code};").unwrap();
+                writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
+                    .expect("write to String is infallible");
+                writeln!(self.out, "{pad}self.sig[{sid}] = {rhs_code};")
+                    .expect("write to String is infallible");
             }
         }
     }
 
     fn emit_if(&mut self, cond: &Expr, then: &Stmt, els: Option<&Stmt>, indent: usize, pad: &str) {
         let cond_code = self.gen_expr(cond);
-        writeln!(self.out, "{pad}if {cond_code} != 0 {{").unwrap();
+        writeln!(self.out, "{pad}if {cond_code} != 0 {{").expect("write to String is infallible");
         self.emit_stmt(then, indent + 1);
         if let Some(e) = els {
-            writeln!(self.out, "{pad}}} else {{").unwrap();
+            writeln!(self.out, "{pad}}} else {{").expect("write to String is infallible");
             self.emit_stmt(e, indent + 1);
         }
-        writeln!(self.out, "{pad}}}").unwrap();
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
     fn emit_syscall(&mut self, name: &str, args: &[Expr], pad: &str) {
         match name {
             "finish" => {
-                writeln!(self.out, "{pad}self.finished = true;").unwrap();
-                writeln!(self.out, "{pad}return;").unwrap();
+                writeln!(self.out, "{pad}self.finished = true;")
+                    .expect("write to String is infallible");
+                writeln!(self.out, "{pad}return;").expect("write to String is infallible");
             }
             "display" => self.emit_display(args, false, pad),
             "error" => {
                 self.emit_display(args, true, pad);
-                writeln!(self.out, "{pad}self.exit_code = 1;").unwrap();
-                writeln!(self.out, "{pad}self.finished = true;").unwrap();
-                writeln!(self.out, "{pad}return;").unwrap();
+                writeln!(self.out, "{pad}self.exit_code = 1;")
+                    .expect("write to String is infallible");
+                writeln!(self.out, "{pad}self.finished = true;")
+                    .expect("write to String is infallible");
+                writeln!(self.out, "{pad}return;").expect("write to String is infallible");
             }
             "__repeat_load" => self.emit_repeat_load(args, pad),
             _ => {}
@@ -72,7 +78,8 @@ impl Codegen<'_> {
             Expr::Lit(v) => v.to_u64().unwrap_or(0) as usize,
             _ => 0,
         };
-        writeln!(self.out, "{pad}self.repeat_counts[{idx}] = {count_code};").unwrap();
+        writeln!(self.out, "{pad}self.repeat_counts[{idx}] = {count_code};")
+            .expect("write to String is infallible");
     }
     /// Emit a $display/$error call. Prints raw u64 values space-separated.
     fn emit_display(&mut self, args: &[Expr], is_error: bool, pad: &str) {
@@ -83,28 +90,29 @@ impl Codegen<'_> {
                 .map(|a| self.gen_expr(a))
                 .collect();
             if parts.is_empty() {
-                writeln!(self.out, "{pad}{macro_name}!(\"{rust_fmt}\");").unwrap();
+                writeln!(self.out, "{pad}{macro_name}!(\"{rust_fmt}\");")
+                    .expect("write to String is infallible");
             } else {
                 writeln!(
                     self.out,
                     "{pad}{macro_name}!(\"{rust_fmt}\", {});",
                     parts.join(", ")
                 )
-                .unwrap();
+                .expect("write to String is infallible");
             }
             return;
         }
         // No format string: print args space-separated.
         let parts: Vec<String> = args.iter().map(|a| self.gen_expr(a)).collect();
         if parts.is_empty() {
-            writeln!(self.out, "{pad}{macro_name}!(\"\");").unwrap();
+            writeln!(self.out, "{pad}{macro_name}!(\"\");").expect("write to String is infallible");
         } else {
             writeln!(
                 self.out,
                 "{pad}{macro_name}!(\"{{}}\", {});",
                 parts.join(", ")
             )
-            .unwrap();
+            .expect("write to String is infallible");
         }
     }
 

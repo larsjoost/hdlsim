@@ -19,34 +19,39 @@ impl Codegen<'_> {
     }
 
     fn emit_stateless(&mut self, pid: usize, proc: &FlatProc) {
-        writeln!(self.out, "// Process {pid}: {} (stateless)", proc.origin).unwrap();
-        writeln!(self.out, "impl Sim {{").unwrap();
-        writeln!(self.out, "    #[inline(always)]").unwrap();
-        writeln!(self.out, "    fn proc{pid}_step(&mut self) {{").unwrap();
+        writeln!(self.out, "// Process {pid}: {} (stateless)", proc.origin)
+            .expect("write to String is infallible");
+        writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
+        writeln!(self.out, "    #[inline(always)]").expect("write to String is infallible");
+        writeln!(self.out, "    fn proc{pid}_step(&mut self) {{")
+            .expect("write to String is infallible");
         self.emit_stmt(&proc.body, 2);
-        writeln!(self.out, "    }}").unwrap();
-        writeln!(self.out, "}}").unwrap();
-        writeln!(self.out).unwrap();
+        writeln!(self.out, "    }}").expect("write to String is infallible");
+        writeln!(self.out, "}}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
     }
 
     fn emit_stateful(&mut self, pid: usize, proc: &FlatProc, repeat_idx: &mut usize) {
-        writeln!(self.out, "// Process {pid}: {} (stateful)", proc.origin).unwrap();
+        writeln!(self.out, "// Process {pid}: {} (stateful)", proc.origin)
+            .expect("write to String is infallible");
         let segments = self.flatten(&proc.body, repeat_idx);
         let is_always = matches!(proc.kind, ProcKind::Always);
-        writeln!(self.out, "impl Sim {{").unwrap();
-        writeln!(self.out, "    #[inline(always)]").unwrap();
-        writeln!(self.out, "    fn proc{pid}_step(&mut self) {{").unwrap();
-        writeln!(self.out, "        loop {{").unwrap();
-        writeln!(self.out, "            match self.pc[{pid}] {{").unwrap();
+        writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
+        writeln!(self.out, "    #[inline(always)]").expect("write to String is infallible");
+        writeln!(self.out, "    fn proc{pid}_step(&mut self) {{")
+            .expect("write to String is infallible");
+        writeln!(self.out, "        loop {{").expect("write to String is infallible");
+        writeln!(self.out, "            match self.pc[{pid}] {{")
+            .expect("write to String is infallible");
         for (si, seg) in segments.iter().enumerate() {
             self.emit_segment(pid, si, seg, &segments, is_always);
         }
-        writeln!(self.out, "                _ => return,").unwrap();
-        writeln!(self.out, "            }}").unwrap();
-        writeln!(self.out, "        }}").unwrap();
-        writeln!(self.out, "    }}").unwrap();
-        writeln!(self.out, "}}").unwrap();
-        writeln!(self.out).unwrap();
+        writeln!(self.out, "                _ => return,").expect("write to String is infallible");
+        writeln!(self.out, "            }}").expect("write to String is infallible");
+        writeln!(self.out, "        }}").expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
+        writeln!(self.out, "}}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
     }
 
     fn emit_segment(
@@ -57,12 +62,12 @@ impl Codegen<'_> {
         all: &[Segment],
         is_always: bool,
     ) {
-        writeln!(self.out, "                {si} => {{").unwrap();
+        writeln!(self.out, "                {si} => {{").expect("write to String is infallible");
         for stmt in &seg.stmts {
             self.emit_stmt(stmt, 5);
         }
         self.emit_suspend(pid, si, &seg.suspend, all.len(), is_always);
-        writeln!(self.out, "                }}").unwrap();
+        writeln!(self.out, "                }}").expect("write to String is infallible");
     }
 
     fn emit_suspend(
@@ -95,13 +100,18 @@ impl Codegen<'_> {
 
     fn emit_suspend_none(&mut self, pid: usize, si: usize, n_seg: usize, is_always: bool) {
         if si + 1 < n_seg {
-            writeln!(self.out, "                    self.pc[{pid}] = {};", si + 1).unwrap();
-            writeln!(self.out, "                    continue;").unwrap();
+            writeln!(self.out, "                    self.pc[{pid}] = {};", si + 1)
+                .expect("write to String is infallible");
+            writeln!(self.out, "                    continue;")
+                .expect("write to String is infallible");
         } else if is_always {
-            writeln!(self.out, "                    self.pc[{pid}] = 0;").unwrap();
-            writeln!(self.out, "                    continue;").unwrap();
+            writeln!(self.out, "                    self.pc[{pid}] = 0;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "                    continue;")
+                .expect("write to String is infallible");
         } else {
-            writeln!(self.out, "                    return;").unwrap();
+            writeln!(self.out, "                    return;")
+                .expect("write to String is infallible");
         }
     }
 
@@ -114,14 +124,16 @@ impl Codegen<'_> {
         is_always: bool,
     ) {
         let next = self.next_pc(si, n_seg, is_always);
-        writeln!(self.out, "                    let wake = self.time + {fs};").unwrap();
+        writeln!(self.out, "                    let wake = self.time + {fs};")
+            .expect("write to String is infallible");
         writeln!(
             self.out,
             "                    self.events.entry(wake).or_default().push({pid});"
         )
-        .unwrap();
-        writeln!(self.out, "                    self.pc[{pid}] = {next};").unwrap();
-        writeln!(self.out, "                    return;").unwrap();
+        .expect("write to String is infallible");
+        writeln!(self.out, "                    self.pc[{pid}] = {next};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                    return;").expect("write to String is infallible");
     }
 
     fn emit_suspend_wait(
@@ -149,9 +161,10 @@ impl Codegen<'_> {
             "                    self.wait_edges[{pid}] = vec![{}];",
             ev.join(", ")
         )
-        .unwrap();
-        writeln!(self.out, "                    self.pc[{pid}] = {next};").unwrap();
-        writeln!(self.out, "                    return;").unwrap();
+        .expect("write to String is infallible");
+        writeln!(self.out, "                    self.pc[{pid}] = {next};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                    return;").expect("write to String is infallible");
     }
 
     fn emit_suspend_repeat_back(&mut self, pid: usize, si: usize, target: usize, count_idx: usize) {
@@ -159,21 +172,23 @@ impl Codegen<'_> {
             self.out,
             "                    if self.repeat_counts[{count_idx}] > 1 {{"
         )
-        .unwrap();
+        .expect("write to String is infallible");
         writeln!(
             self.out,
             "                        self.repeat_counts[{count_idx}] -= 1;"
         )
-        .unwrap();
+        .expect("write to String is infallible");
         writeln!(
             self.out,
             "                        self.pc[{pid}] = {target};"
         )
-        .unwrap();
-        writeln!(self.out, "                        continue;").unwrap();
-        writeln!(self.out, "                    }}").unwrap();
-        writeln!(self.out, "                    self.pc[{pid}] = {};", si + 1).unwrap();
-        writeln!(self.out, "                    continue;").unwrap();
+        .expect("write to String is infallible");
+        writeln!(self.out, "                        continue;")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                    }}").expect("write to String is infallible");
+        writeln!(self.out, "                    self.pc[{pid}] = {};", si + 1)
+            .expect("write to String is infallible");
+        writeln!(self.out, "                    continue;").expect("write to String is infallible");
     }
 
     /// Flatten a statement tree into segments separated by suspension points.

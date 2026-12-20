@@ -105,30 +105,36 @@ impl Codegen<'_> {
         if schedule.is_empty() {
             return;
         }
-        writeln!(self.out, "// Continuous assigns (static schedule)").unwrap();
-        writeln!(self.out, "impl Sim {{").unwrap();
-        writeln!(self.out, "    #[inline(always)]").unwrap();
-        writeln!(self.out, "    fn eval_assigns(&mut self) -> bool {{").unwrap();
-        writeln!(self.out, "        let mut changed = false;").unwrap();
+        writeln!(self.out, "// Continuous assigns (static schedule)")
+            .expect("write to String is infallible");
+        writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
+        writeln!(self.out, "    #[inline(always)]").expect("write to String is infallible");
+        writeln!(self.out, "    fn eval_assigns(&mut self) -> bool {{")
+            .expect("write to String is infallible");
+        writeln!(self.out, "        let mut changed = false;")
+            .expect("write to String is infallible");
         for &ai in schedule {
             let a = &self.flat.assigns[ai];
             let Expr::Sig(sid) = &a.lhs else {
                 continue;
             };
             let rhs_code = self.gen_expr(&a.rhs);
-            writeln!(self.out, "        if self.sig[{sid}] != {rhs_code} {{").unwrap();
+            writeln!(self.out, "        if self.sig[{sid}] != {rhs_code} {{")
+                .expect("write to String is infallible");
             writeln!(
                 self.out,
                 "            self.sig_prev[{sid}] = self.sig[{sid}];"
             )
-            .unwrap();
-            writeln!(self.out, "            self.sig[{sid}] = {rhs_code};").unwrap();
-            writeln!(self.out, "            changed = true;").unwrap();
-            writeln!(self.out, "        }}").unwrap();
+            .expect("write to String is infallible");
+            writeln!(self.out, "            self.sig[{sid}] = {rhs_code};")
+                .expect("write to String is infallible");
+            writeln!(self.out, "            changed = true;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "        }}").expect("write to String is infallible");
         }
-        writeln!(self.out, "        changed").unwrap();
-        writeln!(self.out, "    }}").unwrap();
-        writeln!(self.out, "}}").unwrap();
-        writeln!(self.out).unwrap();
+        writeln!(self.out, "        changed").expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
+        writeln!(self.out, "}}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
     }
 }
