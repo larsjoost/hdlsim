@@ -88,6 +88,12 @@ impl super::Parser<'_> {
                     && binop_prec(&t).is_some()
                     && !matches!(t.as_str(), "(" | ")" | "[" | "]" | "," | ";" | ":" | "?")
                 {
+                    // `base +/-: width` — the indexed part-select operator,
+                    // not a binary sign: a single `+`/`-` directly followed
+                    // by `:` only occurs there (IEEE 1364-2005 4.2.1).
+                    if (t.as_str() == "+" || t.as_str() == "-") && self.punct_after_is(':') {
+                        break;
+                    }
                     t
                 } else {
                     break;
@@ -293,6 +299,19 @@ impl super::Parser<'_> {
         }
     }
 
+    /// Is the next non-trivia token after the current one a `c` punct?
+    /// (`pos` itself may sit on trivia, like `peek`.)
+    fn punct_after_is(&self, c: char) -> bool {
+        let cur = self.skip_trivia_from(self.pos);
+        let j = self.skip_trivia_from(cur + 1);
+        if j >= self.tokens.len() {
+            return false;
+        }
+        let t = &self.tokens[j];
+        t.kind == TokenKind::Punct
+            && self.src.text()[t.span.start as usize..t.span.end as usize] == c.to_string()
+    }
+
     /// Is the last non-trivia token before index `i` a `+` or `-` punct?
     fn token_before_is_add_sub(&self, i: usize) -> bool {
         let mut j = i;
@@ -320,10 +339,10 @@ impl super::Parser<'_> {
         self.builder.start_node_at(mark, kind);
         self.bump(); // [
         if kind == SyntaxKind::IndexedPartSelect {
-            // `base +: width` / `base -: width`: parse the base with a
-            // precedence above `+`/`-` so the sign stays for the
-            // indexed operator.
-            self.parse_expr_prec(13);
+            // `base +: width` / `base -: width`: the base is a full
+            // expression — `a[(i*4)-1 -: 2]` — and the binary loop stops at
+            // the `+`/`-` whose next token is the `:` (see parse_binops).
+            self.parse_expr_prec(12);
             self.bump(); // `+` or `-`
             self.expect_punct(':', "in the indexed part-select");
             self.parse_expression(); // width

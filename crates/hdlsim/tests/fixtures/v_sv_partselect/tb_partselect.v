@@ -10,7 +10,7 @@ module tb_partselect;
 
   function [7:0] nib_pick(input [31:0] word, input integer idx);
     begin
-      nib_pick = word[(idx*8)-1 -: 4] | (word[idx*8 +: 4] << 4);
+      nib_pick = {word[idx*8 +: 4], word[(idx*8)-1 -: 4]};
     end
   endfunction
 
