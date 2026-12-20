@@ -97,19 +97,39 @@ fn find_clock_generator(flat: &Flat) -> Option<(u32, u64, usize)> {
     None
 }
 
-/// Check if a statement is `Delay(t, Assign(sig, ~sig))` — a clock toggle.
+/// Check if a statement is a clock toggle: `Delay(t, Assign(sig, ~sig))`.
+/// Also looks inside Blocks for common variants:
+/// - `always begin #5 clk = ~clk; end` (single Delay in Block)
+/// - `always begin #5; clk = ~clk; end` (Delay + Assign as separate stmts)
 fn find_delay_toggle(s: &Stmt) -> Option<(u32, u64)> {
     match s {
         Stmt::Spanned { inner, .. } => find_delay_toggle(inner),
+        Stmt::Block(ss) => match ss.len() {
+            1 => find_delay_toggle(&ss[0]),
+            2 => {
+                let time_fs = match &ss[0] {
+                    Stmt::Spanned { inner, .. } => match &**inner {
+                        Stmt::Delay { time_fs, .. } => *time_fs,
+                        _ => return None,
+                    },
+                    Stmt::Delay { time_fs, .. } => *time_fs,
+                    _ => return None,
+                };
+                find_toggle_assign(&ss[1]).map(|sig| (sig, time_fs))
+            }
+            _ => None,
+        },
         Stmt::Delay { time_fs, stmt } => find_toggle_assign(stmt).map(|sig| (sig, *time_fs)),
         _ => None,
     }
 }
 
 /// Check if a statement is `Assign(sig, Un(BNot, Sig(same_sig)))`.
+/// Also looks inside single-statement Blocks.
 fn find_toggle_assign(s: &Stmt) -> Option<u32> {
     match s {
         Stmt::Spanned { inner, .. } => find_toggle_assign(inner),
+        Stmt::Block(ss) if ss.len() == 1 => find_toggle_assign(&ss[0]),
         Stmt::Assign {
             lhs,
             rhs,
