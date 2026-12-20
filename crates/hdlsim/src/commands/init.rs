@@ -32,7 +32,13 @@ $XILINX_HLS `data/vhdl/src`) are persisted as absolute `name = path` lines, so\n
 e.g. Xilinx unisim/unimacro/secureip resolve without manual -L flags. Xilinx\n\
 XPM macros are SystemVerilog-only and sit one level down, under\n\
 `data/ip/xpm/<family>/hdl` (xpm_cdc, xpm_fifo, xpm_memory) - pass\n\
-`--lib-root $XILINX_VIVADO/data/ip/xpm` to map each family as well.\n\
+`--lib-root $XILINX_VIVADO/data/ip/xpm` to map each family as well. XPM's\n\
+interface-typed ports also need the bus definitions:\n\
+`busdef = $XILINX_VIVADO/data/rsb/busdef` (vivado_interfaces.svh).\n\
+`data/vhdl/src/synopsys` holds several LRM eras side by side\n\
+(`compileToIeee` 93-era, `compileToIeee_2008`, `compileToIeee_2019`); map\n\
+only the era the design uses - the whole tree pulls in units referencing\n\
+types the built-in ieee does not declare (e.g. std_logic_vector_93).\n\
 \n\
 Examples:\n  \
   hdlsim init                          # write ./hdlsim.ini\n  \
