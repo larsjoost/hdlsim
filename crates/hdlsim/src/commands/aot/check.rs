@@ -56,32 +56,42 @@ fn check_stmt(s: &Stmt) -> Result<(), String> {
             }
             Ok(())
         }
+        Stmt::Case {
+            expr,
+            items,
+            default,
+            matching,
+        } => check_case(expr, items, default.as_deref(), *matching),
         Stmt::Delay { stmt, .. } => check_stmt(stmt),
-        Stmt::Wait { sens, body } => {
-            for e in sens {
-                if e.iff.is_some() {
-                    return Err("edge iff".into());
-                }
-            }
-            check_stmt(body)
-        }
+        Stmt::Wait { sens, body } => check_wait(sens, body),
         Stmt::Repeat { count, body } => {
             check_expr(count)?;
             check_stmt(body)
         }
-        Stmt::SysCall { name, args, .. } => {
-            match name.as_str() {
-                "display" | "finish" | "error" => {}
-                _ => return Err(format!("syscall '{name}'")),
-            }
-            for a in args {
-                check_expr(a)?;
-            }
-            Ok(())
-        }
+        Stmt::SysCall { name, args, .. } => check_syscall(name, args),
         Stmt::Null => Ok(()),
         _ => Err("unsupported statement".into()),
     }
+}
+
+fn check_wait(sens: &[hdl_ir::Edge], body: &Stmt) -> Result<(), String> {
+    for e in sens {
+        if e.iff.is_some() {
+            return Err("edge iff".into());
+        }
+    }
+    check_stmt(body)
+}
+
+fn check_syscall(name: &str, args: &[Expr]) -> Result<(), String> {
+    match name {
+        "display" | "finish" | "error" => {}
+        _ => return Err(format!("syscall '{name}'")),
+    }
+    for a in args {
+        check_expr(a)?;
+    }
+    Ok(())
 }
 
 fn check_expr(e: &Expr) -> Result<(), String> {
@@ -135,6 +145,35 @@ fn check_const_expr(e: &Expr) -> Result<(), String> {
     }
 }
 
+/// Check a Case statement: constant conditions, no suspensions in bodies.
+fn check_case(
+    expr: &Expr,
+    items: &[(Vec<Expr>, Stmt)],
+    default: Option<&Stmt>,
+    matching: bool,
+) -> Result<(), String> {
+    if matching {
+        return Err("matching case (case?)".into());
+    }
+    check_expr(expr)?;
+    for (conds, body) in items {
+        for c in conds {
+            check_const_expr(c)?;
+        }
+        if has_suspension(body) {
+            return Err("case body with suspension".into());
+        }
+        check_stmt(body)?;
+    }
+    if let Some(d) = default {
+        if has_suspension(d) {
+            return Err("case default with suspension".into());
+        }
+        check_stmt(d)?;
+    }
+    Ok(())
+}
+
 /// Does this statement tree contain a Wait or Delay (suspension point)?
 pub fn has_suspension(s: &Stmt) -> bool {
     match s {
@@ -142,6 +181,10 @@ pub fn has_suspension(s: &Stmt) -> bool {
         Stmt::Block(ss) => ss.iter().any(has_suspension),
         Stmt::If { then, els, .. } => {
             has_suspension(then) || els.as_deref().is_some_and(has_suspension)
+        }
+        Stmt::Case { items, default, .. } => {
+            items.iter().any(|(_, body)| has_suspension(body))
+                || default.as_deref().is_some_and(has_suspension)
         }
         Stmt::Delay { .. } | Stmt::Wait { .. } => true,
         Stmt::Repeat { body, .. } => has_suspension(body),

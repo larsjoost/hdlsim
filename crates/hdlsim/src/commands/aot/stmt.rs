@@ -18,6 +18,12 @@ impl Codegen<'_> {
             }
             Stmt::Assign { lhs, rhs, nba } => self.emit_assign(lhs, rhs, *nba, &pad),
             Stmt::If { cond, then, els } => self.emit_if(cond, then, els.as_deref(), indent, &pad),
+            Stmt::Case {
+                expr,
+                items,
+                default,
+                ..
+            } => self.emit_case(expr, items, default.as_deref(), indent, &pad),
             Stmt::SysCall { name, args, .. } => self.emit_syscall(name, args, &pad),
             _ => {
                 writeln!(self.out, "{pad}// unsupported").expect("write to String is infallible");
@@ -47,6 +53,49 @@ impl Codegen<'_> {
         if let Some(e) = els {
             writeln!(self.out, "{pad}}} else {{").expect("write to String is infallible");
             self.emit_stmt(e, indent + 1);
+        }
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    fn emit_case(
+        &mut self,
+        expr: &Expr,
+        items: &[(Vec<Expr>, Stmt)],
+        default: Option<&Stmt>,
+        indent: usize,
+        pad: &str,
+    ) {
+        let ty = self.ty;
+        let sel_code = self.gen_expr(expr);
+        // Use a block-scoped temporary for the selector value.
+        writeln!(self.out, "{pad}{{").expect("write to String is infallible");
+        let inner_pad = format!("{pad}    ");
+        writeln!(self.out, "{inner_pad}let case_sel: {ty} = {sel_code};")
+            .expect("write to String is infallible");
+
+        for (i, (conds, body)) in items.iter().enumerate() {
+            let keyword = if i == 0 { "if" } else { "} else if" };
+            let cond_codes: Vec<String> = conds
+                .iter()
+                .map(|c| {
+                    let cc = self.gen_expr(c);
+                    format!("case_sel == {cc}")
+                })
+                .collect();
+            let combined = cond_codes.join(" || ");
+            writeln!(self.out, "{inner_pad}{keyword} {combined} {{")
+                .expect("write to String is infallible");
+            self.emit_stmt(body, indent + 2);
+        }
+
+        if !items.is_empty() {
+            if let Some(d) = default {
+                writeln!(self.out, "{inner_pad}}} else {{").expect("write to String is infallible");
+                self.emit_stmt(d, indent + 2);
+            }
+            writeln!(self.out, "{inner_pad}}}").expect("write to String is infallible");
+        } else if let Some(d) = default {
+            self.emit_stmt(d, indent + 1);
         }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
