@@ -433,6 +433,7 @@ impl<'a> Lower<'a> {
             param_overrides,
             conns,
             config,
+            at: Some(crate::debug::span_loc(s.span(), self.db)),
         })
     }
 

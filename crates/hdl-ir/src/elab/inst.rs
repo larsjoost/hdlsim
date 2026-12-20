@@ -561,6 +561,7 @@ impl Flat {
                     ElabError::UnknownUnit {
                         name: inst.module.clone(),
                         where_: where_.to_string(),
+                        required_at: super::error::required_at_suffix(inst.at.as_deref()),
                     }
                 })?;
             let child_prefix = if prefix.is_empty() {

@@ -62,6 +62,15 @@ pub fn set_trace_elab(on: bool) {
     TRACE_ELAB.store(on, Ordering::Relaxed);
 }
 
+/// `file:line:col` of a span, for diagnostics that outlive the parse
+/// (instance locations on `InstIr`): the name is rendered at lowering time
+/// because the elaborator holds no `SourceDb`.
+pub fn span_loc(span: Span, db: &SourceDb) -> String {
+    let f = db.file(span.file);
+    let (line, col) = f.line_col(span.start);
+    format!("{}:{}:{}", f.name(), line, col)
+}
+
 /// Emit one `[units] file:line kind` line when [`TRACE_UNITS`] is armed.
 pub fn trace_unit(kind: &str, span: Span, db: &SourceDb) {
     if TRACE_UNITS.load(Ordering::Relaxed) {

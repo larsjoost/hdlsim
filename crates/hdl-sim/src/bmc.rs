@@ -226,6 +226,7 @@ pub fn wrap_top(design: &mut hdl_ir::Design, top: &str) -> Result<(), String> {
             param_overrides: Vec::new(),
             conns,
             config: None,
+            at: None,
         }],
         time_unit_fs: m.time_unit_fs,
         time_precision_fs: m.time_precision_fs,

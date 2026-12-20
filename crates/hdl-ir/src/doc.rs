@@ -546,6 +546,7 @@ mod tests {
             param_overrides: Vec::new(),
             conns: Vec::new(),
             config: None,
+            at: None,
         });
         let mut design = Design::default();
         design.modules.push(top);
