@@ -36,8 +36,6 @@ pub struct ClockInfo {
     pub clocks: Vec<ClockDef>,
     /// Half period in femtoseconds (shared by all clocks).
     pub half_period_fs: u64,
-    /// Process IDs of clock generators (delay-based toggles).
-    pub clock_gen_procs: Vec<usize>,
 }
 
 /// Detect whether a design is suitable for clock-driven compilation.
@@ -87,7 +85,6 @@ pub fn detect_clock(flat: &Flat) -> Option<ClockInfo> {
     Some(ClockInfo {
         clocks,
         half_period_fs,
-        clock_gen_procs,
     })
 }
 
