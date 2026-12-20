@@ -421,6 +421,9 @@ impl<'a> Lower<'a> {
         let is_type_param = kids
             .iter()
             .any(|k| k.kind() == SyntaxKind::Ident && self.text(k) == "type");
+        let is_localparam = kids
+            .first()
+            .is_some_and(|k| k.kind() == SyntaxKind::Ident && self.text(k) == "localparam");
         // The `parameter`/`localparam` keyword is optional in a header
         // parameter list (IEEE 1800-2017 A.2.1.1: `#( NAME = default , ... )`
         // is legal for modules and interfaces) — the busdef vendor
@@ -442,7 +445,7 @@ impl<'a> Lower<'a> {
                 }
                 if let Some(e) = kids.get(i + 2) {
                     if is_expr_node(e.kind()) {
-                        self.param_value(module, &kids[i], e, env);
+                        self.param_value(module, &kids[i], e, env, !is_localparam);
                         i += 3;
                         continue;
                     }
@@ -498,6 +501,14 @@ impl<'a> Lower<'a> {
         }
     }
 
+    fn variant_param_override(&self, module: &ModuleIr, name: &str) -> Option<Value> {
+        let variant = self.variant.as_ref()?;
+        if module.name != format!("{}{}", variant.target, variant.suffix) {
+            return None;
+        }
+        variant.overrides.get(name).cloned()
+    }
+
     /// One `name = expr` parameter value: push it (unless the module-level
     /// pass already did) and expose it as a constant to later items.
     fn param_value(
@@ -506,10 +517,17 @@ impl<'a> Lower<'a> {
         name_node: &SyntaxNode,
         e: &SyntaxNode,
         env: &HashMap<String, Value>,
+        allow_override: bool,
     ) {
         let expr = self.lower_expr(e, env);
-        let val = self.ce(&expr, env).unwrap_or_else(|| Value::x(32));
+        let default = self.ce(&expr, env).unwrap_or_else(|| Value::x(32));
         let pname = self.text(name_node);
+        let val = if allow_override {
+            self.variant_param_override(module, &pname)
+                .unwrap_or(default)
+        } else {
+            default
+        };
         // The module-level param pass may have registered this
         // already (lower_module_item re-lowers ParamDecls inside
         // generate blocks) — don't push a duplicate.

@@ -97,11 +97,33 @@ impl Simulator {
                     }
                 }
             }
-            'm' => out.push_str("<hier>"),
+            'm' => out.push_str(&self.hierarchy_name()),
             _ => {
                 out.push('%');
                 out.push(spec);
             }
+        }
+    }
+
+    fn hierarchy_name(&self) -> String {
+        let top = self
+            .flat
+            .scopes
+            .get(self.flat.top_scope as usize)
+            .filter(|scope| !scope.name.is_empty())
+            .or_else(|| {
+                self.flat
+                    .scopes
+                    .iter()
+                    .find(|scope| scope.parent == Some(self.flat.top_scope))
+            })
+            .map(|scope| scope.name.as_str());
+        let scope = self.cur_scope().unwrap_or_default();
+        match (top, scope.is_empty()) {
+            (Some(top), true) => top.to_string(),
+            (Some(top), false) => format!("{top}.{scope}"),
+            (None, false) => scope,
+            (None, true) => String::new(),
         }
     }
 }

@@ -40,8 +40,9 @@ impl<'a> Lower<'a> {
         // registers unqualified in gconsts — a module-level constant, not a
         // ModuleIr param, so outside parameter overrides cannot touch it.
         let fn_env = self.fn_local_params(&param_nodes, env);
-        let locals = self.func_locals(&local_nodes, &fn_env, &mut slots);
-        let body = self.func_body_slots(&slots, &body_nodes, &fn_env);
+        let mut locals = self.func_locals(&local_nodes, &fn_env, &mut slots);
+        let (body, extra_locals) = self.func_body_slots(&slots, &body_nodes, &fn_env);
+        locals.extend(extra_locals);
         FuncIr {
             name,
             ret_width,
@@ -227,7 +228,7 @@ impl<'a> Lower<'a> {
         slots: &[(String, usize)],
         body_nodes: &[SyntaxNode],
         env: &HashMap<String, Value>,
-    ) -> Stmt {
+    ) -> (Stmt, Vec<SignalIr>) {
         let saved_names = std::mem::take(&mut self.names);
         self.names = slots
             .iter()
@@ -235,10 +236,18 @@ impl<'a> Lower<'a> {
             .map(|(i, (n, _))| (n.clone(), i as SigId))
             .collect();
         let saved_in_fn = self.in_function;
+        let saved_next_slot = self.fn_next_slot;
+        let saved_extra_locals = std::mem::take(&mut self.fn_extra_locals);
         self.in_function = true;
+        self.fn_next_slot = slots.len();
+        self.local_scopes.push(HashMap::new());
         let body = Stmt::Block(body_nodes.iter().map(|s| self.lower_stmt(s, env)).collect());
+        self.local_scopes.pop();
+        let extra_locals = std::mem::take(&mut self.fn_extra_locals);
+        self.fn_extra_locals = saved_extra_locals;
+        self.fn_next_slot = saved_next_slot;
         self.in_function = saved_in_fn;
         self.names = saved_names;
-        body
+        (body, extra_locals)
     }
 }

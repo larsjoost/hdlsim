@@ -45,8 +45,7 @@ impl<'a> Lower<'a> {
         let mut param_overrides = Vec::new();
         for c in &kids[1..] {
             if c.kind() == SyntaxKind::ParamAssign {
-                let (n, e) = self.lower_param_assign(c, env);
-                param_overrides.push((Some(n), e));
+                param_overrides.push(self.lower_param_assign(c, env));
             }
         }
         if inst_name.is_empty() {
@@ -185,12 +184,17 @@ impl<'a> Lower<'a> {
         &mut self,
         c: &SyntaxNode,
         env: &HashMap<String, Value>,
-    ) -> (String, Expr) {
+    ) -> (Option<String>, Expr) {
         let kids = real_children(c);
-        // The first Name child is the port/parameter name; the expression is
-        // the first expr node *after* it (a Name can be both).
-        let name_pos = kids.iter().position(|k| k.kind() == SyntaxKind::Name);
-        let name = name_pos.map(|i| self.text(&kids[i])).unwrap_or_default();
+        let named = kids
+            .iter()
+            .any(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ".");
+        let name_pos = if named {
+            kids.iter().position(|k| k.kind() == SyntaxKind::Name)
+        } else {
+            None
+        };
+        let name = name_pos.map(|i| self.text(&kids[i]));
         let expr = kids
             .iter()
             .enumerate()

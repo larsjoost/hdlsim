@@ -7,9 +7,49 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Lower, VerilogScope};
-use crate::ir::FuncIr;
+use crate::ir::{FuncIr, ModuleIr};
+use crate::value::Value;
+use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::diagnostic::Diagnostic;
-use hdl_syntax::source::SourceDb;
+use hdl_syntax::source::{FileId, SourceDb};
+
+#[derive(Clone)]
+pub(super) struct VerilogVariant {
+    pub(super) target: String,
+    pub(super) suffix: String,
+    pub(super) overrides: HashMap<String, Value>,
+}
+
+/// Re-lower one file with constant overrides applied to `target`.
+#[allow(clippy::too_many_arguments)]
+pub fn lower_file_variant_with_time_scoped(
+    file: FileId,
+    root: &SyntaxNode,
+    db: &SourceDb,
+    diags: &mut Vec<Diagnostic>,
+    time_unit_fs: u64,
+    time_precision_fs: u64,
+    scope: &mut VerilogScope,
+    target: &str,
+    suffix: &str,
+    overrides: &HashMap<String, Value>,
+) -> Vec<ModuleIr> {
+    let variant = VerilogVariant {
+        target: target.to_string(),
+        suffix: suffix.to_string(),
+        overrides: overrides.clone(),
+    };
+    super::lower_file_with_time_scoped_impl(
+        file,
+        root,
+        db,
+        diags,
+        time_unit_fs,
+        time_precision_fs,
+        scope,
+        Some(variant),
+    )
+}
 
 /// A fresh lowerer for one file, seeded from `scope`.
 pub(super) fn lowerer_from_scope<'a>(
@@ -25,6 +65,10 @@ pub(super) fn lowerer_from_scope<'a>(
         time_unit_fs,
         time_precision_fs,
         names: HashMap::new(),
+        local_scopes: Vec::new(),
+        fn_next_slot: 0,
+        fn_extra_locals: Vec::new(),
+        variant: None,
         sig_types: HashMap::new(),
         sig_signed: HashMap::new(),
         types: scope.types.clone(),

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use super::const_eval::const_eval;
 use super::{is_expr_node, is_stmt_node, real_children, type_kw_width, Lower};
-use crate::ir::{Expr, Sens, SigId, SigKind, SignalIr, Stmt};
+use crate::ir::{Expr, Sens, SigKind, SignalIr, Stmt};
 use crate::value::{UnOp, Value, VDASH, VX, VZ};
 use hdl_syntax::cst::SyntaxNode;
 use hdl_syntax::diagnostic::Diagnostic;
@@ -36,9 +36,8 @@ impl<'a> Lower<'a> {
                 let np =
                     expect_invariant!(name_pos, "is_decl is only true when name_pos was found");
                 let n = self.text(&ik[np]);
-                if self.sig_id(&n).is_none() {
-                    let id = (self.extra_base + self.extra_signals.len()) as SigId;
-                    self.extra_signals.push(SignalIr {
+                let id = self.alloc_statement_signal(
+                    SignalIr {
                         name: n.clone(),
                         width: 32,
                         kind: SigKind::Wire,
@@ -47,16 +46,13 @@ impl<'a> Lower<'a> {
                         signed: false,
                         res_fn: None,
                         dims: Vec::new(),
-                    });
-                    self.names.insert(n, id);
-                }
+                    },
+                    &n,
+                );
                 if ik.get(np + 1).is_some_and(|k| self.text(k) == "=") {
                     if let Some(e) = ik.get(np + 2).filter(|e| is_expr_node(e.kind())) {
                         return Stmt::Assign {
-                            lhs: Expr::Sig(expect_invariant!(
-                                self.sig_id(&self.text(&ik[np])),
-                                "the signal was registered just above when it was missing",
-                            )),
+                            lhs: Expr::Sig(id),
                             rhs: self.lower_expr(e, env),
                             nba: false,
                         };
@@ -80,13 +76,7 @@ impl<'a> Lower<'a> {
     fn lower_stmt_impl(&mut self, s: &SyntaxNode, env: &HashMap<String, Value>) -> Stmt {
         match s.kind() {
             SyntaxKind::SvaStmt => self.lower_sva_stmt(s, env),
-            SyntaxKind::Block => Stmt::Block(
-                real_children(s)
-                    .into_iter()
-                    .filter(|k| !matches!(k.kind(), SyntaxKind::Ident | SyntaxKind::Punct))
-                    .map(|k| self.lower_stmt(&k, env))
-                    .collect(),
-            ),
+            SyntaxKind::Block => self.lower_block(s, env),
             SyntaxKind::If => self.lower_if_stmt(s, env),
             SyntaxKind::Case => self.lower_case(s, env),
             SyntaxKind::StmtAssign => self.lower_stmt_assign(s, env),
@@ -108,6 +98,17 @@ impl<'a> Lower<'a> {
             SyntaxKind::SysCall => self.lower_syscall_stmt(s, env),
             _ => Stmt::Null,
         }
+    }
+
+    fn lower_block(&mut self, s: &SyntaxNode, env: &HashMap<String, Value>) -> Stmt {
+        self.local_scopes.push(HashMap::new());
+        let body = real_children(s)
+            .into_iter()
+            .filter(|k| !matches!(k.kind(), SyntaxKind::Ident | SyntaxKind::Punct))
+            .map(|k| self.lower_stmt(&k, env))
+            .collect();
+        self.local_scopes.pop();
+        Stmt::Block(body)
     }
 
     /// Statement-level SVA: `assert (e) [else s];` lowers to the
@@ -209,16 +210,15 @@ impl<'a> Lower<'a> {
         inits: &mut Vec<Stmt>,
     ) {
         let n = self.text(k);
-        if self.sig_id(&n).is_none() {
-            let id = (self.extra_base + self.extra_signals.len()) as SigId;
-            let mem = dk.get(i + 1).and_then(|r| {
-                if r.kind() == SyntaxKind::Range {
-                    Some(self.range_depth(r, env))
-                } else {
-                    None
-                }
-            });
-            self.extra_signals.push(SignalIr {
+        let mem = dk.get(i + 1).and_then(|r| {
+            if r.kind() == SyntaxKind::Range {
+                Some(self.range_depth(r, env))
+            } else {
+                None
+            }
+        });
+        let id = self.alloc_statement_signal(
+            SignalIr {
                 name: n.clone(),
                 width,
                 kind: SigKind::Wire,
@@ -227,23 +227,20 @@ impl<'a> Lower<'a> {
                 signed: false,
                 res_fn: None,
                 dims: Vec::new(),
-            });
-            if mem.is_some() {
-                self.sig_is_mem.insert(id);
-            }
-            if let Some(t) = tname {
-                self.sig_types.insert(id, t.to_string());
-            }
-            self.names.insert(n, id);
+            },
+            &n,
+        );
+        if mem.is_some() {
+            self.sig_is_mem.insert(id);
+        }
+        if let Some(t) = tname {
+            self.sig_types.insert(id, t.to_string());
         }
         // `= expr` init?
         if dk.get(i + 1).is_some_and(|k| self.text(k) == "=") {
             if let Some(e) = dk.get(i + 2).filter(|e| is_expr_node(e.kind())) {
                 inits.push(Stmt::Assign {
-                    lhs: Expr::Sig(expect_invariant!(
-                        self.sig_id(&self.text(k)),
-                        "the signal was registered earlier in this declaration"
-                    )),
+                    lhs: Expr::Sig(id),
                     rhs: self.lower_expr(e, env),
                     nba: false,
                 });

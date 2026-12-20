@@ -41,7 +41,8 @@ mod stream;
 mod types;
 mod udp;
 
-use scope_state::{lowerer_from_scope, register_pkg_aliases, write_back_scope};
+pub use scope_state::lower_file_variant_with_time_scoped;
+use scope_state::{lowerer_from_scope, register_pkg_aliases, write_back_scope, VerilogVariant};
 
 pub(crate) use ce_func::{ce_stmt, CeFlow};
 pub(crate) use const_eval::{ce_impl, CE_DEPTH, CE_MAX_DEPTH};
@@ -63,7 +64,7 @@ pub fn lower_file(
 /// Cross-file Verilog library state: packages and their `pkg::`-qualified
 /// constants/functions, shared by all files compiled into the same library so
 /// `cc_pkg::idx_width(...)` in one file resolves against `cc_pkg.sv`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct VerilogScope {
     pub packages: HashMap<String, ModuleIr>,
     pub gconsts: HashMap<String, Value>,
@@ -116,8 +117,32 @@ pub fn lower_file_with_time_scoped(
     time_precision_fs: u64,
     scope: &mut VerilogScope,
 ) -> Vec<ModuleIr> {
+    lower_file_with_time_scoped_impl(
+        file,
+        root,
+        db,
+        diags,
+        time_unit_fs,
+        time_precision_fs,
+        scope,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_file_with_time_scoped_impl(
+    file: FileId,
+    root: &SyntaxNode,
+    db: &SourceDb,
+    diags: &mut Vec<Diagnostic>,
+    time_unit_fs: u64,
+    time_precision_fs: u64,
+    scope: &mut VerilogScope,
+    variant: Option<VerilogVariant>,
+) -> Vec<ModuleIr> {
     let _ = file; // spans on nodes already carry the file id
     let mut lx = lowerer_from_scope(db, diags, time_unit_fs, time_precision_fs, scope);
+    lx.variant = variant;
     // Classes first (modules may reference them), then packages, then modules.
     // UDPs register here too: a module later in the file may instantiate one.
     let children = real_children(root);
@@ -150,14 +175,21 @@ pub fn lower_file_with_time_scoped(
     lx.register_interface_templates(&children);
     for child in children {
         if child.kind() == SyntaxKind::Module {
+            let diag_mark = lx.diags.len();
             let m = lx.lower_module(&child);
+            let reload_const_calls = !m.functions.is_empty() && has_call_param(&child);
             for f in &m.functions {
                 lx.funcs_all
                     .entry(f.name.to_ascii_lowercase())
                     .or_default()
                     .push(f.clone());
             }
-            modules.push(m);
+            if reload_const_calls {
+                lx.diags.truncate(diag_mark);
+                modules.push(lx.lower_module(&child));
+            } else {
+                modules.push(m);
+            }
         }
     }
     write_back_scope(&mut lx, scope);
@@ -170,6 +202,16 @@ pub(crate) fn real_children(n: &SyntaxNode) -> Vec<SyntaxNode> {
         .collect()
 }
 
+fn has_call_param(module: &SyntaxNode) -> bool {
+    real_children(module)
+        .iter()
+        .any(|node| node.kind() == SyntaxKind::ParamDecl && has_call(node))
+}
+
+fn has_call(node: &SyntaxNode) -> bool {
+    node.kind() == SyntaxKind::Call || node.children().any(|child| has_call(&child))
+}
+
 struct Lower<'a> {
     db: &'a SourceDb,
     diags: &'a mut Vec<Diagnostic>,
@@ -178,6 +220,10 @@ struct Lower<'a> {
     time_precision_fs: u64,
     /// Current scope's name → signal id map (module signals, or function slots).
     names: HashMap<String, SigId>,
+    local_scopes: Vec<HashMap<String, SigId>>,
+    fn_next_slot: usize,
+    fn_extra_locals: Vec<SignalIr>,
+    variant: Option<VerilogVariant>,
     /// Signal id → typedef name (struct field selects), current module.
     sig_types: HashMap<SigId, String>,
     /// Signal id → declared signedness (signed keyword/typedef), used by the

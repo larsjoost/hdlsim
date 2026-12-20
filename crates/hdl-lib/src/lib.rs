@@ -549,11 +549,10 @@ impl UnitResolver for LibraryManager {
         self.set_stage(what);
     }
 
-    /// VHDL `generic map` variant: re-lower the entity (and its architectures,
-    /// including ones split into sibling `*_behavior.vhd`/`*_rtl.vhd` files)
-    /// with the constant overrides applied, registered as `<entity>#<k=v,...>`
-    /// modules, so elaboration binds the child's generics (generate ranges,
-    /// port widths, ...). `unit` may be `entity` or `entity/arch`.
+    /// Re-lower a VHDL entity/architecture or Verilog module with constant
+    /// parameter overrides applied, registered as `<unit>#<k=v,...>` so
+    /// elaboration binds generate ranges, port widths, and dependent values.
+    /// VHDL `unit` may be `entity` or `entity/arch`.
     fn resolve_variant(
         &mut self,
         design: &mut Design,

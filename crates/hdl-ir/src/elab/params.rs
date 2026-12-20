@@ -1,14 +1,13 @@
-//! Pre-elaboration parameter resolution: positional generic-map actuals get
-//! their formal names filled in, and VHDL entities instantiated with constant
-//! generic bindings are re-lowered as per-binding variants through the unit
-//! resolver. Split out of `elab.rs` to keep it at its standards baseline.
+//! Pre-elaboration parameter resolution: positional actuals get their formal
+//! names filled in, and modules instantiated with constant parameter bindings
+//! are re-lowered as per-binding variants through the unit resolver. Split out
+//! of `elab.rs` to keep it at its standards baseline.
 
 use super::*;
 
-/// Positional generic-map actuals bind to the target's generics in
-/// declaration order (VHDL only — Verilog `#(…)` overrides are always
-/// named). More positional actuals than the target has generics is an
-/// error; an unknown target unit is skipped here and reported by
+/// Positional parameter actuals bind to the target's parameters in
+/// declaration order. More positional actuals than the target has parameters
+/// is an error; an unknown target unit is skipped here and reported by
 /// elaboration proper.
 pub(super) fn resolve_positional_params(design: &mut Design) -> Result<(), ElabError> {
     for mi in 0..design.modules.len() {
@@ -25,9 +24,6 @@ pub(super) fn resolve_positional_params(design: &mut Design) -> Result<(), ElabE
             let Some(tid) = find_instance_target(&design.modules, &unit) else {
                 continue;
             };
-            if !design.modules[tid].is_vhdl {
-                continue; // Verilog `#(…)` overrides are always named
-            }
             let names: Vec<String> = design.modules[tid]
                 .params
                 .iter()
@@ -61,11 +57,10 @@ pub(super) fn resolve_positional_params(design: &mut Design) -> Result<(), ElabE
     Ok(())
 }
 
-/// Re-lower VHDL entities instantiated with constant generic-map actuals as
-/// per-binding variants (the resolver lowers entity+generics to a distinct
-/// unit name and returns it). Fixed-point iteration: a variant may itself
-/// instantiate further generic entities. Only known-constant bindings key a
-/// variant; X-valued actuals carry no binding information.
+/// Re-lower modules instantiated with constant parameter actuals as
+/// per-binding variants. Fixed-point iteration: a variant may itself
+/// instantiate further parameterized modules. Only known-constant bindings
+/// key a variant; X-valued actuals carry no binding information.
 pub(super) fn bind_param_variants(
     design: &mut Design,
     resolver: &mut dyn UnitResolver,
@@ -81,10 +76,10 @@ pub(super) fn bind_param_variants(
                 let Some(tid) = find_instance_target(&design.modules, &unit) else {
                     continue;
                 };
-                // Only VHDL entities can be re-lowered as generic-map variants.
-                if !design.modules[tid].is_vhdl || design.modules[tid].params.is_empty() {
+                if design.modules[tid].params.is_empty() {
                     continue;
                 }
+                let is_vhdl = design.modules[tid].is_vhdl;
                 let mut params: HashMap<String, Value> = HashMap::new();
                 for (n, e) in &design.modules[mi].instances[ii].param_overrides {
                     let Some(n) = n else { continue }; // resolved by resolve_positional_params
@@ -97,7 +92,12 @@ pub(super) fn bind_param_variants(
                         // so the instance shares the base (or a variant
                         // keyed by the real-valued params only).
                         if v.is_known() {
-                            params.insert(n.to_ascii_lowercase(), v.clone());
+                            let key = if is_vhdl {
+                                n.to_ascii_lowercase()
+                            } else {
+                                n.clone()
+                            };
+                            params.insert(key, v.clone());
                         }
                     }
                 }
@@ -107,6 +107,9 @@ pub(super) fn bind_param_variants(
                 if let Some(v) = resolver.resolve_variant(design, &unit, &params, tid)? {
                     if v != unit {
                         design.modules[mi].instances[ii].module = v;
+                        if !is_vhdl {
+                            design.modules[mi].instances[ii].param_overrides.clear();
+                        }
                         changed = true;
                     }
                 }
