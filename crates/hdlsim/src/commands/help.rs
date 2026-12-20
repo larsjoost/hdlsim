@@ -293,6 +293,14 @@ const LONG_HELP: &[(&str, &str)] = &[
          (compileToIeee 93-era, compileToIeee_2008, compileToIeee_2019); map\n\
          only the era the design uses - the whole tree pulls in units\n\
          referencing types the built-in ieee does not declare.\n\
+         --lib-dir NAME=DIR (or bare DIR) maps exactly one directory as a\n\
+         library named NAME (or the dir's last component); explicit entries\n\
+         override the same name from the scan or a --lib-root, so\n\
+         exact-granularity vendor dirs map in one command:\n\
+         \n\
+         \x20   hdlsim init --lib-root $XILINX_VIVADO/data/ip/xpm \\\n\
+         \x20               --lib-dir busdef=$XILINX_VIVADO/data/rsb/busdef \\\n\
+         \x20               --lib-dir synopsys=$XILINX_VIVADO/data/vhdl/src/synopsys/compileToIeee\n\
          \n\
          Afterwards all commands find your libraries through hdlsim.ini.",
     ),

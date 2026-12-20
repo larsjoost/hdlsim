@@ -13,6 +13,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+mod walkers;
+
+use walkers::{walk, walk_tagged};
+
 /// A source of design units (one logical library).
 pub trait UnitProvider {
     /// Library name, e.g. `work`, `ieee`.
@@ -221,34 +225,6 @@ pub fn walk_source_files(dir: &Path) -> Vec<PathBuf> {
     walk_source_files_with(dir, |_, _| {})
 }
 
-fn walk(dir: &Path, exts: &[&str], out: &mut Vec<(String, PathBuf)>) {
-    let files = walk_source_files_with(dir, |_, _| {});
-    for p in files {
-        if p.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| exts.contains(&e))
-        {
-            for unit in units_in_file(&p) {
-                out.push((unit, p.clone()));
-            }
-        }
-    }
-}
-
-fn walk_tagged(dir: &Path, exts: &[&str], out: &mut Vec<(String, PathBuf, bool)>) {
-    let files = walk_source_files_with(dir, |_, _| {});
-    for p in files {
-        if p.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| exts.contains(&e))
-        {
-            for (unit, is_body) in units_in_file_tagged(&p) {
-                out.push((unit, p.clone(), is_body));
-            }
-        }
-    }
-}
-
 /// Walk `dir` recursively for source files of any known extension (skipping
 /// hidden dirs, `target`, `node_modules`); returns `(unit, file)` pairs.
 pub fn walk_sources(dir: &Path) -> Vec<(String, PathBuf)> {
@@ -405,34 +381,34 @@ pub(crate) fn vhdl_units_in_file(path: &Path, text: &str) -> Vec<(String, bool)>
 /// vendor file layout).
 fn arch_entity_names(root: &hdl_syntax::cst::SyntaxNode, db: &SourceDb) -> Vec<(String, bool)> {
     let mut out = Vec::new();
-    for a in root
+    let archs = root
         .children()
-        .filter(|c| c.kind() == SyntaxKind::Architecture)
-    {
+        .filter(|c| c.kind() == SyntaxKind::Architecture);
+    for a in archs {
+        // [arch_name, "of", entity_name] — take the ident after "of".
         let idents: Vec<String> = a
             .children()
             .filter(|c| c.kind() == SyntaxKind::Ident)
             .map(|n| db.span_text(n.span()).trim().to_ascii_lowercase())
             .collect();
-        // [arch_name, "of", entity_name] — take the ident after "of".
-        if let Some(pos) = idents.iter().position(|s| s == "of") {
-            if let Some(ent) = idents.get(pos + 1) {
-                if !ent.is_empty() {
-                    out.push((ent.clone(), true));
-                }
-            }
+        let ent = idents
+            .iter()
+            .position(|s| s == "of")
+            .and_then(|p| idents.get(p + 1));
+        if let Some(ent) = ent.filter(|e| !e.is_empty()) {
+            out.push((ent.clone(), true));
         }
     }
     out
 }
 
-/// Guess a logical library name from a directory name: lowercase, invalid
-/// identifier chars become `_`, and a non-identifier start gets a `lib_`
-/// prefix (e.g. `scint_scan_integrator` stays as-is, `2nd` -> `lib_2nd`).
-/// Returns `None` for the project root or reserved/built-in names.
-pub fn library_name_from_dir(dir: &Path) -> Option<String> {
-    let raw = dir.file_name()?.to_string_lossy().to_ascii_lowercase();
+/// Guess a logical library name from a raw name: lowercase, invalid
+/// identifier chars become `_`, a non-identifier start gets a `lib_`
+/// prefix, and reserved/built-in names are rejected. Shared by
+/// directory-derived and explicit `--lib-dir` names.
+pub fn sanitize_library_name(raw: &str) -> Option<String> {
     let mut name: String = raw
+        .to_ascii_lowercase()
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '_' {
@@ -445,18 +421,19 @@ pub fn library_name_from_dir(dir: &Path) -> Option<String> {
     if name.is_empty() {
         return None;
     }
-    if !name
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-    {
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
         name = format!("lib_{name}");
     }
-    // Reserved / built-in names are not user libraries.
     if matches!(name.as_str(), "work" | "std" | "ieee" | "ieee_proposed") {
         return None;
     }
     Some(name)
+}
+
+/// The same rule for a directory's last path component.
+pub fn library_name_from_dir(dir: &Path) -> Option<String> {
+    let raw = dir.file_name()?.to_string_lossy();
+    sanitize_library_name(&raw)
 }
 
 /// A "library root" (e.g. `$XILINX_VIVADO/data/vhdl/src`): each immediate
