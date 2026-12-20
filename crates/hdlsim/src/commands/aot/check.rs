@@ -13,8 +13,13 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
             return Err(format!("signal '{}' is a memory", sig.name));
         }
     }
-    if !flat.assigns.is_empty() {
-        return Err(format!("{} continuous assigns", flat.assigns.len()));
+    // Continuous assigns: only bare-signal LHS supported. The static
+    // schedule computation in assign.rs rejects cycles and complex LHS.
+    for a in &flat.assigns {
+        if !matches!(&a.lhs, Expr::Sig(_)) {
+            return Err("continuous assign with non-signal LHS".into());
+        }
+        check_expr(&a.rhs)?;
     }
     if !flat.functions.is_empty() {
         return Err(format!("{} functions", flat.functions.len()));

@@ -8,6 +8,7 @@ impl Codegen<'_> {
     pub fn emit_run_loop(&mut self) {
         let n_sig = self.flat.signals.len();
         let n_proc = self.flat.procs.len();
+        let has_assigns = !self.assign_schedule.is_empty();
         writeln!(self.out, "impl Sim {{").unwrap();
         writeln!(self.out, "    fn run(&mut self) {{").unwrap();
         writeln!(
@@ -21,6 +22,9 @@ impl Codegen<'_> {
         writeln!(self.out, "            if self.finished {{ break; }}").unwrap();
         writeln!(self.out).unwrap();
         self.emit_run_nba(n_sig);
+        if has_assigns {
+            self.emit_run_assigns(n_sig);
+        }
         self.emit_run_edge_sens();
         self.emit_run_edge_wait(n_proc);
         self.emit_run_update_prev(n_sig);
@@ -70,6 +74,24 @@ impl Codegen<'_> {
         )
         .unwrap();
         writeln!(self.out, "                    self.sig[i] = v;").unwrap();
+        writeln!(self.out, "                }}").unwrap();
+        writeln!(self.out, "            }}").unwrap();
+        writeln!(self.out).unwrap();
+    }
+
+    fn emit_run_assigns(&mut self, n_sig: usize) {
+        writeln!(self.out, "            for _ in 0..100 {{").unwrap();
+        writeln!(
+            self.out,
+            "                if !self.eval_assigns() {{ break; }}"
+        )
+        .unwrap();
+        writeln!(self.out, "                for i in 0..{n_sig} {{").unwrap();
+        writeln!(
+            self.out,
+            "                    self.sig_prev[i] = self.sig[i];"
+        )
+        .unwrap();
         writeln!(self.out, "                }}").unwrap();
         writeln!(self.out, "            }}").unwrap();
         writeln!(self.out).unwrap();

@@ -1,6 +1,7 @@
 //! Code generator core: the `Codegen` struct, design header, and the
 //! `Sim` struct emission.
 
+use super::assign::compute_schedule;
 use super::check::check_caps;
 use hdl_ir::elab::Flat;
 use hdl_ir::{EdgeKind, Stmt};
@@ -9,9 +10,12 @@ use std::fmt::Write as _;
 /// Generate a self-contained Rust binary simulating the design.
 pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
     check_caps(flat)?;
+    let schedule = compute_schedule(flat)
+        .ok_or_else(|| "continuous assign cycle or unclassifiable".to_string())?;
     let mut cg = Codegen {
         flat,
         out: String::new(),
+        assign_schedule: schedule,
     };
     cg.gen(top_name);
     Ok(cg.out)
@@ -20,6 +24,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
 pub struct Codegen<'a> {
     pub flat: &'a Flat,
     pub out: String,
+    pub assign_schedule: Vec<usize>,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.
@@ -44,6 +49,8 @@ impl Codegen<'_> {
         self.emit_header(top_name);
         self.emit_struct();
         self.emit_processes();
+        let schedule = self.assign_schedule.clone();
+        self.emit_assigns(&schedule);
         self.emit_run_loop();
         self.emit_main();
     }
