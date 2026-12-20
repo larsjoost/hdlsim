@@ -323,6 +323,11 @@ impl Codegen<'_> {
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
             Expr::Signed(e) => self.gen_expr(e),
+            Expr::ToInt(e) => {
+                let signed = super::check::expr_signed(self.flat, e);
+                self.gen_resize(e, 32, signed)
+            }
+            Expr::Resize { e, width, signed } => self.gen_resize(e, *width, *signed),
             Expr::Cond { c, t, e } => {
                 let cond = self.gen_expr(c);
                 let then = self.gen_expr(t);
