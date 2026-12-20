@@ -276,40 +276,12 @@ pub fn elaborate_with_opts(
                     // design with N dependency units re-walk and re-remap its
                     // whole instance tree N times (the umbrella design: 82
                     // passes, 104k process remaps for 2.7k flat processes).
-                    resolve_missing_instance_targets(design, resolver)?;
+                    resolve_targets::resolve_missing_instance_targets(design, resolver)?;
                     continue;
                 }
                 return Err(ElabError::top_unknown_unit(name, required_at));
             }
             Err(e) => return Err(e),
-        }
-    }
-}
-
-/// Resolve every instance target referenced by any module but absent from `design.modules`, repeating to a fixpoint (resolved modules bring their own instances). Resolution failures are skipped without aborting: the flatten re-reports any unit it actually reaches through the same `UnknownUnit` path as before, so only units that were never going to be instantiated lose their error.
-fn resolve_missing_instance_targets(
-    design: &mut Design,
-    resolver: &mut dyn UnitResolver,
-) -> Result<(), ElabError> {
-    loop {
-        let mut missing: Vec<String> = Vec::new();
-        for m in &design.modules {
-            for inst in &m.instances {
-                if find_instance_target(&design.modules, &inst.module).is_none()
-                    && !missing.iter().any(|n| n.eq_ignore_ascii_case(&inst.module))
-                {
-                    missing.push(inst.module.clone());
-                }
-            }
-        }
-        let mut any = false;
-        for name in &missing {
-            if resolver.resolve(design, name).map_err(ElabError::Message)? {
-                any = true;
-            }
-        }
-        if !any {
-            return Ok(());
         }
     }
 }
