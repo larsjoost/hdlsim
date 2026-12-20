@@ -312,6 +312,14 @@ impl<'a> Lower<'a> {
             args: vec![cons],
             shapes: Vec::new(),
         };
+        // A property nested in parens is the whole body — `(... |-> ...)`
+        // with no outer operator: recurse into the inner property.
+        if exprs.len() == 1 && exprs[0].kind() == SyntaxKind::ParenExpr {
+            let inner = real_children(exprs[0]);
+            if let Some(p) = inner.iter().find(|k| k.kind() == SyntaxKind::Property) {
+                return self.assert_body(p, env, edges);
+            }
+        }
         let body = match exprs.len() {
             1 => check(self.lower_expr(exprs[0], env)),
             2 => {
@@ -336,12 +344,70 @@ impl<'a> Lower<'a> {
                     }
                 }
             }
+            // `ante |-> ##N cons` (or `ante |=> ##N cons`): the cycle delay
+            // between the operators and the consequent is a literal count of
+            // clock edges — `##0` checks at the antecedent edge, `##1` at the
+            // next (IEEE 1800-2017 16.7). The delay literal is not a property
+            // operand; the consequent is checked after N clock waits.
+            3 if self.is_cycle_delay(prop_node, exprs[1]) => {
+                self.delayed_check_body(&exprs, env, edges)
+            }
             _ => {
                 self.err(prop_node.span(), "malformed property expression");
                 return None;
             }
         };
         Some(body)
+    }
+
+    /// Is `mid` the cycle-delay count of an `##N` between the property
+    /// operators and the consequent — a literal following the `##` puncts?
+    /// The `##N` cycle-delay form: `ante |-> ##N cons` lowers to `if ante`,
+    /// then N clock waits, then the consequent check (`##0` = the antecedent
+    /// edge, matching `|->`). See [`Self::assert_body`].
+    fn delayed_check_body(
+        &mut self,
+        exprs: &[&SyntaxNode],
+        env: &HashMap<String, Value>,
+        edges: Vec<Edge>,
+    ) -> Stmt {
+        let ante = self.lower_expr(exprs[0], env);
+        let cons = self.lower_expr(exprs[2], env);
+        let n = crate::verilog_lower::const_eval::const_eval(&self.lower_expr(exprs[1], env), env)
+            .and_then(|v| v.to_u64())
+            .unwrap_or(1);
+        let mut body = Stmt::SysCall {
+            name: "sva_assert".to_string(),
+            args: vec![cons],
+            shapes: Vec::new(),
+        };
+        for _ in 0..n {
+            body = Stmt::Wait {
+                sens: edges.clone(),
+                body: Box::new(body),
+            };
+        }
+        Stmt::If {
+            cond: ante,
+            then: Box::new(if n == 0 {
+                body
+            } else {
+                Stmt::Block(vec![body])
+            }),
+            els: None,
+        }
+    }
+
+    fn is_cycle_delay(&self, prop_node: &SyntaxNode, mid: &SyntaxNode) -> bool {
+        if mid.kind() != SyntaxKind::Literal {
+            return false;
+        }
+        let pk = real_children(prop_node);
+        let Some(mid_pos) = pk.iter().position(|k| k.span() == mid.span()) else {
+            return false;
+        };
+        // `##` immediately before the count, and the implication op before it.
+        mid_pos >= 3 && self.text(&pk[mid_pos - 1]) == "#" && self.text(&pk[mid_pos - 2]) == "#"
     }
 
     pub(super) fn lower_param(

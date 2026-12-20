@@ -414,20 +414,23 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// `base +: width` = `base[width-1 + base : base]`;
-    /// `base -: width` = `base[base : base - (width-1)]`.
+    /// `base[lo +: width]` selects bits `[lo+width-1 : lo]`;
+    /// `base[hi -: width]` selects bits `[hi : hi-(width-1)]`
+    /// (IEEE 1364-2005 4.2.1). The node wraps the base object like a
+    /// PartSelect: base, the in-bracket base expression, then the width.
     fn lower_indexed_part_select(&mut self, e: &SyntaxNode, env: &HashMap<String, Value>) -> Expr {
         let kids = real_children(e);
         let exprs: Vec<&SyntaxNode> = kids.iter().filter(|k| is_expr_node(k.kind())).collect();
-        if exprs.len() != 2 {
+        if exprs.len() != 3 {
             return Expr::Lit(Value::x(1));
         }
         let plus = e
             .children()
             .any(|c| c.kind() == SyntaxKind::Punct && self.db.span_text(c.span()) == "+");
         let one = Expr::Lit(parse_int_literal("1").unwrap_or(Value::x(32)));
-        let base = self.lower_expr(exprs[0], env);
-        let width = self.lower_expr(exprs[1], env);
+        let obj = self.lower_expr(exprs[0], env);
+        let lo = self.lower_expr(exprs[1], env);
+        let width = self.lower_expr(exprs[2], env);
         let span = Expr::Bin {
             op: BinOp::Sub,
             l: Box::new(width),
@@ -435,21 +438,21 @@ impl<'a> Lower<'a> {
         };
         if plus {
             Expr::Sel {
-                e: Box::new(base.clone()),
+                e: Box::new(obj),
                 msb: Box::new(Expr::Bin {
                     op: BinOp::Add,
-                    l: Box::new(base.clone()),
+                    l: Box::new(lo.clone()),
                     r: Box::new(span),
                 }),
-                lsb: Box::new(base),
+                lsb: Box::new(lo),
             }
         } else {
             Expr::Sel {
-                e: Box::new(base.clone()),
-                msb: Box::new(base.clone()),
+                e: Box::new(obj),
+                msb: Box::new(lo.clone()),
                 lsb: Box::new(Expr::Bin {
                     op: BinOp::Sub,
-                    l: Box::new(base),
+                    l: Box::new(lo),
                     r: Box::new(span),
                 }),
             }

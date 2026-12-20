@@ -5,9 +5,13 @@
 //! lowerer turns assert-properties into checked always-processes.
 
 use crate::kinds::SyntaxKind;
+use crate::token::TokenKind;
 
 impl super::Parser<'_> {
-    /// `assert|assume|cover property (@(sens) prop);` module item (SVA-lite).
+    /// `assert|assume|cover property (@(sens) prop);` module item (SVA-lite),
+    /// or a reference to a named property: `assume property (p_name) else ...;`
+    /// (the named form is an annotation — it is parsed and skipped, like the
+    /// inline assume/cover).
     pub(super) fn parse_sva_property(&mut self, kw: &str) {
         let kind = match kw {
             "assert" => SyntaxKind::AssertProperty,
@@ -24,11 +28,17 @@ impl super::Parser<'_> {
         }
         if self.eat_punct('@') {
             self.parse_sens_list();
+            self.parse_property();
+            self.expect_punct(')', "to close the property");
+        } else if self.peek().kind == crate::token::TokenKind::Ident {
+            // Named property instance: `assume property (p_reset_handshake)`.
+            self.builder.start_node(SyntaxKind::Name);
+            self.bump();
+            self.builder.finish_node();
+            self.expect_punct(')', "to close the property");
         } else {
             self.error_here("SVA-lite property needs a clocking event, e.g. `@(posedge clk)`");
         }
-        self.parse_property();
-        self.expect_punct(')', "to close the property");
         // Optional action block: `assert property (p) else $error(...);` —
         // the else statement consumes its own `;`.
         if self.eat_kw("else") {
@@ -47,8 +57,20 @@ impl super::Parser<'_> {
     pub(super) fn parse_property(&mut self) {
         self.builder.start_node(SyntaxKind::Property);
         let mark = self.builder.mark();
-        self.parse_unary();
-        self.parse_binops(mark, 7);
+        // A parenthesized nested property — `(a |-> b)` — opens a property,
+        // not an expression: `|->`/`|=>` are not expression operators, so a
+        // paren group containing an implication must be parsed recursively
+        // (IEEE 1800-2017 16.4: property_expr ::= '(' property_expr ')').
+        if self.at_punct('(') && self.paren_contains_imp() {
+            self.builder.start_node_at(mark, SyntaxKind::ParenExpr);
+            self.bump(); // (
+            self.parse_property();
+            self.expect_punct(')', "to close the parenthesized property");
+            self.builder.finish_node();
+        } else {
+            self.parse_unary();
+            self.parse_binops(mark, 7);
+        }
         let imp = if self.at_punct('|') && self.peek2_text() == "-" && self.peek3_text() == ">" {
             Some("|->")
         } else if self.at_punct('|') && self.peek2_text() == "=" && self.peek3_text() == ">" {
@@ -57,41 +79,137 @@ impl super::Parser<'_> {
             None
         };
         if imp.is_some() {
-            self.bump(); // |
-            self.bump(); // - or =
-            self.bump(); // >
-                         // Cycle delay: `##N` or `##[N:M]` (N may be an expression).
-            if self.at_punct('#') && self.peek2_text() == "#" {
-                self.bump();
-                self.bump();
-                if self.eat_punct('[') {
-                    self.parse_expression();
-                    if self.eat_punct(':') {
-                        self.parse_expression();
-                    }
-                    self.expect_punct(']', "to close the cycle-delay range");
-                } else {
-                    self.parse_unary();
-                }
-            }
-            let mark2 = self.builder.mark();
-            self.parse_unary();
-            self.parse_binops(mark2, 7);
-            // Sequence repetition: `[*N]`, `[*N:M]`, `[*]`, `[+]`.
-            if self.at_punct('[') && self.peek2_text() == "*" {
-                self.bump();
-                self.bump();
-                if !self.at_punct(']') {
-                    self.parse_expression();
-                    if self.eat_punct(':') {
-                        self.parse_expression();
-                    }
-                }
-                self.expect_punct(']', "to close the repetition range");
-            }
+            self.parse_implication();
         } else {
             // Plain boolean property: allow the remaining top-level `|`.
             self.parse_binops(mark, 6);
+        }
+        self.builder.finish_node();
+    }
+
+    /// After `|->`/`|=>` is consumed as a plain `|`/`-`/`=`/`>` punct run:
+    /// the optional cycle delay (`##N` / `##[N:M]`), the consequent, and its
+    /// optional sequence repetition (`[*N]` / `[*N:M]` / `[*]`).
+    fn parse_implication(&mut self) {
+        self.bump(); // |
+        self.bump(); // - or =
+        self.bump(); // >
+                     // Cycle delay: `##N` or `##[N:M]` (N may be an expression).
+        if self.at_punct('#') && self.peek2_text() == "#" {
+            self.bump();
+            self.bump();
+            if self.eat_punct('[') {
+                self.parse_expression();
+                if self.eat_punct(':') {
+                    self.parse_expression();
+                }
+                self.expect_punct(']', "to close the cycle-delay range");
+            } else {
+                self.parse_unary();
+            }
+        }
+        let mark2 = self.builder.mark();
+        self.parse_unary();
+        self.parse_binops(mark2, 7);
+        // Sequence repetition: `[*N]`, `[*N:M]`, `[*]`, `[+]`.
+        if self.at_punct('[') && self.peek2_text() == "*" {
+            self.bump();
+            self.bump();
+            if !self.at_punct(']') {
+                self.parse_expression();
+                if self.eat_punct(':') {
+                    self.parse_expression();
+                }
+            }
+            self.expect_punct(']', "to close the repetition range");
+        }
+    }
+
+    /// Does the paren group starting at the current `(` hold an implication
+    /// operator (`|->` / `|=>`) at its own level? Then the group is a nested
+    /// property, which the plain expression grammar cannot parse. The scan
+    /// tracks paren/bracket depth; a bare `| - >` sequence inside a group
+    /// (`a | -b > c`) would misfire, which no legal property does.
+    fn paren_contains_imp(&self) -> bool {
+        // self.pos may sit on trivia before the `(` — anchor on the token
+        // at_punct matched, then scan from the one after it.
+        let open = self.skip_trivia_from(self.pos);
+        let mut i = self.skip_trivia_from(open + 1);
+        let mut depth = 0usize;
+        while i < self.tokens.len() {
+            let t = &self.tokens[i];
+            i += 1;
+            if t.kind != TokenKind::Punct {
+                continue;
+            }
+            let text = &self.src.text()[t.span.start as usize..t.span.end as usize];
+            match text {
+                "(" | "[" => depth += 1,
+                ")" => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                "]" => depth = depth.saturating_sub(1),
+                "|" => {
+                    let mut j = i;
+                    let mut nxt = Vec::new();
+                    while nxt.len() < 2 && j < self.tokens.len() {
+                        let tk = &self.tokens[j];
+                        if tk.kind == TokenKind::Punct {
+                            nxt.push(
+                                self.src.text()[tk.span.start as usize..tk.span.end as usize]
+                                    .to_string(),
+                            );
+                        }
+                        j += 1;
+                    }
+                    if nxt.len() >= 2 && nxt[0] == "-" && nxt[1] == ">"
+                        || nxt.len() >= 2 && nxt[0] == "=" && nxt[1] == ">"
+                    {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// A named property declaration (IEEE 1800-2017 16.6):
+    /// `property name [(ports)]; [@(clocking)] spec ; endproperty [: label]`.
+    /// Parsed as an annotation item — the lowerer drops it; properties are
+    /// referenced by name from `assert/assume/cover property (name)`, which
+    /// are annotations too.
+    pub(super) fn parse_property_decl(&mut self) {
+        self.builder.start_node(SyntaxKind::PropertyDecl);
+        self.bump(); // `property`
+        if self.peek().kind == crate::token::TokenKind::Ident {
+            self.bump_name_node();
+        } else {
+            self.error_here("expected property name");
+        }
+        // Optional formal port list: unsupported (raw-skipped), vendor
+        // properties in scope are argument-free.
+        if self.eat_punct('(') {
+            while !self.at_punct(')') && self.peek().kind != crate::token::TokenKind::Eof {
+                self.bump();
+            }
+            self.expect_punct(')', "to close the property port list");
+        }
+        self.expect_punct(';', "after the property header");
+        if self.eat_punct('@') {
+            self.parse_sens_list();
+        }
+        self.parse_property();
+        self.expect_punct(';', "after the property spec");
+        if self.eat_kw("endproperty") {
+            if self.eat_punct(':') && self.peek().kind == crate::token::TokenKind::Ident {
+                self.bump();
+            }
+        } else {
+            self.error_here("expected `endproperty`");
         }
         self.builder.finish_node();
     }

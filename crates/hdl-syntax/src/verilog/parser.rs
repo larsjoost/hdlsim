@@ -385,56 +385,10 @@ impl<'a> Parser<'a> {
             if self.at_punct(')') || self.peek().kind == TokenKind::Eof {
                 break;
             }
-            self.parse_port();
+            self.parse_ansi_port();
             if !self.eat_punct(',') {
                 break;
             }
-        }
-        self.builder.finish_node();
-    }
-
-    /// One ANSI port: `[input|output|inout] [wire|reg|logic] [signed] [range] name`
-    /// or a plain name (non-ANSI).
-    fn parse_port(&mut self) {
-        self.builder.start_node(SyntaxKind::Port);
-        // Direction / type / range keywords come first, in any subset.
-        loop {
-            if self.at_kw("input")
-                || self.at_kw("output")
-                || self.at_kw("inout")
-                || self.at_kw("wire")
-                || self.at_kw("reg")
-                || self.at_kw("logic")
-                || self.at_kw("signed")
-                || self.at_kw("unsigned")
-                || self.at_kw("ref")
-                || self.at_kw("bit")
-                || self.at_kw("byte")
-                || self.at_kw("shortint")
-                || self.at_kw("int")
-                || self.at_kw("longint")
-                || self.at_kw("integer")
-                || self.at_kw("real")
-                || self.at_kw("time")
-                || self.at_kw("string")
-                || self.at_kw("chandle")
-            {
-                self.bump();
-            } else {
-                break;
-            }
-        }
-        // Optional user type name: `input data_t d_i` / `input data_t [7:0] d_i`.
-        if self.peek().kind == TokenKind::Ident
-            && (self.peek2().kind == TokenKind::Ident || self.peek2_text() == "[")
-        {
-            self.bump();
-        }
-        self.parse_optional_range();
-        if self.peek().kind == TokenKind::Ident {
-            self.bump_name_node();
-        } else {
-            self.error_here("expected port name");
         }
         self.builder.finish_node();
     }
@@ -649,6 +603,7 @@ impl<'a> Parser<'a> {
             "defparam" => self.parse_defparam(),
             "typedef" => self.parse_typedef(),
             "enum" => self.parse_enum_decl(),
+            "modport" => self.parse_modport_decl(),
             "class" => self.parse_class(),
             "import" => self.parse_import(false),
             "export" => self.parse_import(true),
@@ -657,10 +612,15 @@ impl<'a> Parser<'a> {
             // `for (...) ...`, `case (...) ...`, `begin : name ... end`.
             "if" | "for" | "case" | "casez" | "casex" | "begin" => self.parse_gen_item(),
             "assert" | "assume" | "cover" => self.parse_sva_property(text),
+            "property" => self.parse_property_decl(),
             // `endmodule` here means the enclosing construct was never
             // closed — report and skip so no loop can spin on it.
             "endmodule" => {
                 self.error_here("unexpected `endmodule`");
+                self.bump();
+            }
+            "endproperty" => {
+                self.error_here("unexpected `endproperty`");
                 self.bump();
             }
             // A known UDP name opens a primitive instantiation, which shares
