@@ -77,11 +77,25 @@ impl Codegen<'_> {
     /// Emit a $display/$error call. Prints raw u64 values space-separated.
     fn emit_display(&mut self, args: &[Expr], is_error: bool, pad: &str) {
         let macro_name = if is_error { "eprintln" } else { "println" };
-        let value_args: Vec<&Expr> = args
-            .iter()
-            .filter(|a| !matches!(a, Expr::Lit(v) if v.width() > 64))
-            .collect();
-        let parts: Vec<String> = value_args.iter().map(|a| self.gen_expr(a)).collect();
+        if let Some((rust_fmt, arg_offset)) = super::fmt::detect_format(args) {
+            let parts: Vec<String> = args[arg_offset..]
+                .iter()
+                .map(|a| self.gen_expr(a))
+                .collect();
+            if parts.is_empty() {
+                writeln!(self.out, "{pad}{macro_name}!(\"{rust_fmt}\");").unwrap();
+            } else {
+                writeln!(
+                    self.out,
+                    "{pad}{macro_name}!(\"{rust_fmt}\", {});",
+                    parts.join(", ")
+                )
+                .unwrap();
+            }
+            return;
+        }
+        // No format string: print args space-separated.
+        let parts: Vec<String> = args.iter().map(|a| self.gen_expr(a)).collect();
         if parts.is_empty() {
             writeln!(self.out, "{pad}{macro_name}!(\"\");").unwrap();
         } else {
