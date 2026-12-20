@@ -21,7 +21,10 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
     check_caps(flat)?;
     let schedule = compute_schedule(flat)
         .ok_or_else(|| "continuous assign cycle or unclassifiable".to_string())?;
-    let max_width = flat.signals.iter().map(|s| s.width).max().unwrap_or(1);
+    let max_width = super::expr::max_design_width(flat);
+    if max_width > 128 {
+        return Err(format!("expression width {max_width} (>128)"));
+    }
     let ty = if max_width <= 64 { "u64" } else { "u128" };
     let max_wait_edges = compute_max_wait_edges(flat);
     let clock = detect_clock(flat);
@@ -78,8 +81,8 @@ pub struct Codegen<'a> {
     pub flat: &'a Flat,
     pub out: String,
     pub assign_schedule: Vec<usize>,
-    /// Integer type for signal values: "u64" when all signals fit,
-    /// "u128" when any signal is wider.
+    /// Integer type for signal values, sized for the widest signal or
+    /// intermediate expression.
     pub ty: &'static str,
     /// Maximum number of edges in any single Wait statement. Used to
     /// size the fixed wait-edge array (avoids Vec heap allocation).
@@ -133,39 +136,74 @@ impl Codegen<'_> {
         self.emit_main();
     }
 
-    /// Emit the hdl_div/hdl_rem helpers when any expression divides.
-    /// Division by zero prints an error and stops the sim with exit code
-    /// 1, mirroring the interpreter's math fault. Emitted after all
-    /// expression codegen so the uses_divrem flag is fully settled.
+    /// Emit division helpers after expression codegen settles uses_divrem.
+    /// Division by zero stops the sim with exit code 1; signed variants
+    /// use i128 operands and divisor-signed modulo semantics.
     fn emit_math_helpers(&mut self) {
         if !self.uses_divrem.get() {
             return;
         }
         let ty = self.ty;
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
-        for (name, op) in [("hdl_div", "/"), ("hdl_rem", "%")] {
-            writeln!(
-                self.out,
-                "    fn {name}(&mut self, a: {ty}, b: {ty}) -> {ty} {{"
-            )
-            .expect("write to String is infallible");
-            writeln!(self.out, "        if b == 0 {{").expect("write to String is infallible");
-            writeln!(
-                self.out,
-                "            eprintln!(\"error: integer division by zero at t={{}}fs — simulation stopped\", self.time);"
-            )
-            .expect("write to String is infallible");
-            writeln!(self.out, "            self.exit_code = 1;")
-                .expect("write to String is infallible");
-            writeln!(self.out, "            self.finished = true;")
-                .expect("write to String is infallible");
-            writeln!(self.out, "            0").expect("write to String is infallible");
-            writeln!(self.out, "        }} else {{ a {op} b }}")
-                .expect("write to String is infallible");
-            writeln!(self.out, "    }}").expect("write to String is infallible");
+        self.emit_div_fault();
+        for (name, arg_ty, body) in [
+            ("hdl_div", ty, "a / b"),
+            ("hdl_rem", ty, "a % b"),
+            ("hdl_sdiv", "i128", "a / b"),
+            ("hdl_srem", "i128", "a % b"),
+        ] {
+            self.emit_div_helper(name, arg_ty, body);
         }
+        self.emit_signed_mod_helper();
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
+    }
+
+    fn emit_div_fault(&mut self) {
+        writeln!(self.out, "    fn div_fault(&mut self) {{")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        eprintln!(\"error: integer division by zero at t={{}}fs — simulation stopped\", self.time);"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        self.exit_code = 1;").expect("write to String is infallible");
+        writeln!(self.out, "        self.finished = true;").expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
+    }
+
+    fn emit_div_helper(&mut self, name: &str, arg_ty: &str, body: &str) {
+        writeln!(
+            self.out,
+            "    fn {name}(&mut self, a: {arg_ty}, b: {arg_ty}) -> {arg_ty} {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        if b == 0 {{ self.div_fault(); 0 }} else {{ {body} }}"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
+    }
+
+    fn emit_signed_mod_helper(&mut self) {
+        writeln!(
+            self.out,
+            "    fn hdl_smod(&mut self, a: i128, b: i128) -> i128 {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        if b == 0 {{ self.div_fault(); return 0; }}"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        let r = a % b;").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        if r != 0 && ((r < 0) != (b < 0)) {{ r + b }} else {{ r }}"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
     }
 
     fn emit_header(&mut self, top_name: &str) {

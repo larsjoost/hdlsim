@@ -19,37 +19,37 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
     }
     // Continuous assigns: bare-signal or part-select LHS supported.
     for a in &flat.assigns {
-        check_lhs(&a.lhs)?;
-        check_expr(&a.rhs)?;
+        check_lhs(flat, &a.lhs)?;
+        check_expr(flat, &a.rhs)?;
     }
     // Note: std-package functions (rising_edge, to_integer, …) are inlined
     // by the lowerer into dedicated Expr nodes, so flat.functions is often
     // non-empty even when no Call node remains. Actual calls are rejected
     // by check_expr's catch-all, so no blanket functions check here.
     for (i, proc) in flat.procs.iter().enumerate() {
-        check_stmt(&proc.body).map_err(|r| format!("process {i}: {r}"))?;
+        check_stmt(flat, &proc.body).map_err(|r| format!("process {i}: {r}"))?;
     }
     Ok(())
 }
 
-fn check_stmt(s: &Stmt) -> Result<(), String> {
+fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
     match s {
-        Stmt::Spanned { inner, .. } => check_stmt(inner),
+        Stmt::Spanned { inner, .. } => check_stmt(flat, inner),
         Stmt::Block(ss) => {
             for s in ss {
-                check_stmt(s)?;
+                check_stmt(flat, s)?;
             }
             Ok(())
         }
         Stmt::Assign { lhs, rhs, .. } => {
-            check_lhs(lhs)?;
-            check_expr(rhs)
+            check_lhs(flat, lhs)?;
+            check_expr(flat, rhs)
         }
         Stmt::If { cond, then, els } => {
-            check_expr(cond)?;
-            check_stmt(then)?;
+            check_expr(flat, cond)?;
+            check_stmt(flat, then)?;
             if let Some(e) = els {
-                check_stmt(e)?;
+                check_stmt(flat, e)?;
             }
             Ok(())
         }
@@ -58,22 +58,22 @@ fn check_stmt(s: &Stmt) -> Result<(), String> {
             items,
             default,
             matching,
-        } => check_case(expr, items, default.as_deref(), *matching),
-        Stmt::Delay { stmt, .. } => check_stmt(stmt),
-        Stmt::Wait { sens, body } => check_wait(sens, body),
+        } => check_case(flat, expr, items, default.as_deref(), *matching),
+        Stmt::Delay { stmt, .. } => check_stmt(flat, stmt),
+        Stmt::Wait { sens, body } => check_wait(flat, sens, body),
         Stmt::Repeat { count, body } => {
-            check_expr(count)?;
-            check_stmt(body)
+            check_expr(flat, count)?;
+            check_stmt(flat, body)
         }
         Stmt::For {
             init,
             cond,
             step,
             body,
-        } => check_for(init, cond, step, body),
+        } => check_for(flat, init, cond, step, body),
         Stmt::Break { depth } => check_loop_depth(*depth, "break"),
         Stmt::Continue { depth } => check_loop_depth(*depth, "continue"),
-        Stmt::SysCall { name, args, .. } => check_syscall(name, args),
+        Stmt::SysCall { name, args, .. } => check_syscall(flat, name, args),
         Stmt::Null => Ok(()),
         _ => Err("unsupported statement".into()),
     }
@@ -86,23 +86,23 @@ fn check_loop_depth(depth: u32, keyword: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_wait(sens: &[hdl_ir::Edge], body: &Stmt) -> Result<(), String> {
+fn check_wait(flat: &Flat, sens: &[hdl_ir::Edge], body: &Stmt) -> Result<(), String> {
     for e in sens {
         if e.iff.is_some() {
             return Err("edge iff".into());
         }
     }
-    check_stmt(body)
+    check_stmt(flat, body)
 }
 
-fn check_syscall(name: &str, args: &[Expr]) -> Result<(), String> {
+fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     match name {
         "display" | "write" | "finish" | "error" | "fatal" | "warning" | "info" | "stop"
         | "assert" | "$env_finish" => {}
         _ => return Err(format!("syscall '{name}'")),
     }
     for a in args {
-        check_expr(a)?;
+        check_expr(flat, a)?;
     }
     Ok(())
 }
@@ -140,6 +140,26 @@ fn check_binop(op: BinOp) -> Result<(), String> {
     }
 }
 
+fn check_signed_binop(op: BinOp) -> Result<(), String> {
+    match op {
+        BinOp::Add
+        | BinOp::Sub
+        | BinOp::Mul
+        | BinOp::Div
+        | BinOp::Mod
+        | BinOp::Rem
+        | BinOp::Lt
+        | BinOp::Le
+        | BinOp::Gt
+        | BinOp::Ge
+        | BinOp::Eq
+        | BinOp::Ne
+        | BinOp::EqStrict
+        | BinOp::NeStrict => Ok(()),
+        _ => Err(format!("signed binop '{op:?}'")),
+    }
+}
+
 /// Unary operators the AOT codegen emits (see check_binop for why).
 fn check_unop(op: UnOp) -> Result<(), String> {
     match op {
@@ -157,43 +177,68 @@ fn check_unop(op: UnOp) -> Result<(), String> {
     }
 }
 
-fn check_expr(e: &Expr) -> Result<(), String> {
+fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
     match e {
         Expr::Lit(_) | Expr::Sig(_) => Ok(()),
         Expr::Un { op, e } => {
             check_unop(*op)?;
-            check_expr(e)
+            check_expr(flat, e)
         }
         Expr::Bin { op, l, r } => {
             check_binop(*op)?;
-            check_expr(l)?;
-            check_expr(r)
+            if expr_signed(flat, l) || expr_signed(flat, r) {
+                check_signed_binop(*op)?;
+            }
+            check_expr(flat, l)?;
+            check_expr(flat, r)
         }
+        Expr::Signed(e) => check_expr(flat, e),
         Expr::Cond { c, t, e } => {
-            check_expr(c)?;
-            check_expr(t)?;
-            check_expr(e)
+            check_expr(flat, c)?;
+            check_expr(flat, t)?;
+            check_expr(flat, e)
         }
         Expr::Concat(parts) => {
             for p in parts {
-                check_expr(p)?;
+                check_expr(flat, p)?;
             }
             Ok(())
         }
         Expr::Sel { e, msb, lsb } => {
-            check_expr(e)?;
+            check_expr(flat, e)?;
             check_const_expr(msb)?;
             check_const_expr(lsb)
         }
         Expr::Idx { e, i } => {
-            check_expr(e)?;
-            check_expr(i)
+            check_expr(flat, e)?;
+            check_expr(flat, i)
         }
         Expr::Replicate { count, e } => {
             check_const_expr(count)?;
-            check_expr(e)
+            check_expr(flat, e)
         }
         _ => Err("unsupported expr".into()),
+    }
+}
+
+pub(super) fn expr_signed(flat: &Flat, e: &Expr) -> bool {
+    match e {
+        Expr::Signed(_) => true,
+        Expr::Sig(s) => flat.signals[*s as usize].signed,
+        Expr::Un { e, .. } => expr_signed(flat, e),
+        Expr::Bin { op, l, r } => {
+            if matches!(
+                op,
+                BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
+            ) {
+                expr_signed(flat, l)
+            } else {
+                expr_signed(flat, l) && expr_signed(flat, r)
+            }
+        }
+        Expr::Resize { signed, e, .. } => *signed || expr_signed(flat, e),
+        Expr::Stream { e, .. } => expr_signed(flat, e),
+        _ => false,
     }
 }
 
@@ -214,21 +259,21 @@ fn check_const_expr(e: &Expr) -> Result<(), String> {
 
 /// Check that an LHS expression is supported: bare signal, part-select,
 /// bit-select, or concatenation of those.
-fn check_lhs(e: &Expr) -> Result<(), String> {
+fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
     match e {
         Expr::Sig(_) => Ok(()),
         Expr::Sel { e, msb, lsb } => {
-            check_lhs(e)?;
+            check_lhs(flat, e)?;
             check_const_expr(msb)?;
             check_const_expr(lsb)
         }
         Expr::Idx { e, i } => {
-            check_lhs(e)?;
-            check_expr(i)
+            check_lhs(flat, e)?;
+            check_expr(flat, i)
         }
         Expr::Concat(parts) => {
             for p in parts {
-                check_lhs(p)?;
+                check_lhs(flat, p)?;
             }
             Ok(())
         }
@@ -237,18 +282,25 @@ fn check_lhs(e: &Expr) -> Result<(), String> {
 }
 
 /// Check a For loop: no suspensions in body, all parts supported.
-fn check_for(init: &Stmt, cond: &Expr, step: &Stmt, body: &Stmt) -> Result<(), String> {
+fn check_for(
+    flat: &Flat,
+    init: &Stmt,
+    cond: &Expr,
+    step: &Stmt,
+    body: &Stmt,
+) -> Result<(), String> {
     if has_suspension(body) {
         return Err("for body with suspension".into());
     }
-    check_stmt(init)?;
-    check_expr(cond)?;
-    check_stmt(step)?;
-    check_stmt(body)
+    check_stmt(flat, init)?;
+    check_expr(flat, cond)?;
+    check_stmt(flat, step)?;
+    check_stmt(flat, body)
 }
 
 /// Check a Case statement: constant conditions, no suspensions in bodies.
 fn check_case(
+    flat: &Flat,
     expr: &Expr,
     items: &[(Vec<Expr>, Stmt)],
     default: Option<&Stmt>,
@@ -257,7 +309,7 @@ fn check_case(
     if matching {
         return Err("matching case (case?)".into());
     }
-    check_expr(expr)?;
+    check_expr(flat, expr)?;
     for (conds, body) in items {
         for c in conds {
             check_const_expr(c)?;
@@ -265,13 +317,13 @@ fn check_case(
         if has_suspension(body) {
             return Err("case body with suspension".into());
         }
-        check_stmt(body)?;
+        check_stmt(flat, body)?;
     }
     if let Some(d) = default {
         if has_suspension(d) {
             return Err("case default with suspension".into());
         }
-        check_stmt(d)?;
+        check_stmt(flat, d)?;
     }
     Ok(())
 }

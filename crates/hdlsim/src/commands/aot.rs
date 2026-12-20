@@ -15,6 +15,7 @@ mod check;
 mod clockdetect;
 mod clockgen;
 mod codegen;
+mod expr;
 mod fmt;
 mod lhs;
 mod normalize;
