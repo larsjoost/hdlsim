@@ -29,13 +29,16 @@ for naming \u{2014} they are often stale copy-paste.\n\
 \n\
 Vendor library roots (--lib-root, or $HDLSIM_XILINX_LIBS / $XILINX_VIVADO and\n\
 $XILINX_HLS `data/vhdl/src`) are persisted as absolute `name = path` lines, so\n\
-e.g. Xilinx unisim/unimacro/secureip resolve without manual -L flags.\n\
+e.g. Xilinx unisim/unimacro/secureip resolve without manual -L flags. Xilinx\n\
+XPM macros are SystemVerilog-only and sit one level down, under\n\
+`data/ip/xpm/<family>/hdl` (xpm_cdc, xpm_fifo, xpm_memory) - pass\n\
+`--lib-root $XILINX_VIVADO/data/ip/xpm` to map each family as well.\n\
 \n\
 Examples:\n  \
   hdlsim init                          # write ./hdlsim.ini\n  \
   hdlsim init --progress               # show scan progress on stderr\n  \
   hdlsim init --root ~/proj --force    # scan another tree, overwrite\n  \
-  hdlsim init --lib-root $XILINX_VIVADO/data/vhdl/src"
+  hdlsim init --lib-root $XILINX_VIVADO/data/vhdl/src --lib-root $XILINX_VIVADO/data/ip/xpm"
 )]
 struct InitArgs {
     /// Overwrite an existing hdlsim.ini.
