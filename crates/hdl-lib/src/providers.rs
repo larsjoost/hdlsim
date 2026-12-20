@@ -121,13 +121,13 @@ impl DirProvider {
         }
     }
 
-    /// A mixed-language library directory (`*.v`, `*.sv`, `*.vhd`, `*.vhdl`)
-    /// — what `-L name=path` and `hdlsim.ini` mappings create.
+    /// A mixed-language library directory (all HDL extensions, `.svh` incl.)
+    /// for `-L name=path` and `hdlsim.ini` mappings.
     pub fn mixed(name: &str, path: &Path) -> DirProvider {
         DirProvider {
             name: name.to_string(),
             path: path.to_path_buf(),
-            extensions: vec!["v", "sv", "vhd", "vhdl"],
+            extensions: vec!["v", "sv", "svh", "vhd", "vhdl"],
         }
     }
 }
@@ -202,12 +202,16 @@ fn walk_paths(
 
 /// Walk `dir` recursively for source file paths of any known extension
 /// (skipping hidden dirs, `target`, `node_modules`) without parsing them;
-/// `on_dir` fires after each directory with (dir, files found so far), so
-/// callers can render progress.
+/// `on_dir` fires after each directory with (dir, files so far) for progress.
 pub fn walk_source_files_with(dir: &Path, on_dir: impl FnMut(&Path, usize)) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut on_dir = on_dir;
-    walk_paths(dir, &["v", "sv", "vhd", "vhdl"], &mut out, &mut on_dir);
+    walk_paths(
+        dir,
+        &["v", "sv", "svh", "vhd", "vhdl"],
+        &mut out,
+        &mut on_dir,
+    );
     out
 }
 
@@ -258,7 +262,7 @@ pub fn walk_sources(dir: &Path) -> Vec<(String, PathBuf)> {
 /// unit *body* (e.g. `package body p;`) — declaration files win on conflicts.
 pub fn walk_sources_tagged(dir: &Path) -> Vec<(String, PathBuf, bool)> {
     let mut out = Vec::new();
-    walk_tagged(dir, &["v", "sv", "vhd", "vhdl"], &mut out);
+    walk_tagged(dir, &["v", "sv", "svh", "vhd", "vhdl"], &mut out);
     out
 }
 
@@ -339,7 +343,7 @@ pub fn units_in_text_tagged(lang: Language, path: &Path, text: &str) -> Vec<(Str
     parsed
         .root
         .children()
-        .filter(|c| c.kind() == SyntaxKind::Module)
+        .filter(|c| c.kind() == SyntaxKind::Module || c.kind() == SyntaxKind::Interface)
         .filter_map(|m| m.children().find(|c| c.kind() == SyntaxKind::Name))
         .map(|n| (db.span_text(n.span()).trim().to_string(), false))
         .collect()

@@ -107,6 +107,7 @@ impl<'a> Lower<'a> {
                 self.lower_iface_port(module, &iface, &name);
                 return;
             }
+            self.missing_ifaces.push(tn.clone());
         }
         let id = module.signals.len() as SigId;
         module.signals.push(SignalIr {
@@ -307,8 +308,12 @@ impl<'a> Lower<'a> {
             .collect();
         if exprs.len() == 2 {
             if let (Some(a), Some(b)) = (self.ce(&exprs[0], env), self.ce(&exprs[1], env)) {
-                if let (Some(a), Some(b)) = (a.to_u64(), b.to_u64()) {
-                    return (a as i64 - b as i64).unsigned_abs() as usize + 1;
+                if let (Some(a), Some(b)) = (a.to_i64(), b.to_i64()) {
+                    // Bounds are signed int expressions (IEEE 1800-2017
+                    // 7.4.2): vendor interfaces write `[W-1:0]` with W = 0,
+                    // and the bound folds to −1, not 2^32−1. Questa pins
+                    // `logic [-1:0]` as a 2-bit vector.
+                    return a.abs_diff(b) as usize + 1;
                 }
             }
         } else if exprs.len() == 1 {

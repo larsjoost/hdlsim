@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use super::{is_stmt_node, real_children, type_kw_width, Lower};
+use super::{is_expr_node, is_stmt_node, real_children, type_kw_width, Lower};
 use crate::ir::{ArgMode, FormalClass, FuncIr, SigId, SigKind, SignalIr, Stmt};
 use crate::value::Value;
 use hdl_syntax::cst::SyntaxNode;
@@ -30,32 +30,18 @@ impl<'a> Lower<'a> {
         env: &HashMap<String, Value>,
     ) -> FuncIr {
         let kids = real_children(f);
-        let mut name = String::new();
-        let mut ret_width = 1usize;
-        let mut arg_nodes = Vec::new();
-        let mut local_nodes = Vec::new();
-        let mut body_nodes = Vec::new();
-        for k in &kids {
-            match k.kind() {
-                SyntaxKind::Name if name.is_empty() => name = self.text(k),
-                SyntaxKind::Range => ret_width = self.range_width(k, env),
-                // Return type keyword (`function int f...`): pick up its width.
-                SyntaxKind::Ident if name.is_empty() => {
-                    if let Some(w) = type_kw_width(&self.text(k)) {
-                        ret_width = w;
-                    }
-                }
-                SyntaxKind::Port => arg_nodes.push(k.clone()),
-                SyntaxKind::Decl => local_nodes.push(k.clone()),
-                _ if is_stmt_node(k.kind()) => body_nodes.push(k.clone()),
-                _ => {}
-            }
-        }
+        let (name, ret_width, arg_nodes, param_nodes, local_nodes, body_nodes) =
+            self.split_function_items(&kids, env);
         // Slot 0 is the function name (the return value); args follow.
         let mut slots: Vec<(String, usize)> = vec![(name.clone(), ret_width.max(1))];
         let args = self.func_args(&arg_nodes, env, &mut slots);
-        let locals = self.func_locals(&local_nodes, env, &mut slots);
-        let body = self.func_body_slots(&slots, &body_nodes, env);
+        // Local params extend the constant env for the locals' ranges and
+        // the body. Like generate-block params (see `param_value`), the name
+        // registers unqualified in gconsts — a module-level constant, not a
+        // ModuleIr param, so outside parameter overrides cannot touch it.
+        let fn_env = self.fn_local_params(&param_nodes, env);
+        let locals = self.func_locals(&local_nodes, &fn_env, &mut slots);
+        let body = self.func_body_slots(&slots, &body_nodes, &fn_env);
         FuncIr {
             name,
             ret_width,
@@ -77,6 +63,93 @@ impl<'a> Lower<'a> {
     /// Formal widths: `args` as `(name, width, mode)` triples (Verilog
     /// task formals record no directions — all `in`), pushed in parallel
     /// into the caller-seeded `slots` table.
+    /// Classify a function's items: name, return width, ports, body
+    /// `localparam`s, local declarations, body statements.
+    fn split_function_items(
+        &mut self,
+        kids: &[SyntaxNode],
+        env: &HashMap<String, Value>,
+    ) -> (
+        String,
+        usize,
+        Vec<SyntaxNode>,
+        Vec<SyntaxNode>,
+        Vec<SyntaxNode>,
+        Vec<SyntaxNode>,
+    ) {
+        let mut name = String::new();
+        let mut ret_width = 1usize;
+        let mut arg_nodes = Vec::new();
+        let mut param_nodes = Vec::new();
+        let mut local_nodes = Vec::new();
+        let mut body_nodes = Vec::new();
+        for k in kids {
+            match k.kind() {
+                SyntaxKind::Name if name.is_empty() => name = self.text(k),
+                SyntaxKind::Range => ret_width = self.range_width(k, env),
+                // Return type keyword (`function int f...`): pick up its width.
+                SyntaxKind::Ident if name.is_empty() => {
+                    if let Some(w) = type_kw_width(&self.text(k)) {
+                        ret_width = w;
+                    }
+                }
+                SyntaxKind::Port => arg_nodes.push(k.clone()),
+                SyntaxKind::ParamDecl => param_nodes.push(k.clone()),
+                SyntaxKind::Decl => local_nodes.push(k.clone()),
+                _ if is_stmt_node(k.kind()) => body_nodes.push(k.clone()),
+                _ => {}
+            }
+        }
+        (
+            name,
+            ret_width,
+            arg_nodes,
+            param_nodes,
+            local_nodes,
+            body_nodes,
+        )
+    }
+
+    /// Register a function body's `localparam`s (`localparam integer n = 16;`
+    /// — vendor XPM hstr2bin/str2bin) in the constant env AND gconsts: they
+    /// must be in scope for the FOLLOWING locals' ranges and the body's loop
+    /// bounds. Unqualified, like generate-block params (see `param_value`) —
+    /// a module-level constant, not a ModuleIr param, so outside parameter
+    /// overrides cannot touch it.
+    fn fn_local_params(
+        &mut self,
+        param_nodes: &[SyntaxNode],
+        env: &HashMap<String, Value>,
+    ) -> HashMap<String, Value> {
+        let mut fn_env = env.clone();
+        for p in param_nodes {
+            let pk = real_children(p);
+            let mut i = if pk.first().is_some_and(|k| k.kind() == SyntaxKind::Ident) {
+                1
+            } else {
+                0
+            };
+            while i < pk.len() {
+                if pk[i].kind() == SyntaxKind::Name
+                    && pk.get(i + 1).is_some_and(|k| self.text(k) == "=")
+                {
+                    if let Some(e) = pk.get(i + 2) {
+                        if is_expr_node(e.kind()) {
+                            let expr = self.lower_expr(e, &fn_env);
+                            let val = self.ce(&expr, &fn_env).unwrap_or_else(|| Value::x(32));
+                            fn_env.insert(self.text(&pk[i]), val.clone());
+                            self.gconsts.insert(self.text(&pk[i]), val);
+                        }
+                    }
+                    i += 3;
+                    continue;
+                }
+                i += 1;
+            }
+        }
+        fn_env
+    }
+
     fn func_args(
         &mut self,
         arg_nodes: &[SyntaxNode],
