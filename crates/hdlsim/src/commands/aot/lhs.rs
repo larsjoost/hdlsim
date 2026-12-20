@@ -86,6 +86,12 @@ impl Codegen<'_> {
         pad: &str,
     ) {
         let ty = self.ty;
+        if let Expr::Sig(sid) = e {
+            if self.const_eval(msb).is_none() || self.const_eval(lsb).is_none() {
+                self.emit_assign_sel_dynamic(*sid, msb, lsb, rhs_code, nba, pad);
+                return;
+            }
+        }
         let Some((sid, offset, width)) = self.lhs_base_sig(&Expr::Sel {
             e: Box::new(e.clone()),
             msb: Box::new(msb.clone()),
@@ -116,6 +122,42 @@ impl Codegen<'_> {
             )
             .expect("write to String is infallible");
         }
+    }
+
+    fn emit_assign_sel_dynamic(
+        &mut self,
+        sid: u32,
+        msb: &Expr,
+        lsb: &Expr,
+        rhs_code: &str,
+        nba: bool,
+        pad: &str,
+    ) {
+        self.uses_dynamic_sel_write.set(true);
+        let width = self.flat.signals[sid as usize].width;
+        let msb_code = self.gen_expr(msb);
+        let lsb_code = self.gen_expr(lsb);
+        if nba {
+            self.emit_nba_read_old(sid, pad);
+        } else {
+            writeln!(self.out, "{pad}let old = self.sig[{sid}];")
+                .expect("write to String is infallible");
+        }
+        writeln!(
+            self.out,
+            "{pad}if let Some(new_val) = self.hdl_sel_write(old, {rhs_code}, {msb_code}, {lsb_code}, {width}) {{"
+        )
+        .expect("write to String is infallible");
+        if nba {
+            writeln!(self.out, "{pad}    self.sig_nba[{sid}] = Some(new_val);")
+                .expect("write to String is infallible");
+        } else {
+            writeln!(self.out, "{pad}    self.sig_prev[{sid}] = old;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "{pad}    self.sig[{sid}] = new_val;")
+                .expect("write to String is infallible");
+        }
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
     pub fn emit_assign_idx(&mut self, e: &Expr, i: &Expr, rhs_code: &str, nba: bool, pad: &str) {

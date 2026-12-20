@@ -46,6 +46,7 @@ fn build_assign_graph(flat: &Flat) -> Option<(Vec<u32>, Vec<Vec<usize>>)> {
     for (ai, a) in flat.assigns.iter().enumerate() {
         let mut inputs = Vec::new();
         collect_input_sigs(&a.rhs, &mut inputs);
+        collect_lhs_input_sigs(&a.lhs, &mut inputs);
         inputs.sort_unstable();
         inputs.dedup();
         for s in inputs {
@@ -121,6 +122,27 @@ fn collect_input_sigs(e: &Expr, out: &mut Vec<u32>) {
     }
 }
 
+fn collect_lhs_input_sigs(e: &Expr, out: &mut Vec<u32>) {
+    match e {
+        Expr::Sig(_) => {}
+        Expr::Sel { e, msb, lsb } => {
+            collect_input_sigs(msb, out);
+            collect_input_sigs(lsb, out);
+            collect_lhs_input_sigs(e, out);
+        }
+        Expr::Idx { e, i } => {
+            collect_input_sigs(i, out);
+            collect_lhs_input_sigs(e, out);
+        }
+        Expr::Concat(parts) => {
+            for part in parts {
+                collect_lhs_input_sigs(part, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Codegen<'_> {
     /// Emit the continuous assign evaluation function. Called from the
     /// run loop after NBA and before edge detection.
@@ -188,6 +210,14 @@ impl Codegen<'_> {
         let Some(sid) = lhs_sig_id(lhs) else {
             return;
         };
+        if let Expr::Sel { e, .. } = lhs {
+            if matches!(&**e, Expr::Sig(_))
+                && (self.const_eval(msb).is_none() || self.const_eval(lsb).is_none())
+            {
+                self.emit_cont_assign_sel_dynamic(sid, msb, lsb, rhs_code);
+                return;
+            }
+        }
         let Some(m) = self.const_eval(msb) else {
             return;
         };
@@ -206,6 +236,20 @@ impl Codegen<'_> {
         )
         .expect("write to String is infallible");
         self.emit_cont_update(sid, "new_val");
+    }
+
+    fn emit_cont_assign_sel_dynamic(&mut self, sid: u32, msb: &Expr, lsb: &Expr, rhs_code: &str) {
+        self.uses_dynamic_sel_write.set(true);
+        let width = self.flat.signals[sid as usize].width;
+        let msb_code = self.gen_expr(msb);
+        let lsb_code = self.gen_expr(lsb);
+        writeln!(
+            self.out,
+            "        if let Some(new_val) = self.hdl_sel_write(self.sig[{sid}], {rhs_code}, {msb_code}, {lsb_code}, {width}) {{"
+        )
+        .expect("write to String is infallible");
+        self.emit_cont_update(sid, "new_val");
+        writeln!(self.out, "        }}").expect("write to String is infallible");
     }
 
     fn emit_cont_assign_idx(&mut self, lhs: &Expr, i: &Expr, rhs_code: &str) {
