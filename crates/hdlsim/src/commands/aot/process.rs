@@ -145,7 +145,17 @@ impl Codegen<'_> {
         is_always: bool,
     ) {
         let next = self.next_pc(si, n_seg, is_always);
-        // Store edges in the fixed-size array (no heap allocation).
+        if self.clock.is_some() {
+            // Clock-driven mode: the clock loop calls this process on every
+            // relevant edge. A Wait on the clock just sets the PC to the
+            // resume state and returns — no wait_edges needed.
+            writeln!(self.out, "                    self.pc[{pid}] = {next};")
+                .expect("write to String is infallible");
+            writeln!(self.out, "                    return;")
+                .expect("write to String is infallible");
+            return;
+        }
+        // Event-driven mode: store edges for the edge detection loop.
         for (i, (sid, kind)) in edges.iter().enumerate() {
             let k = match kind {
                 EdgeKind::Pos => 0u8,

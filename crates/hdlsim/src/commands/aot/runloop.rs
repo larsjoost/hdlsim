@@ -94,7 +94,7 @@ impl Codegen<'_> {
 
     /// Collect signal IDs that have non-blocking assignments anywhere in
     /// the design (process bodies + continuous assigns).
-    fn collect_nba_signals(&self) -> Vec<u32> {
+    pub fn collect_nba_signals(&self) -> Vec<u32> {
         let mut sigs = std::collections::BTreeSet::new();
         for proc in &self.flat.procs {
             collect_nba_from_stmt(&proc.body, &mut sigs);
