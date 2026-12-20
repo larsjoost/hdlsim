@@ -7,6 +7,7 @@
 //! Cyclic graphs fall back to the interpreter.
 
 use super::codegen::Codegen;
+use super::lhs::{lhs_sig_id, lhs_sig_ids};
 use hdl_ir::elab::Flat;
 use hdl_ir::Expr;
 use std::fmt::Write as _;
@@ -28,13 +29,17 @@ fn build_assign_graph(flat: &Flat) -> Option<(Vec<u32>, Vec<Vec<usize>>)> {
     let n_sig = flat.signals.len();
     let mut writers: Vec<Vec<usize>> = vec![Vec::new(); n_sig];
     for (ai, a) in flat.assigns.iter().enumerate() {
-        let Expr::Sig(sid) = &a.lhs else {
-            return None;
-        };
-        if (*sid as usize) >= n_sig {
+        let mut target_sigs = Vec::new();
+        lhs_sig_ids(&a.lhs, &mut target_sigs);
+        if target_sigs.is_empty() {
             return None;
         }
-        writers[*sid as usize].push(ai);
+        for sid in target_sigs {
+            if (sid as usize) >= n_sig {
+                return None;
+            }
+            writers[sid as usize].push(ai);
+        }
     }
     let mut in_degree = vec![0u32; n];
     let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -94,6 +99,24 @@ fn collect_input_sigs(e: &Expr, out: &mut Vec<u32>) {
             collect_input_sigs(t, out);
             collect_input_sigs(e, out);
         }
+        Expr::Concat(parts) => {
+            for p in parts {
+                collect_input_sigs(p, out);
+            }
+        }
+        Expr::Sel { e, msb, lsb } => {
+            collect_input_sigs(e, out);
+            collect_input_sigs(msb, out);
+            collect_input_sigs(lsb, out);
+        }
+        Expr::Idx { e, i } => {
+            collect_input_sigs(e, out);
+            collect_input_sigs(i, out);
+        }
+        Expr::Replicate { count, e } => {
+            collect_input_sigs(count, out);
+            collect_input_sigs(e, out);
+        }
         _ => {}
     }
 }
@@ -115,26 +138,115 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         for &ai in schedule {
             let a = &self.flat.assigns[ai];
-            let Expr::Sig(sid) = &a.lhs else {
-                continue;
-            };
             let rhs_code = self.gen_expr(&a.rhs);
-            writeln!(self.out, "        if self.sig[{sid}] != {rhs_code} {{")
-                .expect("write to String is infallible");
-            writeln!(
-                self.out,
-                "            self.sig_prev[{sid}] = self.sig[{sid}];"
-            )
-            .expect("write to String is infallible");
-            writeln!(self.out, "            self.sig[{sid}] = {rhs_code};")
-                .expect("write to String is infallible");
-            writeln!(self.out, "            changed = true;")
-                .expect("write to String is infallible");
-            writeln!(self.out, "        }}").expect("write to String is infallible");
+            self.emit_cont_assign(&a.lhs, &rhs_code);
         }
         writeln!(self.out, "        changed").expect("write to String is infallible");
         writeln!(self.out, "    }}").expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
+    }
+
+    /// Emit a continuous assign with change detection for any LHS type.
+    /// Generates: compute new value, compare with current, update if changed.
+    fn emit_cont_assign(&mut self, lhs: &Expr, rhs_code: &str) {
+        match lhs {
+            Expr::Sig(sid) => self.emit_cont_update(*sid, rhs_code),
+            Expr::Sel { msb, lsb, .. } => self.emit_cont_assign_sel(lhs, msb, lsb, rhs_code),
+            Expr::Idx { i, .. } => self.emit_cont_assign_idx(lhs, i, rhs_code),
+            Expr::Concat(parts) => self.emit_cont_assign_concat(parts, rhs_code),
+            _ => {}
+        }
+    }
+
+    /// Emit the common "compare and update if changed" block.
+    fn emit_cont_update(&mut self, sid: u32, new_val_code: &str) {
+        writeln!(self.out, "        if self.sig[{sid}] != {new_val_code} {{")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            self.sig_prev[{sid}] = self.sig[{sid}];"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "            self.sig[{sid}] = {new_val_code};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "            changed = true;").expect("write to String is infallible");
+        writeln!(self.out, "        }}").expect("write to String is infallible");
+    }
+
+    fn emit_cont_assign_sel(&mut self, lhs: &Expr, msb: &Expr, lsb: &Expr, rhs_code: &str) {
+        let ty = self.ty;
+        let Some(sid) = lhs_sig_id(lhs) else {
+            return;
+        };
+        let Some(m) = self.const_eval(msb) else {
+            return;
+        };
+        let Some(l) = self.const_eval(lsb) else {
+            return;
+        };
+        let width = m - l + 1;
+        if width >= 128 {
+            return;
+        }
+        let mask = (1u128 << width) - 1;
+        let shifted_mask = mask << l;
+        writeln!(
+            self.out,
+            "        let new_val: {ty} = (self.sig[{sid}] & !{shifted_mask}{ty}) | (({rhs_code} & {mask}{ty}) << {l});"
+        )
+        .expect("write to String is infallible");
+        self.emit_cont_update(sid, "new_val");
+    }
+
+    fn emit_cont_assign_idx(&mut self, lhs: &Expr, i: &Expr, rhs_code: &str) {
+        let ty = self.ty;
+        let Some(sid) = lhs_sig_id(lhs) else {
+            return;
+        };
+        if let Some(idx) = self.const_eval(i) {
+            let bit_mask = 1u128 << idx;
+            writeln!(
+                self.out,
+                "        let new_val: {ty} = (self.sig[{sid}] & !{bit_mask}{ty}) | (({rhs_code} & 1{ty}) << {idx});"
+            )
+            .expect("write to String is infallible");
+        } else {
+            let idx_code = self.gen_expr(i);
+            writeln!(self.out, "        let idx_v: {ty} = {idx_code};")
+                .expect("write to String is infallible");
+            writeln!(
+                self.out,
+                "        let new_val: {ty} = (self.sig[{sid}] & !({ty}::from(1u8) << idx_v)) | (({rhs_code} & 1{ty}) << idx_v);"
+            )
+            .expect("write to String is infallible");
+        }
+        self.emit_cont_update(sid, "new_val");
+    }
+
+    fn emit_cont_assign_concat(&mut self, parts: &[Expr], rhs_code: &str) {
+        let ty = self.ty;
+        let widths: Vec<usize> = parts.iter().map(|p| self.expr_width(p)).collect();
+        let total: usize = widths.iter().sum();
+        let mut offset = total;
+        writeln!(self.out, "        {{").expect("write to String is infallible");
+        writeln!(self.out, "            let concat_val: {ty} = {rhs_code};")
+            .expect("write to String is infallible");
+        for (part, &w) in parts.iter().zip(widths.iter()) {
+            offset -= w;
+            let part_rhs = if offset == 0 {
+                "concat_val".to_string()
+            } else {
+                format!("(concat_val >> {offset})")
+            };
+            let mask = if w >= 128 {
+                format!("{}::MAX", ty)
+            } else {
+                format!("{}{ty}", (1u128 << w) - 1)
+            };
+            let masked_rhs = format!("({part_rhs} & {mask})");
+            self.emit_cont_assign(part, &masked_rhs);
+        }
+        writeln!(self.out, "        }}").expect("write to String is infallible");
     }
 }

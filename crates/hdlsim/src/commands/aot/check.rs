@@ -16,12 +16,9 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
             return Err(format!("signal '{}' is a memory", sig.name));
         }
     }
-    // Continuous assigns: only bare-signal LHS supported. The static
-    // schedule computation in assign.rs rejects cycles and complex LHS.
+    // Continuous assigns: bare-signal or part-select LHS supported.
     for a in &flat.assigns {
-        if !matches!(&a.lhs, Expr::Sig(_)) {
-            return Err("continuous assign with non-signal LHS".into());
-        }
+        check_lhs(&a.lhs)?;
         check_expr(&a.rhs)?;
     }
     if !flat.functions.is_empty() {
