@@ -4,8 +4,7 @@
 //! Instead of:
 //!   BTreeMap event lookup → drain active → edge detection → advance time
 //! We generate:
-//!   toggle clock → call posedge processes → apply NBA → toggle clock →
-//!   call negedge processes → apply NBA → repeat
+//!   toggle all clocks → call edge-triggered processes → apply NBA → repeat
 
 use super::clockdetect::ClockInfo;
 use super::codegen::Codegen;
@@ -13,14 +12,14 @@ use std::fmt::Write as _;
 
 impl Codegen<'_> {
     /// Emit a clock-driven run loop. Replaces the event-driven pump loop
-    /// for designs where detect_clock() found a compatible clock.
+    /// for designs where detect_clock() found compatible clocks.
     pub fn emit_clock_run_loop(&mut self, clock: &ClockInfo) {
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
         writeln!(self.out, "    fn run(&mut self) {{").expect("write to String is infallible");
         self.emit_clock_initial_settlement(clock);
         writeln!(self.out, "        loop {{").expect("write to String is infallible");
-        self.emit_clock_posedge(clock);
-        self.emit_clock_negedge(clock);
+        self.emit_clock_edge(clock, true);
+        self.emit_clock_edge(clock, false);
         writeln!(self.out, "        }}").expect("write to String is infallible");
         writeln!(self.out, "    }}").expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
@@ -31,7 +30,7 @@ impl Codegen<'_> {
         writeln!(self.out, "        // Initial settlement at t=0")
             .expect("write to String is infallible");
         for pid in 0..self.flat.procs.len() {
-            if pid == clock.clock_gen_proc {
+            if clock.clock_gen_procs.contains(&pid) {
                 continue;
             }
             writeln!(self.out, "        self.proc{pid}_step();")
@@ -43,56 +42,81 @@ impl Codegen<'_> {
         writeln!(self.out).expect("write to String is infallible");
     }
 
-    fn emit_clock_posedge(&mut self, clock: &ClockInfo) {
-        let clk = clock.clk_sig;
+    /// Emit one clock edge (posedge or negedge) for all clock domains.
+    fn emit_clock_edge(&mut self, clock: &ClockInfo, posedge: bool) {
         let half_fs = clock.half_period_fs;
         let ty = self.ty;
-        writeln!(self.out, "            // Posedge").expect("write to String is infallible");
+        let edge_name = if posedge { "Posedge" } else { "Negedge" };
+        let clk_val = if posedge { 1 } else { 0 };
+
+        if !Self::edge_has_procs(clock, posedge) {
+            self.emit_clock_toggle_only(clock, half_fs, clk_val, ty);
+            return;
+        }
+
+        writeln!(self.out, "            // {edge_name}").expect("write to String is infallible");
         writeln!(self.out, "            self.time += {half_fs};")
             .expect("write to String is infallible");
-        writeln!(self.out, "            self.sig[{clk}] = 1{ty};")
-            .expect("write to String is infallible");
-        for &pid in &clock.posedge_procs {
-            writeln!(self.out, "            self.proc{pid}_step();")
-                .expect("write to String is infallible");
-        }
-        for &pid in &clock.posedge_stimulus_procs {
-            writeln!(self.out, "            self.proc{pid}_step();")
-                .expect("write to String is infallible");
-        }
+        self.emit_clock_toggles(clock, clk_val, ty);
+        self.emit_edge_process_calls(clock, posedge);
         self.emit_clock_apply_nba();
         writeln!(self.out, "            if self.finished {{ break; }}")
             .expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }
 
-    fn emit_clock_negedge(&mut self, clock: &ClockInfo) {
-        let clk = clock.clk_sig;
-        let half_fs = clock.half_period_fs;
-        let ty = self.ty;
-        if !clock.negedge_procs.is_empty() || !clock.negedge_stimulus_procs.is_empty() {
-            writeln!(self.out, "            // Negedge").expect("write to String is infallible");
-            writeln!(self.out, "            self.time += {half_fs};")
-                .expect("write to String is infallible");
-            writeln!(self.out, "            self.sig[{clk}] = 0{ty};")
-                .expect("write to String is infallible");
-            for &pid in &clock.negedge_procs {
+    fn edge_has_procs(clock: &ClockInfo, posedge: bool) -> bool {
+        clock.clocks.iter().any(|c| {
+            if posedge {
+                !c.posedge_procs.is_empty() || !c.posedge_stimulus_procs.is_empty()
+            } else {
+                !c.negedge_procs.is_empty() || !c.negedge_stimulus_procs.is_empty()
+            }
+        })
+    }
+
+    fn emit_clock_toggle_only(&mut self, clock: &ClockInfo, half_fs: u64, clk_val: i32, ty: &str) {
+        writeln!(self.out, "            self.time += {half_fs};")
+            .expect("write to String is infallible");
+        self.emit_clock_toggles(clock, clk_val, ty);
+    }
+
+    fn emit_clock_toggles(&mut self, clock: &ClockInfo, clk_val: i32, ty: &str) {
+        for c in &clock.clocks {
+            writeln!(
+                self.out,
+                "            self.sig[{}] = {clk_val}{ty};",
+                c.clk_sig
+            )
+            .expect("write to String is infallible");
+        }
+    }
+
+    /// Call all edge-triggered processes first, then all stimulus.
+    /// This ensures stimulus assignments (e.g. rst=0) don't affect
+    /// edge-triggered processes on the same edge.
+    fn emit_edge_process_calls(&mut self, clock: &ClockInfo, posedge: bool) {
+        for c in &clock.clocks {
+            let procs = if posedge {
+                &c.posedge_procs
+            } else {
+                &c.negedge_procs
+            };
+            for &pid in procs {
                 writeln!(self.out, "            self.proc{pid}_step();")
                     .expect("write to String is infallible");
             }
-            for &pid in &clock.negedge_stimulus_procs {
+        }
+        for c in &clock.clocks {
+            let stim = if posedge {
+                &c.posedge_stimulus_procs
+            } else {
+                &c.negedge_stimulus_procs
+            };
+            for &pid in stim {
                 writeln!(self.out, "            self.proc{pid}_step();")
                     .expect("write to String is infallible");
             }
-            self.emit_clock_apply_nba();
-            writeln!(self.out, "            if self.finished {{ break; }}")
-                .expect("write to String is infallible");
-            writeln!(self.out).expect("write to String is infallible");
-        } else {
-            writeln!(self.out, "            self.time += {half_fs};")
-                .expect("write to String is infallible");
-            writeln!(self.out, "            self.sig[{clk}] = 0{ty};")
-                .expect("write to String is infallible");
         }
     }
 
