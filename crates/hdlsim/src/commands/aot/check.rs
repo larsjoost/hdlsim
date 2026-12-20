@@ -6,8 +6,11 @@ use hdl_ir::{Expr, Stmt};
 /// Check whether a design is within the AOT prototype's subset.
 pub fn check_caps(flat: &Flat) -> Result<(), String> {
     for sig in &flat.signals {
-        if sig.width > 64 {
-            return Err(format!("signal '{}' is {} bits (>64)", sig.name, sig.width));
+        if sig.width > 128 {
+            return Err(format!(
+                "signal '{}' is {} bits (>128)",
+                sig.name, sig.width
+            ));
         }
         if sig.mem.is_some() {
             return Err(format!("signal '{}' is a memory", sig.name));

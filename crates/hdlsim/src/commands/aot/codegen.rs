@@ -63,11 +63,11 @@ impl Codegen<'_> {
         writeln!(self.out).unwrap();
     }
 
-    pub fn sig_init(&self, i: usize) -> u64 {
+    pub fn sig_init(&self, i: usize) -> u128 {
         self.flat.signals[i]
             .init
             .as_ref()
-            .and_then(|v| v.to_u64())
+            .map(value_to_u128)
             .unwrap_or(0)
     }
 
@@ -82,13 +82,13 @@ impl Codegen<'_> {
     fn emit_struct_fields(&mut self, n_sig: usize, n_proc: usize, n_repeats: usize) {
         writeln!(self.out, "struct Sim {{").unwrap();
         writeln!(self.out, "    time: u64,").unwrap();
-        writeln!(self.out, "    sig: [u64; {n_sig}],").unwrap();
-        writeln!(self.out, "    sig_prev: [u64; {n_sig}],").unwrap();
-        writeln!(self.out, "    sig_nba: [Option<u64>; {n_sig}],").unwrap();
+        writeln!(self.out, "    sig: [u128; {n_sig}],").unwrap();
+        writeln!(self.out, "    sig_prev: [u128; {n_sig}],").unwrap();
+        writeln!(self.out, "    sig_nba: [Option<u128>; {n_sig}],").unwrap();
         writeln!(self.out, "    events: BTreeMap<u64, Vec<usize>>,").unwrap();
         writeln!(self.out, "    pc: [usize; {n_proc}],").unwrap();
         writeln!(self.out, "    wait_edges: [Vec<(u32, u8)>; {n_proc}],").unwrap();
-        writeln!(self.out, "    repeat_counts: [u64; {n_repeats}],").unwrap();
+        writeln!(self.out, "    repeat_counts: [u128; {n_repeats}],").unwrap();
         writeln!(self.out, "    finished: bool,").unwrap();
         writeln!(self.out, "    exit_code: i32,").unwrap();
         writeln!(self.out, "}}").unwrap();
@@ -98,7 +98,7 @@ impl Codegen<'_> {
     fn emit_struct_ctor(&mut self, n_sig: usize, n_proc: usize, n_repeats: usize) {
         writeln!(self.out, "impl Sim {{").unwrap();
         writeln!(self.out, "    fn new() -> Self {{").unwrap();
-        writeln!(self.out, "        let sig: [u64; {n_sig}] = [").unwrap();
+        writeln!(self.out, "        let sig: [u128; {n_sig}] = [").unwrap();
         for i in 0..n_sig {
             writeln!(self.out, "            {},", self.sig_init(i)).unwrap();
         }
@@ -155,4 +155,18 @@ pub fn count_repeats_stmt(s: &Stmt, count: &mut usize) {
         Stmt::Wait { body, .. } => count_repeats_stmt(body, count),
         _ => {}
     }
+}
+
+/// Extract a u128 from a Value (2-state: only V0/V1 bits considered).
+/// Bits beyond 128 are truncated. Used at codegen time for signal init
+/// values and expression literals.
+pub fn value_to_u128(v: &hdl_ir::Value) -> u128 {
+    let bits = v.bits();
+    let mut result: u128 = 0;
+    for (i, b) in bits.iter().enumerate().take(128) {
+        if *b == hdl_ir::value::V1 {
+            result |= 1u128 << i;
+        }
+    }
+    result
 }
