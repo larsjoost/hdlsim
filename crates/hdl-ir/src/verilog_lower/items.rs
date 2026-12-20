@@ -336,12 +336,57 @@ impl<'a> Lower<'a> {
                     }
                 }
             }
+            // `ante |-> ##N cons` (or `ante |=> ##N cons`): the cycle delay
+            // between the operators and the consequent is a literal count of
+            // clock edges — `##0` checks at the antecedent edge, `##1` at the
+            // next (IEEE 1800-2017 16.7). The delay literal is not a property
+            // operand; the consequent is checked after N clock waits.
+            3 if self.is_cycle_delay(prop_node, exprs[1]) => {
+                let ante = self.lower_expr(exprs[0], env);
+                let cons = self.lower_expr(exprs[2], env);
+                let n = crate::verilog_lower::const_eval::const_eval(
+                    &self.lower_expr(exprs[1], env),
+                    env,
+                )
+                .and_then(|v| v.to_u64())
+                .unwrap_or(1);
+                let mut body = check(cons);
+                for _ in 0..n {
+                    body = Stmt::Wait {
+                        sens: edges.clone(),
+                        body: Box::new(body),
+                    };
+                }
+                Stmt::If {
+                    cond: ante,
+                    then: Box::new(if n == 0 {
+                        body
+                    } else {
+                        Stmt::Block(vec![body])
+                    }),
+                    els: None,
+                }
+            }
             _ => {
                 self.err(prop_node.span(), "malformed property expression");
                 return None;
             }
         };
         Some(body)
+    }
+
+    /// Is `mid` the cycle-delay count of an `##N` between the property
+    /// operators and the consequent — a literal following the `##` puncts?
+    fn is_cycle_delay(&self, prop_node: &SyntaxNode, mid: &SyntaxNode) -> bool {
+        if mid.kind() != SyntaxKind::Literal {
+            return false;
+        }
+        let pk = real_children(prop_node);
+        let Some(mid_pos) = pk.iter().position(|k| k.span() == mid.span()) else {
+            return false;
+        };
+        // `##` immediately before the count, and the implication op before it.
+        mid_pos >= 3 && self.text(&pk[mid_pos - 1]) == "#" && self.text(&pk[mid_pos - 2]) == "#"
     }
 
     pub(super) fn lower_param(

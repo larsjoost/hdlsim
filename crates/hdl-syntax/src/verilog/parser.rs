@@ -673,10 +673,15 @@ impl<'a> Parser<'a> {
             // `for (...) ...`, `case (...) ...`, `begin : name ... end`.
             "if" | "for" | "case" | "casez" | "casex" | "begin" => self.parse_gen_item(),
             "assert" | "assume" | "cover" => self.parse_sva_property(text),
+            "property" => self.parse_property_decl(),
             // `endmodule` here means the enclosing construct was never
             // closed — report and skip so no loop can spin on it.
             "endmodule" => {
                 self.error_here("unexpected `endmodule`");
+                self.bump();
+            }
+            "endproperty" => {
+                self.error_here("unexpected `endproperty`");
                 self.bump();
             }
             // A known UDP name opens a primitive instantiation, which shares

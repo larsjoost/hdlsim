@@ -7,7 +7,10 @@
 use crate::kinds::SyntaxKind;
 
 impl super::Parser<'_> {
-    /// `assert|assume|cover property (@(sens) prop);` module item (SVA-lite).
+    /// `assert|assume|cover property (@(sens) prop);` module item (SVA-lite),
+    /// or a reference to a named property: `assume property (p_name) else ...;`
+    /// (the named form is an annotation — it is parsed and skipped, like the
+    /// inline assume/cover).
     pub(super) fn parse_sva_property(&mut self, kw: &str) {
         let kind = match kw {
             "assert" => SyntaxKind::AssertProperty,
@@ -24,11 +27,17 @@ impl super::Parser<'_> {
         }
         if self.eat_punct('@') {
             self.parse_sens_list();
+            self.parse_property();
+            self.expect_punct(')', "to close the property");
+        } else if self.peek().kind == crate::token::TokenKind::Ident {
+            // Named property instance: `assume property (p_reset_handshake)`.
+            self.builder.start_node(SyntaxKind::Name);
+            self.bump();
+            self.builder.finish_node();
+            self.expect_punct(')', "to close the property");
         } else {
             self.error_here("SVA-lite property needs a clocking event, e.g. `@(posedge clk)`");
         }
-        self.parse_property();
-        self.expect_punct(')', "to close the property");
         // Optional action block: `assert property (p) else $error(...);` —
         // the else statement consumes its own `;`.
         if self.eat_kw("else") {
@@ -92,6 +101,43 @@ impl super::Parser<'_> {
         } else {
             // Plain boolean property: allow the remaining top-level `|`.
             self.parse_binops(mark, 6);
+        }
+        self.builder.finish_node();
+    }
+
+    /// A named property declaration (IEEE 1800-2017 16.6):
+    /// `property name [(ports)]; [@(clocking)] spec ; endproperty [: label]`.
+    /// Parsed as an annotation item — the lowerer drops it; properties are
+    /// referenced by name from `assert/assume/cover property (name)`, which
+    /// are annotations too.
+    pub(super) fn parse_property_decl(&mut self) {
+        self.builder.start_node(SyntaxKind::PropertyDecl);
+        self.bump(); // `property`
+        if self.peek().kind == crate::token::TokenKind::Ident {
+            self.bump_name_node();
+        } else {
+            self.error_here("expected property name");
+        }
+        // Optional formal port list: unsupported (raw-skipped), vendor
+        // properties in scope are argument-free.
+        if self.eat_punct('(') {
+            while !self.at_punct(')') && self.peek().kind != crate::token::TokenKind::Eof {
+                self.bump();
+            }
+            self.expect_punct(')', "to close the property port list");
+        }
+        self.expect_punct(';', "after the property header");
+        if self.eat_punct('@') {
+            self.parse_sens_list();
+        }
+        self.parse_property();
+        self.expect_punct(';', "after the property spec");
+        if self.eat_kw("endproperty") {
+            if self.eat_punct(':') && self.peek().kind == crate::token::TokenKind::Ident {
+                self.bump();
+            }
+        } else {
+            self.error_here("expected `endproperty`");
         }
         self.builder.finish_node();
     }

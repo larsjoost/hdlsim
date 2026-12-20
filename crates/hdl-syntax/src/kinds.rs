@@ -256,6 +256,8 @@ pub enum SyntaxKind {
     /// SystemVerilog interface `modport name ( ports );` and the `.modport`
     /// qualifier on an interface-typed port (`pkt_bus_if.dst b`).
     Modport,
+    /// SystemVerilog named property declaration: `property name; spec endproperty`.
+    PropertyDecl,
 }
 
 /// All variants in declaration order — index == `kind as u16`.
@@ -406,6 +408,7 @@ pub const ALL: &[SyntaxKind] = &[
     SyntaxKind::Udp,
     SyntaxKind::Interface,
     SyntaxKind::Modport,
+    SyntaxKind::PropertyDecl,
 ];
 
 impl SyntaxKind {
@@ -461,7 +464,7 @@ mod tests {
 
     #[test]
     fn kind_index_roundtrips_for_all_variants() {
-        assert_eq!(ALL.len(), 131);
+        assert_eq!(ALL.len(), 133);
         for (i, k) in ALL.iter().enumerate() {
             assert_eq!(k.to_index() as usize, i, "{:?} out of order", k);
             assert_eq!(SyntaxKind::from_index(k.to_index()), Some(*k));

@@ -220,8 +220,9 @@ impl<'a> Lower<'a> {
             (Some(n), Some(e)) => Conn::Named(n, e),
             (None, Some(e)) => Conn::Positional(e),
             (Some(n), None) if shorthand => Conn::ByName(n),
-            (Some(n), None) => {
-                Conn::Positional(self.lower_expr(&kids[name_pos.unwrap()], env))
+            (Some(_), None) => {
+                let name_i = name_pos.expect("matched the Some(name) arm above");
+                Conn::Positional(self.lower_expr(&kids[name_i], env))
             }
             (None, None) => Conn::Positional(Expr::Lit(Value::x(1))),
         }
