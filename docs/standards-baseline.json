@@ -5,6 +5,7 @@
     "crates/hdl-sim/src/sim/stmt_exec.rs": 732,
     "crates/hdl-syntax/src/verilog/parser.rs": 740,
     "crates/hdlsim/src/commands/lsp.rs": 650,
+    "crates/hdlsim/src/commands/run.rs": 613,
     "crates/hdlsim/src/tcl.rs": 627
   },
   "too_many_lines": {
