@@ -24,6 +24,8 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         ty,
         max_wait_edges,
         clock,
+        loop_labels: Vec::new(),
+        loop_counter: 0,
     };
     cg.gen(top_name);
     Ok(cg.out)
@@ -77,6 +79,11 @@ pub struct Codegen<'a> {
     /// When Some, the clock-driven run loop is emitted instead of the
     /// event-driven pump loop.
     pub clock: Option<ClockInfo>,
+    /// Stack of (outer_label, body_label) for nested For loops.
+    /// Used to emit correct break/continue targets.
+    pub loop_labels: Vec<(String, String)>,
+    /// Counter for generating unique loop label names.
+    pub loop_counter: usize,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.

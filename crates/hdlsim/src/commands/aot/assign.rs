@@ -151,7 +151,16 @@ impl Codegen<'_> {
     /// Generates: compute new value, compare with current, update if changed.
     fn emit_cont_assign(&mut self, lhs: &Expr, rhs_code: &str) {
         match lhs {
-            Expr::Sig(sid) => self.emit_cont_update(*sid, rhs_code),
+            Expr::Sig(sid) => {
+                let width = self.flat.signals[*sid as usize].width;
+                let masked_rhs = if width < 128 {
+                    let mask = (1u128 << width) - 1;
+                    format!("({rhs_code}) & {mask}")
+                } else {
+                    rhs_code.to_string()
+                };
+                self.emit_cont_update(*sid, &masked_rhs);
+            }
             Expr::Sel { msb, lsb, .. } => self.emit_cont_assign_sel(lhs, msb, lsb, rhs_code),
             Expr::Idx { i, .. } => self.emit_cont_assign_idx(lhs, i, rhs_code),
             Expr::Concat(parts) => self.emit_cont_assign_concat(parts, rhs_code),
