@@ -1,9 +1,12 @@
 //! Clock-driven compilation: detect synchronous designs and generate
 //! direct evaluation loops instead of event-driven simulation.
 //!
-//! For designs with a single clock generator (delay-based toggle) where
-//! all other processes are edge-triggered on that clock, we can eliminate
-//! the event queue, edge detection, and process dispatch entirely.
+//! For designs with one or more clock generators (delay-based toggle)
+//! where all other processes are edge-triggered on those clocks, we can
+//! eliminate the event queue, edge detection, and process dispatch entirely.
+//!
+//! Multi-clock support: all clocks must share the same half-period and
+//! toggle in phase. Processes sensitive to multiple clocks are rejected.
 //!
 //! Hand-written proof of concept on the 10M counter benchmark: 0.010s
 //! vs 0.603s event-driven AOT vs 6.36s interpreter (636x speedup).
@@ -11,90 +14,136 @@
 use hdl_ir::elab::Flat;
 use hdl_ir::{EdgeKind, Expr, ProcKind, Sens, Stmt};
 
-/// Information about the detected clock.
+/// A single clock domain within a multi-clock design.
 #[derive(Clone)]
-pub struct ClockInfo {
+pub struct ClockDef {
     /// Signal ID of the clock.
     pub clk_sig: u32,
-    /// Half period in femtoseconds (time between edges).
-    pub half_period_fs: u64,
-    /// Process IDs sensitive to posedge clk.
+    /// Process IDs sensitive to posedge of this clock.
     pub posedge_procs: Vec<usize>,
-    /// Process IDs sensitive to negedge clk.
+    /// Process IDs sensitive to negedge of this clock.
     pub negedge_procs: Vec<usize>,
-    /// Stimulus process IDs that wait on posedge clk.
+    /// Stimulus process IDs that wait on posedge of this clock.
     pub posedge_stimulus_procs: Vec<usize>,
-    /// Stimulus process IDs that wait on negedge clk.
+    /// Stimulus process IDs that wait on negedge of this clock.
     pub negedge_stimulus_procs: Vec<usize>,
-    /// Process ID of the clock generator (delay-based toggle).
-    pub clock_gen_proc: usize,
+}
+
+/// Information about the detected clocks.
+#[derive(Clone)]
+pub struct ClockInfo {
+    /// All detected clock domains (same half-period, in phase).
+    pub clocks: Vec<ClockDef>,
+    /// Half period in femtoseconds (shared by all clocks).
+    pub half_period_fs: u64,
+    /// Process IDs of clock generators (delay-based toggles).
+    pub clock_gen_procs: Vec<usize>,
 }
 
 /// Detect whether a design is suitable for clock-driven compilation.
 /// Returns ClockInfo if compatible, None otherwise.
 pub fn detect_clock(flat: &Flat) -> Option<ClockInfo> {
-    let (clk_sig, half_period_fs, clock_gen_proc) = find_clock_generator(flat)?;
+    let generators = find_clock_generators(flat)?;
+    if generators.is_empty() {
+        return None;
+    }
 
-    let mut posedge_procs = Vec::new();
-    let mut negedge_procs = Vec::new();
-    let mut posedge_stimulus_procs = Vec::new();
-    let mut negedge_stimulus_procs = Vec::new();
+    // All clocks must share the same half-period.
+    let half_period_fs = generators[0].1;
+    if generators.iter().any(|(_, fs, _)| *fs != half_period_fs) {
+        return None;
+    }
 
+    let clock_sig_to_idx: std::collections::HashMap<u32, usize> = generators
+        .iter()
+        .enumerate()
+        .map(|(i, (sig, _, _))| (*sig, i))
+        .collect();
+    let clock_gen_procs: Vec<usize> = generators.iter().map(|(_, _, pid)| *pid).collect();
+
+    let mut clocks: Vec<ClockDef> = generators
+        .iter()
+        .map(|(sig, _, _)| ClockDef {
+            clk_sig: *sig,
+            posedge_procs: Vec::new(),
+            negedge_procs: Vec::new(),
+            posedge_stimulus_procs: Vec::new(),
+            negedge_stimulus_procs: Vec::new(),
+        })
+        .collect();
+
+    classify_processes(flat, &clock_gen_procs, &clock_sig_to_idx, &mut clocks)?;
+
+    // Must have at least one non-clock-generator process.
+    if clocks.iter().all(|c| {
+        c.posedge_procs.is_empty()
+            && c.negedge_procs.is_empty()
+            && c.posedge_stimulus_procs.is_empty()
+            && c.negedge_stimulus_procs.is_empty()
+    }) {
+        return None;
+    }
+
+    Some(ClockInfo {
+        clocks,
+        half_period_fs,
+        clock_gen_procs,
+    })
+}
+
+/// Classify each non-clock-generator process by its clock sensitivity.
+fn classify_processes(
+    flat: &Flat,
+    clock_gen_procs: &[usize],
+    clock_sig_to_idx: &std::collections::HashMap<u32, usize>,
+    clocks: &mut [ClockDef],
+) -> Option<()> {
     for (pid, proc) in flat.procs.iter().enumerate() {
-        if pid == clock_gen_proc {
+        if clock_gen_procs.contains(&pid) {
             continue;
         }
 
         match &proc.sens {
-            Sens::List(edges) if edges.len() == 1 && edges[0].sig == clk_sig => {
+            Sens::List(edges) if edges.len() == 1 => {
+                let &ci = clock_sig_to_idx.get(&edges[0].sig)?;
                 match edges[0].kind {
-                    EdgeKind::Pos => posedge_procs.push(pid),
-                    EdgeKind::Neg => negedge_procs.push(pid),
+                    EdgeKind::Pos => clocks[ci].posedge_procs.push(pid),
+                    EdgeKind::Neg => clocks[ci].negedge_procs.push(pid),
                     EdgeKind::Any => return None,
                 }
             }
             Sens::List(edges) if edges.is_empty() => {
-                match stimulus_edge_kind(&proc.body, clk_sig) {
-                    Some(EdgeKind::Pos) => posedge_stimulus_procs.push(pid),
-                    Some(EdgeKind::Neg) => negedge_stimulus_procs.push(pid),
-                    _ => return None, // Mixed edges, no clock waits, or delays.
+                let (clk_sig, kind) = stimulus_clock_and_edge(&proc.body, clock_sig_to_idx)?;
+                let ci = clock_sig_to_idx[&clk_sig];
+                match kind {
+                    EdgeKind::Pos => clocks[ci].posedge_stimulus_procs.push(pid),
+                    EdgeKind::Neg => clocks[ci].negedge_stimulus_procs.push(pid),
+                    EdgeKind::Any => return None,
                 }
             }
             _ => return None,
         }
     }
-
-    if posedge_procs.is_empty()
-        && negedge_procs.is_empty()
-        && posedge_stimulus_procs.is_empty()
-        && negedge_stimulus_procs.is_empty()
-    {
-        return None;
-    }
-
-    Some(ClockInfo {
-        clk_sig,
-        half_period_fs,
-        posedge_procs,
-        negedge_procs,
-        posedge_stimulus_procs,
-        negedge_stimulus_procs,
-        clock_gen_proc,
-    })
+    Some(())
 }
 
-/// Find the clock generator: a process whose body is a Delay followed by
+/// Find all clock generators: processes whose body is a Delay followed by
 /// a blocking assignment toggling a single signal, in an always loop.
-fn find_clock_generator(flat: &Flat) -> Option<(u32, u64, usize)> {
+fn find_clock_generators(flat: &Flat) -> Option<Vec<(u32, u64, usize)>> {
+    let mut result = Vec::new();
     for (pid, proc) in flat.procs.iter().enumerate() {
         if !matches!(proc.kind, ProcKind::Always) {
             continue;
         }
         if let Some((sig, delay_fs)) = find_delay_toggle(&proc.body) {
-            return Some((sig, delay_fs, pid));
+            result.push((sig, delay_fs, pid));
         }
     }
-    None
+    if result.is_empty() {
+        None
+    } else {
+        Some(result)
+    }
 }
 
 /// Check if a statement is a clock toggle: `Delay(t, Assign(sig, ~sig))`.
@@ -158,49 +207,63 @@ fn find_toggle_assign(s: &Stmt) -> Option<u32> {
     }
 }
 
-/// Analyze the edge kinds of all Wait statements in a stimulus process.
-/// Returns Some(kind) if all waits are on the clock with the same edge kind,
-/// None if waits are on other signals, have mixed edge kinds, or contain delays.
-fn stimulus_edge_kind(s: &Stmt, clk_sig: u32) -> Option<EdgeKind> {
-    let mut result: Option<EdgeKind> = None;
-    collect_wait_edges(s, clk_sig, &mut result)?;
-    result
+/// Analyze a stimulus process to find which clock it waits on and the
+/// edge kind. Returns (clk_sig, edge_kind) if all waits are on the same
+/// clock with the same edge kind, None otherwise.
+fn stimulus_clock_and_edge(
+    s: &Stmt,
+    clock_sigs: &std::collections::HashMap<u32, usize>,
+) -> Option<(u32, EdgeKind)> {
+    let mut clk_sig: Option<u32> = None;
+    let mut edge_kind: Option<EdgeKind> = None;
+    collect_stimulus_waits(s, clock_sigs, &mut clk_sig, &mut edge_kind)?;
+    Some((clk_sig?, edge_kind?))
 }
 
-/// Recursively collect edge kinds from Wait statements. Returns None if
-/// any wait is on a non-clock signal, has Any edge, or if a Delay is found.
-/// Returns Some(()) on success, updating `result` with the unified edge kind.
-fn collect_wait_edges(s: &Stmt, clk_sig: u32, result: &mut Option<EdgeKind>) -> Option<()> {
+/// Recursively collect clock signal and edge kind from Wait statements.
+fn collect_stimulus_waits(
+    s: &Stmt,
+    clock_sigs: &std::collections::HashMap<u32, usize>,
+    clk_sig: &mut Option<u32>,
+    edge_kind: &mut Option<EdgeKind>,
+) -> Option<()> {
     match s {
-        Stmt::Spanned { inner, .. } => collect_wait_edges(inner, clk_sig, result),
+        Stmt::Spanned { inner, .. } => {
+            collect_stimulus_waits(inner, clock_sigs, clk_sig, edge_kind)
+        }
         Stmt::Block(ss) => {
             for s in ss {
-                collect_wait_edges(s, clk_sig, result)?;
+                collect_stimulus_waits(s, clock_sigs, clk_sig, edge_kind)?;
             }
             Some(())
         }
         Stmt::If { then, els, .. } => {
-            collect_wait_edges(then, clk_sig, result)?;
+            collect_stimulus_waits(then, clock_sigs, clk_sig, edge_kind)?;
             if let Some(e) = els {
-                collect_wait_edges(e, clk_sig, result)?;
+                collect_stimulus_waits(e, clock_sigs, clk_sig, edge_kind)?;
             }
             Some(())
         }
         Stmt::Wait { sens, body } => {
             for e in sens {
-                if e.sig != clk_sig || e.kind == EdgeKind::Any {
+                if !clock_sigs.contains_key(&e.sig) || e.kind == EdgeKind::Any {
                     return None;
                 }
-                match result {
-                    None => *result = Some(e.kind),
+                match clk_sig {
+                    None => *clk_sig = Some(e.sig),
+                    Some(s) if *s != e.sig => return None, // Multiple clocks.
+                    _ => {}
+                }
+                match edge_kind {
+                    None => *edge_kind = Some(e.kind),
                     Some(k) if *k != e.kind => return None, // Mixed edges.
                     _ => {}
                 }
             }
-            collect_wait_edges(body, clk_sig, result)
+            collect_stimulus_waits(body, clock_sigs, clk_sig, edge_kind)
         }
-        Stmt::Delay { .. } => None, // Delays not supported in stimulus.
-        Stmt::Repeat { body, .. } => collect_wait_edges(body, clk_sig, result),
+        Stmt::Delay { .. } => None,
+        Stmt::Repeat { body, .. } => collect_stimulus_waits(body, clock_sigs, clk_sig, edge_kind),
         _ => Some(()),
     }
 }
