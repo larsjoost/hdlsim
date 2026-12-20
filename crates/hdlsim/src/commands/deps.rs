@@ -126,12 +126,16 @@ fn elaborate_closure(
                  output products"
                     .to_string()
             });
+            let at =
+                u.at.as_deref()
+                    .map(|loc| format!(" (required at {loc})"))
+                    .unwrap_or_default();
             mgr.diags_mut().push(
                 Diagnostic::warning(
                     "W0601",
                     None,
                     format!(
-                        "design unit '{}' not found (referenced by {})",
+                        "design unit '{}' not found (referenced by {}){at}",
                         u.name, u.referenced_by
                     ),
                 )

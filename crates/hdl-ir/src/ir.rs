@@ -401,6 +401,12 @@ pub struct InstIr {
     /// `for label : comp use configuration ...;` specification); elaboration
     /// applies its block bindings to this instance's subtree.
     pub config: Option<String>,
+    /// Source location of the instantiation statement (`file:line:col`),
+    /// rendered at lowering time — the "unknown design unit" elaboration
+    /// error reports it as where the unit is required. `None` for
+    /// synthesized instances (BMC wrappers, docs fixtures).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
