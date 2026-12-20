@@ -5,17 +5,34 @@ use super::codegen::Codegen;
 use hdl_ir::Expr;
 use std::fmt::Write as _;
 
-impl Codegen<'_> {
-    /// Extract just the base signal ID from an LHS expression,
-    /// ignoring any select/idx offsets.
-    pub fn lhs_sig_id(&self, e: &Expr) -> Option<u32> {
-        match e {
-            Expr::Sig(sid) => Some(*sid),
-            Expr::Sel { e, .. } | Expr::Idx { e, .. } => self.lhs_sig_id(e),
-            _ => None,
-        }
+/// Extract the base signal ID from an LHS expression, ignoring offsets.
+/// Handles Sig, Sel, Idx, and Concat. Returns None for non-signal roots.
+/// For Concat with multiple different base signals, returns the first one.
+pub fn lhs_sig_id(e: &Expr) -> Option<u32> {
+    match e {
+        Expr::Sig(sid) => Some(*sid),
+        Expr::Sel { e, .. } | Expr::Idx { e, .. } => lhs_sig_id(e),
+        Expr::Concat(parts) => parts.iter().find_map(lhs_sig_id),
+        _ => None,
     }
+}
 
+/// Collect all base signal IDs from an LHS expression (for Concat with
+/// multiple target signals).
+pub fn lhs_sig_ids(e: &Expr, out: &mut Vec<u32>) {
+    match e {
+        Expr::Sig(sid) => out.push(*sid),
+        Expr::Sel { e, .. } | Expr::Idx { e, .. } => lhs_sig_ids(e, out),
+        Expr::Concat(parts) => {
+            for p in parts {
+                lhs_sig_ids(p, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl Codegen<'_> {
     /// Find the base signal ID and bit offset for an LHS expression.
     /// Returns (sig_id, lsb_offset, width) for Sel/Idx, or the signal for Sig.
     pub fn lhs_base_sig(&self, e: &Expr) -> Option<(u32, u128, u128)> {
@@ -102,7 +119,7 @@ impl Codegen<'_> {
     }
 
     pub fn emit_assign_idx(&mut self, e: &Expr, i: &Expr, rhs_code: &str, nba: bool, pad: &str) {
-        let Some(sid) = self.lhs_sig_id(&Expr::Idx {
+        let Some(sid) = lhs_sig_id(&Expr::Idx {
             e: Box::new(e.clone()),
             i: Box::new(i.clone()),
         }) else {
@@ -202,7 +219,7 @@ impl Codegen<'_> {
             let mask = if w >= 128 {
                 format!("{}::MAX", ty)
             } else {
-                format!("{} {ty}", (1u128 << w) - 1)
+                format!("{}{ty}", (1u128 << w) - 1)
             };
             let masked_rhs = format!("({part_rhs} & {mask})");
             self.emit_assign_expr_str(part, &masked_rhs, nba, &inner_pad);
