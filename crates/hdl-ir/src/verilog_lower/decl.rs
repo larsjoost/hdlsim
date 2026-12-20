@@ -107,6 +107,7 @@ impl<'a> Lower<'a> {
                 self.lower_iface_port(module, &iface, &name);
                 return;
             }
+            self.missing_ifaces.push(tn.clone());
         }
         let id = module.signals.len() as SigId;
         module.signals.push(SignalIr {

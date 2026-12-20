@@ -276,6 +276,7 @@ impl<'a> Lower<'a> {
     /// (`bus_i.req = 1'b1;`) resolve.
     fn lower_iface_instance(&mut self, module: &mut ModuleIr, iface: &str, inst_name: &str) {
         let Some(tpl) = self.interfaces.get(iface).cloned() else {
+            self.missing_ifaces.push(iface.to_string());
             return;
         };
         for m in &tpl.signals {
@@ -325,6 +326,7 @@ impl<'a> Lower<'a> {
             return Vec::new();
         }
         let Some(tpl) = self.interfaces.get(iface).cloned() else {
+            self.missing_ifaces.push(iface.to_string());
             return Vec::new();
         };
         let mut out = Vec::new();

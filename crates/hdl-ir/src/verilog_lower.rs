@@ -12,7 +12,6 @@ use literals::pack_str;
 use pred::{is_expr_node, is_module_item, is_stmt_node};
 use std::collections::{HashMap, HashSet};
 use types::{type_kw_signed, type_kw_width};
-
 mod ce_call;
 mod ce_func;
 mod ce_proc;
@@ -34,12 +33,15 @@ mod netres;
 mod pattern;
 mod pred;
 mod proc;
+mod scope_state;
 mod stmt;
 mod stmt_assign;
 mod stmt_loop;
 mod stream;
 mod types;
 mod udp;
+
+use scope_state::{lowerer_from_scope, register_pkg_aliases, write_back_scope};
 
 pub(crate) use ce_func::{ce_stmt, CeFlow};
 pub(crate) use const_eval::{ce_impl, CE_DEPTH, CE_MAX_DEPTH};
@@ -69,6 +71,14 @@ pub struct VerilogScope {
     /// `pkg::Type` typedefs of previously compiled files, so a later file's
     /// `import pkg::*;` can resolve imported struct/enum types (field selects).
     pub types: HashMap<String, TypeDef>,
+    /// Interface templates of previously compiled files, so a later file's
+    /// interface-typed ports and member accesses resolve (vendor XPM uses
+    /// interfaces defined in a separate busdef file).
+    pub interfaces: HashMap<String, ModuleIr>,
+    /// Interface names the last lowered file referenced but no template
+    /// matched — design units the lib manager resolves, compiles, and then
+    /// re-lowers the file with the templates present.
+    pub missing_ifaces: Vec<String>,
 }
 
 /// Lower one parsed file, with `time_unit_fs` taken from the file's
@@ -94,88 +104,6 @@ pub fn lower_file_with_time(
 
 /// Build the file lowerer, seeding it from the cross-file scope
 /// (packages, qualified constants/functions, typedefs).
-fn lowerer_from_scope<'a>(
-    db: &'a SourceDb,
-    diags: &'a mut Vec<Diagnostic>,
-    time_unit_fs: u64,
-    time_precision_fs: u64,
-    scope: &VerilogScope,
-) -> Lower<'a> {
-    Lower {
-        db,
-        diags,
-        time_unit_fs,
-        time_precision_fs,
-        names: HashMap::new(),
-        sig_types: HashMap::new(),
-        sig_signed: HashMap::new(),
-        types: scope.types.clone(),
-        gconsts: scope.gconsts.clone(),
-        packages: scope.packages.clone(),
-        funcs_all: scope.funcs_all.clone(),
-        extra_signals: Vec::new(),
-        sig_is_mem: HashSet::new(),
-        extra_base: 0,
-        in_function: false,
-        classes: HashMap::new(),
-        class_mems: HashMap::new(),
-        cur_class: None,
-        inst_conns: HashMap::new(),
-        netres: netres::NetState::default(),
-        udps: HashMap::new(),
-        interfaces: HashMap::new(),
-        port_ifaces: HashMap::new(),
-        iface_insts: HashMap::new(),
-        sig_dims: HashMap::new(),
-        gen_path: Vec::new(),
-    }
-}
-
-/// Bare-name aliases for package functions, so calls inside package
-/// function bodies (`cnt_width` calling `idx_width`) const-evaluate.
-fn register_pkg_aliases(lx: &mut Lower) {
-    let pkg_funcs: Vec<(String, FuncIr)> = lx
-        .funcs_all
-        .iter()
-        .filter(|(k, _)| k.contains("::"))
-        .flat_map(|(k, v)| {
-            let bare = hdl_syntax::expect_invariant!(
-                k.rsplit("::").next(),
-                "rsplit always yields at least one item"
-            )
-            .to_string();
-            v.iter().map(move |f| (bare.clone(), f.clone()))
-        })
-        .collect();
-    for (k, v) in pkg_funcs {
-        let cands = lx.funcs_all.entry(k).or_default();
-        if !cands.iter().any(|c| c.name == v.name && c.args == v.args) {
-            cands.push(v);
-        }
-    }
-}
-
-/// Write back only qualified names (`pkg::x`, `module::param`) so a plain
-/// localparam of one file cannot leak into another file's scope.
-fn write_back_scope(lx: &mut Lower, scope: &mut VerilogScope) {
-    scope.packages.extend(lx.packages.drain());
-    for (k, v) in lx.gconsts.drain() {
-        if k.contains("::") {
-            scope.gconsts.insert(k, v);
-        }
-    }
-    for (k, v) in lx.funcs_all.drain() {
-        if k.contains("::") {
-            scope.funcs_all.insert(k, v);
-        }
-    }
-    for (k, v) in lx.types.drain() {
-        if k.contains("::") {
-            scope.types.insert(k, v);
-        }
-    }
-}
-
 /// Like [`lower_file_with_time`], but seeds the lowerer from `scope` (packages
 /// and qualified constants/functions of previously compiled files) and writes
 /// back the `pkg::`-qualified entries discovered in this file.
@@ -287,6 +215,9 @@ struct Lower<'a> {
     udps: HashMap<String, udp::UdpDef>,
     /// Lowered SV `interface` templates: name → member signals/params/fns.
     interfaces: HashMap<String, ModuleIr>,
+    /// Interface names referenced by the current file that no template
+    /// matched — the lib manager resolves and re-lowers the file.
+    missing_ifaces: Vec<String>,
     /// Module name → port name → interface name, for interface-typed ports.
     port_ifaces: HashMap<String, HashMap<String, String>>,
     /// Current module's interface instances: instance name → interface name.

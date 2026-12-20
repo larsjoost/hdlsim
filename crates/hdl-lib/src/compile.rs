@@ -21,6 +21,8 @@ use hdl_syntax::language::Language;
 use hdl_syntax::source::SourceDb;
 use hdl_syntax::verilog::{parser, preproc};
 
+mod retry;
+
 impl LibraryManager {
     /// Compile one source file into `design` (at most once per session).
     pub fn compile_file(&mut self, design: &mut Design, path: &Path) -> Result<(), String> {
@@ -57,29 +59,14 @@ impl LibraryManager {
             }
             self.resolve_context_clauses(design, path, text, owner_lib.as_deref())?;
         }
-        let cache = self.cache.as_ref();
         if let Some(w) = &self.watch {
             w.mark(format!("lowering {}", path.display()));
         }
-        let r = compile_one(
-            path,
-            text,
-            &self.incdirs,
-            &mut self.db,
-            &mut self.diags,
-            design,
-            cache,
-            &mut self.cache_hits,
-            &mut self.pending_archs,
-            &mut self.entity_roots,
-            &mut self.entity_maps,
-            &mut self.entity_maps_by_dir,
-            &mut self.file_obj_dims,
-            &mut self.entity_module_by_dir,
-            &mut self.entity_module_by_stem,
-            &mut self.module_source,
-            &mut self.verilog_scope,
-        );
+        let r = self.compile_one_with(path, text, design, false);
+        if let Some(()) = self.retry_missing_ifaces(&canon, path, text, design, r.is_ok())? {
+            // The retry produced the file's real diagnostics.
+            return Ok(());
+        }
         // The stage note ends with the lowering: a long quiet stretch that
         // follows (e.g. elaboration's own walks) must not print as
         // "still lowering <file>".
@@ -283,6 +270,40 @@ pub(crate) fn store_parse(
     c.put(path, cache::hash64(text), &p);
 }
 
+impl LibraryManager {
+    /// `compile_one` over this manager's state — the one call shape used by
+    /// both the first lowering and the missing-interface retry.
+    fn compile_one_with(
+        &mut self,
+        path: &Path,
+        text: &str,
+        design: &mut Design,
+        retry_iface: bool,
+    ) -> Result<(), String> {
+        let cache = self.cache.as_ref();
+        compile_one(
+            path,
+            text,
+            &self.incdirs,
+            &mut self.db,
+            &mut self.diags,
+            design,
+            cache,
+            &mut self.cache_hits,
+            &mut self.pending_archs,
+            &mut self.entity_roots,
+            &mut self.entity_maps,
+            &mut self.entity_maps_by_dir,
+            &mut self.file_obj_dims,
+            &mut self.entity_module_by_dir,
+            &mut self.entity_module_by_stem,
+            &mut self.module_source,
+            &mut self.verilog_scope,
+            retry_iface,
+        )
+    }
+}
+
 /// Compile one source file into `design` (preprocess → parse → lower), using
 /// the persistent parse cache when `cache` is Some. The cache key is the hash
 /// of the text that was actually parsed (post-preprocessor for Verilog).
@@ -305,6 +326,7 @@ pub fn compile_one(
     entity_module_by_stem: &mut HashMap<(String, String, String), usize>,
     module_source: &mut HashMap<usize, PathBuf>,
     verilog_scope: &mut verilog_lower::VerilogScope,
+    retry_iface: bool,
 ) -> Result<(), String> {
     let lang = Language::from_path(path)
         .ok_or_else(|| format!("unknown file extension: {}", path.display()))?;
@@ -320,6 +342,7 @@ pub fn compile_one(
             cache_hits,
             module_source,
             verilog_scope,
+            retry_iface,
         ),
         Language::Vhdl => compile_vhdl(
             path,
@@ -343,6 +366,12 @@ pub fn compile_one(
 
 /// Compile one Verilog file: preprocess (`` `include ``/macros) → parse (via
 /// the parse cache) → lower with the shared `VerilogScope` (SV packages).
+///
+/// `retry_iface`: on the first (exploratory) lowering, a file whose
+/// interface-typed ports reference templates that no compiled file provides
+/// appends NOTHING and leaves the names in `scope.missing_ifaces` — the lib
+/// manager resolves them as design units, compiles their files, and calls
+/// again with `retry_iface` for the real lowering.
 #[allow(clippy::too_many_arguments)]
 fn compile_verilog(
     path: &Path,
@@ -355,6 +384,7 @@ fn compile_verilog(
     cache_hits: &mut u64,
     module_source: &mut HashMap<usize, PathBuf>,
     verilog_scope: &mut verilog_lower::VerilogScope,
+    retry_iface: bool,
 ) -> Result<(), String> {
     let raw_id = db
         .add_file(path.display().to_string(), text.to_string())
@@ -383,14 +413,9 @@ fn compile_verilog(
         }
     };
     diags.extend(parse_diags);
-    let time_unit_fs = timescale
-        .as_deref()
-        .map(parser::timescale_to_fs)
-        .unwrap_or(1_000_000); // LRM default: 1 ns
-    let time_precision_fs = timescale
-        .as_deref()
-        .map(parser::timescale_precision_fs)
-        .unwrap_or(1_000_000);
+    let ts = timescale.as_deref();
+    let time_unit_fs = ts.map(parser::timescale_to_fs).unwrap_or(1_000_000); // LRM default: 1 ns
+    let time_precision_fs = ts.map(parser::timescale_precision_fs).unwrap_or(1_000_000);
     let mut lower_diags = Vec::new();
     let modules = verilog_lower::lower_file_with_time_scoped(
         id,
@@ -401,6 +426,12 @@ fn compile_verilog(
         time_precision_fs,
         verilog_scope,
     );
+    // Exploratory lowering hit interface templates this run has not
+    // compiled: defer everything; the caller compiles the defining files
+    // and re-enters with `retry_iface`.
+    if !retry_iface && !verilog_scope.missing_ifaces.is_empty() {
+        return Ok(());
+    }
     diags.extend(lower_diags);
     let mbase = design.modules.len();
     design.modules.extend(modules);

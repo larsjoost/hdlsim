@@ -18,11 +18,13 @@ pub enum Language {
 }
 
 impl Language {
-    /// Guess the language from a file extension: `.v`/`.sv` → Verilog,
-    /// `.vhd`/`.vhdl` → VHDL.
+    /// Guess the language from a file extension: `.v`/`.sv`/`.svh` →
+    /// Verilog, `.vhd`/`.vhdl` → VHDL. A `.svh` SystemVerilog header is
+    /// plain SV source when compiled standalone (vendor interface-def files
+    /// like the Xilinx busdef ship as `.svh`).
     pub fn from_path(path: &Path) -> Option<Language> {
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "v" | "sv" => Some(Language::Verilog),
+            "v" | "sv" | "svh" => Some(Language::Verilog),
             "vhd" | "vhdl" => Some(Language::Vhdl),
             _ => None,
         }
