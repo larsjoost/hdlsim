@@ -3,10 +3,6 @@
 //! generate-if on the result selects the branch the folded value demands
 //! (1800-2017 27.5).
 //!
-//! **[EXPECTED-RED] intentionally red** — see PR body. Current hdlsim folds
-//! the call to X; the generate condition `UNITS == 2` is false and the ELSE
-//! branch elaborates instead of the correct one.
-//!
 //! Questa 2021.4 ground truth: `CFC BRANCH=two UNITS=2`, exit 0.
 
 use std::path::PathBuf;

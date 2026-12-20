@@ -11,12 +11,6 @@
 //   FRV AFTER first=1 second=1
 //   exit 0.
 //
-// Current hdlsim output (wrong): the return-variable references bind to
-// module signal #0 (the first declared module signal, `first_reg` — the
-// binding is positional, not name-based): the call executes
-// `first_reg := 0; first_reg := first_reg + 1` four times on the 1-bit reg
-// and returns 0.
-//   FRV RESULT=0    (and `first_reg` is corrupted by the call)
 module fx_frv ();
   reg first_reg = 1;
   reg second_reg = 1;

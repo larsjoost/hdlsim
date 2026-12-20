@@ -3,12 +3,6 @@
 //! assignment; 23.10.1 `#()` instantiation syntax). The child's initial
 //! prints its elaborated DEPTH.
 //!
-//! **[EXPECTED-RED] intentionally red** — see PR body. Current hdlsim
-//! silently drops BOTH override paths and elaborates the child on its
-//! declared defaults (512), so both lines print 512. This was the root cause
-//! of the xpm_memory_base all-devices spin: the vendor module ran entirely
-//! on declared defaults (MEMORY_SIZE=2048 where the design passed 64).
-//!
 //! Questa 2021.4 ground truth: `POV tb.u_named DEPTH=7`,
 //! `POV tb.u_pos DEPTH=9`, exit 0.
 

@@ -3,12 +3,6 @@
 //! (IEEE 1800-2017 6.21 scope rules; 13.3.1 named blocks). The loop then
 //! runs 0..64 in 32-bit storage and the module reg keeps its value.
 //!
-//! **[EXPECTED-RED] intentionally red** — see PR body. Current hdlsim binds
-//! the block-local to the 1-bit module reg; the loop wraps 1->0 under the
-//! still-true `busy < 64` test and the process spins 0,1,0,1 until the
-//! interpreter step limit kills the run at t=0. This is the minimal shape of
-//! the xpm_memory_base `init_zeroes` spin that blocked the all-devices run.
-//!
 //! Questa 2021.4 ground truth: `SHAD busy=0`, `SHAD busy=1`, `SHAD busy=2`,
 //! `SHAD EXIT busy=64`, `SHAD MODULE busy=0`, exit 0.
 

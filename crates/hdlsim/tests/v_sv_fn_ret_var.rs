@@ -4,12 +4,6 @@
 //! function return value). A runtime call must return the computed value and
 //! leave module signals untouched.
 //!
-//! **[EXPECTED-RED] intentionally red** — see PR body. Current hdlsim binds
-//! the return-variable references to module signal #0 positionally (the
-//! first declared module signal, `first_reg`): the call executes
-//! `first_reg := 0; first_reg := first_reg + 1` four times on the 1-bit reg
-//! and returns 0 instead of 4.
-//!
 //! Questa 2021.4 ground truth: `FRV BEFORE first=1 second=1`,
 //! `FRV RESULT=4`, `FRV AFTER first=1 second=1`, exit 0.
 

@@ -9,16 +9,6 @@
 //   SHAD busy=0 / busy=1 / busy=2  …  SHAD EXIT busy=64, SHAD MODULE busy=0
 //   exit 0.
 //
-// Current hdlsim output (wrong): the block-local `busy` does not shadow the
-// module reg — the loop counter IS the 1-bit module reg, wraps 1->0 under
-// the still-true `busy < 64` test, and the process oscillates 0,1,0,1 until
-// the interpreter step limit kills the run at t=0:
-//   mg7_shadow.sv:11: [error] error: process step limit exceeded (100M
-//   interpreter steps in one activation) at t=0fs — process 'initial' loops
-//   without waiting ...; simulation stopped (at u)
-// This is the minimal shape of the xpm_memory_base init_zeroes spin (the
-// vendor's block-local `initword` likewise bound to a 1-bit module signal,
-// dut.sleep, and spun 0,1,0,1 under a 64-bound loop).
 module fx_shad ();
   reg busy = 0;
 

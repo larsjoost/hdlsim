@@ -7,10 +7,6 @@
 //   CFC BRANCH=two UNITS=2
 //   exit 0.
 //
-// Current hdlsim output (wrong): the constant call folds to X — the
-// localparam is X, the generate-if `UNITS == 2` is false, and the ELSE
-// branch elaborates:
-//   CFC BRANCH=other UNITS=xxxxxxxx
 module fx_cfc ();
   function automatic integer count_units(input [7:0] mask);
     count_units = 0;

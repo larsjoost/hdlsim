@@ -8,12 +8,6 @@
 //   POV tb.u_pos DEPTH=9
 //   exit 0.
 //
-// Current hdlsim output (wrong): BOTH print the declared default 512 —
-// named and positional overrides are silently dropped and the module
-// elaborates on its declared defaults. This is the confirmed root cause of
-// the xpm_memory_base all-devices spin: the vendor module ran entirely on
-// its declared defaults (e.g. it saw MEMORY_SIZE=2048 where the design
-// passed 64).
 module fx_pov #(
   parameter integer DEPTH = 512
 )();
