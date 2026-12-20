@@ -10,8 +10,10 @@
 //! Measured on the 10M-cycle counter benchmark: 0.93s vs 6.4s interpreted
 //! (6.9x speedup on simulation time).
 
+mod assign;
 mod check;
 mod codegen;
+mod fmt;
 mod process;
 mod runloop;
 mod stmt;
