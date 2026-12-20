@@ -34,6 +34,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         clock,
         loop_labels: Vec::new(),
         loop_counter: 0,
+        uses_divrem: std::cell::Cell::new(false),
     };
     cg.gen(top_name);
     Ok(cg.out)
@@ -92,6 +93,11 @@ pub struct Codegen<'a> {
     pub loop_labels: Vec<(String, String)>,
     /// Counter for generating unique loop label names.
     pub loop_counter: usize,
+    /// Set when any expression uses Div/Mod/Rem — the generated binary
+    /// then carries the hdl_div/hdl_rem helpers (div-by-zero stops the
+    /// sim like the interpreter's math fault). Cell because gen_expr
+    /// takes &self.
+    pub uses_divrem: std::cell::Cell<bool>,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.
@@ -123,7 +129,43 @@ impl Codegen<'_> {
         } else {
             self.emit_run_loop();
         }
+        self.emit_math_helpers();
         self.emit_main();
+    }
+
+    /// Emit the hdl_div/hdl_rem helpers when any expression divides.
+    /// Division by zero prints an error and stops the sim with exit code
+    /// 1, mirroring the interpreter's math fault. Emitted after all
+    /// expression codegen so the uses_divrem flag is fully settled.
+    fn emit_math_helpers(&mut self) {
+        if !self.uses_divrem.get() {
+            return;
+        }
+        let ty = self.ty;
+        writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
+        for (name, op) in [("hdl_div", "/"), ("hdl_rem", "%")] {
+            writeln!(
+                self.out,
+                "    fn {name}(&mut self, a: {ty}, b: {ty}) -> {ty} {{"
+            )
+            .expect("write to String is infallible");
+            writeln!(self.out, "        if b == 0 {{").expect("write to String is infallible");
+            writeln!(
+                self.out,
+                "            eprintln!(\"error: integer division by zero at t={{}}fs — simulation stopped\", self.time);"
+            )
+            .expect("write to String is infallible");
+            writeln!(self.out, "            self.exit_code = 1;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "            self.finished = true;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "            0").expect("write to String is infallible");
+            writeln!(self.out, "        }} else {{ a {op} b }}")
+                .expect("write to String is infallible");
+            writeln!(self.out, "    }}").expect("write to String is infallible");
+        }
+        writeln!(self.out, "}}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
     }
 
     fn emit_header(&mut self, top_name: &str) {

@@ -361,9 +361,13 @@ impl Codegen<'_> {
 
     pub fn gen_expr(&self, e: &Expr) -> String {
         let ty = self.ty;
-        match e {
-            Expr::Lit(v) => format!("{}{ty}", super::codegen::value_to_u128(v)),
-            Expr::Sig(sid) => format!("self.sig[{sid}]"),
+        // Compound expressions are wrapped in parens so every interpolation
+        // site (gen_bin operands, assign RHS, concat parts, …) is safe:
+        // without this, `~(a & b)` emitted `(!a & b)` — the operator bound
+        // only to the first token of the inner expression.
+        let code = match e {
+            Expr::Lit(v) => return format!("{}{ty}", super::codegen::value_to_u128(v)),
+            Expr::Sig(sid) => return format!("self.sig[{sid}]"),
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
             Expr::Cond { c, t, e } => {
@@ -376,8 +380,9 @@ impl Codegen<'_> {
             Expr::Sel { e, msb, lsb } => self.gen_sel(e, msb, lsb),
             Expr::Idx { e, i } => self.gen_idx(e, i),
             Expr::Replicate { count, e } => self.gen_replicate(count, e),
-            _ => format!("0{ty}"),
-        }
+            _ => return format!("0{ty}"),
+        };
+        format!("({code})")
     }
 
     fn gen_concat(&self, parts: &[Expr]) -> String {
@@ -463,7 +468,36 @@ impl Codegen<'_> {
             }
             UnOp::Neg => format!("({inner}).wrapping_neg()"),
             UnOp::Not => format!("{ty}::from({inner} == 0)"),
-            _ => inner,
+            UnOp::Pos => inner,
+            UnOp::RedAnd
+            | UnOp::RedNand
+            | UnOp::RedOr
+            | UnOp::RedNor
+            | UnOp::RedXor
+            | UnOp::RedXnor => self.gen_reduction(op, &inner, self.expr_width(e)),
+            _ => unreachable!("unop rejected by check_unop: {op:?}"),
+        }
+    }
+
+    /// Reduction operators (`&sig`, `|sig`, `^sig` and inverses). The
+    /// operand is masked to its expression width first: intermediate
+    /// values can carry garbage above their nominal width.
+    fn gen_reduction(&self, op: UnOp, inner: &str, width: usize) -> String {
+        let ty = self.ty;
+        let (masked, full) = if width >= 128 {
+            (inner.to_string(), format!("{ty}::MAX"))
+        } else {
+            let mask = (1u128 << width) - 1;
+            (format!("({inner}) & {mask}{ty}"), format!("{mask}{ty}"))
+        };
+        match op {
+            UnOp::RedAnd => format!("{ty}::from({masked} == {full})"),
+            UnOp::RedNand => format!("{ty}::from({masked} != {full})"),
+            UnOp::RedOr => format!("{ty}::from({masked} != 0)"),
+            UnOp::RedNor => format!("{ty}::from({masked} == 0)"),
+            UnOp::RedXor => format!("{ty}::from(({masked}).count_ones() % 2 == 1)"),
+            UnOp::RedXnor => format!("{ty}::from(({masked}).count_ones() % 2 == 0)"),
+            _ => unreachable!("not a reduction op: {op:?}"),
         }
     }
 
@@ -475,9 +509,41 @@ impl Codegen<'_> {
             BinOp::Add => format!("{lhs}.wrapping_add({rhs})"),
             BinOp::Sub => format!("{lhs}.wrapping_sub({rhs})"),
             BinOp::Mul => format!("{lhs}.wrapping_mul({rhs})"),
+            // Div/rem by zero stops the sim like the interpreter (math
+            // fault); the helpers are emitted by emit_math_helpers.
+            BinOp::Div => {
+                self.uses_divrem.set(true);
+                format!("self.hdl_div({lhs}, {rhs})")
+            }
+            BinOp::Rem | BinOp::Mod => {
+                self.uses_divrem.set(true);
+                format!("self.hdl_rem({lhs}, {rhs})")
+            }
+            // The try_from guard: a huge shift amount must not truncate
+            // when cast to u32 (2^40 as u32 == 0 would shift by 0).
+            BinOp::Shl => format!(
+                "({lhs}).checked_shl(u32::try_from({rhs}).unwrap_or(u32::MAX)).unwrap_or(0{ty})"
+            ),
+            BinOp::Shr => format!(
+                "({lhs}).checked_shr(u32::try_from({rhs}).unwrap_or(u32::MAX)).unwrap_or(0{ty})"
+            ),
             BinOp::BAnd => format!("{lhs} & {rhs}"),
             BinOp::BOr => format!("{lhs} | {rhs}"),
             BinOp::BXor => format!("{lhs} ^ {rhs}"),
+            BinOp::BNand | BinOp::BNor | BinOp::BXnor => {
+                let w = self.expr_width(l).max(self.expr_width(r));
+                let inner = match op {
+                    BinOp::BNand => format!("!({lhs} & {rhs})"),
+                    BinOp::BNor => format!("!({lhs} | {rhs})"),
+                    _ => format!("!({lhs} ^ {rhs})"),
+                };
+                if w >= 128 {
+                    inner
+                } else {
+                    let mask = (1u128 << w) - 1;
+                    format!("({inner}) & {mask}{ty}")
+                }
+            }
             BinOp::Eq | BinOp::EqStrict => format!("{ty}::from({lhs} == {rhs})"),
             BinOp::Ne | BinOp::NeStrict => format!("{ty}::from({lhs} != {rhs})"),
             BinOp::Lt => format!("{ty}::from({lhs} < {rhs})"),
@@ -486,7 +552,7 @@ impl Codegen<'_> {
             BinOp::Ge => format!("{ty}::from({lhs} >= {rhs})"),
             BinOp::LogAnd => format!("{ty}::from({lhs} != 0 && {rhs} != 0)"),
             BinOp::LogOr => format!("{ty}::from({lhs} != 0 || {rhs} != 0)"),
-            _ => lhs,
+            _ => unreachable!("binop rejected by check_binop: {op:?}"),
         }
     }
 }

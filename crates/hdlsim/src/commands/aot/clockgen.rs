@@ -44,6 +44,7 @@ impl Codegen<'_> {
             }
         }
         self.emit_clock_apply_nba();
+        self.emit_clock_settle_assigns("        ");
         writeln!(self.out, "        if self.finished {{ return; }}")
             .expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
@@ -66,10 +67,27 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         self.emit_clock_toggles(clock, clk_val, ty);
         self.emit_edge_process_calls(clock, posedge);
+        self.emit_clock_settle_assigns("            ");
         self.emit_clock_apply_nba();
+        self.emit_clock_settle_assigns("            ");
         writeln!(self.out, "            if self.finished {{ break; }}")
             .expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
+    }
+
+    /// Settle continuous assigns to a fixpoint (bounded at 100 passes).
+    /// Emitted only when the design has continuous assigns. Clock-driven
+    /// mode must settle after every mutation point — otherwise
+    /// assign-driven signals read stale (silent wrong results, e.g. an
+    /// edge proc capturing an assign output).
+    fn emit_clock_settle_assigns(&mut self, pad: &str) {
+        if self.assign_schedule.is_empty() {
+            return;
+        }
+        writeln!(self.out, "{pad}for _ in 0..100 {{").expect("write to String is infallible");
+        writeln!(self.out, "{pad}    if !self.eval_assigns() {{ break; }}")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
     fn edge_has_procs(clock: &ClockInfo, posedge: bool) -> bool {
