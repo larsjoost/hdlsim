@@ -225,10 +225,20 @@ impl<'a> Lower<'a> {
             .iter()
             .position(|k| k.kind() == SyntaxKind::Punct && self.text(k) == ".");
         let shorthand = matches!((dot_pos, name_pos), (Some(dp), Some(np)) if dp < np);
+        // An empty actual — `.name ()` — is an explicitly UNCONNECTED port
+        // (IEEE 1800-2017 23.3.2.2), not a shorthand: only a paren-less
+        // `.name` is (23.3.2.4). The named-open convention (a 1-bit X
+        // actual) is what the elaborator filters to the unassociated-port
+        // path, like a VHDL `open`.
+        let empty_actual = !shorthand
+            || kids
+                .iter()
+                .any(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "(");
         match (name, expr) {
             (Some(n), Some(e)) => Conn::Named(n, e),
             (None, Some(e)) => Conn::Positional(e),
-            (Some(n), None) if shorthand => Conn::ByName(n),
+            (Some(n), None) if !empty_actual => Conn::ByName(n),
+            (Some(n), None) if shorthand => Conn::Named(n, Expr::Lit(Value::x(1))),
             (Some(_), None) => {
                 let name_i = name_pos.expect("matched the Some(name) arm above");
                 Conn::Positional(self.lower_expr(&kids[name_i], env))
