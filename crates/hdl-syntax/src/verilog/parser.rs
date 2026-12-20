@@ -394,8 +394,11 @@ impl<'a> Parser<'a> {
     }
 
     /// One ANSI port: `[input|output|inout] [wire|reg|logic] [signed] [range] name`
-    /// or a plain name (non-ANSI).
+    /// or a plain name (non-ANSI). `(* ... *)` attributes may precede the
+    /// port (IEEE 1800-2017 5.12 — vendor IP annotates bus interfaces on
+    /// individual ports); they are annotations, skipped as raw tokens.
     fn parse_port(&mut self) {
+        self.eat_attributes();
         self.builder.start_node(SyntaxKind::Port);
         // Direction / type / range keywords come first, in any subset.
         loop {
