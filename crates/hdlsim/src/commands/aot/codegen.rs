@@ -38,6 +38,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         loop_labels: Vec::new(),
         loop_counter: 0,
         uses_divrem: std::cell::Cell::new(false),
+        uses_dynamic_sel: std::cell::Cell::new(false),
     };
     cg.gen(top_name);
     Ok(cg.out)
@@ -101,6 +102,8 @@ pub struct Codegen<'a> {
     /// sim like the interpreter's math fault). Cell because gen_expr
     /// takes &self.
     pub uses_divrem: std::cell::Cell<bool>,
+    /// Set when a dynamic part-select needs the runtime clamp/mask helper.
+    pub uses_dynamic_sel: std::cell::Cell<bool>,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.
@@ -133,6 +136,7 @@ impl Codegen<'_> {
             self.emit_run_loop();
         }
         self.emit_math_helpers();
+        self.emit_dynamic_sel_helper();
         self.emit_main();
     }
 
