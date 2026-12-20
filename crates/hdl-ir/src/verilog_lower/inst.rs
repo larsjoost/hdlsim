@@ -56,6 +56,12 @@ impl<'a> Lower<'a> {
         if !self.gen_path.is_empty() {
             inst_name = format!("{}.{}", self.gen_path.join("."), inst_name);
         }
+        // The Inst node's span starts at the leading trivia the parser
+        // flushed into it; anchor on the first real child (the module name)
+        // so the location names the statement itself.
+        let at = real_children(inst)
+            .first()
+            .map(|k| crate::debug::span_loc(k.span(), self.db));
         self.push_instances(
             module,
             &module_name,
@@ -64,6 +70,7 @@ impl<'a> Lower<'a> {
             &conns,
             kids.get(i).filter(|k| k.kind() == SyntaxKind::Range),
             env,
+            at,
         );
     }
 
@@ -109,6 +116,7 @@ impl<'a> Lower<'a> {
         conns: &[Conn],
         range: Option<&SyntaxNode>,
         env: &HashMap<String, Value>,
+        at: Option<String>,
     ) {
         let bits: Vec<Option<usize>> = match range {
             Some(r) => match self.range_indices(r, env) {
@@ -130,6 +138,7 @@ impl<'a> Lower<'a> {
                 param_overrides: param_overrides.to_vec(),
                 conns: bconns,
                 config: None,
+                at: at.clone(),
             });
         }
     }

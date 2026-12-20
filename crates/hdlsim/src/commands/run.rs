@@ -155,6 +155,13 @@ pub(super) struct RunArgs {
     /// The run still exits 1 via the FAILED summary when any test failed.
     #[arg(long)]
     pub(super) no_abort_on_failure: bool,
+    /// AOT backend: compile the design to a standalone Rust binary via
+    /// rustc, then run it. Verilator-style ahead-of-time compilation.
+    /// Currently supports a subset: 2-state, signals ≤64 bits, no
+    /// continuous assigns or functions. Falls back to the interpreter
+    /// with a diagnostic for unsupported designs.
+    #[arg(long)]
+    pub(super) aot: bool,
     /// Source files.
     pub(super) files: Vec<PathBuf>,
 }
@@ -175,24 +182,20 @@ impl Command for Run {
         };
         let opts = a.common.into_opts()?;
         let (max_time_fs, max_wall) = time_budgets(&a)?;
-        // Files may be omitted when --top is given: the top (and its
-        // dependencies) are then resolved on demand from the libraries.
-        if a.files.is_empty() && a.top.is_none() {
-            return Err(anyhow::anyhow!(
-                "no input files (or pass --top to resolve from libraries)"
-            ));
-        }
+        validate_input_files(&a)?;
         let (mgr, design, flat) = match run_build::compile_and_elaborate(&opts, &a)? {
             Some(t) => t,
             None => return Ok(1),
         };
+        if a.aot {
+            if let Some(code) = try_run_aot(&flat, &a, max_time_fs)? {
+                return Ok(code);
+            }
+        }
         let Some(mut sim) = run_build::build_sim(flat.clone(), a.restore.as_ref())? else {
             return Ok(1);
         };
-        if let Some(code) = list_signals_exit(&sim, a.list_signals.as_ref()) {
-            return Ok(code);
-        }
-        if let Some(code) = list_processes_exit(&sim, a.list_processes.as_ref()) {
+        if let Some(code) = list_early_exit(&sim, &a) {
             return Ok(code);
         }
         configure_sim(&mut sim, &opts, a.seed, a.no_abort_on_failure, mgr.db());
@@ -221,6 +224,34 @@ impl Command for Run {
         }
         wait_for_live_viewer(&live_bus, live_port, &interrupt_flag);
         Ok(0)
+    }
+}
+
+/// Validate that input files or a --top are provided.
+fn validate_input_files(a: &RunArgs) -> anyhow::Result<()> {
+    if a.files.is_empty() && a.top.is_none() {
+        return Err(anyhow::anyhow!("no input files (or pass --top)"));
+    }
+    Ok(())
+}
+
+/// Handle --list-signals / --list-processes early exits.
+fn list_early_exit(sim: &Simulator, a: &RunArgs) -> Option<i32> {
+    list_signals_exit(sim, a.list_signals.as_ref())
+        .or_else(|| list_processes_exit(sim, a.list_processes.as_ref()))
+}
+
+/// Attempt AOT; `Ok(None)` = unsupported, fall back to interpreter.
+fn try_run_aot(
+    flat: &hdl_ir::elab::Flat,
+    a: &RunArgs,
+    max_time_fs: u64,
+) -> anyhow::Result<Option<i32>> {
+    let top = a.top.clone().unwrap_or_default();
+    match super::aot::run_aot(flat, &top, max_time_fs) {
+        Ok(2) => Ok(None),
+        Ok(code) => Ok(Some(code)),
+        Err(e) => Err(e),
     }
 }
 

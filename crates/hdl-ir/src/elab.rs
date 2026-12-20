@@ -257,7 +257,9 @@ pub fn elaborate_with_opts(
                 resolver.note_stage("");
                 return Ok(f);
             }
-            Err(ElabError::UnknownUnit { name, .. }) => {
+            Err(ElabError::UnknownUnit {
+                name, required_at, ..
+            }) => {
                 if tried.contains(&name) {
                     return Err(ElabError::Message(format!(
                         "dependency cycle involving '{name}'"
@@ -266,7 +268,7 @@ pub fn elaborate_with_opts(
                 tried.push(name.clone());
                 if resolver
                     .resolve(design, &name)
-                    .map_err(ElabError::Message)?
+                    .map_err(|e| ElabError::Message(error::with_required_at(&e, &required_at)))?
                 {
                     // Resolve every other instance target that is still
                     // missing, not just this one: try_elaborate fails fast at
@@ -277,10 +279,7 @@ pub fn elaborate_with_opts(
                     resolve_missing_instance_targets(design, resolver)?;
                     continue;
                 }
-                return Err(ElabError::UnknownUnit {
-                    name,
-                    where_: "top".to_string(),
-                });
+                return Err(ElabError::top_unknown_unit(name, required_at));
             }
             Err(e) => return Err(e),
         }
@@ -465,6 +464,7 @@ mod tests {
                 param_overrides: vec![],
                 conns: vec![Conn::Named("q".into(), Expr::Sig(0))],
                 config: None,
+                at: None,
             }],
             ..Default::default()
         };

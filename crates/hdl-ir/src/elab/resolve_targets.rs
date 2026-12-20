@@ -17,6 +17,9 @@ pub struct MissingUnit {
     /// roots), when the resolution failed with one. `None` when candidates
     /// were compiled but none provided the unit.
     pub detail: Option<String>,
+    /// Source location of the instantiation that requires the unit
+    /// (`file:line:col`, recorded at lowering time).
+    pub at: Option<String>,
 }
 
 /// Every instance target referenced by a compiled module that no compiled
@@ -40,7 +43,7 @@ pub fn unresolved_instance_targets(
     loop {
         // One immutable pass: targets no compiled module provides that did
         // not already fail to resolve.
-        let mut unbound: Vec<(String, String)> = Vec::new();
+        let mut unbound: Vec<(String, String, Option<String>)> = Vec::new();
         for m in &design.modules {
             for inst in &m.instances {
                 if find_instance_target(&design.modules, &inst.module).is_some()
@@ -49,29 +52,31 @@ pub fn unresolved_instance_targets(
                         .any(|u| u.name.eq_ignore_ascii_case(&inst.module))
                     || unbound
                         .iter()
-                        .any(|(n, _)| n.eq_ignore_ascii_case(&inst.module))
+                        .any(|(n, _, _)| n.eq_ignore_ascii_case(&inst.module))
                 {
                     continue;
                 }
-                unbound.push((inst.module.clone(), m.name.clone()));
+                unbound.push((inst.module.clone(), m.name.clone(), inst.at.clone()));
             }
         }
         if unbound.is_empty() {
             return missing;
         }
         let mut any = false;
-        for (name, who) in unbound {
+        for (name, who, at) in unbound {
             match resolver.resolve(design, &name) {
                 Ok(true) => any = true,
                 Ok(false) => missing.push(MissingUnit {
                     name,
                     referenced_by: who,
                     detail: None,
+                    at,
                 }),
                 Err(detail) => missing.push(MissingUnit {
                     name,
                     referenced_by: who,
                     detail: Some(detail),
+                    at,
                 }),
             }
         }

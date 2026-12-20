@@ -1,0 +1,111 @@
+//! Capability checking: determine whether a design fits the AOT subset.
+
+use hdl_ir::elab::Flat;
+use hdl_ir::{Expr, Stmt};
+
+/// Check whether a design is within the AOT prototype's subset.
+pub fn check_caps(flat: &Flat) -> Result<(), String> {
+    for sig in &flat.signals {
+        if sig.width > 128 {
+            return Err(format!(
+                "signal '{}' is {} bits (>128)",
+                sig.name, sig.width
+            ));
+        }
+        if sig.mem.is_some() {
+            return Err(format!("signal '{}' is a memory", sig.name));
+        }
+    }
+    // Continuous assigns: only bare-signal LHS supported. The static
+    // schedule computation in assign.rs rejects cycles and complex LHS.
+    for a in &flat.assigns {
+        if !matches!(&a.lhs, Expr::Sig(_)) {
+            return Err("continuous assign with non-signal LHS".into());
+        }
+        check_expr(&a.rhs)?;
+    }
+    if !flat.functions.is_empty() {
+        return Err(format!("{} functions", flat.functions.len()));
+    }
+    for (i, proc) in flat.procs.iter().enumerate() {
+        check_stmt(&proc.body).map_err(|r| format!("process {i}: {r}"))?;
+    }
+    Ok(())
+}
+
+fn check_stmt(s: &Stmt) -> Result<(), String> {
+    match s {
+        Stmt::Spanned { inner, .. } => check_stmt(inner),
+        Stmt::Block(ss) => {
+            for s in ss {
+                check_stmt(s)?;
+            }
+            Ok(())
+        }
+        Stmt::Assign { lhs, rhs, .. } => {
+            if !matches!(lhs, Expr::Sig(_)) {
+                return Err("non-signal lhs".into());
+            }
+            check_expr(rhs)
+        }
+        Stmt::If { cond, then, els } => {
+            check_expr(cond)?;
+            check_stmt(then)?;
+            if let Some(e) = els {
+                check_stmt(e)?;
+            }
+            Ok(())
+        }
+        Stmt::Delay { stmt, .. } => check_stmt(stmt),
+        Stmt::Wait { sens, body } => {
+            for e in sens {
+                if e.iff.is_some() {
+                    return Err("edge iff".into());
+                }
+            }
+            check_stmt(body)
+        }
+        Stmt::Repeat { count, body } => {
+            check_expr(count)?;
+            check_stmt(body)
+        }
+        Stmt::SysCall { name, args, .. } => {
+            match name.as_str() {
+                "display" | "finish" | "error" => {}
+                _ => return Err(format!("syscall '{name}'")),
+            }
+            for a in args {
+                check_expr(a)?;
+            }
+            Ok(())
+        }
+        Stmt::Null => Ok(()),
+        _ => Err("unsupported statement".into()),
+    }
+}
+
+fn check_expr(e: &Expr) -> Result<(), String> {
+    match e {
+        Expr::Lit(_) | Expr::Sig(_) => Ok(()),
+        Expr::Un { e, .. } => check_expr(e),
+        Expr::Bin { l, r, .. } => {
+            check_expr(l)?;
+            check_expr(r)
+        }
+        _ => Err("unsupported expr".into()),
+    }
+}
+
+/// Does this statement tree contain a Wait or Delay (suspension point)?
+pub fn has_suspension(s: &Stmt) -> bool {
+    match s {
+        Stmt::Spanned { inner, .. } => has_suspension(inner),
+        Stmt::Block(ss) => ss.iter().any(has_suspension),
+        Stmt::If { then, els, .. } => {
+            has_suspension(then) || els.as_deref().is_some_and(has_suspension)
+        }
+        Stmt::Delay { .. } | Stmt::Wait { .. } => true,
+        Stmt::Repeat { body, .. } => has_suspension(body),
+        _ => false,
+    }
+}

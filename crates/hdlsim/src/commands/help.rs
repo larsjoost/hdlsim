@@ -279,6 +279,14 @@ const LONG_HELP: &[(&str, &str)] = &[
          \n\
          \x20   hdlsim init [--force] [--progress]\n\
          \n\
+         Vendor libraries: --lib-root DIR persists each subdir as a library\n\
+         (Xilinx unisim/unimacro/... are auto-detected from HDLSIM_XILINX_LIBS /\n\
+         XILINX_VIVADO / XILINX_HLS). Xilinx XPM macros are SystemVerilog-only\n\
+         and sit one level down under data/ip/xpm/<family>/hdl (xpm_cdc,\n\
+         xpm_fifo, xpm_memory); map them with:\n\
+         \n\
+         \x20   hdlsim init --lib-root $XILINX_VIVADO/data/vhdl/src --lib-root $XILINX_VIVADO/data/ip/xpm\n\
+         \n\
          Afterwards all commands find your libraries through hdlsim.ini.",
     ),
     (

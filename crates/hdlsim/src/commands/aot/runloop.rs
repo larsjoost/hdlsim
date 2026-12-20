@@ -1,0 +1,388 @@
+//! Run loop emission: the event-driven simulation loop.
+
+use super::codegen::Codegen;
+use hdl_ir::{EdgeKind, Sens, Stmt};
+use std::fmt::Write as _;
+
+impl Codegen<'_> {
+    pub fn emit_run_loop(&mut self) {
+        let n_sig = self.flat.signals.len();
+        let n_proc = self.flat.procs.len();
+        let has_assigns = !self.assign_schedule.is_empty();
+        writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
+        writeln!(self.out, "    fn run(&mut self) {{").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        let mut active: Vec<usize> = (0..{n_proc}).collect();"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        let mut head: usize = 0;")
+            .expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+        writeln!(self.out, "        loop {{").expect("write to String is infallible");
+        self.emit_run_drain(n_proc);
+        writeln!(self.out, "            active.clear();").expect("write to String is infallible");
+        writeln!(self.out, "            head = 0;").expect("write to String is infallible");
+        writeln!(self.out, "            self.cur_gen += 1;")
+            .expect("write to String is infallible");
+        writeln!(self.out, "            if self.finished {{ break; }}")
+            .expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+        self.emit_run_nba(n_sig);
+        if has_assigns {
+            self.emit_run_assigns(n_sig);
+        }
+        self.emit_run_edge_sens();
+        self.emit_run_edge_wait(n_proc);
+        self.emit_run_update_prev(n_sig);
+        writeln!(
+            self.out,
+            "            if !active.is_empty() {{ continue; }}"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+        self.emit_run_advance();
+        writeln!(self.out, "        }}").expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
+        writeln!(self.out, "}}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+    }
+
+    fn emit_run_drain(&mut self, n_proc: usize) {
+        writeln!(self.out, "            while head < active.len() {{")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                let pid = active[head];")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                head += 1;").expect("write to String is infallible");
+        writeln!(self.out, "                match pid {{").expect("write to String is infallible");
+        for pid in 0..n_proc {
+            writeln!(
+                self.out,
+                "                    {pid} => self.proc{pid}_step(),"
+            )
+            .expect("write to String is infallible");
+        }
+        writeln!(self.out, "                    _ => {{}},")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                }}").expect("write to String is infallible");
+        writeln!(self.out, "            }}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+    }
+
+    fn emit_run_nba(&mut self, n_sig: usize) {
+        let _ = n_sig;
+        // Only emit NBA application code for signals that actually have
+        // non-blocking assignments somewhere in the design.
+        let nba_sigs = self.collect_nba_signals();
+        for sid in &nba_sigs {
+            writeln!(
+                self.out,
+                "            if let Some(v) = self.sig_nba[{sid}].take() {{"
+            )
+            .expect("write to String is infallible");
+            writeln!(
+                self.out,
+                "                self.sig_prev[{sid}] = self.sig[{sid}];"
+            )
+            .expect("write to String is infallible");
+            writeln!(self.out, "                self.sig[{sid}] = v;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "            }}").expect("write to String is infallible");
+        }
+        writeln!(self.out).expect("write to String is infallible");
+    }
+
+    /// Collect signal IDs that have non-blocking assignments anywhere in
+    /// the design (process bodies + continuous assigns).
+    fn collect_nba_signals(&self) -> Vec<u32> {
+        let mut sigs = std::collections::BTreeSet::new();
+        for proc in &self.flat.procs {
+            collect_nba_from_stmt(&proc.body, &mut sigs);
+        }
+        sigs.into_iter().collect()
+    }
+
+    fn emit_run_assigns(&mut self, n_sig: usize) {
+        let _ = n_sig;
+        writeln!(self.out, "            for _ in 0..100 {{")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                if !self.eval_assigns() {{ break; }}"
+        )
+        .expect("write to String is infallible");
+        // Update prev only for edge-sensitive signals (same set as
+        // emit_run_update_prev).
+        let edge_sigs = self.collect_edge_signals();
+        for sid in &edge_sigs {
+            writeln!(
+                self.out,
+                "                self.sig_prev[{sid}] = self.sig[{sid}];"
+            )
+            .expect("write to String is infallible");
+        }
+        writeln!(self.out, "            }}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+    }
+
+    fn emit_run_edge_sens(&mut self) {
+        for (pid, proc) in self.flat.procs.iter().enumerate() {
+            let Sens::List(edges) = &proc.sens else {
+                continue;
+            };
+            if edges.is_empty() {
+                continue;
+            }
+            let conds = self.edge_conds(edges);
+            writeln!(self.out, "            if {} {{", conds.join(" || "))
+                .expect("write to String is infallible");
+            writeln!(
+                self.out,
+                "                if self.pending_gen[{pid}] != self.cur_gen {{"
+            )
+            .expect("write to String is infallible");
+            writeln!(
+                self.out,
+                "                    self.pending_gen[{pid}] = self.cur_gen;"
+            )
+            .expect("write to String is infallible");
+            writeln!(self.out, "                    active.push({pid});")
+                .expect("write to String is infallible");
+            writeln!(self.out, "                }}").expect("write to String is infallible");
+            writeln!(self.out, "            }}").expect("write to String is infallible");
+        }
+        writeln!(self.out).expect("write to String is infallible");
+    }
+
+    fn edge_conds(&self, edges: &[hdl_ir::Edge]) -> Vec<String> {
+        edges
+            .iter()
+            .map(|e| {
+                let sid = e.sig;
+                match e.kind {
+                    EdgeKind::Pos => {
+                        format!("(self.sig_prev[{sid}] == 0 && self.sig[{sid}] == 1)")
+                    }
+                    EdgeKind::Neg => {
+                        format!("(self.sig_prev[{sid}] == 1 && self.sig[{sid}] == 0)")
+                    }
+                    EdgeKind::Any => format!("(self.sig_prev[{sid}] != self.sig[{sid}])"),
+                }
+            })
+            .collect()
+    }
+
+    fn emit_run_edge_wait(&mut self, n_proc: usize) {
+        let _ = n_proc;
+        // Generate specialized wait-edge checks only for processes that
+        // actually contain Wait statements. Processes without waits never
+        // set wait_edges, so checking them is pure overhead.
+        for (pid, proc) in self.flat.procs.iter().enumerate() {
+            if !super::check::has_suspension(&proc.body) {
+                continue;
+            }
+            self.emit_wait_check_for_process(pid);
+        }
+        writeln!(self.out).expect("write to String is infallible");
+    }
+
+    /// Emit a specialized wait-edge check for one process. Uses the
+    /// fixed-size wait_edges array (no Vec, no heap allocation, no
+    /// iterator overhead).
+    fn emit_wait_check_for_process(&mut self, pid: usize) {
+        writeln!(self.out, "            // Wait edges: process {pid}")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            if self.pending_gen[{pid}] != self.cur_gen && self.wait_edge_len[{pid}] > 0 {{"
+        )
+        .expect("write to String is infallible");
+        self.emit_wait_edge_loop(pid);
+        writeln!(self.out, "            }}").expect("write to String is infallible");
+    }
+
+    /// Emit the inner edge-checking loop for a process's wait edges.
+    fn emit_wait_edge_loop(&mut self, pid: usize) {
+        writeln!(
+            self.out,
+            "                for ei in 0..self.wait_edge_len[{pid}] as usize {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                    let (sid, kind) = self.wait_edges[{pid}][ei];"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                    let sid = sid as usize;")
+            .expect("write to String is infallible");
+        self.emit_edge_kind_match();
+        writeln!(self.out, "                    if hit {{").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                        self.wait_edge_len[{pid}] = 0;"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                        self.pending_gen[{pid}] = self.cur_gen;"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                        active.push({pid});")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                        break;")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                    }}").expect("write to String is infallible");
+        writeln!(self.out, "                }}").expect("write to String is infallible");
+    }
+
+    /// Emit the match on edge kind (Pos/Neg/Any) for wait edge checks.
+    fn emit_edge_kind_match(&mut self) {
+        writeln!(self.out, "                    let hit = match kind {{")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                        0 => self.sig_prev[sid] == 0 && self.sig[sid] == 1,"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                        1 => self.sig_prev[sid] == 1 && self.sig[sid] == 0,"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                        _ => self.sig_prev[sid] != self.sig[sid],"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                    }};").expect("write to String is infallible");
+    }
+
+    fn emit_run_update_prev(&mut self, n_sig: usize) {
+        let _ = n_sig;
+        // Only update sig_prev for signals actually used in edge detection
+        // (sensitivity lists + wait statements). Other signals never have
+        // their prev value read, so updating them is pure overhead.
+        let edge_sigs = self.collect_edge_signals();
+        if edge_sigs.is_empty() {
+            return;
+        }
+        for sid in &edge_sigs {
+            writeln!(
+                self.out,
+                "            self.sig_prev[{sid}] = self.sig[{sid}];"
+            )
+            .expect("write to String is infallible");
+        }
+        writeln!(self.out).expect("write to String is infallible");
+    }
+
+    /// Collect all signal IDs used in edge detection: process sensitivity
+    /// lists and Wait statement edges.
+    fn collect_edge_signals(&self) -> Vec<u32> {
+        let mut sigs = std::collections::BTreeSet::new();
+        for proc in &self.flat.procs {
+            if let Sens::List(edges) = &proc.sens {
+                for e in edges {
+                    sigs.insert(e.sig);
+                }
+            }
+            collect_wait_signals(&proc.body, &mut sigs);
+        }
+        sigs.into_iter().collect()
+    }
+
+    fn emit_run_advance(&mut self) {
+        writeln!(
+            self.out,
+            "            let next = self.events.keys().next().copied();"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "            match next {{").expect("write to String is infallible");
+        writeln!(self.out, "                Some(t) => {{").expect("write to String is infallible");
+        writeln!(self.out, "                    self.time = t;")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                    if let Some(pids) = self.events.remove(&t) {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                        active.extend(pids);")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                    }}").expect("write to String is infallible");
+        writeln!(self.out, "                }}").expect("write to String is infallible");
+        writeln!(self.out, "                None => break,")
+            .expect("write to String is infallible");
+        writeln!(self.out, "            }}").expect("write to String is infallible");
+    }
+
+    pub fn emit_main(&mut self) {
+        writeln!(self.out, "fn main() {{").expect("write to String is infallible");
+        writeln!(self.out, "    let mut sim = Sim::new();").expect("write to String is infallible");
+        writeln!(self.out, "    sim.run();").expect("write to String is infallible");
+        writeln!(self.out, "    std::process::exit(sim.exit_code);")
+            .expect("write to String is infallible");
+        writeln!(self.out, "}}").expect("write to String is infallible");
+    }
+}
+
+/// Collect signal IDs from all Wait statement edge lists in a statement tree.
+fn collect_wait_signals(s: &Stmt, sigs: &mut std::collections::BTreeSet<u32>) {
+    match s {
+        Stmt::Spanned { inner, .. } => collect_wait_signals(inner, sigs),
+        Stmt::Block(ss) => {
+            for s in ss {
+                collect_wait_signals(s, sigs);
+            }
+        }
+        Stmt::If { then, els, .. } => {
+            collect_wait_signals(then, sigs);
+            if let Some(e) = els {
+                collect_wait_signals(e, sigs);
+            }
+        }
+        Stmt::Wait { sens, body } => {
+            for e in sens {
+                sigs.insert(e.sig);
+            }
+            collect_wait_signals(body, sigs);
+        }
+        Stmt::Delay { stmt, .. } => collect_wait_signals(stmt, sigs),
+        Stmt::Repeat { body, .. } => collect_wait_signals(body, sigs),
+        _ => {}
+    }
+}
+
+/// Collect signal IDs that are targets of non-blocking assignments.
+fn collect_nba_from_stmt(s: &Stmt, sigs: &mut std::collections::BTreeSet<u32>) {
+    match s {
+        Stmt::Spanned { inner, .. } => collect_nba_from_stmt(inner, sigs),
+        Stmt::Block(ss) => {
+            for s in ss {
+                collect_nba_from_stmt(s, sigs);
+            }
+        }
+        Stmt::If { then, els, .. } => {
+            collect_nba_from_stmt(then, sigs);
+            if let Some(e) = els {
+                collect_nba_from_stmt(e, sigs);
+            }
+        }
+        Stmt::Assign {
+            lhs: hdl_ir::Expr::Sig(sid),
+            nba: true,
+            ..
+        } => {
+            sigs.insert(*sid);
+        }
+        Stmt::AssignDelayed {
+            lhs: hdl_ir::Expr::Sig(sid),
+            ..
+        } => {
+            sigs.insert(*sid);
+        }
+        Stmt::Delay { stmt, .. } => collect_nba_from_stmt(stmt, sigs),
+        Stmt::Wait { body, .. } => collect_nba_from_stmt(body, sigs),
+        Stmt::Repeat { body, .. } => collect_nba_from_stmt(body, sigs),
+        _ => {}
+    }
+}
