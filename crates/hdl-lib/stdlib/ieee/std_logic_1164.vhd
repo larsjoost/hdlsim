@@ -11,6 +11,17 @@ package std_logic_1164 is
     -- The resolved subtype used for single signals.
     subtype std_logic is resolved std_ulogic;
 
+    -- The standard utility subtypes (IEEE 1076.2-1996 std_logic_1164):
+    -- resolved views of std_ulogic over the value subsets their names spell
+    -- out. Vendor packages (e.g. std_logic_misc's reduce functions) declare
+    -- their results as these. Declared without the LRM's range constraint —
+    -- this embedded subset only needs the names to resolve through the
+    -- normal pipeline (same style as `std_logic` above).
+    subtype ux01  is resolved std_ulogic;
+    subtype ux01z is resolved std_ulogic;
+    subtype x01   is resolved std_ulogic;
+    subtype x01z  is resolved std_ulogic;
+
     type std_ulogic_vector is array (natural range <>) of std_ulogic;
     type std_logic_vector is array (natural range <>) of std_logic;
 
