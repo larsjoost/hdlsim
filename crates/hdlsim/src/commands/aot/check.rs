@@ -63,6 +63,14 @@ fn check_stmt(s: &Stmt) -> Result<(), String> {
             check_expr(count)?;
             check_stmt(body)
         }
+        Stmt::For {
+            init,
+            cond,
+            step,
+            body,
+        } => check_for(init, cond, step, body),
+        Stmt::Break { .. } => Err("break not yet supported".into()),
+        Stmt::Continue { .. } => Err("continue not yet supported".into()),
         Stmt::SysCall { name, args, .. } => check_syscall(name, args),
         Stmt::Null => Ok(()),
         _ => Err("unsupported statement".into()),
@@ -115,7 +123,7 @@ fn check_expr(e: &Expr) -> Result<(), String> {
         }
         Expr::Idx { e, i } => {
             check_expr(e)?;
-            check_const_expr(i)
+            check_expr(i)
         }
         Expr::Replicate { count, e } => {
             check_const_expr(count)?;
@@ -164,6 +172,17 @@ fn check_lhs(e: &Expr) -> Result<(), String> {
     }
 }
 
+/// Check a For loop: no suspensions in body, all parts supported.
+fn check_for(init: &Stmt, cond: &Expr, step: &Stmt, body: &Stmt) -> Result<(), String> {
+    if has_suspension(body) {
+        return Err("for body with suspension".into());
+    }
+    check_stmt(init)?;
+    check_expr(cond)?;
+    check_stmt(step)?;
+    check_stmt(body)
+}
+
 /// Check a Case statement: constant conditions, no suspensions in bodies.
 fn check_case(
     expr: &Expr,
@@ -207,6 +226,9 @@ pub fn has_suspension(s: &Stmt) -> bool {
         }
         Stmt::Delay { .. } | Stmt::Wait { .. } => true,
         Stmt::Repeat { body, .. } => has_suspension(body),
+        Stmt::For {
+            init, step, body, ..
+        } => has_suspension(init) || has_suspension(step) || has_suspension(body),
         _ => false,
     }
 }
