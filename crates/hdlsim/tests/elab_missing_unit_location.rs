@@ -100,6 +100,40 @@ fn nested_missing_unit_points_at_the_child_instantiation() {
     );
 }
 
+/// On-demand resolution: only the top file is on the command line, the child
+/// resolves by project search, and its own child stays unresolvable — the
+/// bulk missing-target pass runs after that successful resolve and must skip
+/// the unresolvable grandchild instead of aborting with the bare resolver
+/// message (which drops the requirement site the flatten would report).
+#[test]
+fn bulk_resolve_pass_does_not_hide_the_requirement_site() {
+    let dir = std::env::temp_dir().join(format!("hdlsim_elabloc_bulk_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tb = dir.join("tb.vhd");
+    std::fs::write(
+        &tb,
+        "library ieee;\nuse ieee.std_logic_1164.all;\n\nentity tb is\nend entity;\n\narchitecture sim of tb is\n  signal a : std_logic := '0';\nbegin\n  u_mid : entity work.mid port map ( a => a );\nend architecture;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("mid.vhd"),
+        "library ieee;\nuse ieee.std_logic_1164.all;\n\nentity mid is\n  port ( a : in std_logic );\nend entity;\n\narchitecture rtl of mid is\nbegin\n  u_gone : entity work.gone port map ( a => a );\nend architecture;\n",
+    )
+    .unwrap();
+    let out = hdlsim()
+        .args(["run", "--top", "tb", "tb.vhd"])
+        .current_dir(&dir)
+        .output()
+        .expect("runs");
+    assert!(!out.status.success(), "elaboration must fail");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("design unit 'gone' not found") && stderr.contains("mid.vhd:10:3)"),
+        "bulk pass hid the requirement site: {}",
+        stderr
+    );
+}
+
 /// `deps` reports the missing unit as a W0601 warning; it carries the same
 /// required-at clause as the elaboration error.
 #[test]

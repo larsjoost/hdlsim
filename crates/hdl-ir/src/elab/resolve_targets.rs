@@ -93,3 +93,38 @@ pub fn unresolved_instance_targets(
         });
     }
 }
+
+/// Resolve every instance target referenced by any module but absent from `design.modules`, repeating to a fixpoint (resolved modules bring their own instances). Resolution failures are skipped without aborting: the flatten re-reports any unit it actually reaches through the same `UnknownUnit` path as before, so only units that were never going to be instantiated lose their error.
+pub(in crate::elab) fn resolve_missing_instance_targets(
+    design: &mut Design,
+    resolver: &mut dyn UnitResolver,
+) -> Result<(), ElabError> {
+    loop {
+        let mut missing: Vec<String> = Vec::new();
+        for m in &design.modules {
+            for inst in &m.instances {
+                if find_instance_target(&design.modules, &inst.module).is_none()
+                    && !missing.iter().any(|n| n.eq_ignore_ascii_case(&inst.module))
+                {
+                    missing.push(inst.module.clone());
+                }
+            }
+        }
+        let mut any = false;
+        for name in &missing {
+            // A unit the resolver cannot load is skipped, not fatal: the
+            // flatten re-reports any unit it actually reaches through the
+            // located `UnknownUnit` path, so the design fails on the first
+            // unit it really needs, naming its instantiation site — not on
+            // the first unit this bulk walk happens to ask the resolver
+            // about (an unreferenced missing unit correctly loses its
+            // error).
+            if resolver.resolve(design, name).is_ok_and(|found| found) {
+                any = true;
+            }
+        }
+        if !any {
+            return Ok(());
+        }
+    }
+}
