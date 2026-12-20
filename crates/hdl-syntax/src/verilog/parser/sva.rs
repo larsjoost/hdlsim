@@ -39,12 +39,18 @@ impl super::Parser<'_> {
         } else {
             self.error_here("SVA-lite property needs a clocking event, e.g. `@(posedge clk)`");
         }
-        // Optional action block: `assert property (p) else $error(...);` —
-        // the else statement consumes its own `;`.
-        if self.eat_kw("else") {
+        // Action block (IEEE 1800-2017 16.10): `[stmt] else [stmt]` — a pass
+        // action may appear with or without a following `else`; each action
+        // statement consumes its own `;`.
+        if self.eat_punct(';') {
+            // No action block.
+        } else if self.eat_kw("else") {
             self.parse_statement();
         } else {
-            self.expect_punct(';', "to end the property declaration");
+            self.parse_statement();
+            if self.eat_kw("else") {
+                self.parse_statement();
+            }
         }
         self.builder.finish_node();
     }
@@ -71,19 +77,27 @@ impl super::Parser<'_> {
             self.parse_unary();
             self.parse_binops(mark, 7);
         }
-        let imp = if self.at_punct('|') && self.peek2_text() == "-" && self.peek3_text() == ">" {
-            Some("|->")
-        } else if self.at_punct('|') && self.peek2_text() == "=" && self.peek3_text() == ">" {
-            Some("|=>")
-        } else {
-            None
-        };
-        if imp.is_some() {
-            self.parse_implication();
-        } else {
-            // Plain boolean property: allow the remaining top-level `|`.
-            self.parse_binops(mark, 6);
+        // Property tail (IEEE 1800-2017 16.7): after the antecedent operand
+        // chain, an implication (`|->`/`|=>`) takes over; a top-level boolean
+        // operator (`&&`/`||` — the property's boolean layer) continues the
+        // chain, which is how an antecedent like `ena && enb` reaches its
+        // `|->`. A remaining single-`|` chain (bitwise or) is consumed at the
+        // end for plain boolean properties.
+        loop {
+            let is_imp = self.at_punct('|')
+                && ((self.peek2_text() == "-" && self.peek3_text() == ">")
+                    || (self.peek2_text() == "=" && self.peek3_text() == ">"));
+            if is_imp {
+                self.parse_implication();
+                continue;
+            }
+            if self.peek_op2().is_some_and(|op| op == "&&" || op == "||") {
+                self.parse_binops(mark, 4);
+                continue;
+            }
+            break;
         }
+        self.parse_binops(mark, 6);
         self.builder.finish_node();
     }
 
@@ -110,7 +124,11 @@ impl super::Parser<'_> {
         }
         let mark2 = self.builder.mark();
         self.parse_unary();
-        self.parse_binops(mark2, 7);
+        // The consequent is itself a property_expr: its top-level boolean
+        // layer (`&&`/`||`) binds tighter than nothing after the implication,
+        // so it is consumed here (IEEE 1800-2017 16.7). `|->` inside is left
+        // for a re-check by `parse_property`'s tail loop.
+        self.parse_binops(mark2, 4);
         // Sequence repetition: `[*N]`, `[*N:M]`, `[*]`, `[+]`.
         if self.at_punct('[') && self.peek2_text() == "*" {
             self.bump();
