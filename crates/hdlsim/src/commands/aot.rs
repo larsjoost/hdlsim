@@ -12,6 +12,8 @@
 
 mod assign;
 mod check;
+mod clockdetect;
+mod clockgen;
 mod codegen;
 mod fmt;
 mod process;
@@ -53,7 +55,7 @@ pub fn run_aot(flat: &Flat, top_name: &str, _max_time_fs: u64) -> anyhow::Result
 fn compile_and_run(src: &std::path::Path, bin: &std::path::Path) -> anyhow::Result<()> {
     let compile_start = std::time::Instant::now();
     let output = Command::new("rustc")
-        .args(["-O", "--edition", "2021"])
+        .args(["-O", "-C", "target-cpu=native", "--edition", "2021"])
         .arg(src)
         .arg("-o")
         .arg(bin)

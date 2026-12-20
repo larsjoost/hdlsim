@@ -3,6 +3,7 @@
 
 use super::assign::compute_schedule;
 use super::check::check_caps;
+use super::clockdetect::{detect_clock, ClockInfo};
 use hdl_ir::elab::Flat;
 use hdl_ir::{EdgeKind, Stmt};
 use std::fmt::Write as _;
@@ -15,12 +16,14 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
     let max_width = flat.signals.iter().map(|s| s.width).max().unwrap_or(1);
     let ty = if max_width <= 64 { "u64" } else { "u128" };
     let max_wait_edges = compute_max_wait_edges(flat);
+    let clock = detect_clock(flat);
     let mut cg = Codegen {
         flat,
         out: String::new(),
         assign_schedule: schedule,
         ty,
         max_wait_edges,
+        clock,
     };
     cg.gen(top_name);
     Ok(cg.out)
@@ -70,6 +73,10 @@ pub struct Codegen<'a> {
     /// Maximum number of edges in any single Wait statement. Used to
     /// size the fixed wait-edge array (avoids Vec heap allocation).
     pub max_wait_edges: usize,
+    /// Clock info when the design is clock-driven compatible.
+    /// When Some, the clock-driven run loop is emitted instead of the
+    /// event-driven pump loop.
+    pub clock: Option<ClockInfo>,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.
@@ -96,7 +103,11 @@ impl Codegen<'_> {
         self.emit_processes();
         let schedule = self.assign_schedule.clone();
         self.emit_assigns(&schedule);
-        self.emit_run_loop();
+        if let Some(clock) = self.clock.clone() {
+            self.emit_clock_run_loop(&clock);
+        } else {
+            self.emit_run_loop();
+        }
         self.emit_main();
     }
 
