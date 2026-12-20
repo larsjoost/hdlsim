@@ -24,6 +24,12 @@ impl Codegen<'_> {
                 default,
                 ..
             } => self.emit_case(expr, items, default.as_deref(), indent, &pad),
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => self.emit_for(init, cond, step, body, indent, &pad),
             Stmt::SysCall { name, args, .. } => self.emit_syscall(name, args, &pad),
             _ => {
                 writeln!(self.out, "{pad}// unsupported").expect("write to String is infallible");
@@ -112,6 +118,29 @@ impl Codegen<'_> {
         } else if let Some(d) = default {
             self.emit_stmt(d, indent + 1);
         }
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    fn emit_for(
+        &mut self,
+        init: &Stmt,
+        cond: &Expr,
+        step: &Stmt,
+        body: &Stmt,
+        indent: usize,
+        pad: &str,
+    ) {
+        let cond_code = self.gen_expr(cond);
+        writeln!(self.out, "{pad}{{").expect("write to String is infallible");
+        let inner_pad = format!("{pad}    ");
+        self.emit_stmt(init, indent + 1);
+        writeln!(self.out, "{inner_pad}loop {{").expect("write to String is infallible");
+        let loop_pad = format!("{inner_pad}    ");
+        writeln!(self.out, "{loop_pad}if {cond_code} == 0 {{ break; }}")
+            .expect("write to String is infallible");
+        self.emit_stmt(body, indent + 3);
+        self.emit_stmt(step, indent + 3);
+        writeln!(self.out, "{inner_pad}}}").expect("write to String is infallible");
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
