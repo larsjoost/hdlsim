@@ -13,12 +13,15 @@ impl Codegen<'_> {
         writeln!(self.out, "    fn run(&mut self) {{").unwrap();
         writeln!(
             self.out,
-            "        let mut active: VecDeque<usize> = (0..{n_proc}).collect();"
+            "        let mut active: Vec<usize> = (0..{n_proc}).collect();"
         )
         .unwrap();
+        writeln!(self.out, "        let mut head: usize = 0;").unwrap();
         writeln!(self.out).unwrap();
         writeln!(self.out, "        loop {{").unwrap();
         self.emit_run_drain(n_proc);
+        writeln!(self.out, "            active.clear();").unwrap();
+        writeln!(self.out, "            head = 0;").unwrap();
         writeln!(self.out, "            if self.finished {{ break; }}").unwrap();
         writeln!(self.out).unwrap();
         self.emit_run_nba(n_sig);
@@ -42,11 +45,9 @@ impl Codegen<'_> {
     }
 
     fn emit_run_drain(&mut self, n_proc: usize) {
-        writeln!(
-            self.out,
-            "            while let Some(pid) = active.pop_front() {{"
-        )
-        .unwrap();
+        writeln!(self.out, "            while head < active.len() {{").unwrap();
+        writeln!(self.out, "                let pid = active[head];").unwrap();
+        writeln!(self.out, "                head += 1;").unwrap();
         writeln!(self.out, "                match pid {{").unwrap();
         for pid in 0..n_proc {
             writeln!(
@@ -108,7 +109,7 @@ impl Codegen<'_> {
             let conds = self.edge_conds(edges);
             writeln!(self.out, "            if {} {{", conds.join(" || ")).unwrap();
             writeln!(self.out, "                if !active.contains(&{pid}) {{").unwrap();
-            writeln!(self.out, "                    active.push_back({pid});").unwrap();
+            writeln!(self.out, "                    active.push({pid});").unwrap();
             writeln!(self.out, "                }}").unwrap();
             writeln!(self.out, "            }}").unwrap();
         }
@@ -170,7 +171,7 @@ impl Codegen<'_> {
             "                    self.wait_edges[pid].clear();"
         )
         .unwrap();
-        writeln!(self.out, "                    active.push_back(pid);").unwrap();
+        writeln!(self.out, "                    active.push(pid);").unwrap();
         writeln!(self.out, "                }}").unwrap();
         writeln!(self.out, "            }}").unwrap();
         writeln!(self.out).unwrap();

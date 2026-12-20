@@ -106,28 +106,30 @@ impl Codegen<'_> {
     }
 
     pub fn gen_expr(&self, e: &Expr) -> String {
+        let ty = self.ty;
         match e {
-            Expr::Lit(v) => format!("{}u128", super::codegen::value_to_u128(v)),
+            Expr::Lit(v) => format!("{}{ty}", super::codegen::value_to_u128(v)),
             Expr::Sig(sid) => format!("self.sig[{sid}]"),
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
-            _ => "0u128".to_string(),
+            _ => format!("0{ty}"),
         }
     }
 
     fn gen_un(&self, op: UnOp, e: &Expr) -> String {
         let inner = self.gen_expr(e);
+        let ty = self.ty;
         match op {
             UnOp::BNot => {
                 let width = self.expr_width(e);
                 if width >= 128 {
                     format!("!{inner}")
                 } else {
-                    format!("(!{inner}) & {}u128", (1u128 << width) - 1)
+                    format!("(!{inner}) & {}{ty}", (1u128 << width) - 1)
                 }
             }
             UnOp::Neg => format!("({inner}).wrapping_neg()"),
-            UnOp::Not => format!("u128::from({inner} == 0)"),
+            UnOp::Not => format!("{ty}::from({inner} == 0)"),
             _ => inner,
         }
     }
@@ -135,6 +137,7 @@ impl Codegen<'_> {
     fn gen_bin(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
         let lhs = self.gen_expr(l);
         let rhs = self.gen_expr(r);
+        let ty = self.ty;
         match op {
             BinOp::Add => format!("{lhs}.wrapping_add({rhs})"),
             BinOp::Sub => format!("{lhs}.wrapping_sub({rhs})"),
@@ -142,14 +145,14 @@ impl Codegen<'_> {
             BinOp::BAnd => format!("{lhs} & {rhs}"),
             BinOp::BOr => format!("{lhs} | {rhs}"),
             BinOp::BXor => format!("{lhs} ^ {rhs}"),
-            BinOp::Eq | BinOp::EqStrict => format!("u128::from({lhs} == {rhs})"),
-            BinOp::Ne | BinOp::NeStrict => format!("u128::from({lhs} != {rhs})"),
-            BinOp::Lt => format!("u128::from({lhs} < {rhs})"),
-            BinOp::Le => format!("u128::from({lhs} <= {rhs})"),
-            BinOp::Gt => format!("u128::from({lhs} > {rhs})"),
-            BinOp::Ge => format!("u128::from({lhs} >= {rhs})"),
-            BinOp::LogAnd => format!("u128::from({lhs} != 0 && {rhs} != 0)"),
-            BinOp::LogOr => format!("u128::from({lhs} != 0 || {rhs} != 0)"),
+            BinOp::Eq | BinOp::EqStrict => format!("{ty}::from({lhs} == {rhs})"),
+            BinOp::Ne | BinOp::NeStrict => format!("{ty}::from({lhs} != {rhs})"),
+            BinOp::Lt => format!("{ty}::from({lhs} < {rhs})"),
+            BinOp::Le => format!("{ty}::from({lhs} <= {rhs})"),
+            BinOp::Gt => format!("{ty}::from({lhs} > {rhs})"),
+            BinOp::Ge => format!("{ty}::from({lhs} >= {rhs})"),
+            BinOp::LogAnd => format!("{ty}::from({lhs} != 0 && {rhs} != 0)"),
+            BinOp::LogOr => format!("{ty}::from({lhs} != 0 || {rhs} != 0)"),
             _ => lhs,
         }
     }
