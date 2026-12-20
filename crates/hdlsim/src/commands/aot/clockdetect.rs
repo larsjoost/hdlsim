@@ -36,6 +36,11 @@ pub struct ClockInfo {
     pub clocks: Vec<ClockDef>,
     /// Half period in femtoseconds (shared by all clocks).
     pub half_period_fs: u64,
+    /// Stimulus procs parked on pure Delays (no clock waits): called once
+    /// at t=0, then woken via the event queue when their delay expires.
+    /// Every delay must be a positive multiple of the half period so
+    /// wake-ups land exactly on clock edges.
+    pub delay_procs: Vec<usize>,
 }
 
 /// Detect whether a design is suitable for clock-driven compilation.
@@ -70,21 +75,32 @@ pub fn detect_clock(flat: &Flat) -> Option<ClockInfo> {
         })
         .collect();
 
-    classify_processes(flat, &clock_gen_procs, &clock_sig_to_idx, &mut clocks)?;
+    let mut delay_procs: Vec<usize> = Vec::new();
+    classify_processes(
+        flat,
+        &clock_gen_procs,
+        &clock_sig_to_idx,
+        half_period_fs,
+        &mut clocks,
+        &mut delay_procs,
+    )?;
 
     // Must have at least one non-clock-generator process.
-    if clocks.iter().all(|c| {
-        c.posedge_procs.is_empty()
-            && c.negedge_procs.is_empty()
-            && c.posedge_stimulus_procs.is_empty()
-            && c.negedge_stimulus_procs.is_empty()
-    }) {
+    if delay_procs.is_empty()
+        && clocks.iter().all(|c| {
+            c.posedge_procs.is_empty()
+                && c.negedge_procs.is_empty()
+                && c.posedge_stimulus_procs.is_empty()
+                && c.negedge_stimulus_procs.is_empty()
+        })
+    {
         return None;
     }
 
     Some(ClockInfo {
         clocks,
         half_period_fs,
+        delay_procs,
     })
 }
 
@@ -93,7 +109,9 @@ fn classify_processes(
     flat: &Flat,
     clock_gen_procs: &[usize],
     clock_sig_to_idx: &std::collections::HashMap<u32, usize>,
+    half_period_fs: u64,
     clocks: &mut [ClockDef],
+    delay_procs: &mut Vec<usize>,
 ) -> Option<()> {
     for (pid, proc) in flat.procs.iter().enumerate() {
         if clock_gen_procs.contains(&pid) {
@@ -110,6 +128,19 @@ fn classify_processes(
                 }
             }
             Sens::List(edges) if edges.is_empty() => {
+                let (has_wait, delays) = collect_suspensions(&proc.body);
+                if !delays.is_empty() {
+                    // Delay-parked stimulus: every delay must be a
+                    // positive multiple of the half period so wake-ups
+                    // land exactly on clock edges. Mixed wait+delay procs
+                    // stay on the event-driven loop (a delay-parked proc
+                    // must not be called on clock edges).
+                    if has_wait || delays.iter().any(|d| *d == 0 || *d % half_period_fs != 0) {
+                        return None;
+                    }
+                    delay_procs.push(pid);
+                    continue;
+                }
                 let (clk_sig, kind) = stimulus_clock_and_edge(&proc.body, clock_sig_to_idx)?;
                 let ci = clock_sig_to_idx[&clk_sig];
                 match kind {
@@ -262,5 +293,58 @@ fn collect_stimulus_waits(
         Stmt::Delay { .. } => None,
         Stmt::Repeat { body, .. } => collect_stimulus_waits(body, clock_sigs, clk_sig, edge_kind),
         _ => Some(()),
+    }
+}
+
+/// Collect suspension points in a statement tree: whether any Wait exists
+/// and all Delay durations (femtoseconds). Used to classify delay-parked
+/// stimulus procs for the clock-driven loop.
+fn collect_suspensions(s: &Stmt) -> (bool, Vec<u64>) {
+    let mut has_wait = false;
+    let mut delays = Vec::new();
+    collect_suspensions_into(s, &mut has_wait, &mut delays);
+    (has_wait, delays)
+}
+
+fn collect_suspensions_into(s: &Stmt, has_wait: &mut bool, delays: &mut Vec<u64>) {
+    match s {
+        Stmt::Spanned { inner, .. } => collect_suspensions_into(inner, has_wait, delays),
+        Stmt::Block(ss) => {
+            for s in ss {
+                collect_suspensions_into(s, has_wait, delays);
+            }
+        }
+        Stmt::If { then, els, .. } => {
+            collect_suspensions_into(then, has_wait, delays);
+            if let Some(e) = els {
+                collect_suspensions_into(e, has_wait, delays);
+            }
+        }
+        Stmt::Case { items, default, .. } => {
+            for (_, body) in items {
+                collect_suspensions_into(body, has_wait, delays);
+            }
+            if let Some(d) = default {
+                collect_suspensions_into(d, has_wait, delays);
+            }
+        }
+        Stmt::Delay { time_fs, stmt } => {
+            delays.push(*time_fs);
+            collect_suspensions_into(stmt, has_wait, delays);
+        }
+        Stmt::Wait { body, .. } => {
+            *has_wait = true;
+            collect_suspensions_into(body, has_wait, delays);
+        }
+        Stmt::WaitUntil { .. } => *has_wait = true,
+        Stmt::Repeat { body, .. } => collect_suspensions_into(body, has_wait, delays),
+        Stmt::For {
+            init, step, body, ..
+        } => {
+            collect_suspensions_into(init, has_wait, delays);
+            collect_suspensions_into(step, has_wait, delays);
+            collect_suspensions_into(body, has_wait, delays);
+        }
+        _ => {}
     }
 }

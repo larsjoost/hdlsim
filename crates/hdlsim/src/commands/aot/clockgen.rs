@@ -43,6 +43,12 @@ impl Codegen<'_> {
                     .expect("write to String is infallible");
             }
         }
+        // Delay-parked stimulus procs run once at t=0 (until their first
+        // Delay suspends them into the event queue).
+        for &pid in &clock.delay_procs {
+            writeln!(self.out, "        self.proc{pid}_step();")
+                .expect("write to String is infallible");
+        }
         self.emit_clock_apply_nba();
         self.emit_clock_settle_assigns("        ");
         writeln!(self.out, "        if self.finished {{ return; }}")
@@ -65,6 +71,7 @@ impl Codegen<'_> {
         writeln!(self.out, "            // {edge_name}").expect("write to String is infallible");
         writeln!(self.out, "            self.time += {half_fs};")
             .expect("write to String is infallible");
+        self.emit_clock_drain_events(clock);
         self.emit_clock_toggles(clock, clk_val, ty);
         self.emit_edge_process_calls(clock, posedge);
         self.emit_clock_settle_assigns("            ");
@@ -90,7 +97,56 @@ impl Codegen<'_> {
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
+    /// Fire due events (delay-parked stimulus wake-ups) after the time
+    /// advance, before the clock toggles — matching the interpreter, where
+    /// a timeout resumption at T observes the pre-edge state. Emitted only
+    /// when the design has delay-parked stimulus procs; their delays are
+    /// guaranteed multiples of the half period, so wake-ups land exactly
+    /// on edge times.
+    fn emit_clock_drain_events(&mut self, clock: &ClockInfo) {
+        if clock.delay_procs.is_empty() {
+            return;
+        }
+        let n_proc = self.flat.procs.len();
+        writeln!(
+            self.out,
+            "            while let Some(&t) = self.events.keys().next() {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                if t > self.time {{ break; }}")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                let pids = self.events.remove(&t).unwrap();"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                for pid in pids {{")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                    match pid {{")
+            .expect("write to String is infallible");
+        for pid in 0..n_proc {
+            writeln!(
+                self.out,
+                "                        {pid} => self.proc{pid}_step(),"
+            )
+            .expect("write to String is infallible");
+        }
+        writeln!(self.out, "                        _ => {{}},")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                    }}").expect("write to String is infallible");
+        writeln!(self.out, "                }}").expect("write to String is infallible");
+        writeln!(self.out, "            }}").expect("write to String is infallible");
+        writeln!(self.out, "            if self.finished {{ break; }}")
+            .expect("write to String is infallible");
+    }
+
     fn edge_has_procs(clock: &ClockInfo, posedge: bool) -> bool {
+        // Delay-parked stimulus forces the full edge sequence on every
+        // edge so due events are drained (a toggle-only edge would fire
+        // them one edge late).
+        if !clock.delay_procs.is_empty() {
+            return true;
+        }
         clock.clocks.iter().any(|c| {
             if posedge {
                 !c.posedge_procs.is_empty() || !c.posedge_stimulus_procs.is_empty()
