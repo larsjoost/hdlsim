@@ -287,6 +287,13 @@ const LONG_HELP: &[(&str, &str)] = &[
          \n\
          \x20   hdlsim init --lib-root $XILINX_VIVADO/data/vhdl/src --lib-root $XILINX_VIVADO/data/ip/xpm\n\
          \n\
+         XPM's interface-typed ports also need the bus definitions\n\
+         (busdef = $XILINX_VIVADO/data/rsb/busdef, vivado_interfaces.svh).\n\
+         data/vhdl/src/synopsys holds several LRM eras side by side\n\
+         (compileToIeee 93-era, compileToIeee_2008, compileToIeee_2019); map\n\
+         only the era the design uses - the whole tree pulls in units\n\
+         referencing types the built-in ieee does not declare.\n\
+         \n\
          Afterwards all commands find your libraries through hdlsim.ini.",
     ),
     (
