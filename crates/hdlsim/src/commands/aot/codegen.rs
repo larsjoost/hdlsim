@@ -10,6 +10,14 @@ use std::fmt::Write as _;
 
 /// Generate a self-contained Rust binary simulating the design.
 pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
+    let normalized;
+    let flat = match super::normalize::normalize(flat) {
+        Some(f) => {
+            normalized = f;
+            &normalized
+        }
+        None => flat,
+    };
     check_caps(flat)?;
     let schedule = compute_schedule(flat)
         .ok_or_else(|| "continuous assign cycle or unclassifiable".to_string())?;

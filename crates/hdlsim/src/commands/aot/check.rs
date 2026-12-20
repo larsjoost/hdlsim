@@ -21,9 +21,10 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
         check_lhs(&a.lhs)?;
         check_expr(&a.rhs)?;
     }
-    if !flat.functions.is_empty() {
-        return Err(format!("{} functions", flat.functions.len()));
-    }
+    // Note: std-package functions (rising_edge, to_integer, …) are inlined
+    // by the lowerer into dedicated Expr nodes, so flat.functions is often
+    // non-empty even when no Call node remains. Actual calls are rejected
+    // by check_expr's catch-all, so no blanket functions check here.
     for (i, proc) in flat.procs.iter().enumerate() {
         check_stmt(&proc.body).map_err(|r| format!("process {i}: {r}"))?;
     }
@@ -95,7 +96,8 @@ fn check_wait(sens: &[hdl_ir::Edge], body: &Stmt) -> Result<(), String> {
 
 fn check_syscall(name: &str, args: &[Expr]) -> Result<(), String> {
     match name {
-        "display" | "write" | "finish" | "error" | "fatal" | "warning" | "info" | "stop" => {}
+        "display" | "write" | "finish" | "error" | "fatal" | "warning" | "info" | "stop"
+        | "assert" | "$env_finish" => {}
         _ => return Err(format!("syscall '{name}'")),
     }
     for a in args {

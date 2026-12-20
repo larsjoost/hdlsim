@@ -17,6 +17,7 @@ mod clockgen;
 mod codegen;
 mod fmt;
 mod lhs;
+mod normalize;
 mod process;
 mod runloop;
 mod stmt;

@@ -191,11 +191,12 @@ impl Codegen<'_> {
 
     fn emit_syscall(&mut self, name: &str, args: &[Expr], pad: &str) {
         match name {
-            "finish" | "stop" => {
+            "finish" | "stop" | "$env_finish" => {
                 writeln!(self.out, "{pad}self.finished = true;")
                     .expect("write to String is infallible");
                 writeln!(self.out, "{pad}return;").expect("write to String is infallible");
             }
+            "assert" => self.emit_assert(args, pad),
             "display" => self.emit_display(args, false, true, pad),
             "write" => self.emit_display(args, false, false, pad),
             "error" | "fatal" => {
@@ -210,6 +211,44 @@ impl Codegen<'_> {
             "__repeat_load" => self.emit_repeat_load(args, pad),
             _ => {}
         }
+    }
+
+    /// Emit a VHDL assert: fires when the condition is definitely false.
+    /// Arg layout mirrors the interpreter (systask_assert): [cond, msg,
+    /// severity]. Severity "failure" stops the sim with exit code 1;
+    /// anything else only prints (LRM 10.2 note/warning/error continue).
+    fn emit_assert(&mut self, args: &[Expr], pad: &str) {
+        let Some(cond) = args.first() else {
+            return;
+        };
+        let cond_code = self.gen_expr(cond);
+        let severity = args
+            .get(2)
+            .and_then(lit_string)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let msg = args.get(1).and_then(lit_string).unwrap_or_default();
+        let inner = format!("{pad}    ");
+        writeln!(self.out, "{pad}if ({cond_code}) == 0 {{").expect("write to String is infallible");
+        if msg.is_empty() {
+            writeln!(self.out, "{inner}eprintln!(\"assertion failed\");")
+                .expect("write to String is infallible");
+        } else {
+            let escaped = msg.replace('\\', "\\\\").replace('"', "\\\"");
+            writeln!(
+                self.out,
+                "{inner}eprintln!(\"assertion failed: {{}}\", \"{escaped}\");"
+            )
+            .expect("write to String is infallible");
+        }
+        if severity == "failure" {
+            writeln!(self.out, "{inner}self.exit_code = 1;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "{inner}self.finished = true;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "{inner}return;").expect("write to String is infallible");
+        }
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
     fn emit_repeat_load(&mut self, args: &[Expr], pad: &str) {
@@ -450,4 +489,22 @@ impl Codegen<'_> {
             _ => lhs,
         }
     }
+}
+
+/// Decode a string literal (ASCII bytes packed MSB-first) to a String.
+fn lit_string(e: &Expr) -> Option<String> {
+    let Expr::Lit(v) = e else {
+        return None;
+    };
+    let n = v.width() / 8;
+    if n == 0 || n > 16 {
+        return None;
+    }
+    let x = super::codegen::value_to_u128(v);
+    let bytes = &x.to_be_bytes()[16 - n..];
+    Some(
+        String::from_utf8_lossy(bytes)
+            .trim_end_matches('\0')
+            .to_string(),
+    )
 }
