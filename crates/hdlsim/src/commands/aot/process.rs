@@ -1,17 +1,11 @@
 //! Process emission: stateless functions and stateful state machines.
 
-use super::check::has_suspension;
+use super::check::{has_loop_control, has_suspension};
 use super::codegen::{Codegen, Segment, Suspend, WaitUntilSpec};
+use super::control::ForParts;
 use hdl_ir::elab::FlatProc;
 use hdl_ir::{EdgeKind, Expr, ProcKind, Stmt};
 use std::fmt::Write as _;
-
-struct ForParts<'a> {
-    init: &'a Stmt,
-    cond: &'a Expr,
-    step: &'a Stmt,
-    body: &'a Stmt,
-}
 
 impl Codegen<'_> {
     pub fn emit_processes(&mut self) {
@@ -308,7 +302,7 @@ impl Codegen<'_> {
         segments
     }
 
-    fn flatten_into(
+    pub(super) fn flatten_into(
         &self,
         s: &Stmt,
         segments: &mut Vec<Segment>,
@@ -355,9 +349,7 @@ impl Codegen<'_> {
         repeat_idx: &mut usize,
     ) -> bool {
         match s {
-            Stmt::If { cond, then, els }
-                if has_suspension(then) || els.as_deref().is_some_and(has_suspension) =>
-            {
+            Stmt::If { cond, then, els } if has_suspension(s) || has_loop_control(s) => {
                 self.flatten_if(cond, then, els.as_deref(), segments, current, repeat_idx);
                 true
             }
@@ -366,7 +358,7 @@ impl Codegen<'_> {
                 items,
                 default,
                 ..
-            } if has_suspension(s) => {
+            } if has_suspension(s) || has_loop_control(s) => {
                 self.flatten_case(
                     expr,
                     items,
@@ -382,7 +374,7 @@ impl Codegen<'_> {
                 cond,
                 step,
                 body,
-            } if has_suspension(s) => {
+            } if has_suspension(s) || has_loop_control(s) => {
                 let parts = ForParts {
                     init,
                     cond,
@@ -413,7 +405,12 @@ impl Codegen<'_> {
         self.flatten_push(segments, current, Suspend::WaitUntilCheck(spec));
     }
 
-    fn flatten_push(&self, segments: &mut Vec<Segment>, current: &mut Vec<Stmt>, suspend: Suspend) {
+    pub(super) fn flatten_push(
+        &self,
+        segments: &mut Vec<Segment>,
+        current: &mut Vec<Stmt>,
+        suspend: Suspend,
+    ) {
         segments.push(Segment {
             stmts: std::mem::take(current),
             suspend,
@@ -506,77 +503,5 @@ impl Codegen<'_> {
             }
             _ => unreachable!("flatten_case pushes a Case segment"),
         }
-    }
-
-    fn flatten_for(
-        &self,
-        parts: ForParts<'_>,
-        segments: &mut Vec<Segment>,
-        current: &mut Vec<Stmt>,
-        repeat_idx: &mut usize,
-    ) {
-        self.flatten_into(parts.init, segments, current, repeat_idx);
-        self.flatten_push(segments, current, Suspend::None);
-        let cond_segment = segments.len();
-        self.flatten_push(
-            segments,
-            current,
-            Suspend::ForCond {
-                cond: parts.cond.clone(),
-                body_target: usize::MAX,
-                exit_target: usize::MAX,
-            },
-        );
-        let body_target = segments.len();
-        self.flatten_into(parts.body, segments, current, repeat_idx);
-        let body_goto = segments.len();
-        self.flatten_push(segments, current, Suspend::Goto(usize::MAX));
-        let step_target = segments.len();
-        current.push(parts.step.clone());
-        self.flatten_push(segments, current, Suspend::Goto(cond_segment));
-        let exit_target = segments.len();
-        segments[body_goto].suspend = Suspend::Goto(step_target);
-        match &mut segments[cond_segment].suspend {
-            Suspend::ForCond {
-                body_target: body_slot,
-                exit_target: exit_slot,
-                ..
-            } => {
-                *body_slot = body_target;
-                *exit_slot = exit_target;
-            }
-            _ => unreachable!("flatten_for pushes a ForCond segment"),
-        }
-    }
-
-    fn flatten_repeat(
-        &self,
-        count: &Expr,
-        body: &Stmt,
-        segments: &mut Vec<Segment>,
-        current: &mut Vec<Stmt>,
-        repeat_idx: &mut usize,
-    ) {
-        let idx = *repeat_idx;
-        *repeat_idx += 1;
-        current.push(Stmt::SysCall {
-            name: "__repeat_load".into(),
-            args: vec![
-                count.clone(),
-                Expr::Lit(hdl_ir::Value::from_u64(64, idx as u64)),
-            ],
-            shapes: vec![],
-        });
-        self.flatten_push(segments, current, Suspend::None);
-        let body_start = segments.len();
-        self.flatten_into(body, segments, current, repeat_idx);
-        self.flatten_push(
-            segments,
-            current,
-            Suspend::RepeatBack {
-                target: body_start,
-                count_idx: idx,
-            },
-        );
     }
 }
