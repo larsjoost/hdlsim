@@ -40,6 +40,10 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
     }
 }
 
+pub(super) fn is_current_time_call(name: &str, args: &[Expr]) -> bool {
+    args.is_empty() && matches!(name, "$now" | "time")
+}
+
 pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
     match e {
         Expr::Sig(sid) => flat.signals[*sid as usize].width,
@@ -71,6 +75,7 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
             Some(n) => n as usize * expr_width(flat, e),
             None => 64,
         },
+        Expr::Call { name, args, .. } if is_current_time_call(name, args) => 64,
         _ => 64,
     }
 }
