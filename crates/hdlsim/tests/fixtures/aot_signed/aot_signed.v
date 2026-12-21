@@ -2,6 +2,7 @@
 module aot_signed;
     integer a;
     integer b;
+    integer z;
     integer r;
     reg [7:0] errors = 0;
     reg [31:0] u;
@@ -15,6 +16,7 @@ module aot_signed;
     initial begin
         a = -7;
         b = 3;
+        z = 0;
         #1;
         r = a + b;  if (r !== -4)  begin $display("FAIL sadd got=%0d", r); errors = errors + 1; end
         r = a - b;  if (r !== -10) begin $display("FAIL ssub got=%0d", r); errors = errors + 1; end
@@ -35,6 +37,12 @@ module aot_signed;
         r = (u < 32'd10); if (r !== 0) begin $display("FAIL unsigned compare got=%0d", r); errors = errors + 1; end
         r = (a < 10);     if (r !== 1) begin $display("FAIL signed compare got=%0d", r); errors = errors + 1; end
         r = (a + u);      if (r !== -14) begin $display("FAIL mixed compare got=%0d", r); errors = errors + 1; end
+        r = (a && b); if (r !== 1) begin $display("FAIL signed logical and got=%0d", r); errors = errors + 1; end
+        r = (a && z); if (r !== 0) begin $display("FAIL signed logical zero and got=%0d", r); errors = errors + 1; end
+        r = (z || b); if (r !== 1) begin $display("FAIL signed logical or got=%0d", r); errors = errors + 1; end
+        r = (z || z); if (r !== 0) begin $display("FAIL signed logical zero or got=%0d", r); errors = errors + 1; end
+        r = (a && u); if (r !== 1) begin $display("FAIL mixed logical and got=%0d", r); errors = errors + 1; end
+        r = (z || u); if (r !== 1) begin $display("FAIL mixed logical or got=%0d", r); errors = errors + 1; end
         r = -a;   if (r !== 7)  begin $display("FAIL negate got=%0d", r); errors = errors + 1; end
         r = a * a; if (r !== 49) begin $display("FAIL square got=%0d", r); errors = errors + 1; end
         wide_add = add_a + add_b;
