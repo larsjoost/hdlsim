@@ -362,16 +362,13 @@ fn check_for(
     if has_loop_control(init) || has_loop_control(step) {
         return Err("for init/step with loop control".into());
     }
-    if has_suspension(body) && has_loop_control(body) {
-        return Err("for body with suspension and loop control".into());
-    }
     check_stmt(flat, init)?;
     check_expr(flat, cond)?;
     check_stmt(flat, step)?;
     check_stmt(flat, body)
 }
 
-fn has_loop_control(s: &Stmt) -> bool {
+pub(super) fn has_loop_control(s: &Stmt) -> bool {
     match s {
         Stmt::Spanned { inner, .. } => has_loop_control(inner),
         Stmt::Block(ss) => ss.iter().any(has_loop_control),

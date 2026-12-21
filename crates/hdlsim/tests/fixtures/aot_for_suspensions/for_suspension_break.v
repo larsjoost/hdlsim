@@ -17,7 +17,7 @@ module for_suspension_break;
       if (i == 1) break;
       result = result + 1;
     end
-    if (result == 1) $display("PASS for suspension break fallback");
+    if (result == 1) $display("PASS for suspension break");
     else $display("FAIL result=%0d", result);
     $finish;
   end
