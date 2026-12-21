@@ -9,7 +9,7 @@ use hdl_syntax::expect_invariant;
 use std::collections::HashMap;
 
 use super::const_eval::const_eval;
-use super::{is_expr_node, is_stmt_node, real_children, type_kw_width, Lower};
+use super::{is_expr_node, is_stmt_node, real_children, type_kw_signed, type_kw_width, Lower};
 use crate::ir::{Expr, Sens, SigKind, SignalIr, Stmt};
 use crate::value::{UnOp, Value, VDASH, VX, VZ};
 use hdl_syntax::cst::SyntaxNode;
@@ -36,14 +36,26 @@ impl<'a> Lower<'a> {
                 let np =
                     expect_invariant!(name_pos, "is_decl is only true when name_pos was found");
                 let n = self.text(&ik[np]);
+                // The declared type keyword carries width and signedness:
+                // `int j` is signed (IEEE 1800-2017 4.2.2), so a downward
+                // `for (int j = 1; j >= 0; j = j - 1)` terminates at -1
+                // instead of wrapping 0-1 → 2^32-1.
+                let (width, signed) = ik[..np]
+                    .iter()
+                    .find(|k| k.kind() == SyntaxKind::Ident)
+                    .map(|k| {
+                        let t = self.text(k);
+                        (type_kw_width(&t).unwrap_or(32), type_kw_signed(&t))
+                    })
+                    .unwrap_or((32, false));
                 let id = self.alloc_statement_signal(
                     SignalIr {
                         name: n.clone(),
-                        width: 32,
+                        width,
                         kind: SigKind::Wire,
                         init: None,
                         mem: None,
-                        signed: false,
+                        signed,
                         res_fn: None,
                         dims: Vec::new(),
                     },
