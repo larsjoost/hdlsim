@@ -89,3 +89,28 @@ fn dynamic_message_uses_interpreter_fallback() {
         "dynamic report message must fall back\n{stderr}"
     );
 }
+
+#[test]
+fn long_literal_messages_execute_through_aot() {
+    const REPORT: &str = "this report message is longer than sixteen bytes";
+    const ASSERT: &str = "this assertion message is also longer than sixteen bytes";
+    let interpreted = run_fixture("report_long.vhd", "report_long", false);
+    let compiled = run_fixture("report_long.vhd", "report_long", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    let interpreted_text = format!("{interpreted_out}{interpreted_err}");
+    assert!(
+        interpreted.status.success()
+            && interpreted_text.contains(REPORT)
+            && interpreted_text.contains(ASSERT),
+        "interpreter fixture failed\n{interpreted_text}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains(REPORT)
+            && compiled_err.contains(ASSERT)
+            && compiled_err.contains("AOT run")
+            && !compiled_err.contains("falling back to interpreter"),
+        "long literals must execute through AOT\n{compiled_out}{compiled_err}"
+    );
+}

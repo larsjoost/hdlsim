@@ -50,8 +50,11 @@ pub(super) fn lit_string(e: &Expr) -> Option<String> {
         return None;
     };
     let n = v.width() / 8;
-    if n == 0 || n > 16 {
+    if n == 0 {
         return None;
+    }
+    if n > 16 {
+        return Some(super::fmt::string_of(v));
     }
     let x = super::codegen::value_to_u128(v);
     let bytes = &x.to_be_bytes()[16 - n..];
