@@ -248,11 +248,7 @@ fn try_run_aot(
     max_time_fs: u64,
 ) -> anyhow::Result<Option<i32>> {
     let top = a.top.clone().unwrap_or_default();
-    match super::aot::run_aot(flat, &top, max_time_fs) {
-        Ok(2) => Ok(None),
-        Ok(code) => Ok(Some(code)),
-        Err(e) => Err(e),
-    }
+    super::aot::run_aot(flat, &top, max_time_fs)
 }
 
 /// `--max-time` / `--max-wall` parsed to femtoseconds / seconds.
