@@ -44,6 +44,24 @@ pub(super) fn is_current_time_call(name: &str, args: &[Expr]) -> bool {
     args.is_empty() && matches!(name, "$now" | "time")
 }
 
+/// Decode a string literal (ASCII bytes packed MSB-first) to a String.
+pub(super) fn lit_string(e: &Expr) -> Option<String> {
+    let Expr::Lit(v) = e else {
+        return None;
+    };
+    let n = v.width() / 8;
+    if n == 0 || n > 16 {
+        return None;
+    }
+    let x = super::codegen::value_to_u128(v);
+    let bytes = &x.to_be_bytes()[16 - n..];
+    Some(
+        String::from_utf8_lossy(bytes)
+            .trim_end_matches('\0')
+            .to_string(),
+    )
+}
+
 pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
     match e {
         Expr::Sig(sid) => flat.signals[*sid as usize].width,

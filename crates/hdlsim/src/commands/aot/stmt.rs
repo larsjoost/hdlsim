@@ -197,6 +197,7 @@ impl Codegen<'_> {
                 writeln!(self.out, "{pad}return;").expect("write to String is infallible");
             }
             "assert" => self.emit_assert(args, pad),
+            "report" => self.emit_report(args, pad),
             "display" => self.emit_display(args, false, true, pad),
             "write" => self.emit_display(args, false, false, pad),
             "error" | "fatal" => {
@@ -224,10 +225,13 @@ impl Codegen<'_> {
         let cond_code = self.gen_expr(cond);
         let severity = args
             .get(2)
-            .and_then(lit_string)
+            .and_then(super::expr::lit_string)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let msg = args.get(1).and_then(lit_string).unwrap_or_default();
+        let msg = args
+            .get(1)
+            .and_then(super::expr::lit_string)
+            .unwrap_or_default();
         let inner = format!("{pad}    ");
         writeln!(self.out, "{pad}if ({cond_code}) == 0 {{").expect("write to String is infallible");
         if msg.is_empty() {
@@ -249,6 +253,27 @@ impl Codegen<'_> {
             writeln!(self.out, "{inner}return;").expect("write to String is infallible");
         }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    fn emit_report(&mut self, args: &[Expr], pad: &str) {
+        let msg = args
+            .first()
+            .and_then(super::expr::lit_string)
+            .unwrap_or_default();
+        let severity = args
+            .get(1)
+            .and_then(super::expr::lit_string)
+            .unwrap_or_else(|| "note".into())
+            .to_ascii_lowercase();
+        let msg = format!("{msg:?}");
+        writeln!(self.out, "{pad}println!(\"[{severity}] {{}}\", {msg});")
+            .expect("write to String is infallible");
+        if severity == "failure" {
+            writeln!(self.out, "{pad}self.exit_code = 1;").expect("write to String is infallible");
+            writeln!(self.out, "{pad}self.finished = true;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "{pad}return;").expect("write to String is infallible");
+        }
     }
 
     fn emit_repeat_load(&mut self, args: &[Expr], pad: &str) {
@@ -499,22 +524,4 @@ impl Codegen<'_> {
             _ => unreachable!("binop rejected by check_binop: {op:?}"),
         }
     }
-}
-
-/// Decode a string literal (ASCII bytes packed MSB-first) to a String.
-fn lit_string(e: &Expr) -> Option<String> {
-    let Expr::Lit(v) = e else {
-        return None;
-    };
-    let n = v.width() / 8;
-    if n == 0 || n > 16 {
-        return None;
-    }
-    let x = super::codegen::value_to_u128(v);
-    let bytes = &x.to_be_bytes()[16 - n..];
-    Some(
-        String::from_utf8_lossy(bytes)
-            .trim_end_matches('\0')
-            .to_string(),
-    )
 }

@@ -31,14 +31,14 @@ use std::process::Command;
 pub use codegen::generate;
 
 /// Compile the Flat IR to a standalone Rust binary and run it.
-/// Returns the process exit code, or 2 to signal interpreter fallback.
-pub fn run_aot(flat: &Flat, top_name: &str, _max_time_fs: u64) -> anyhow::Result<i32> {
+/// Returns the simulation exit code, or None to signal interpreter fallback.
+pub fn run_aot(flat: &Flat, top_name: &str, _max_time_fs: u64) -> anyhow::Result<Option<i32>> {
     let code = match generate(flat, top_name) {
         Ok(c) => c,
         Err(reason) => {
             eprintln!("hdlsim: AOT not supported: {reason}");
             eprintln!("hdlsim: falling back to interpreter (drop --aot)");
-            return Ok(2);
+            return Ok(None);
         }
     };
     let dir = std::env::temp_dir().join(format!("hdlsim_aot_{}", std::process::id()));
@@ -51,12 +51,12 @@ pub fn run_aot(flat: &Flat, top_name: &str, _max_time_fs: u64) -> anyhow::Result
         code.len(),
         src.display()
     );
-    compile_and_run(&src, &bin)?;
+    let code = compile_and_run(&src, &bin)?;
     let _ = std::fs::remove_dir_all(&dir);
-    Ok(0)
+    Ok(Some(code))
 }
 
-fn compile_and_run(src: &std::path::Path, bin: &std::path::Path) -> anyhow::Result<()> {
+fn compile_and_run(src: &std::path::Path, bin: &std::path::Path) -> anyhow::Result<i32> {
     let compile_start = std::time::Instant::now();
     let output = Command::new("rustc")
         .args(["-O", "-C", "target-cpu=native", "--edition", "2021"])
@@ -77,8 +77,5 @@ fn compile_and_run(src: &std::path::Path, bin: &std::path::Path) -> anyhow::Resu
     let run_start = std::time::Instant::now();
     let status = Command::new(bin).status()?;
     eprintln!("hdlsim: AOT run {:.3}s", run_start.elapsed().as_secs_f64());
-    if !status.success() {
-        anyhow::bail!("AOT simulation exited with {}", status.code().unwrap_or(1));
-    }
-    Ok(())
+    Ok(status.code().unwrap_or(1))
 }

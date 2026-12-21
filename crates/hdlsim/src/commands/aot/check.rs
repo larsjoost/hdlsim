@@ -127,12 +127,32 @@ fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     match name {
         "display" | "write" | "finish" | "error" | "fatal" | "warning" | "info" | "stop"
         | "assert" | "$env_finish" => {}
+        "report" => check_report(args)?,
         _ => return Err(format!("syscall '{name}'")),
     }
     for a in args {
         check_expr(flat, a)?;
     }
     Ok(())
+}
+
+fn check_report(args: &[Expr]) -> Result<(), String> {
+    if args.is_empty() || args.len() > 2 {
+        return Err("report arguments".into());
+    }
+    if super::expr::lit_string(&args[0]).is_none() {
+        return Err("dynamic report message".into());
+    }
+    let Some(severity) = args.get(1) else {
+        return Ok(());
+    };
+    let Some(severity) = super::expr::lit_string(severity) else {
+        return Err("dynamic report severity".into());
+    };
+    match severity.to_ascii_lowercase().as_str() {
+        "note" | "warning" | "error" | "failure" => Ok(()),
+        _ => Err("report severity".into()),
+    }
 }
 
 /// Binary operators the AOT codegen emits. Anything else is rejected here
