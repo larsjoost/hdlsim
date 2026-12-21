@@ -420,6 +420,33 @@ impl Codegen<'_> {
         cast_width(self.ty, code, width)
     }
 
+    pub(super) fn gen_bin_rotate(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        let lhs = self.gen_expr(l);
+        let rhs = self.gen_expr(r);
+        let width = self.expr_width(l).max(1);
+        let modulus = width.min(64);
+        let amount = format!("((({rhs}) as u32) % {modulus})");
+        let code = if width >= 64 {
+            let method = if op == BinOp::Rol {
+                "rotate_left"
+            } else {
+                "rotate_right"
+            };
+            format!("((({lhs}) as u64).{method}({amount}))")
+        } else {
+            let mask = (1u64 << width) - 1;
+            let (first, second) = if op == BinOp::Rol {
+                ("value << amount", format!("value >> ({width} - amount)"))
+            } else {
+                ("value >> amount", format!("value << ({width} - amount)"))
+            };
+            format!(
+                "{{ let value = (({lhs}) as u64) & {mask}; let amount = {amount}; if amount == 0 {{ value }} else {{ (({first}) | ({second})) & {mask} }} }}"
+            )
+        };
+        cast_width(self.ty, code, width)
+    }
+
     pub(super) fn gen_bin_bitwise(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
         let lhs = self.gen_expr(l);
         let rhs = self.gen_expr(r);

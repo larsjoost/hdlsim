@@ -169,6 +169,8 @@ fn check_binop(op: BinOp) -> Result<(), String> {
         | BinOp::Shl
         | BinOp::Shr
         | BinOp::Sar
+        | BinOp::Rol
+        | BinOp::Ror
         | BinOp::BAnd
         | BinOp::BOr
         | BinOp::BXor
@@ -200,6 +202,8 @@ fn check_signed_binop(op: BinOp) -> Result<(), String> {
         | BinOp::Shl
         | BinOp::Shr
         | BinOp::Sar
+        | BinOp::Rol
+        | BinOp::Ror
         | BinOp::BAnd
         | BinOp::BOr
         | BinOp::BNand
@@ -237,6 +241,21 @@ fn check_unop(op: UnOp) -> Result<(), String> {
     }
 }
 
+fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
+    if op == BinOp::Sar && super::expr::expr_width(flat, l) > 64 {
+        return Err("wide arithmetic shift".into());
+    }
+    if matches!(op, BinOp::Rol | BinOp::Ror) && super::expr::expr_width(flat, l) > 64 {
+        return Err("wide rotate".into());
+    }
+    check_binop(op)?;
+    if expr_signed(flat, l) || expr_signed(flat, r) {
+        check_signed_binop(op)?;
+    }
+    check_expr(flat, l)?;
+    check_expr(flat, r)
+}
+
 fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
     match e {
         Expr::Lit(_) | Expr::Sig(_) => Ok(()),
@@ -245,17 +264,7 @@ fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
             check_unop(*op)?;
             check_expr(flat, e)
         }
-        Expr::Bin { op, l, r } => {
-            if *op == BinOp::Sar && super::expr::expr_width(flat, l) > 64 {
-                return Err("wide arithmetic shift".into());
-            }
-            check_binop(*op)?;
-            if expr_signed(flat, l) || expr_signed(flat, r) {
-                check_signed_binop(*op)?;
-            }
-            check_expr(flat, l)?;
-            check_expr(flat, r)
-        }
+        Expr::Bin { op, l, r } => check_bin_expr(flat, *op, l, r),
         Expr::Signed(e) | Expr::ToInt(e) | Expr::Resize { e, .. } => check_expr(flat, e),
         Expr::Cond { c, t, e } => {
             check_expr(flat, c)?;
