@@ -149,6 +149,8 @@ impl Codegen<'_> {
             }
             BinOp::BAnd => trunc(format!("({le}) & ({re})")),
             BinOp::BOr => trunc(format!("({le}) | ({re})")),
+            BinOp::BNand => trunc(format!("!(({le}) & ({re}))")),
+            BinOp::BNor => trunc(format!("!(({le}) | ({re}))")),
             BinOp::BXor => trunc(format!("({le}) ^ ({re})")),
             BinOp::BXnor => trunc(format!("!(({le}) ^ ({re}))")),
             BinOp::Lt => format!("{ty}::from({le} < {re})"),
