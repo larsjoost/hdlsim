@@ -113,25 +113,10 @@ impl Simulator {
             // write with constant bounds (a memory-row base routes to the
             // mem-slice write in `assign_slice`).
             Expr::Call { name, args, .. } if name == "$const_idx" => {
-                let [b, i, w] = args.as_slice() else {
+                let Some((hi, lo)) = self.const_idx_window(args, locals) else {
                     return false;
                 };
-                let (Some(idx), Some(ew)) = (
-                    self.eval_expr(i, locals).to_u64(),
-                    self.eval_expr(w, locals).to_u64(),
-                ) else {
-                    return false;
-                };
-                let (ew, idx) = (ew as usize, idx as usize);
-                if ew == 0 {
-                    return false;
-                }
-                let total = self.expr_width(b, locals);
-                if total < (idx + 1) * ew {
-                    return false;
-                }
-                let hi = total - idx * ew - 1;
-                let lo = total - (idx + 1) * ew;
+                let b = &args[0];
                 let msb = Expr::Lit(Value::from_u64(32, hi as u64));
                 let lsb = Expr::Lit(Value::from_u64(32, lo as u64));
                 self.assign_slice(b, &msb, &lsb, v, locals)
@@ -185,6 +170,53 @@ impl Simulator {
         (m as usize, l as usize)
     }
 
+    /// Absolute `(msb, lsb)` of the element window a
+    /// `$const_idx(base, i, w)` lvalue addresses: the MSB-first window
+    /// `[total-(i+1)*w, total-i*w-1]` of the base span — the same window
+    /// `eval_const_idx` reads. `None` when the index or width does not
+    /// fold, is zero, or the index is out of range. The base is
+    /// `args[0]`.
+    fn const_idx_window(
+        &self,
+        args: &[Expr],
+        locals: Option<&Vec<Value>>,
+    ) -> Option<(usize, usize)> {
+        let [_, i, w] = args else { return None };
+        let idx = self.eval_expr(i, locals).to_u64()?;
+        let ew = self.eval_expr(w, locals).to_u64()?;
+        let (ew, idx) = (ew as usize, idx as usize);
+        if ew == 0 {
+            return None;
+        }
+        let total = self.expr_width(&args[0], locals);
+        if total < (idx + 1) * ew {
+            return None;
+        }
+        Some((total - idx * ew - 1, total - (idx + 1) * ew))
+    }
+
+    /// `Sel($const_idx(base, i, w), msb..lsb) <= v` — a field write into
+    /// a runtime-indexed element of a flat composite variable: resolve
+    /// the element window like the whole-lvalue arm in
+    /// [`Self::assign_to`], shift the field bounds into the base span,
+    /// and write the base.
+    fn assign_const_idx_slice(
+        &mut self,
+        args: &[Expr],
+        msb: &Expr,
+        lsb: &Expr,
+        v: Value,
+        locals: Option<&Vec<Value>>,
+    ) -> bool {
+        let Some((_, lo)) = self.const_idx_window(args, locals) else {
+            return false;
+        };
+        let b = &args[0];
+        let (om, ol) = self.slice_bounds(msb, lsb, locals);
+        let shift = |x: usize| Expr::Lit(Value::from_u64(32, (lo + x) as u64));
+        self.assign_slice(b, &shift(om), &shift(ol), v, locals)
+    }
+
     /// `sig(msb downto lsb) <= v`: a memory word slice (`arr(i).field`)
     /// or a signal slice.
     fn assign_slice(
@@ -208,6 +240,13 @@ impl Simulator {
             let (om, ol) = self.slice_bounds(msb, lsb, locals);
             let shift = |x: usize| Expr::Lit(Value::from_u64(32, (il + x) as u64));
             return self.assign_slice(inner, &shift(om), &shift(ol), v, locals);
+        }
+        // A `$const_idx` base (`arr(i).field <= v` on a runtime-indexed
+        // element): shift the field bounds into the base span.
+        if let Expr::Call { name, args, .. } = e {
+            if name == "$const_idx" {
+                return self.assign_const_idx_slice(args, msb, lsb, v, locals);
+            }
         }
         let (msb, lsb) = self.slice_bounds(msb, lsb, locals);
         // `arr(i).field <= v` — slice write into a memory element.
