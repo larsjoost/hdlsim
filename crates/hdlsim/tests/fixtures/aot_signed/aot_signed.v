@@ -59,6 +59,13 @@ module aot_signed;
         bits = (s16 ^ u16); if (bits !== 16'h0080) begin $display("FAIL mixed bitwise xor got=%h", bits); errors = errors + 1; end
         bits = (~(s16 & u16)); if (bits !== 16'h00ff) begin $display("FAIL mixed bitwise nand got=%h", bits); errors = errors + 1; end
         bits = (~(s16 | u16)); if (bits !== 16'h007f) begin $display("FAIL mixed bitwise nor got=%h", bits); errors = errors + 1; end
+        r = (a << b); if (r !== -56) begin $display("FAIL signed shl got=%0d", r); errors = errors + 1; end
+        r = (a << 1); if (r !== -14) begin $display("FAIL signed shl one got=%0d", r); errors = errors + 1; end
+        r = (a >> 1); if (r !== 32'h7ffffffc) begin $display("FAIL signed shr got=%h", r); errors = errors + 1; end
+        r = (a >> b); if (r !== 32'h1fffffff) begin $display("FAIL signed shr b got=%h", r); errors = errors + 1; end
+        r = (b << a); if (r !== 0) begin $display("FAIL signed amount shl got=%0d", r); errors = errors + 1; end
+        r = (b >> a); if (r !== 0) begin $display("FAIL signed amount shr got=%0d", r); errors = errors + 1; end
+        r = (z << b); if (r !== 0) begin $display("FAIL zero shl got=%0d", r); errors = errors + 1; end
         r = -a;   if (r !== 7)  begin $display("FAIL negate got=%0d", r); errors = errors + 1; end
         r = a * a; if (r !== 49) begin $display("FAIL square got=%0d", r); errors = errors + 1; end
         wide_add = add_a + add_b;
