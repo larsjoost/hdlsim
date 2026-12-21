@@ -85,12 +85,22 @@ fn ce_builtin(
     mut slots: Option<&mut Vec<Value>>,
 ) -> Option<Option<Value>> {
     if (name == "$clog2" || name == "clog2") && args.len() == 1 {
-        let v = ce_impl(&args[0], env, funcs, extras, slots.as_deref_mut())?;
-        let n = v.to_u64()?;
-        return Some(Some(Value::from_u64(
-            32,
-            (64 - n.leading_zeros()).max(1) as u64,
-        )));
+        // A design function named `clog2` (the XPM fifo's shift-counting
+        // helper) shadows the builtin; the builtin serves `$clog2` and
+        // undeclared `clog2` calls only.
+        let lc = name.to_ascii_lowercase();
+        let user_defined = name != "$clog2"
+            && (funcs
+                .get(&lc)
+                .is_some_and(|v| v.iter().any(|f| !is_stub_ir(f)))
+                || extras
+                    .get(&lc)
+                    .is_some_and(|v| v.iter().any(|f| !is_stub_ir(f))));
+        if !user_defined {
+            let v = ce_impl(&args[0], env, funcs, extras, slots.as_deref_mut())?;
+            let n = v.to_u64()?;
+            return Some(Some(Value::from_u64(32, crate::math_real::clog2_ceil(n))));
+        }
     }
     // ieee.math_real transcendentals: `$mathreal::<op>(args)` — the
     // simulator's real-math builtins (see the lowerer's `math_real_call`

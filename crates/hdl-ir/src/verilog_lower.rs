@@ -485,8 +485,8 @@ endmodule
         );
         let m = &modules[0];
         let ptr = m.signals.iter().find(|s| s.name == "ptr").unwrap();
-        // W = idx_width(8) = $clog2(8) = 4 with the bits-needed formula.
-        assert_eq!(ptr.width, 4);
+        // W = idx_width(8) = $clog2(8) = 3 (LRM 20.8.1 ceil(log2(N))).
+        assert_eq!(ptr.width, 3);
     }
 
     #[test]
