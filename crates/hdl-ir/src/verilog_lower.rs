@@ -48,6 +48,7 @@ pub(crate) use ce_func::{ce_stmt, CeFlow};
 pub(crate) use const_eval::{ce_impl, CE_DEPTH, CE_MAX_DEPTH};
 pub use const_eval::{const_eval, const_eval_f, const_eval_f_with_pkgs};
 pub use literals::parse_int_literal;
+pub(crate) use literals::parse_real_literal;
 pub use stream::stream_reverse;
 
 /// Lower one parsed file into modules plus diagnostics, with the LRM default

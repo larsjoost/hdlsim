@@ -6,6 +6,7 @@
 //! Extracted from seq.rs (pure move, no logic changes).
 
 use super::*;
+use crate::verilog_lower::parse_real_literal;
 use hdl_syntax::expect_invariant;
 
 /// The clauses of a `wait` statement: `until cond`, `on sens`, and
@@ -348,17 +349,21 @@ impl<'a> Lower<'a> {
         let num = kids.get(i + 1);
         if let Some(n) = num.filter(|k| k.kind() == SyntaxKind::Literal) {
             let t = self.text(n);
-            let (v, mult) = match t.split_once(char::is_whitespace) {
-                Some((a, b)) => (self.wait_int_fs(a.trim()), time_unit_fs(b.trim())),
+            let (a, mult) = match t.split_once(char::is_whitespace) {
+                Some((a, b)) => (a.trim(), time_unit_fs(b.trim())),
                 None => {
                     let unit = kids.get(i + 2).filter(|k| k.kind() == SyntaxKind::Ident);
                     (
-                        self.wait_int_fs(&t),
+                        t.as_str(),
                         unit.map(|k| time_unit_fs(&self.kw(k))).unwrap_or(1_000_000),
                     )
                 }
             };
-            (Some(v.saturating_mul(mult)), None, 1)
+            (
+                Some((self.wait_literal_count(a) * mult as f64) as u64),
+                None,
+                1,
+            )
         } else if let Some(e) = num.filter(|k| is_expr_node(k.kind())) {
             (None, Some(self.lower_expr(e, &self.consts.clone())), 1)
         } else {
@@ -366,11 +371,19 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// An integer wait-literal; unparseable text yields 0.
-    fn wait_int_fs(&mut self, t: &str) -> u64 {
-        self.parse_int_literal(t)
-            .and_then(|v| v.to_u64())
-            .unwrap_or(0)
+    /// A wait-literal's count in the literal's unit: an integer literal,
+    /// else a real literal (`1.25 ns` = 1_250_000 fs after the unit
+    /// multiplication, rounded down to the fs grid — a sub-fs remainder
+    /// is below hdlsim's time base). Unparseable text yields 0, never a
+    /// panic.
+    fn wait_literal_count(&mut self, t: &str) -> f64 {
+        if let Some(v) = self.parse_int_literal(t).and_then(|v| v.to_i64()) {
+            return v as f64;
+        }
+        match parse_real_literal(t) {
+            Some(r) if r.is_finite() && r >= 0.0 => r,
+            _ => 0.0,
+        }
     }
 
     /// Wake sources of a `wait until`/`wait on`: an explicit `on` list
