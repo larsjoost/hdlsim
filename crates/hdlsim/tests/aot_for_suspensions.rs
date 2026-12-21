@@ -30,6 +30,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "for_stateless_control",
         "PASS for stateless control",
     ),
+    (
+        "for_suspension_break.v",
+        "for_suspension_break",
+        "PASS for suspension break",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
@@ -85,25 +90,4 @@ fn for_suspensions_execute_through_aot() {
             assert!(compiled_out.contains(expected), "{file}\n{compiled_out}");
         }
     }
-}
-
-#[test]
-fn suspension_loop_control_falls_back() {
-    let interpreted = run_fixture("for_suspension_break.v", "for_suspension_break", false);
-    let compiled = run_fixture("for_suspension_break.v", "for_suspension_break", true);
-    let (interpreted_out, interpreted_err) = text(&interpreted);
-    let (compiled_out, compiled_err) = text(&compiled);
-    assert!(
-        interpreted.status.success()
-            && interpreted_out.contains("PASS for suspension break fallback"),
-        "interpreter fallback fixture failed\n{interpreted_out}{interpreted_err}"
-    );
-    assert!(
-        compiled.status.success()
-            && compiled_out.contains("PASS for suspension break fallback")
-            && compiled_err.contains("for body with suspension and loop control")
-            && compiled_err.contains("falling back to interpreter")
-            && !compiled_err.contains("AOT run"),
-        "loop control with suspension must use the interpreter\n{compiled_out}{compiled_err}"
-    );
 }
