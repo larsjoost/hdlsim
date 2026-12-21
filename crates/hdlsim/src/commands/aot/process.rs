@@ -1,7 +1,7 @@
 //! Process emission: stateless functions and stateful state machines.
 
 use super::check::has_suspension;
-use super::codegen::{Codegen, Segment, Suspend};
+use super::codegen::{Codegen, Segment, Suspend, WaitUntilSpec};
 use hdl_ir::elab::FlatProc;
 use hdl_ir::{EdgeKind, Expr, ProcKind, Stmt};
 use std::fmt::Write as _;
@@ -82,6 +82,10 @@ impl Codegen<'_> {
             Suspend::None => self.emit_suspend_none(pid, si, n_seg, is_always),
             Suspend::Delay(fs) => self.emit_suspend_delay(pid, si, *fs, n_seg, is_always),
             Suspend::Wait(edges) => self.emit_suspend_wait(pid, si, edges, n_seg, is_always),
+            Suspend::WaitUntil(spec) => self.emit_suspend_wait_until(pid, si, spec),
+            Suspend::WaitUntilCheck(spec) => {
+                self.emit_suspend_wait_until_check(pid, si, spec, n_seg, is_always)
+            }
             Suspend::RepeatBack { target, count_idx } => {
                 self.emit_suspend_repeat_back(pid, si, *target, *count_idx)
             }
@@ -126,9 +130,14 @@ impl Codegen<'_> {
         let next = self.next_pc(si, n_seg, is_always);
         writeln!(self.out, "                    let wake = self.time + {fs};")
             .expect("write to String is infallible");
+        let event = if self.has_wait_until {
+            format!("Event::Resume({pid})")
+        } else {
+            pid.to_string()
+        };
         writeln!(
             self.out,
-            "                    self.events.entry(wake).or_default().push({pid});"
+            "                    self.events.entry(wake).or_default().push({event});"
         )
         .expect("write to String is infallible");
         writeln!(self.out, "                    self.pc[{pid}] = {next};")
@@ -155,28 +164,91 @@ impl Codegen<'_> {
                 .expect("write to String is infallible");
             return;
         }
-        // Event-driven mode: store edges for the edge detection loop.
+        self.emit_wait_edges(pid, edges, "                    ");
+        writeln!(self.out, "                    self.pc[{pid}] = {next};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                    return;").expect("write to String is infallible");
+    }
+
+    fn emit_wait_edges(&mut self, pid: usize, edges: &[(u32, EdgeKind)], pad: &str) {
         for (i, (sid, kind)) in edges.iter().enumerate() {
             let k = match kind {
                 EdgeKind::Pos => 0u8,
                 EdgeKind::Neg => 1u8,
                 EdgeKind::Any => 2u8,
             };
-            writeln!(
-                self.out,
-                "                    self.wait_edges[{pid}][{i}] = ({sid}, {k});"
-            )
-            .expect("write to String is infallible");
+            writeln!(self.out, "{pad}self.wait_edges[{pid}][{i}] = ({sid}, {k});")
+                .expect("write to String is infallible");
         }
         writeln!(
             self.out,
-            "                    self.wait_edge_len[{pid}] = {};",
+            "{pad}self.wait_edge_len[{pid}] = {};",
             edges.len()
         )
         .expect("write to String is infallible");
-        writeln!(self.out, "                    self.pc[{pid}] = {next};")
+    }
+
+    fn emit_suspend_wait_until(&mut self, pid: usize, si: usize, spec: &WaitUntilSpec) {
+        let timeout = spec.timeout.as_ref().map(|t| self.gen_expr(t));
+        writeln!(
+            self.out,
+            "                    self.wait_until_state[{pid}] = WaitState::Parked;"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                    self.wait_timeout_gen[{pid}] += 1;"
+        )
+        .expect("write to String is infallible");
+        self.emit_wait_edges(pid, &spec.edges, "                    ");
+        if let Some(timeout) = timeout {
+            writeln!(
+                self.out,
+                "                    let wake = self.time.saturating_add(({timeout}) as u64);"
+            )
+            .expect("write to String is infallible");
+            writeln!(
+                self.out,
+                "                    self.events.entry(wake).or_default().push(Event::WaitTimeout {{ pid: {pid}, gen: self.wait_timeout_gen[{pid}] }});"
+            )
+            .expect("write to String is infallible");
+        }
+        writeln!(self.out, "                    self.pc[{pid}] = {};", si + 1)
             .expect("write to String is infallible");
         writeln!(self.out, "                    return;").expect("write to String is infallible");
+    }
+
+    fn emit_suspend_wait_until_check(
+        &mut self,
+        pid: usize,
+        si: usize,
+        spec: &WaitUntilSpec,
+        n_seg: usize,
+        is_always: bool,
+    ) {
+        if let Some(cond) = &spec.cond {
+            let cond = self.gen_expr(cond);
+            writeln!(
+                self.out,
+                "                    if self.wait_until_state[{pid}] != WaitState::Timeout && {cond} == 0 {{"
+            )
+            .expect("write to String is infallible");
+            self.emit_wait_edges(pid, &spec.edges, "                        ");
+            writeln!(self.out, "                        return;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "                    }}").expect("write to String is infallible");
+        }
+        writeln!(
+            self.out,
+            "                    self.wait_until_state[{pid}] = WaitState::Idle;"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                    self.wait_edge_len[{pid}] = 0;"
+        )
+        .expect("write to String is infallible");
+        self.emit_suspend_none(pid, si, n_seg, is_always);
     }
 
     fn emit_suspend_repeat_back(&mut self, pid: usize, si: usize, target: usize, count_idx: usize) {
@@ -238,6 +310,19 @@ impl Codegen<'_> {
                 let edges: Vec<(u32, EdgeKind)> = sens.iter().map(|e| (e.sig, e.kind)).collect();
                 self.flatten_push(segments, current, Suspend::Wait(edges));
                 self.flatten_into(body, segments, current, repeat_idx);
+            }
+            Stmt::WaitUntil {
+                cond,
+                sens,
+                timeout,
+            } => {
+                let spec = WaitUntilSpec {
+                    cond: cond.clone(),
+                    edges: sens.iter().map(|e| (e.sig, e.kind)).collect(),
+                    timeout: timeout.clone(),
+                };
+                self.flatten_push(segments, current, Suspend::WaitUntil(spec.clone()));
+                self.flatten_push(segments, current, Suspend::WaitUntilCheck(spec));
             }
             Stmt::Repeat { count, body } => {
                 self.flatten_repeat(count, body, segments, current, repeat_idx);

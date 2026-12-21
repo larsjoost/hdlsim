@@ -27,6 +27,11 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
     // non-empty even when no Call node remains. Actual calls are rejected
     // by check_expr's catch-all, so no blanket functions check here.
     for (i, proc) in flat.procs.iter().enumerate() {
+        if has_wait_until(&proc.body)
+            && !matches!(&proc.sens, hdl_ir::Sens::List(edges) if edges.is_empty())
+        {
+            return Err(format!("process {i}: wait until with declared sensitivity"));
+        }
         check_stmt(flat, &proc.body).map_err(|r| format!("process {i}: {r}"))?;
     }
     Ok(())
@@ -45,14 +50,7 @@ fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
             check_lhs(flat, lhs)?;
             check_expr(flat, rhs)
         }
-        Stmt::If { cond, then, els } => {
-            check_expr(flat, cond)?;
-            check_stmt(flat, then)?;
-            if let Some(e) = els {
-                check_stmt(flat, e)?;
-            }
-            Ok(())
-        }
+        Stmt::If { cond, then, els } => check_if(flat, cond, then, els.as_deref()),
         Stmt::Case {
             expr,
             items,
@@ -61,6 +59,11 @@ fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
         } => check_case(flat, expr, items, default.as_deref(), *matching),
         Stmt::Delay { stmt, .. } => check_stmt(flat, stmt),
         Stmt::Wait { sens, body } => check_wait(flat, sens, body),
+        Stmt::WaitUntil {
+            cond,
+            sens,
+            timeout,
+        } => check_wait_until(flat, cond, sens, timeout),
         Stmt::Repeat { count, body } => {
             check_expr(flat, count)?;
             check_stmt(flat, body)
@@ -79,6 +82,18 @@ fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
     }
 }
 
+fn check_if(flat: &Flat, cond: &Expr, then: &Stmt, els: Option<&Stmt>) -> Result<(), String> {
+    if has_wait_until(then) || els.is_some_and(has_wait_until) {
+        return Err("wait until inside if".into());
+    }
+    check_expr(flat, cond)?;
+    check_stmt(flat, then)?;
+    if let Some(e) = els {
+        check_stmt(flat, e)?;
+    }
+    Ok(())
+}
+
 fn check_loop_depth(depth: u32, keyword: &str) -> Result<(), String> {
     if depth == 0 {
         return Err(format!("{keyword} with depth 0"));
@@ -93,6 +108,22 @@ fn check_wait(flat: &Flat, sens: &[hdl_ir::Edge], body: &Stmt) -> Result<(), Str
         }
     }
     check_stmt(flat, body)
+}
+
+fn check_wait_until(
+    flat: &Flat,
+    cond: &Option<Expr>,
+    sens: &[hdl_ir::Edge],
+    timeout: &Option<Expr>,
+) -> Result<(), String> {
+    check_wait(flat, sens, &Stmt::Null)?;
+    if let Some(c) = cond {
+        check_expr(flat, c)?;
+    }
+    if let Some(t) = timeout {
+        check_expr(flat, t)?;
+    }
+    Ok(())
 }
 
 fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
@@ -347,7 +378,7 @@ fn check_case(
     Ok(())
 }
 
-/// Does this statement tree contain a Wait or Delay (suspension point)?
+/// Does this statement tree contain a Wait, WaitUntil, or Delay?
 pub fn has_suspension(s: &Stmt) -> bool {
     match s {
         Stmt::Spanned { inner, .. } => has_suspension(inner),
@@ -359,11 +390,33 @@ pub fn has_suspension(s: &Stmt) -> bool {
             items.iter().any(|(_, body)| has_suspension(body))
                 || default.as_deref().is_some_and(has_suspension)
         }
-        Stmt::Delay { .. } | Stmt::Wait { .. } => true,
+        Stmt::Delay { .. } | Stmt::Wait { .. } | Stmt::WaitUntil { .. } => true,
         Stmt::Repeat { body, .. } => has_suspension(body),
         Stmt::For {
             init, step, body, ..
         } => has_suspension(init) || has_suspension(step) || has_suspension(body),
+        _ => false,
+    }
+}
+
+/// Does this statement tree contain a WaitUntil suspension?
+pub fn has_wait_until(s: &Stmt) -> bool {
+    match s {
+        Stmt::Spanned { inner, .. } => has_wait_until(inner),
+        Stmt::Block(ss) => ss.iter().any(has_wait_until),
+        Stmt::If { then, els, .. } => {
+            has_wait_until(then) || els.as_deref().is_some_and(has_wait_until)
+        }
+        Stmt::Case { items, default, .. } => {
+            items.iter().any(|(_, body)| has_wait_until(body))
+                || default.as_deref().is_some_and(has_wait_until)
+        }
+        Stmt::WaitUntil { .. } => true,
+        Stmt::Delay { stmt, .. } => has_wait_until(stmt),
+        Stmt::Wait { body, .. } | Stmt::Repeat { body, .. } => has_wait_until(body),
+        Stmt::For {
+            init, step, body, ..
+        } => has_wait_until(init) || has_wait_until(step) || has_wait_until(body),
         _ => false,
     }
 }

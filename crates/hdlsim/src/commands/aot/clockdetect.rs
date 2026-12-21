@@ -46,6 +46,18 @@ pub struct ClockInfo {
 /// Detect whether a design is suitable for clock-driven compilation.
 /// Returns ClockInfo if compatible, None otherwise.
 pub fn detect_clock(flat: &Flat) -> Option<ClockInfo> {
+    if flat
+        .procs
+        .iter()
+        .any(|proc| super::check::has_wait_until(&proc.body))
+    {
+        None
+    } else {
+        detect_clock_inner(flat)
+    }
+}
+
+fn detect_clock_inner(flat: &Flat) -> Option<ClockInfo> {
     let generators = find_clock_generators(flat)?;
     if generators.is_empty() {
         return None;
