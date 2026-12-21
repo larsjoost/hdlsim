@@ -215,9 +215,20 @@ pub(super) fn max_design_width(flat: &Flat) -> usize {
         max_expr_width(flat, &a.rhs, &mut max);
     }
     for proc in &flat.procs {
+        if let hdl_ir::Sens::List(edges) = &proc.sens {
+            max_edges_width(flat, edges, &mut max);
+        }
         max_stmt_width(flat, &proc.body, &mut max);
     }
     max
+}
+
+fn max_edges_width(flat: &Flat, edges: &[hdl_ir::Edge], max: &mut usize) {
+    for edge in edges {
+        if let Some(iff) = &edge.iff {
+            max_expr_width(flat, iff, max);
+        }
+    }
 }
 
 fn max_stmt_width(flat: &Flat, s: &hdl_ir::Stmt, max: &mut usize) {
@@ -236,7 +247,10 @@ fn max_stmt_width(flat: &Flat, s: &hdl_ir::Stmt, max: &mut usize) {
             max_expr_width(flat, rhs, max);
         }
         Stmt::Delay { stmt, .. } => max_stmt_width(flat, stmt, max),
-        Stmt::Wait { body, .. } => max_stmt_width(flat, body, max),
+        Stmt::Wait { sens, body } => {
+            max_edges_width(flat, sens, max);
+            max_stmt_width(flat, body, max);
+        }
         Stmt::Return(e) => max_expr_width(flat, e, max),
         Stmt::Deassign { lhs } => max_expr_width(flat, lhs, max),
         _ => max_compound_stmt_width(flat, s, max),
@@ -254,7 +268,12 @@ fn max_compound_stmt_width(flat: &Flat, s: &hdl_ir::Stmt, max: &mut usize) {
             }
         }
         Stmt::Case { .. } => max_case_stmt_width(flat, s, max),
-        Stmt::WaitUntil { cond, timeout, .. } => {
+        Stmt::WaitUntil {
+            cond,
+            sens,
+            timeout,
+        } => {
+            max_edges_width(flat, sens, max);
             if let Some(c) = cond {
                 max_expr_width(flat, c, max);
             }

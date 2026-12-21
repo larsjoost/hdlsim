@@ -4,7 +4,7 @@ use super::check::{has_loop_control, has_suspension};
 use super::codegen::{Codegen, Segment, Suspend, WaitUntilSpec};
 use super::control::ForParts;
 use hdl_ir::elab::FlatProc;
-use hdl_ir::{EdgeKind, Expr, ProcKind, Stmt};
+use hdl_ir::{Edge, EdgeKind, Expr, ProcKind, Stmt};
 use std::fmt::Write as _;
 
 impl Codegen<'_> {
@@ -164,7 +164,7 @@ impl Codegen<'_> {
         &mut self,
         pid: usize,
         si: usize,
-        edges: &[(u32, EdgeKind)],
+        edges: &[Edge],
         n_seg: usize,
         is_always: bool,
     ) {
@@ -185,15 +185,28 @@ impl Codegen<'_> {
         writeln!(self.out, "                    return;").expect("write to String is infallible");
     }
 
-    fn emit_wait_edges(&mut self, pid: usize, edges: &[(u32, EdgeKind)], pad: &str) {
-        for (i, (sid, kind)) in edges.iter().enumerate() {
-            let k = match kind {
+    fn emit_wait_edges(&mut self, pid: usize, edges: &[Edge], pad: &str) {
+        for (i, e) in edges.iter().enumerate() {
+            let sid = e.sig;
+            let k = match &e.kind {
                 EdgeKind::Pos => 0u8,
                 EdgeKind::Neg => 1u8,
                 EdgeKind::Any => 2u8,
             };
             writeln!(self.out, "{pad}self.wait_edges[{pid}][{i}] = ({sid}, {k});")
                 .expect("write to String is infallible");
+            if self.has_wait_iff {
+                let cond = match &e.iff {
+                    Some(iff) => {
+                        let id = self.wait_conds.len() as u32;
+                        self.wait_conds.push(iff.clone());
+                        id
+                    }
+                    None => u32::MAX,
+                };
+                writeln!(self.out, "{pad}self.wait_edge_conds[{pid}][{i}] = {cond};")
+                    .expect("write to String is infallible");
+            }
         }
         writeln!(
             self.out,
@@ -325,7 +338,7 @@ impl Codegen<'_> {
                 self.flatten_into(stmt, segments, current, repeat_idx);
             }
             Stmt::Wait { sens, body } => {
-                let edges: Vec<(u32, EdgeKind)> = sens.iter().map(|e| (e.sig, e.kind)).collect();
+                let edges = sens.to_vec();
                 self.flatten_push(segments, current, Suspend::Wait(edges));
                 self.flatten_into(body, segments, current, repeat_idx);
             }
@@ -398,7 +411,7 @@ impl Codegen<'_> {
     ) {
         let spec = WaitUntilSpec {
             cond: cond.clone(),
-            edges: sens.iter().map(|e| (e.sig, e.kind)).collect(),
+            edges: sens.to_vec(),
             timeout: timeout.clone(),
         };
         self.flatten_push(segments, current, Suspend::WaitUntil(spec.clone()));

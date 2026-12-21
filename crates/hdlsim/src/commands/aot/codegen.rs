@@ -5,7 +5,7 @@ use super::assign::compute_schedule;
 use super::check::check_caps;
 use super::clockdetect::{detect_clock, ClockInfo};
 use hdl_ir::elab::Flat;
-use hdl_ir::{EdgeKind, Expr, Stmt};
+use hdl_ir::{Edge, Expr, Stmt};
 use std::fmt::Write as _;
 
 /// Generate a self-contained Rust binary simulating the design.
@@ -31,7 +31,13 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         .procs
         .iter()
         .any(|proc| super::check::has_wait_until(&proc.body));
-    let clock = detect_clock(flat);
+    let wait_iff = flat.procs.iter().any(|proc| has_wait_iff_stmt(&proc.body));
+    let edge_iff = wait_iff
+        || flat.procs.iter().any(|proc| match &proc.sens {
+            hdl_ir::Sens::List(edges) => edges.iter().any(|e| e.iff.is_some()),
+            _ => false,
+        });
+    let clock = if edge_iff { None } else { detect_clock(flat) };
     let mut cg = Codegen {
         flat,
         out: String::new(),
@@ -39,6 +45,8 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         ty,
         max_wait_edges,
         has_wait_until,
+        has_wait_iff: wait_iff,
+        wait_conds: Vec::new(),
         clock,
         loop_labels: Vec::new(),
         loop_counter: 0,
@@ -102,6 +110,30 @@ fn max_wait_edges_stmt(s: &Stmt, max_edges: &mut usize) {
     }
 }
 
+fn has_wait_iff_stmt(s: &Stmt) -> bool {
+    match s {
+        Stmt::Spanned { inner, .. } => has_wait_iff_stmt(inner),
+        Stmt::Block(ss) => ss.iter().any(has_wait_iff_stmt),
+        Stmt::If { then, els, .. } => {
+            has_wait_iff_stmt(then) || els.as_deref().is_some_and(has_wait_iff_stmt)
+        }
+        Stmt::Case { items, default, .. } => {
+            items.iter().any(|(_, body)| has_wait_iff_stmt(body))
+                || default.as_deref().is_some_and(has_wait_iff_stmt)
+        }
+        Stmt::Delay { stmt, .. } => has_wait_iff_stmt(stmt),
+        Stmt::Wait { sens, body } => {
+            sens.iter().any(|e| e.iff.is_some()) || has_wait_iff_stmt(body)
+        }
+        Stmt::WaitUntil { sens, .. } => sens.iter().any(|e| e.iff.is_some()),
+        Stmt::Repeat { body, .. } => has_wait_iff_stmt(body),
+        Stmt::For {
+            init, step, body, ..
+        } => has_wait_iff_stmt(init) || has_wait_iff_stmt(step) || has_wait_iff_stmt(body),
+        _ => false,
+    }
+}
+
 pub struct Codegen<'a> {
     pub flat: &'a Flat,
     pub out: String,
@@ -114,6 +146,10 @@ pub struct Codegen<'a> {
     pub max_wait_edges: usize,
     /// Whether any process contains a WaitUntil suspension.
     pub has_wait_until: bool,
+    /// Whether any dynamic wait has an edge qualifier.
+    pub has_wait_iff: bool,
+    /// Expressions referenced by qualified dynamic wait edges.
+    pub wait_conds: Vec<Expr>,
     /// Clock info when the design is clock-driven compatible.
     /// When Some, the clock-driven run loop is emitted instead of the
     /// event-driven pump loop.
@@ -144,14 +180,14 @@ pub struct Segment {
 #[derive(Clone)]
 pub struct WaitUntilSpec {
     pub cond: Option<Expr>,
-    pub edges: Vec<(u32, EdgeKind)>,
+    pub edges: Vec<Edge>,
     pub timeout: Option<Expr>,
 }
 
 pub enum Suspend {
     None,
     Delay(u64),
-    Wait(Vec<(u32, EdgeKind)>),
+    Wait(Vec<Edge>),
     WaitUntil(WaitUntilSpec),
     WaitUntilCheck(WaitUntilSpec),
     Branch {
@@ -337,6 +373,14 @@ impl Codegen<'_> {
             max_edge = self.max_wait_edges
         )
         .expect("write to String is infallible");
+        if self.has_wait_iff {
+            writeln!(
+                self.out,
+                "    wait_edge_conds: [[u32; {max_edge}]; {n_proc}],",
+                max_edge = self.max_wait_edges
+            )
+            .expect("write to String is infallible");
+        }
         writeln!(self.out, "    wait_edge_len: [u8; {n_proc}],")
             .expect("write to String is infallible");
         writeln!(self.out, "    pending_gen: [u64; {n_proc}],")
@@ -387,6 +431,14 @@ impl Codegen<'_> {
             max_edge = self.max_wait_edges
         )
         .expect("write to String is infallible");
+        if self.has_wait_iff {
+            writeln!(
+                self.out,
+                "            wait_edge_conds: [[u32::MAX; {max_edge}]; {n_proc}],",
+                max_edge = self.max_wait_edges
+            )
+            .expect("write to String is infallible");
+        }
         writeln!(self.out, "            wait_edge_len: [0; {n_proc}],")
             .expect("write to String is infallible");
         writeln!(self.out, "            pending_gen: [0; {n_proc}],")
