@@ -103,6 +103,20 @@ impl<'a> Lower<'a> {
         self.lower_typedef_plain(key, &kids, env);
     }
 
+    /// An enum type's value width: the base range's, 32 when no base is
+    /// given (IEEE 1800-2017 6.19: an anonymous enum defaults to `int`).
+    pub(super) fn enum_type_width(
+        &mut self,
+        en: &SyntaxNode,
+        env: &HashMap<String, Value>,
+    ) -> usize {
+        real_children(en)
+            .iter()
+            .find(|k| k.kind() == SyntaxKind::Range)
+            .map(|r| self.range_width(r, env))
+            .unwrap_or(32)
+    }
+
     /// The enum branch: width from the optional base range, labels with
     /// `= expr` overrides, gconsts (plain + pkg-qualified), and the
     /// `TypeDef` carrying the label/value list.
@@ -114,15 +128,7 @@ impl<'a> Lower<'a> {
         pkg: Option<&str>,
     ) {
         let ek = real_children(en);
-        // Optional base type + range.
-        let mut width = 32usize;
-        if let Some(r) = ek.iter().find(|k| k.kind() == SyntaxKind::Range) {
-            width = self.range_width(r, env);
-        } else if ek.iter().any(|k| k.kind() == SyntaxKind::Name) {
-            if let Some(r) = ek.iter().find(|k| k.kind() == SyntaxKind::Range) {
-                width = self.range_width(r, env);
-            }
-        }
+        let width = self.enum_type_width(en, env);
         let vals = self.enum_labels(&ek, env);
         for (label, v) in &vals {
             let lv = Value::from_u64(width, *v);

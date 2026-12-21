@@ -234,6 +234,11 @@ impl<'a> Lower<'a> {
         kids: &[SyntaxNode],
         env: &HashMap<String, Value>,
     ) -> usize {
+        // An inline `enum` type is the declaration's type: its width is the
+        // base range's, defaulting to int (IEEE 1800-2017 6.19).
+        if let Some(en) = kids.iter().find(|k| k.kind() == SyntaxKind::EnumType) {
+            return self.enum_type_width(en, env);
+        }
         let name_pos = kids.iter().position(|k| k.kind() == SyntaxKind::Name);
         // Packed dimensions multiply: `logic [A-1:0][B-1:0] x` is A*B wide.
         let packed: Vec<&SyntaxNode> = kids

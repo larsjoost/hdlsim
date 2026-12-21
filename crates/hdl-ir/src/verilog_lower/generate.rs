@@ -210,10 +210,15 @@ impl<'a> Lower<'a> {
         env: &HashMap<String, Value>,
     ) {
         for k in real_children(b) {
-            // Skip `begin`/`end` keywords, `:` and the block label.
+            // Skip `begin`/`end` keywords, `:` and the block label. An
+            // attribute specification parses flat into these children
+            // (`(* id = "str" *)`: Punct/Ident/Punct/StrLiteral/...); its
+            // string literal is the only non-keyword node, and a bare
+            // string is not a legal generate item — skip it (1800-2017
+            // 5.12: the attribute attaches to the declaration it precedes).
             if matches!(
                 k.kind(),
-                SyntaxKind::Ident | SyntaxKind::Punct | SyntaxKind::Name
+                SyntaxKind::Ident | SyntaxKind::Punct | SyntaxKind::Name | SyntaxKind::StrLiteral
             ) {
                 continue;
             }
