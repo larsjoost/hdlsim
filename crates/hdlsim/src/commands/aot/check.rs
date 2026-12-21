@@ -168,6 +168,7 @@ fn check_binop(op: BinOp) -> Result<(), String> {
         | BinOp::Rem
         | BinOp::Shl
         | BinOp::Shr
+        | BinOp::Sar
         | BinOp::BAnd
         | BinOp::BOr
         | BinOp::BXor
@@ -198,6 +199,7 @@ fn check_signed_binop(op: BinOp) -> Result<(), String> {
         | BinOp::Rem
         | BinOp::Shl
         | BinOp::Shr
+        | BinOp::Sar
         | BinOp::BAnd
         | BinOp::BOr
         | BinOp::BNand
@@ -244,6 +246,9 @@ fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
             check_expr(flat, e)
         }
         Expr::Bin { op, l, r } => {
+            if *op == BinOp::Sar && super::expr::expr_width(flat, l) > 64 {
+                return Err("wide arithmetic shift".into());
+            }
             check_binop(*op)?;
             if expr_signed(flat, l) || expr_signed(flat, r) {
                 check_signed_binop(*op)?;

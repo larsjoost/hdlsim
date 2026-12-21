@@ -403,6 +403,23 @@ impl Codegen<'_> {
         }
     }
 
+    pub(super) fn gen_bin_sar(&self, l: &Expr, r: &Expr) -> String {
+        let lhs = self.gen_expr(l);
+        let rhs = self.gen_expr(r);
+        let width = self.expr_width(l).max(1);
+        let extension = if width == 64 {
+            "value".to_string()
+        } else {
+            let sign = 1u64 << (width - 1);
+            let fill = u64::MAX << width;
+            format!("if value & {sign} != 0 {{ value | {fill} }} else {{ value }}")
+        };
+        let code = format!(
+            "{{ let value = {lhs}; let amount = (({rhs}) as u32) % 64; let extended = {extension}; ((extended as i64) >> amount) as u64 }}"
+        );
+        cast_width(self.ty, code, width)
+    }
+
     pub(super) fn gen_bin_bitwise(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
         let lhs = self.gen_expr(l);
         let rhs = self.gen_expr(r);

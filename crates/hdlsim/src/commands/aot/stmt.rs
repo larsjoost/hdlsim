@@ -504,6 +504,9 @@ impl Codegen<'_> {
         if matches!(op, BinOp::Shl | BinOp::Shr) {
             return self.gen_bin_shift(op, l, r);
         }
+        if op == BinOp::Sar {
+            return self.gen_bin_sar(l, r);
+        }
         let l_signed = super::check::expr_signed(self.flat, l);
         let r_signed = super::check::expr_signed(self.flat, r);
         if l_signed || r_signed {
