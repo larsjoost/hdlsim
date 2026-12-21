@@ -169,7 +169,7 @@ impl<'a> Lower<'a> {
     /// unresolved callee keeps the unknown-value placeholder.
     fn idx_field_rec_name(&mut self, base: &Expr, call: &SyntaxNode) -> Option<String> {
         match base {
-            Expr::Idx { e: be, .. } => match &**be {
+            Expr::Idx { e: be, .. } | Expr::Sel { e: be, .. } => match &**be {
                 Expr::Sig(id) => self
                     .sig_elem_rec
                     .get(id)

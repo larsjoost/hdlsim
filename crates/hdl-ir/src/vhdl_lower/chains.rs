@@ -199,7 +199,18 @@ impl<'a> Lower<'a> {
             return None;
         }
         let root_lc = root.to_ascii_lowercase();
-        if self.has_visible_fn(&root_lc) {
+        // A visible subprogram of the same name does not preempt an
+        // indexable signal root: a formal/variable declared in an inner
+        // scope shadows the outer function for indexed references (LRM
+        // homograph rules) — `info(i).link.kind` on the `info` array
+        // formal must walk the signal even though a package also declares
+        // a function `info`. Non-array (record/scalar) roots keep the
+        // guard: `foo(x)` on such a root is a call, not an index.
+        let root_is_walkable = self
+            .sig_id(&root)
+            .map(|id| self.sig_slot_root(id).is_some())
+            .unwrap_or(false);
+        if !root_is_walkable && self.has_visible_fn(&root_lc) {
             return None;
         }
         let const_root = env
