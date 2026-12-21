@@ -138,9 +138,13 @@ impl Codegen<'_> {
             if edges.is_empty() {
                 continue;
             }
-            let conds = self.edge_conds(edges);
-            writeln!(self.out, "            if {} {{", conds.join(" || "))
-                .expect("write to String is infallible");
+            let conds = self.edge_conds(edges).join(" || ");
+            let conds = if super::check::has_wait_until(&proc.body) {
+                format!("self.wait_until_state[{pid}] == WaitState::Idle && ({conds})")
+            } else {
+                conds
+            };
+            writeln!(self.out, "            if {conds} {{").expect("write to String is infallible");
             writeln!(
                 self.out,
                 "                if self.pending_gen[{pid}] != self.cur_gen {{"
@@ -308,16 +312,64 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(
             self.out,
-            "                    if let Some(pids) = self.events.remove(&t) {{"
+            "                    if let Some(events) = self.events.remove(&t) {{"
         )
         .expect("write to String is infallible");
-        writeln!(self.out, "                        active.extend(pids);")
-            .expect("write to String is infallible");
+        if self.has_wait_until {
+            self.emit_run_events();
+        } else {
+            writeln!(self.out, "                        active.extend(events);")
+                .expect("write to String is infallible");
+        }
         writeln!(self.out, "                    }}").expect("write to String is infallible");
         writeln!(self.out, "                }}").expect("write to String is infallible");
         writeln!(self.out, "                None => break,")
             .expect("write to String is infallible");
         writeln!(self.out, "            }}").expect("write to String is infallible");
+    }
+
+    fn emit_run_events(&mut self) {
+        writeln!(self.out, "                        for event in events {{")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                            match event {{")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                                Event::Resume(pid) => active.push(pid),"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                                Event::WaitTimeout {{ pid, gen }} => {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                                    if self.wait_until_state[pid] == WaitState::Parked && self.wait_timeout_gen[pid] == gen {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                                        self.wait_until_state[pid] = WaitState::Timeout;"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                                        self.wait_edge_len[pid] = 0;"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                                        active.push(pid);"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                                    }}")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                                }}")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                            }}")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                        }}").expect("write to String is infallible");
     }
 
     pub fn emit_main(&mut self) {
@@ -369,6 +421,11 @@ fn collect_wait_signals(s: &Stmt, sigs: &mut std::collections::BTreeSet<u32>) {
                 sigs.insert(e.sig);
             }
             collect_wait_signals(body, sigs);
+        }
+        Stmt::WaitUntil { sens, .. } => {
+            for e in sens {
+                sigs.insert(e.sig);
+            }
         }
         Stmt::Delay { stmt, .. } => collect_wait_signals(stmt, sigs),
         Stmt::Repeat { body, .. } => collect_wait_signals(body, sigs),

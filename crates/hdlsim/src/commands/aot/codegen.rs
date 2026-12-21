@@ -5,7 +5,7 @@ use super::assign::compute_schedule;
 use super::check::check_caps;
 use super::clockdetect::{detect_clock, ClockInfo};
 use hdl_ir::elab::Flat;
-use hdl_ir::{EdgeKind, Stmt};
+use hdl_ir::{EdgeKind, Expr, Stmt};
 use std::fmt::Write as _;
 
 /// Generate a self-contained Rust binary simulating the design.
@@ -27,6 +27,10 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
     }
     let ty = if max_width <= 64 { "u64" } else { "u128" };
     let max_wait_edges = compute_max_wait_edges(flat);
+    let has_wait_until = flat
+        .procs
+        .iter()
+        .any(|proc| super::check::has_wait_until(&proc.body));
     let clock = detect_clock(flat);
     let mut cg = Codegen {
         flat,
@@ -34,6 +38,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         assign_schedule: schedule,
         ty,
         max_wait_edges,
+        has_wait_until,
         clock,
         loop_labels: Vec::new(),
         loop_counter: 0,
@@ -73,6 +78,9 @@ fn max_wait_edges_stmt(s: &Stmt, max_edges: &mut usize) {
             *max_edges = (*max_edges).max(sens.len());
             max_wait_edges_stmt(body, max_edges);
         }
+        Stmt::WaitUntil { sens, .. } => {
+            *max_edges = (*max_edges).max(sens.len());
+        }
         Stmt::Delay { stmt, .. } => max_wait_edges_stmt(stmt, max_edges),
         Stmt::Repeat { body, .. } => max_wait_edges_stmt(body, max_edges),
         _ => {}
@@ -89,6 +97,8 @@ pub struct Codegen<'a> {
     /// Maximum number of edges in any single Wait statement. Used to
     /// size the fixed wait-edge array (avoids Vec heap allocation).
     pub max_wait_edges: usize,
+    /// Whether any process contains a WaitUntil suspension.
+    pub has_wait_until: bool,
     /// Clock info when the design is clock-driven compatible.
     /// When Some, the clock-driven run loop is emitted instead of the
     /// event-driven pump loop.
@@ -115,10 +125,20 @@ pub struct Segment {
     pub suspend: Suspend,
 }
 
+/// Condition, wake edges, and optional timeout for a WaitUntil suspension.
+#[derive(Clone)]
+pub struct WaitUntilSpec {
+    pub cond: Option<Expr>,
+    pub edges: Vec<(u32, EdgeKind)>,
+    pub timeout: Option<Expr>,
+}
+
 pub enum Suspend {
     None,
     Delay(u64),
     Wait(Vec<(u32, EdgeKind)>),
+    WaitUntil(WaitUntilSpec),
+    WaitUntilCheck(WaitUntilSpec),
     /// Repeat loop back-edge: decrement count, jump to target segment.
     RepeatBack {
         target: usize,
@@ -236,8 +256,38 @@ impl Codegen<'_> {
         let n_sig = self.flat.signals.len();
         let n_proc = self.flat.procs.len();
         let n_repeats = self.count_repeats();
+        if self.has_wait_until {
+            self.emit_wait_until_types();
+        }
         self.emit_struct_fields(n_sig, n_proc, n_repeats);
         self.emit_struct_ctor(n_sig, n_proc, n_repeats);
+    }
+
+    fn emit_wait_until_types(&mut self) {
+        writeln!(self.out, "#[derive(Clone, Copy, PartialEq)]")
+            .expect("write to String is infallible");
+        writeln!(self.out, "#[repr(u8)]").expect("write to String is infallible");
+        writeln!(self.out, "enum WaitState {{").expect("write to String is infallible");
+        writeln!(self.out, "    Idle,").expect("write to String is infallible");
+        writeln!(self.out, "    Parked,").expect("write to String is infallible");
+        writeln!(self.out, "    Timeout,").expect("write to String is infallible");
+        writeln!(self.out, "}}").expect("write to String is infallible");
+        writeln!(self.out, "enum Event {{").expect("write to String is infallible");
+        writeln!(self.out, "    Resume(usize),").expect("write to String is infallible");
+        writeln!(self.out, "    WaitTimeout {{ pid: usize, gen: u64 }},")
+            .expect("write to String is infallible");
+        writeln!(self.out, "}}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+    }
+
+    fn emit_event_field(&mut self) {
+        let event_ty = if self.has_wait_until {
+            "Event"
+        } else {
+            "usize"
+        };
+        writeln!(self.out, "    events: BTreeMap<u64, Vec<{event_ty}>>,")
+            .expect("write to String is infallible");
     }
 
     fn emit_struct_fields(&mut self, n_sig: usize, n_proc: usize, n_repeats: usize) {
@@ -249,8 +299,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "    sig_nba: [Option<{ty}>; {n_sig}],")
             .expect("write to String is infallible");
-        writeln!(self.out, "    events: BTreeMap<u64, Vec<usize>>,")
-            .expect("write to String is infallible");
+        self.emit_event_field();
         writeln!(self.out, "    pc: [usize; {n_proc}],").expect("write to String is infallible");
         writeln!(
             self.out,
@@ -262,6 +311,9 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "    pending_gen: [u64; {n_proc}],")
             .expect("write to String is infallible");
+        if self.has_wait_until {
+            self.emit_wait_until_fields(n_proc);
+        }
         writeln!(self.out, "    cur_gen: u64,").expect("write to String is infallible");
         writeln!(self.out, "    repeat_counts: [{ty}; {n_repeats}],")
             .expect("write to String is infallible");
@@ -269,6 +321,13 @@ impl Codegen<'_> {
         writeln!(self.out, "    exit_code: i32,").expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
+    }
+
+    fn emit_wait_until_fields(&mut self, n_proc: usize) {
+        writeln!(self.out, "    wait_until_state: [WaitState; {n_proc}],")
+            .expect("write to String is infallible");
+        writeln!(self.out, "    wait_timeout_gen: [u64; {n_proc}],")
+            .expect("write to String is infallible");
     }
 
     fn emit_struct_ctor(&mut self, n_sig: usize, n_proc: usize, n_repeats: usize) {
@@ -302,6 +361,9 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "            pending_gen: [0; {n_proc}],")
             .expect("write to String is infallible");
+        if self.has_wait_until {
+            self.emit_wait_until_ctor(n_proc);
+        }
         writeln!(self.out, "            cur_gen: 1,").expect("write to String is infallible");
         writeln!(self.out, "            repeat_counts: [0; {n_repeats}],")
             .expect("write to String is infallible");
@@ -311,6 +373,16 @@ impl Codegen<'_> {
         writeln!(self.out, "    }}").expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
+    }
+
+    fn emit_wait_until_ctor(&mut self, n_proc: usize) {
+        writeln!(
+            self.out,
+            "            wait_until_state: [WaitState::Idle; {n_proc}],"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "            wait_timeout_gen: [0; {n_proc}],")
+            .expect("write to String is infallible");
     }
 
     fn count_repeats(&self) -> usize {
