@@ -12,11 +12,16 @@ module aot_signed;
     reg [7:0] x = 8'hFF;
     reg [16:0] wide_mul;
     reg [15:0] wide_shift;
+    reg signed [15:0] s16;
+    reg [15:0] u16;
+    reg [15:0] bits;
 
     initial begin
         a = -7;
         b = 3;
         z = 0;
+        s16 = 16'hff80;
+        u16 = 16'hff00;
         #1;
         r = a + b;  if (r !== -4)  begin $display("FAIL sadd got=%0d", r); errors = errors + 1; end
         r = a - b;  if (r !== -10) begin $display("FAIL ssub got=%0d", r); errors = errors + 1; end
@@ -43,6 +48,17 @@ module aot_signed;
         r = (z || z); if (r !== 0) begin $display("FAIL signed logical zero or got=%0d", r); errors = errors + 1; end
         r = (a && u); if (r !== 1) begin $display("FAIL mixed logical and got=%0d", r); errors = errors + 1; end
         r = (z || u); if (r !== 1) begin $display("FAIL mixed logical or got=%0d", r); errors = errors + 1; end
+        r = (a & b); if (r !== 1) begin $display("FAIL signed bitwise and got=%0d", r); errors = errors + 1; end
+        r = (a | b); if (r !== -5) begin $display("FAIL signed bitwise or got=%0d", r); errors = errors + 1; end
+        r = (a ^ b); if (r !== -6) begin $display("FAIL signed bitwise xor got=%0d", r); errors = errors + 1; end
+        r = (~(a & b)); if (r !== -2) begin $display("FAIL signed bitwise nand got=%0d", r); errors = errors + 1; end
+        r = (~(a | b)); if (r !== 4) begin $display("FAIL signed bitwise nor got=%0d", r); errors = errors + 1; end
+        r = (a ~^ b); if (r !== 5) begin $display("FAIL signed bitwise xnor got=%0d", r); errors = errors + 1; end
+        bits = (s16 & u16); if (bits !== 16'hff00) begin $display("FAIL mixed bitwise and got=%h", bits); errors = errors + 1; end
+        bits = (s16 | u16); if (bits !== 16'hff80) begin $display("FAIL mixed bitwise or got=%h", bits); errors = errors + 1; end
+        bits = (s16 ^ u16); if (bits !== 16'h0080) begin $display("FAIL mixed bitwise xor got=%h", bits); errors = errors + 1; end
+        bits = (~(s16 & u16)); if (bits !== 16'h00ff) begin $display("FAIL mixed bitwise nand got=%h", bits); errors = errors + 1; end
+        bits = (~(s16 | u16)); if (bits !== 16'h007f) begin $display("FAIL mixed bitwise nor got=%h", bits); errors = errors + 1; end
         r = -a;   if (r !== 7)  begin $display("FAIL negate got=%0d", r); errors = errors + 1; end
         r = a * a; if (r !== 49) begin $display("FAIL square got=%0d", r); errors = errors + 1; end
         wide_add = add_a + add_b;

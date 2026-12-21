@@ -196,6 +196,10 @@ fn check_signed_binop(op: BinOp) -> Result<(), String> {
         | BinOp::Div
         | BinOp::Mod
         | BinOp::Rem
+        | BinOp::BAnd
+        | BinOp::BOr
+        | BinOp::BXor
+        | BinOp::BXnor
         | BinOp::Lt
         | BinOp::Le
         | BinOp::Gt

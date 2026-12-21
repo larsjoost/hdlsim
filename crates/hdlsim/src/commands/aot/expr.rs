@@ -147,6 +147,10 @@ impl Codegen<'_> {
                 self.uses_divrem.set(true);
                 trunc(format!("self.hdl_smod({le}, {re})"))
             }
+            BinOp::BAnd => trunc(format!("({le}) & ({re})")),
+            BinOp::BOr => trunc(format!("({le}) | ({re})")),
+            BinOp::BXor => trunc(format!("({le}) ^ ({re})")),
+            BinOp::BXnor => trunc(format!("!(({le}) ^ ({re}))")),
             BinOp::Lt => format!("{ty}::from({le} < {re})"),
             BinOp::Le => format!("{ty}::from({le} <= {re})"),
             BinOp::Gt => format!("{ty}::from({le} > {re})"),
