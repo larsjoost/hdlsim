@@ -78,15 +78,21 @@ fn wait_until_forms_execute_through_aot() {
 }
 
 #[test]
-fn nested_wait_until_uses_interpreter_fallback() {
+fn nested_wait_until_executes_through_aot() {
+    let interpreted = run_fixture("wait_nested.v", "wait_nested", false);
     let compiled = run_fixture("wait_nested.v", "wait_nested", true);
-    let (stdout, stderr) = text(&compiled);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
     assert!(
-        compiled.status.success() && stdout.contains("PASS nested wait fallback"),
-        "fallback fixture failed\n{stdout}{stderr}"
+        interpreted.status.success() && interpreted_out.contains("PASS nested wait until"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
     );
     assert!(
-        stderr.contains("wait until inside if") && stderr.contains("falling back to interpreter"),
-        "nested wait until must fall back\n{stderr}"
+        compiled.status.success() && compiled_out.contains("PASS nested wait until"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "nested wait until must execute through AOT\n{compiled_err}"
     );
 }
