@@ -203,7 +203,9 @@ fn check_signed_binop(op: BinOp) -> Result<(), String> {
         | BinOp::Eq
         | BinOp::Ne
         | BinOp::EqStrict
-        | BinOp::NeStrict => Ok(()),
+        | BinOp::NeStrict
+        | BinOp::LogAnd
+        | BinOp::LogOr => Ok(()),
         _ => Err(format!("signed binop '{op:?}'")),
     }
 }

@@ -498,6 +498,9 @@ impl Codegen<'_> {
     }
 
     fn gen_bin(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        if matches!(op, BinOp::LogAnd | BinOp::LogOr) {
+            return self.gen_bin_compare(op, l, r);
+        }
         let l_signed = super::check::expr_signed(self.flat, l);
         let r_signed = super::check::expr_signed(self.flat, r);
         if l_signed || r_signed {
