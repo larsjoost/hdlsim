@@ -1,6 +1,8 @@
 //! Signal-reference collection over the IR: `Expr::collect_sigs` and
 //! `Stmt::collect_sigs` — every `SigId` an expression or statement reads,
-//! used for `@*` sensitivity and VHDL `(ALL)` lists. Split out of `ir.rs`
+//! used for `@*` sensitivity and VHDL `(ALL)` lists — and
+//! `Stmt::collect_written` — every `SigId` it assigns, used for the
+//! `always_comb`/`always_latch` self-write exclusion. Split out of `ir.rs`
 //! to keep it at its standards baseline.
 
 use super::{Edge, Expr, SigId, Stmt};
@@ -113,6 +115,73 @@ impl Stmt {
             Stmt::ExprStmt(e) => e.collect_sigs(out),
             Stmt::Null => {}
         }
+    }
+
+    /// Every signal this statement assigns — the write targets, rooted (a
+    /// write to `mem[addr]` writes `mem`). The `always_comb`/`always_latch`
+    /// implicit sensitivity excludes these (IEEE 1800-2017 9.2.2.2.1: the
+    /// process must not wake on a variable it writes itself — `binval[j] =
+    /// binval[j+1] ^ synco[j]` reads its own target and would otherwise
+    /// zero-delay loop).
+    pub fn collect_written(&self, out: &mut Vec<SigId>) {
+        match self {
+            Stmt::Spanned { inner, .. } => inner.collect_written(out),
+            Stmt::Block(ss) => {
+                for s in ss {
+                    s.collect_written(out);
+                }
+            }
+            Stmt::If { then, els, .. } => {
+                then.collect_written(out);
+                if let Some(e) = els {
+                    e.collect_written(out);
+                }
+            }
+            Stmt::Case { items, default, .. } => {
+                for (_, body) in items {
+                    body.collect_written(out);
+                }
+                if let Some(d) = default {
+                    d.collect_written(out);
+                }
+            }
+            Stmt::Assign { lhs, .. } | Stmt::ProcContAssign { lhs, .. } => lhs_root_sigs(lhs, out),
+            Stmt::AssignDelayed { lhs, .. } => lhs_root_sigs(lhs, out),
+            Stmt::Deassign { lhs } => lhs_root_sigs(lhs, out),
+            Stmt::Delay { stmt, .. } | Stmt::Repeat { body: stmt, .. } => stmt.collect_written(out),
+            Stmt::Wait { body, .. } => body.collect_written(out),
+            Stmt::WaitUntil { .. } => {}
+            Stmt::For {
+                init, step, body, ..
+            } => {
+                init.collect_written(out);
+                step.collect_written(out);
+                body.collect_written(out);
+            }
+            Stmt::Return(_)
+            | Stmt::SysCall { .. }
+            | Stmt::Break { .. }
+            | Stmt::Continue { .. }
+            | Stmt::ExprStmt(_)
+            | Stmt::Null => {}
+        }
+    }
+}
+
+/// The root signals of an assignment target: `x` itself, the base of an
+/// index/select chain, each part of a concatenation target. Index
+/// expressions are reads, not targets — `mem[addr] = v` writes `mem`.
+fn lhs_root_sigs(e: &Expr, out: &mut Vec<SigId>) {
+    match e {
+        Expr::Sig(s) => out.push(*s),
+        Expr::Idx { e, .. } | Expr::Sel { e, .. } => lhs_root_sigs(e, out),
+        Expr::Concat(parts) => {
+            for p in parts {
+                lhs_root_sigs(p, out);
+            }
+        }
+        Expr::Replicate { e, .. } => lhs_root_sigs(e, out),
+        other => other.collect_sigs(out),
     }
 }
 
@@ -451,102 +520,6 @@ impl Stmt {
             }
             Stmt::Repeat { body, .. } => body.collect_lvalue_reads(out),
             _ => {}
-        }
-    }
-}
-
-impl Stmt {
-    /// Driven roots of non-blocking (`<=` / VHDL signal assignment) forms
-    /// only — those writes land in the NBA region and are delta-delayed.
-    pub fn collect_nba_driven(&self, out: &mut Vec<SigId>) {
-        match self {
-            Stmt::Spanned { inner, .. } => inner.collect_nba_driven(out),
-            Stmt::Assign { lhs, nba, .. } => {
-                if *nba {
-                    lhs.collect_driven(out);
-                }
-            }
-            Stmt::AssignDelayed { lhs, .. } => lhs.collect_driven(out),
-            Stmt::Block(ss) => {
-                for s in ss {
-                    s.collect_nba_driven(out);
-                }
-            }
-            Stmt::If { then, els, .. } => {
-                then.collect_nba_driven(out);
-                if let Some(e) = els {
-                    e.collect_nba_driven(out);
-                }
-            }
-            Stmt::Case { items, default, .. } => {
-                for (_, b) in items {
-                    b.collect_nba_driven(out);
-                }
-                if let Some(d) = default {
-                    d.collect_nba_driven(out);
-                }
-            }
-            Stmt::Delay { stmt, .. } => stmt.collect_nba_driven(out),
-            Stmt::Wait { body, .. } => body.collect_nba_driven(out),
-            Stmt::For {
-                init, step, body, ..
-            } => {
-                init.collect_nba_driven(out);
-                step.collect_nba_driven(out);
-                body.collect_nba_driven(out);
-            }
-            Stmt::Repeat { body, .. } => body.collect_nba_driven(out),
-            _ => {}
-        }
-    }
-}
-
-impl Stmt {
-    /// All signal ids this statement drives (lvalue roots of its assignment
-    /// forms) — used for ownership/partitioning analyses.
-    pub fn collect_driven(&self, out: &mut Vec<SigId>) {
-        match self {
-            Stmt::Spanned { inner, .. } => inner.collect_driven(out),
-            Stmt::Assign { lhs, .. }
-            | Stmt::ProcContAssign { lhs, .. }
-            | Stmt::Deassign { lhs } => lhs.collect_driven(out),
-            Stmt::AssignDelayed { lhs, .. } => lhs.collect_driven(out),
-            Stmt::Block(ss) => {
-                for s in ss {
-                    s.collect_driven(out);
-                }
-            }
-            Stmt::If { then, els, .. } => {
-                then.collect_driven(out);
-                if let Some(e) = els {
-                    e.collect_driven(out);
-                }
-            }
-            Stmt::Case { items, default, .. } => {
-                for (_, b) in items {
-                    b.collect_driven(out);
-                }
-                if let Some(d) = default {
-                    d.collect_driven(out);
-                }
-            }
-            Stmt::Delay { stmt, .. } => stmt.collect_driven(out),
-            Stmt::Wait { body, .. } => body.collect_driven(out),
-            Stmt::WaitUntil { .. } => {}
-            Stmt::For {
-                init, step, body, ..
-            } => {
-                init.collect_driven(out);
-                step.collect_driven(out);
-                body.collect_driven(out);
-            }
-            Stmt::Repeat { body, .. } => body.collect_driven(out),
-            Stmt::SysCall { .. }
-            | Stmt::Return(_)
-            | Stmt::ExprStmt(_)
-            | Stmt::Break { .. }
-            | Stmt::Continue { .. }
-            | Stmt::Null => {}
         }
     }
 }
