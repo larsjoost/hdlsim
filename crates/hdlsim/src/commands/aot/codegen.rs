@@ -82,6 +82,13 @@ fn max_wait_edges_stmt(s: &Stmt, max_edges: &mut usize) {
                 max_wait_edges_stmt(d, max_edges);
             }
         }
+        Stmt::For {
+            init, step, body, ..
+        } => {
+            max_wait_edges_stmt(init, max_edges);
+            max_wait_edges_stmt(step, max_edges);
+            max_wait_edges_stmt(body, max_edges);
+        }
         Stmt::Wait { sens, body } => {
             *max_edges = (*max_edges).max(sens.len());
             max_wait_edges_stmt(body, max_edges);
@@ -156,6 +163,11 @@ pub enum Suspend {
         expr: Expr,
         arms: Vec<(Vec<Expr>, usize)>,
         default_target: usize,
+    },
+    ForCond {
+        cond: Expr,
+        body_target: usize,
+        exit_target: usize,
     },
     /// Repeat loop back-edge: decrement count, jump to target segment.
     RepeatBack {
@@ -433,6 +445,13 @@ pub fn count_repeats_stmt(s: &Stmt, count: &mut usize) {
             if let Some(d) = default {
                 count_repeats_stmt(d, count);
             }
+        }
+        Stmt::For {
+            init, step, body, ..
+        } => {
+            count_repeats_stmt(init, count);
+            count_repeats_stmt(body, count);
+            count_repeats_stmt(step, count);
         }
         Stmt::Repeat { body, .. } => {
             *count += 1;

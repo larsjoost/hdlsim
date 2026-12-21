@@ -424,6 +424,13 @@ fn collect_wait_signals(s: &Stmt, sigs: &mut std::collections::BTreeSet<u32>) {
                 collect_wait_signals(d, sigs);
             }
         }
+        Stmt::For {
+            init, step, body, ..
+        } => {
+            collect_wait_signals(init, sigs);
+            collect_wait_signals(step, sigs);
+            collect_wait_signals(body, sigs);
+        }
         Stmt::Wait { sens, body } => {
             for e in sens {
                 sigs.insert(e.sig);
@@ -482,6 +489,13 @@ fn collect_nba_from_stmt(s: &Stmt, sigs: &mut std::collections::BTreeSet<u32>) {
             if let Some(d) = default {
                 collect_nba_from_stmt(d, sigs);
             }
+        }
+        Stmt::For {
+            init, step, body, ..
+        } => {
+            collect_nba_from_stmt(init, sigs);
+            collect_nba_from_stmt(step, sigs);
+            collect_nba_from_stmt(body, sigs);
         }
         Stmt::Assign { lhs, nba: true, .. } => {
             collect_lhs_base_signals(lhs, sigs);
