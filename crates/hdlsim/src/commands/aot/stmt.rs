@@ -320,6 +320,9 @@ impl Codegen<'_> {
         let code = match e {
             Expr::Lit(v) => return format!("{}{ty}", super::codegen::value_to_u128(v)),
             Expr::Sig(sid) => return format!("self.sig[{sid}]"),
+            Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => {
+                return format!("self.time as {ty}");
+            }
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
             Expr::Signed(e) => self.gen_expr(e),
