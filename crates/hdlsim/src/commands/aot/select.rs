@@ -175,4 +175,52 @@ impl Codegen<'_> {
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }
+
+    pub(super) fn emit_dynamic_sel_write_helper(&mut self) {
+        if !self.uses_dynamic_sel_write.get() {
+            return;
+        }
+        let ty = self.ty;
+        let bits = if ty == "u64" { 64 } else { 128 };
+        writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "    fn hdl_sel_write(&self, old: {ty}, rhs: {ty}, msb: {ty}, lsb: {ty}, inner_width: usize) -> Option<{ty}> {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        let msb_raw = msb as u128;")
+            .expect("write to String is infallible");
+        writeln!(self.out, "        let lsb_raw = lsb as u128;")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        if msb_raw >= lsb_raw && lsb_raw >= inner_width as u128 {{ return None; }}"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        let max_idx = inner_width.saturating_sub(1) as u128;"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        let m = msb_raw.min(max_idx) as u32;")
+            .expect("write to String is infallible");
+        writeln!(self.out, "        let l = lsb_raw.min(m as u128) as u32;")
+            .expect("write to String is infallible");
+        writeln!(self.out, "        let len = m - l + 1;").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        let mask = if len >= {bits} {{ {ty}::MAX }} else {{ (1{ty} << len) - 1 }};"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        let shifted_mask = mask << l;")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        Some((old & !shifted_mask) | ((rhs & mask) << l))"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
+        writeln!(self.out, "}}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+    }
 }

@@ -270,8 +270,21 @@ fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Sig(_) => Ok(()),
         Expr::Sel { e, msb, lsb } => {
             check_lhs(flat, e)?;
-            check_const_expr(msb)?;
-            check_const_expr(lsb)
+            if matches!(&**e, Expr::Sig(_))
+                && (super::expr::const_eval(msb).is_none()
+                    || super::expr::const_eval(lsb).is_none())
+            {
+                check_expr(flat, msb)?;
+                check_expr(flat, lsb)?;
+                if super::select::select_width(flat, e, msb, lsb).is_some() {
+                    Ok(())
+                } else {
+                    Err("non-constant select width".into())
+                }
+            } else {
+                check_const_expr(msb)?;
+                check_const_expr(lsb)
+            }
         }
         Expr::Idx { e, i } => {
             check_lhs(flat, e)?;
