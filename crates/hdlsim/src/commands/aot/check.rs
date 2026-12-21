@@ -83,9 +83,6 @@ fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
 }
 
 fn check_if(flat: &Flat, cond: &Expr, then: &Stmt, els: Option<&Stmt>) -> Result<(), String> {
-    if has_wait_until(then) || els.is_some_and(has_wait_until) {
-        return Err("wait until inside if".into());
-    }
     check_expr(flat, cond)?;
     check_stmt(flat, then)?;
     if let Some(e) = els {
@@ -395,6 +392,33 @@ pub fn has_suspension(s: &Stmt) -> bool {
         Stmt::For {
             init, step, body, ..
         } => has_suspension(init) || has_suspension(step) || has_suspension(body),
+        _ => false,
+    }
+}
+
+/// Does this statement tree contain a suspension under an If branch?
+pub fn has_conditional_suspension(s: &Stmt) -> bool {
+    match s {
+        Stmt::Spanned { inner, .. } => has_conditional_suspension(inner),
+        Stmt::Block(ss) => ss.iter().any(has_conditional_suspension),
+        Stmt::If { then, els, .. } => {
+            has_suspension(then) || els.as_deref().is_some_and(has_suspension)
+        }
+        Stmt::Case { items, default, .. } => {
+            items
+                .iter()
+                .any(|(_, body)| has_conditional_suspension(body))
+                || default.as_deref().is_some_and(has_conditional_suspension)
+        }
+        Stmt::Delay { stmt, .. } => has_conditional_suspension(stmt),
+        Stmt::Wait { body, .. } | Stmt::Repeat { body, .. } => has_conditional_suspension(body),
+        Stmt::For {
+            init, step, body, ..
+        } => {
+            has_conditional_suspension(init)
+                || has_conditional_suspension(step)
+                || has_conditional_suspension(body)
+        }
         _ => false,
     }
 }

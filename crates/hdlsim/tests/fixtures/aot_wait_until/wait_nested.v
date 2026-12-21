@@ -10,7 +10,7 @@ module wait_nested;
     if (pulse == 0) begin
       wait (pulse == 1);
     end
-    $display("PASS nested wait fallback");
+    $display("PASS nested wait until");
     $finish;
   end
 endmodule

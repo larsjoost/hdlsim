@@ -86,6 +86,10 @@ impl Codegen<'_> {
             Suspend::WaitUntilCheck(spec) => {
                 self.emit_suspend_wait_until_check(pid, si, spec, n_seg, is_always)
             }
+            Suspend::Branch { cond, else_target } => {
+                self.emit_suspend_branch(pid, si, cond, *else_target)
+            }
+            Suspend::Goto(target) => self.emit_suspend_goto(pid, *target),
             Suspend::RepeatBack { target, count_idx } => {
                 self.emit_suspend_repeat_back(pid, si, *target, *count_idx)
             }
@@ -117,6 +121,25 @@ impl Codegen<'_> {
             writeln!(self.out, "                    return;")
                 .expect("write to String is infallible");
         }
+    }
+
+    fn emit_suspend_branch(&mut self, pid: usize, si: usize, cond: &Expr, else_target: usize) {
+        let cond = self.gen_expr(cond);
+        writeln!(self.out, "                    let cond_value = {cond};")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                    self.pc[{pid}] = if cond_value != 0 {{ {} }} else {{ {else_target} }};",
+            si + 1
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                    continue;").expect("write to String is infallible");
+    }
+
+    fn emit_suspend_goto(&mut self, pid: usize, target: usize) {
+        writeln!(self.out, "                    self.pc[{pid}] = {target};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                    continue;").expect("write to String is infallible");
     }
 
     fn emit_suspend_delay(
@@ -302,6 +325,11 @@ impl Codegen<'_> {
                     self.flatten_into(s, segments, current, repeat_idx);
                 }
             }
+            Stmt::If { cond, then, els }
+                if has_suspension(then) || els.as_deref().is_some_and(has_suspension) =>
+            {
+                self.flatten_if(cond, then, els.as_deref(), segments, current, repeat_idx);
+            }
             Stmt::Delay { time_fs, stmt } => {
                 self.flatten_push(segments, current, Suspend::Delay(*time_fs));
                 self.flatten_into(stmt, segments, current, repeat_idx);
@@ -336,6 +364,44 @@ impl Codegen<'_> {
             stmts: std::mem::take(current),
             suspend,
         });
+    }
+
+    fn flatten_if(
+        &self,
+        cond: &Expr,
+        then: &Stmt,
+        els: Option<&Stmt>,
+        segments: &mut Vec<Segment>,
+        current: &mut Vec<Stmt>,
+        repeat_idx: &mut usize,
+    ) {
+        let branch = segments.len();
+        self.flatten_push(
+            segments,
+            current,
+            Suspend::Branch {
+                cond: cond.clone(),
+                else_target: usize::MAX,
+            },
+        );
+        self.flatten_into(then, segments, current, repeat_idx);
+        let then_goto = segments.len();
+        self.flatten_push(segments, current, Suspend::Goto(usize::MAX));
+        let else_target = segments.len();
+        if let Some(e) = els {
+            self.flatten_into(e, segments, current, repeat_idx);
+        }
+        let else_goto = segments.len();
+        self.flatten_push(segments, current, Suspend::Goto(usize::MAX));
+        let join = segments.len();
+        match &mut segments[branch].suspend {
+            Suspend::Branch {
+                else_target: slot, ..
+            } => *slot = else_target,
+            _ => unreachable!("flatten_if pushes a Branch segment"),
+        }
+        segments[then_goto].suspend = Suspend::Goto(join);
+        segments[else_goto].suspend = Suspend::Goto(join);
     }
 
     fn flatten_repeat(
