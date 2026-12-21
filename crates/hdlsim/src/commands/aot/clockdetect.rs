@@ -46,11 +46,10 @@ pub struct ClockInfo {
 /// Detect whether a design is suitable for clock-driven compilation.
 /// Returns ClockInfo if compatible, None otherwise.
 pub fn detect_clock(flat: &Flat) -> Option<ClockInfo> {
-    if flat
-        .procs
-        .iter()
-        .any(|proc| super::check::has_wait_until(&proc.body))
-    {
+    if flat.procs.iter().any(|proc| {
+        super::check::has_wait_until(&proc.body)
+            || super::check::has_conditional_suspension(&proc.body)
+    }) {
         None
     } else {
         detect_clock_inner(flat)

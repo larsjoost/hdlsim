@@ -139,6 +139,11 @@ pub enum Suspend {
     Wait(Vec<(u32, EdgeKind)>),
     WaitUntil(WaitUntilSpec),
     WaitUntilCheck(WaitUntilSpec),
+    Branch {
+        cond: Expr,
+        else_target: usize,
+    },
+    Goto(usize),
     /// Repeat loop back-edge: decrement count, jump to target segment.
     RepeatBack {
         target: usize,
