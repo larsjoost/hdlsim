@@ -185,6 +185,18 @@ impl Simulator {
         result.unwrap_or_else(|| Value::x(1))
     }
 
+    /// `clog2(n)`: a design function named `clog2` (the XPM fifo's
+    /// shift-counting helper) shadows the builtin — the same strict-shadow
+    /// rule as the to_* family: only a bodied, width-compatible body wins.
+    /// Otherwise IEEE 1800-2017 20.8.1: `ceil(log2(n))`, 0 for n ≤ 1.
+    fn eval_clog2(&self, name: &str, args: &[Expr], locals: Option<&Vec<Value>>) -> Option<Value> {
+        if self.func_match_strict(name, args, locals).is_some() {
+            return None;
+        }
+        let n = self.eval_expr(&args[0], locals).to_u64().unwrap_or(1);
+        Some(Value::from_u64(32, hdl_ir::math_real::clog2_ceil(n)))
+    }
+
     fn eval_call_system(
         &self,
         name: &str,
@@ -199,11 +211,7 @@ impl Simulator {
         let bare = name.rsplit('\u{1f}').next().unwrap_or(name);
         Some(match bare {
             "$delayed" => return Some(self.eval_delayed(&args[0], &args[1], locals)),
-            "clog2" => {
-                let v = self.eval_expr(&args[0], locals);
-                let n = v.to_u64().unwrap_or(1);
-                Value::from_u64(32, (64 - n.leading_zeros()).max(1) as u64)
-            }
+            "clog2" => return self.eval_clog2(name, args, locals),
             // VHDL `type'val(x)` / `type'pos(x)`. 'pos zero-extends to the
             // 32-bit integer result — positions are non-negative, so a
             // narrow enum's stored bits must not sign-extend

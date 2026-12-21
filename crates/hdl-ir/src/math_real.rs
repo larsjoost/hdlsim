@@ -5,6 +5,17 @@
 //! (`verilog_lower/ce_call.rs`) and the simulation kernel
 //! (`hdl-sim/sim/eval_call.rs`).
 
+/// IEEE 1800-2017 20.8.1: `$clog2(N) = ceil(log2(N))` — 0 for N ≤ 1,
+/// 9 for 512 (not the bits-needed-to-represent count, which is 10).
+/// Shared by the const-eval engine and the simulation kernel.
+pub fn clog2_ceil(n: u64) -> u64 {
+    if n <= 1 {
+        0
+    } else {
+        (64 - (n - 1).leading_zeros()) as u64
+    }
+}
+
 /// Apply one math_real builtin to already-evaluated operands. `None`
 /// where an operand is unknown (X), the op/arity does not match, or the
 /// result leaves the real domain (log of a negative, NaN) — the caller

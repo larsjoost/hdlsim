@@ -424,4 +424,5 @@ pub enum Conn {
 mod formals;
 pub(in crate::ir) mod ir_stmt;
 mod sigs;
+mod sigs_driven;
 pub use ir_stmt::{Expr, Stmt};

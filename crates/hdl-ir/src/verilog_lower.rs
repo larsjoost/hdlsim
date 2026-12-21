@@ -48,6 +48,7 @@ pub(crate) use ce_func::{ce_stmt, CeFlow};
 pub(crate) use const_eval::{ce_impl, CE_DEPTH, CE_MAX_DEPTH};
 pub use const_eval::{const_eval, const_eval_f, const_eval_f_with_pkgs};
 pub use literals::parse_int_literal;
+pub(crate) use literals::parse_real_literal;
 pub use stream::stream_reverse;
 
 /// Lower one parsed file into modules plus diagnostics, with the LRM default
@@ -484,8 +485,8 @@ endmodule
         );
         let m = &modules[0];
         let ptr = m.signals.iter().find(|s| s.name == "ptr").unwrap();
-        // W = idx_width(8) = $clog2(8) = 4 with the bits-needed formula.
-        assert_eq!(ptr.width, 4);
+        // W = idx_width(8) = $clog2(8) = 3 (LRM 20.8.1 ceil(log2(N))).
+        assert_eq!(ptr.width, 3);
     }
 
     #[test]
