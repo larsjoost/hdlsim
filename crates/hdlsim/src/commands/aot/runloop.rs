@@ -49,8 +49,30 @@ impl Codegen<'_> {
         self.emit_run_advance();
         writeln!(self.out, "        }}").expect("write to String is infallible");
         writeln!(self.out, "    }}").expect("write to String is infallible");
+        self.emit_wait_cond_helper();
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
+    }
+
+    fn emit_wait_cond_helper(&mut self) {
+        if !self.has_wait_iff {
+            return;
+        }
+        let conds = self.wait_conds.clone();
+        writeln!(
+            self.out,
+            "    fn eval_wait_cond(&mut self, id: u32) -> bool {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        match id {{").expect("write to String is infallible");
+        for (i, cond) in conds.iter().enumerate() {
+            let code = self.gen_expr(cond);
+            writeln!(self.out, "            {i} => ({code}) != 0,")
+                .expect("write to String is infallible");
+        }
+        writeln!(self.out, "            _ => true,").expect("write to String is infallible");
+        writeln!(self.out, "        }}").expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
     }
 
     fn emit_run_drain(&mut self, n_proc: usize) {
@@ -168,7 +190,7 @@ impl Codegen<'_> {
             .iter()
             .map(|e| {
                 let sid = e.sig;
-                match e.kind {
+                let base = match e.kind {
                     EdgeKind::Pos => {
                         format!("(self.sig_prev[{sid}] == 0 && self.sig[{sid}] == 1)")
                     }
@@ -176,6 +198,12 @@ impl Codegen<'_> {
                         format!("(self.sig_prev[{sid}] == 1 && self.sig[{sid}] == 0)")
                     }
                     EdgeKind::Any => format!("(self.sig_prev[{sid}] != self.sig[{sid}])"),
+                };
+                if let Some(iff) = &e.iff {
+                    let cond = self.gen_expr(iff);
+                    format!("({base} && ({cond}) != 0)")
+                } else {
+                    base
                 }
             })
             .collect()
@@ -225,6 +253,18 @@ impl Codegen<'_> {
         writeln!(self.out, "                    let sid = sid as usize;")
             .expect("write to String is infallible");
         self.emit_edge_kind_match();
+        if self.has_wait_iff {
+            writeln!(
+                self.out,
+                "                    let cond = self.wait_edge_conds[{pid}][ei];"
+            )
+            .expect("write to String is infallible");
+            writeln!(
+                self.out,
+                "                    let hit = hit && self.eval_wait_cond(cond);"
+            )
+            .expect("write to String is infallible");
+        }
         writeln!(self.out, "                    if hit {{").expect("write to String is infallible");
         writeln!(
             self.out,

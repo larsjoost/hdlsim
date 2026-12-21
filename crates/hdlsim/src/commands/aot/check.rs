@@ -27,6 +27,9 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
     // non-empty even when no Call node remains. Actual calls are rejected
     // by check_expr's catch-all, so no blanket functions check here.
     for (i, proc) in flat.procs.iter().enumerate() {
+        if let hdl_ir::Sens::List(edges) = &proc.sens {
+            check_edge_conds(flat, edges).map_err(|r| format!("process {i}: {r}"))?;
+        }
         if has_wait_until(&proc.body)
             && !matches!(&proc.sens, hdl_ir::Sens::List(edges) if edges.is_empty())
         {
@@ -98,12 +101,17 @@ fn check_loop_depth(depth: u32, keyword: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_wait(flat: &Flat, sens: &[hdl_ir::Edge], body: &Stmt) -> Result<(), String> {
-    for e in sens {
-        if e.iff.is_some() {
-            return Err("edge iff".into());
+fn check_edge_conds(flat: &Flat, edges: &[hdl_ir::Edge]) -> Result<(), String> {
+    for e in edges {
+        if let Some(cond) = &e.iff {
+            check_expr(flat, cond)?;
         }
     }
+    Ok(())
+}
+
+fn check_wait(flat: &Flat, sens: &[hdl_ir::Edge], body: &Stmt) -> Result<(), String> {
+    check_edge_conds(flat, sens)?;
     check_stmt(flat, body)
 }
 
