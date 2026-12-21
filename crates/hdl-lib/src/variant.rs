@@ -44,16 +44,33 @@ fn variant_key(unit: &str, params: &HashMap<String, Value>) -> VariantKey {
         None => (unit.to_string(), None),
     };
     let lname = ent.to_ascii_lowercase();
-    let mut items: Vec<(String, u64)> = params
+    // Wide values (VHDL record-literal generics) truncate to their low word
+    // in `to_u64`: two distinct records sharing the low 64 bits would key
+    // the same variant name and the second binding would run the first's
+    // record (the checker's "expected = 64" was the wrong winner of exactly
+    // this collision). Fold every bit into the key for values wider than 64
+    // bits; narrow values keep the plain hex tag.
+    let mut items: Vec<(String, String)> = params
         .iter()
-        .map(|(k, v)| (k.clone(), v.to_u64().unwrap_or(0)))
+        .map(|(k, v)| {
+            let low = v.to_u64().unwrap_or(0);
+            let tag = if v.bits().len() > 64 {
+                use std::hash::Hasher;
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                h.write(&v.bits());
+                format!("{low:x}~{:x}", h.finish())
+            } else {
+                format!("{low:x}")
+            };
+            (k.clone(), tag)
+        })
         .collect();
     items.sort();
     let suffix = format!(
         "#{}",
         items
             .iter()
-            .map(|(k, v)| format!("{k}={v:x}"))
+            .map(|(k, v)| format!("{k}={v}"))
             .collect::<Vec<_>>()
             .join(",")
     );
