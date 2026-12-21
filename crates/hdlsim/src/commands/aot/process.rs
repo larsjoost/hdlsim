@@ -90,6 +90,11 @@ impl Codegen<'_> {
                 self.emit_suspend_branch(pid, si, cond, *else_target)
             }
             Suspend::Goto(target) => self.emit_suspend_goto(pid, *target),
+            Suspend::Case {
+                expr,
+                arms,
+                default_target,
+            } => self.emit_suspend_case(pid, expr, arms, *default_target),
             Suspend::RepeatBack { target, count_idx } => {
                 self.emit_suspend_repeat_back(pid, si, *target, *count_idx)
             }
@@ -140,6 +145,57 @@ impl Codegen<'_> {
         writeln!(self.out, "                    self.pc[{pid}] = {target};")
             .expect("write to String is infallible");
         writeln!(self.out, "                    continue;").expect("write to String is infallible");
+    }
+
+    fn emit_suspend_case(
+        &mut self,
+        pid: usize,
+        expr: &Expr,
+        arms: &[(Vec<Expr>, usize)],
+        default_target: usize,
+    ) {
+        let selector = self.gen_expr(expr);
+        writeln!(self.out, "                    let case_sel = {selector};")
+            .expect("write to String is infallible");
+        if arms.is_empty() {
+            writeln!(self.out, "                    let _ = case_sel;")
+                .expect("write to String is infallible");
+            writeln!(
+                self.out,
+                "                    let case_target = {default_target};"
+            )
+            .expect("write to String is infallible");
+        } else {
+            self.emit_case_arms(arms, default_target);
+        }
+        writeln!(
+            self.out,
+            "                    self.pc[{pid}] = case_target;"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                    continue;").expect("write to String is infallible");
+    }
+
+    fn emit_case_arms(&mut self, arms: &[(Vec<Expr>, usize)], default_target: usize) {
+        for (i, (conds, target)) in arms.iter().enumerate() {
+            let keyword = if i == 0 {
+                "let case_target = if"
+            } else {
+                "else if"
+            };
+            let conds = conds
+                .iter()
+                .map(|c| format!("case_sel == {}", self.gen_expr(c)))
+                .collect::<Vec<_>>()
+                .join(" || ");
+            writeln!(
+                self.out,
+                "                    {keyword} {conds} {{ {target} }}"
+            )
+            .expect("write to String is infallible");
+        }
+        writeln!(self.out, "                    else {{ {default_target} }};")
+            .expect("write to String is infallible");
     }
 
     fn emit_suspend_delay(
@@ -330,6 +386,21 @@ impl Codegen<'_> {
             {
                 self.flatten_if(cond, then, els.as_deref(), segments, current, repeat_idx);
             }
+            Stmt::Case {
+                expr,
+                items,
+                default,
+                ..
+            } if has_suspension(s) => {
+                self.flatten_case(
+                    expr,
+                    items,
+                    default.as_deref(),
+                    segments,
+                    current,
+                    repeat_idx,
+                );
+            }
             Stmt::Delay { time_fs, stmt } => {
                 self.flatten_push(segments, current, Suspend::Delay(*time_fs));
                 self.flatten_into(stmt, segments, current, repeat_idx);
@@ -343,20 +414,29 @@ impl Codegen<'_> {
                 cond,
                 sens,
                 timeout,
-            } => {
-                let spec = WaitUntilSpec {
-                    cond: cond.clone(),
-                    edges: sens.iter().map(|e| (e.sig, e.kind)).collect(),
-                    timeout: timeout.clone(),
-                };
-                self.flatten_push(segments, current, Suspend::WaitUntil(spec.clone()));
-                self.flatten_push(segments, current, Suspend::WaitUntilCheck(spec));
-            }
+            } => self.flatten_wait_until(cond, sens, timeout, segments, current),
             Stmt::Repeat { count, body } => {
                 self.flatten_repeat(count, body, segments, current, repeat_idx);
             }
             other => current.push(other.clone()),
         }
+    }
+
+    fn flatten_wait_until(
+        &self,
+        cond: &Option<Expr>,
+        sens: &[hdl_ir::Edge],
+        timeout: &Option<Expr>,
+        segments: &mut Vec<Segment>,
+        current: &mut Vec<Stmt>,
+    ) {
+        let spec = WaitUntilSpec {
+            cond: cond.clone(),
+            edges: sens.iter().map(|e| (e.sig, e.kind)).collect(),
+            timeout: timeout.clone(),
+        };
+        self.flatten_push(segments, current, Suspend::WaitUntil(spec.clone()));
+        self.flatten_push(segments, current, Suspend::WaitUntilCheck(spec));
     }
 
     fn flatten_push(&self, segments: &mut Vec<Segment>, current: &mut Vec<Stmt>, suspend: Suspend) {
@@ -402,6 +482,56 @@ impl Codegen<'_> {
         }
         segments[then_goto].suspend = Suspend::Goto(join);
         segments[else_goto].suspend = Suspend::Goto(join);
+    }
+
+    fn flatten_case(
+        &self,
+        expr: &Expr,
+        items: &[(Vec<Expr>, Stmt)],
+        default: Option<&Stmt>,
+        segments: &mut Vec<Segment>,
+        current: &mut Vec<Stmt>,
+        repeat_idx: &mut usize,
+    ) {
+        let case = segments.len();
+        self.flatten_push(
+            segments,
+            current,
+            Suspend::Case {
+                expr: expr.clone(),
+                arms: Vec::new(),
+                default_target: usize::MAX,
+            },
+        );
+        let mut arms = Vec::new();
+        let mut gotos = Vec::new();
+        for (conds, body) in items {
+            arms.push((conds.clone(), segments.len()));
+            self.flatten_into(body, segments, current, repeat_idx);
+            gotos.push(segments.len());
+            self.flatten_push(segments, current, Suspend::Goto(usize::MAX));
+        }
+        let default_target = segments.len();
+        if let Some(d) = default {
+            self.flatten_into(d, segments, current, repeat_idx);
+        }
+        gotos.push(segments.len());
+        self.flatten_push(segments, current, Suspend::Goto(usize::MAX));
+        let join = segments.len();
+        for goto in gotos {
+            segments[goto].suspend = Suspend::Goto(join);
+        }
+        match &mut segments[case].suspend {
+            Suspend::Case {
+                arms: slot,
+                default_target: default_slot,
+                ..
+            } => {
+                *slot = arms;
+                *default_slot = default_target;
+            }
+            _ => unreachable!("flatten_case pushes a Case segment"),
+        }
     }
 
     fn flatten_repeat(

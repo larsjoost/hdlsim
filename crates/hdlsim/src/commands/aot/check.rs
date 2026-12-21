@@ -345,7 +345,7 @@ fn check_for(
     check_stmt(flat, body)
 }
 
-/// Check a Case statement: constant conditions, no suspensions in bodies.
+/// Check a Case statement: constant conditions and supported bodies.
 fn check_case(
     flat: &Flat,
     expr: &Expr,
@@ -361,15 +361,9 @@ fn check_case(
         for c in conds {
             check_const_expr(c)?;
         }
-        if has_suspension(body) {
-            return Err("case body with suspension".into());
-        }
         check_stmt(flat, body)?;
     }
     if let Some(d) = default {
-        if has_suspension(d) {
-            return Err("case default with suspension".into());
-        }
         check_stmt(flat, d)?;
     }
     Ok(())
@@ -396,20 +390,12 @@ pub fn has_suspension(s: &Stmt) -> bool {
     }
 }
 
-/// Does this statement tree contain a suspension under an If branch?
+/// Does this statement tree contain a suspension under an If or Case branch?
 pub fn has_conditional_suspension(s: &Stmt) -> bool {
     match s {
         Stmt::Spanned { inner, .. } => has_conditional_suspension(inner),
         Stmt::Block(ss) => ss.iter().any(has_conditional_suspension),
-        Stmt::If { then, els, .. } => {
-            has_suspension(then) || els.as_deref().is_some_and(has_suspension)
-        }
-        Stmt::Case { items, default, .. } => {
-            items
-                .iter()
-                .any(|(_, body)| has_conditional_suspension(body))
-                || default.as_deref().is_some_and(has_conditional_suspension)
-        }
+        Stmt::If { .. } | Stmt::Case { .. } => has_suspension(s),
         Stmt::Delay { stmt, .. } => has_conditional_suspension(stmt),
         Stmt::Wait { body, .. } | Stmt::Repeat { body, .. } => has_conditional_suspension(body),
         Stmt::For {
