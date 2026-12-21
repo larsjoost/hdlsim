@@ -78,8 +78,15 @@ impl<'a> Lower<'a> {
         // generate block was not covered by the pre-pass, so lower it now.
         if item.kind() == SyntaxKind::Decl {
             // Declarations inside generate blocks were not registered
-            // by the module-level pre-pass: register them now.
+            // by the module-level pre-pass: register them now. An inline
+            // `enum` type's labels are constants of the enclosing scope
+            // (IEEE 1800-2017 6.19) — module_typedef_pass registers them
+            // for module-level items; do the same here, before the init
+            // values lower (they may reference the labels).
             let dk = real_children(item);
+            if dk.iter().any(|k| k.kind() == SyntaxKind::EnumType) {
+                self.lower_typedef(item, env, None);
+            }
             let width = self.decl_width(&dk, env);
             let tname = self.decl_type_name(&dk);
             for k in &dk {
