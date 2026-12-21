@@ -348,7 +348,7 @@ fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
     }
 }
 
-/// Check a For loop: no suspensions in body, all parts supported.
+/// Check a For loop: supported init/step and body forms.
 fn check_for(
     flat: &Flat,
     init: &Stmt,
@@ -356,13 +356,40 @@ fn check_for(
     step: &Stmt,
     body: &Stmt,
 ) -> Result<(), String> {
-    if has_suspension(body) {
-        return Err("for body with suspension".into());
+    if has_suspension(init) || has_suspension(step) {
+        return Err("for init/step with suspension".into());
+    }
+    if has_loop_control(init) || has_loop_control(step) {
+        return Err("for init/step with loop control".into());
+    }
+    if has_suspension(body) && has_loop_control(body) {
+        return Err("for body with suspension and loop control".into());
     }
     check_stmt(flat, init)?;
     check_expr(flat, cond)?;
     check_stmt(flat, step)?;
     check_stmt(flat, body)
+}
+
+fn has_loop_control(s: &Stmt) -> bool {
+    match s {
+        Stmt::Spanned { inner, .. } => has_loop_control(inner),
+        Stmt::Block(ss) => ss.iter().any(has_loop_control),
+        Stmt::If { then, els, .. } => {
+            has_loop_control(then) || els.as_deref().is_some_and(has_loop_control)
+        }
+        Stmt::Case { items, default, .. } => {
+            items.iter().any(|(_, body)| has_loop_control(body))
+                || default.as_deref().is_some_and(has_loop_control)
+        }
+        Stmt::Delay { stmt, .. } => has_loop_control(stmt),
+        Stmt::Wait { body, .. } | Stmt::Repeat { body, .. } => has_loop_control(body),
+        Stmt::For {
+            init, step, body, ..
+        } => has_loop_control(init) || has_loop_control(step) || has_loop_control(body),
+        Stmt::Break { .. } | Stmt::Continue { .. } => true,
+        _ => false,
+    }
 }
 
 /// Check a Case statement: constant conditions and supported bodies.
@@ -410,21 +437,14 @@ pub fn has_suspension(s: &Stmt) -> bool {
     }
 }
 
-/// Does this statement tree contain a suspension under an If or Case branch?
+/// Does this statement tree contain a suspension under control flow?
 pub fn has_conditional_suspension(s: &Stmt) -> bool {
     match s {
         Stmt::Spanned { inner, .. } => has_conditional_suspension(inner),
         Stmt::Block(ss) => ss.iter().any(has_conditional_suspension),
-        Stmt::If { .. } | Stmt::Case { .. } => has_suspension(s),
+        Stmt::If { .. } | Stmt::Case { .. } | Stmt::For { .. } => has_suspension(s),
         Stmt::Delay { stmt, .. } => has_conditional_suspension(stmt),
         Stmt::Wait { body, .. } | Stmt::Repeat { body, .. } => has_conditional_suspension(body),
-        Stmt::For {
-            init, step, body, ..
-        } => {
-            has_conditional_suspension(init)
-                || has_conditional_suspension(step)
-                || has_conditional_suspension(body)
-        }
         _ => false,
     }
 }
