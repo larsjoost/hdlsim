@@ -510,6 +510,9 @@ impl Codegen<'_> {
         if matches!(op, BinOp::Rol | BinOp::Ror) {
             return self.gen_bin_rotate(op, l, r);
         }
+        if op == BinOp::Pow {
+            return self.gen_bin_pow(l, r);
+        }
         let l_signed = super::check::expr_signed(self.flat, l);
         let r_signed = super::check::expr_signed(self.flat, r);
         if l_signed || r_signed {

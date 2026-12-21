@@ -385,6 +385,35 @@ fn max_expr_width(flat: &Flat, e: &Expr, max: &mut usize) {
 }
 
 impl Codegen<'_> {
+    pub(super) fn gen_bin_pow(&self, l: &Expr, r: &Expr) -> String {
+        let width = self.bin_width(BinOp::Pow, l, r).max(1);
+        let operand = |e: &Expr| {
+            let code = self.gen_expr(e);
+            let own_width = self.expr_width(e);
+            if own_width < width {
+                self.signed_operand(
+                    &code,
+                    own_width,
+                    super::check::expr_signed(self.flat, e),
+                    width,
+                )
+            } else {
+                code
+            }
+        };
+        let lhs = operand(l);
+        let rhs = operand(r);
+        let mask = if width >= 64 {
+            "u64::MAX".to_string()
+        } else {
+            format!("((1u64 << {width}) - 1)")
+        };
+        let code = format!(
+            "{{ let mut result = 1u64; let mut base = (({lhs}) as u64) & {mask}; let mut exponent = (({rhs}) as u64) & {mask}; while exponent != 0 {{ if exponent & 1 != 0 {{ result = result.wrapping_mul(base) & {mask}; }} base = base.wrapping_mul(base) & {mask}; exponent >>= 1; }} result }}"
+        );
+        cast_width(self.ty, code, width)
+    }
+
     pub(super) fn gen_bin_arith(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
         let lhs = self.gen_expr(l);
         let rhs = self.gen_expr(r);

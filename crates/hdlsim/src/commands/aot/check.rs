@@ -171,6 +171,7 @@ fn check_binop(op: BinOp) -> Result<(), String> {
         BinOp::Add
         | BinOp::Sub
         | BinOp::Mul
+        | BinOp::Pow
         | BinOp::Div
         | BinOp::Mod
         | BinOp::Rem
@@ -204,6 +205,7 @@ fn check_signed_binop(op: BinOp) -> Result<(), String> {
         BinOp::Add
         | BinOp::Sub
         | BinOp::Mul
+        | BinOp::Pow
         | BinOp::Div
         | BinOp::Mod
         | BinOp::Rem
@@ -250,6 +252,11 @@ fn check_unop(op: UnOp) -> Result<(), String> {
 }
 
 fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
+    if op == BinOp::Pow
+        && super::expr::expr_width(flat, l).max(super::expr::expr_width(flat, r)) > 64
+    {
+        return Err("wide pow".into());
+    }
     if op == BinOp::Sar && super::expr::expr_width(flat, l) > 64 {
         return Err("wide arithmetic shift".into());
     }
@@ -335,6 +342,7 @@ fn check_const_expr(e: &Expr) -> Result<(), String> {
     match e {
         Expr::Lit(_) => Ok(()),
         Expr::Un { e, .. } => check_const_expr(e),
+        Expr::Bin { op: BinOp::Pow, .. } => Err("constant pow".into()),
         Expr::Bin { l, r, .. } => {
             check_const_expr(l)?;
             check_const_expr(r)
