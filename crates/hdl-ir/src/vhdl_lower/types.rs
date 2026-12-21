@@ -480,6 +480,32 @@ impl<'a> Lower<'a> {
                         }
                     }
                 }
+                // A record subtype's mark addresses fields through the
+                // same per-field maps the base registered —
+                // `rec_field_ty`/`rec_field_dims` key by type mark, so the
+                // clone above leaves them missing under the subtype name
+                // and `sub.field(k)` falls back to a zero low bound (LRM
+                // 1076 §5.3: a subtype has its base's type).
+                if matches!(self.types.get(base_name), Some(TypeInfo::Record { .. })) {
+                    let tys: Vec<_> = self
+                        .rec_field_ty
+                        .iter()
+                        .filter(|(k, _)| k.0 == base_name)
+                        .map(|(k, v)| (k.1.clone(), v.clone()))
+                        .collect();
+                    for (f, v) in tys {
+                        self.rec_field_ty.insert((name.clone(), f), v);
+                    }
+                    let dims: Vec<_> = self
+                        .rec_field_dims
+                        .iter()
+                        .filter(|(k, _)| k.0 == base_name)
+                        .map(|(k, v)| (k.1.clone(), v.clone()))
+                        .collect();
+                    for (f, v) in dims {
+                        self.rec_field_dims.insert((name.clone(), f), v);
+                    }
+                }
                 self.types.insert(name.clone(), ti);
             }
             _ if is_real => {
