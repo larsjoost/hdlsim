@@ -16,6 +16,7 @@ mod clockdetect;
 mod clockgen;
 mod codegen;
 mod const_abs;
+mod const_pow;
 mod control;
 mod expr;
 mod fmt;

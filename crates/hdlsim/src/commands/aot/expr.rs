@@ -12,6 +12,9 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
             if *op == hdl_ir::value::UnOp::Abs {
                 return super::const_abs::fold(e);
             }
+            if super::const_pow::contains(e) {
+                return None;
+            }
             let val = const_eval(e)?;
             match op {
                 hdl_ir::value::UnOp::BNot => Some(!val),
@@ -21,6 +24,12 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
             }
         }
         Expr::Bin { op, l, r } => {
+            if *op == BinOp::Pow {
+                return super::const_pow::fold(l, r);
+            }
+            if super::const_pow::contains(l) || super::const_pow::contains(r) {
+                return None;
+            }
             let lv = const_eval(l)?;
             let rv = const_eval(r)?;
             match op {

@@ -1,0 +1,115 @@
+use super::*;
+use hdl_ir::value::UnOp;
+use hdl_ir::Value;
+
+fn lit(width: usize, value: u64) -> Expr {
+    Expr::Lit(Value::from_u64(width, value))
+}
+
+fn signed(e: Expr) -> Expr {
+    Expr::Signed(Box::new(e))
+}
+
+fn un(op: UnOp, e: Expr) -> Expr {
+    Expr::Un { op, e: Box::new(e) }
+}
+
+fn bin(op: BinOp, l: Expr, r: Expr) -> Expr {
+    Expr::Bin {
+        op,
+        l: Box::new(l),
+        r: Box::new(r),
+    }
+}
+
+fn pow(l: Expr, r: Expr) -> Expr {
+    bin(BinOp::Pow, l, r)
+}
+
+#[test]
+fn matches_interpreter_modular_exponentiation() {
+    let widths = [1, 2, 8, 32, 63, 64];
+    let bases = [0, 1, 2, 3, 0x8000_0000_0000_0000, u64::MAX];
+    let exponents = [0, 1, 2, 3, 7, 8, 31, 32, 63, 64, 127, u64::MAX];
+    for left_width in widths {
+        for right_width in widths {
+            for base in bases {
+                for exponent in exponents {
+                    let left = Value::from_u64(left_width, base);
+                    let right = Value::from_u64(right_width, exponent);
+                    let expected = left
+                        .binop(BinOp::Pow, &right)
+                        .to_u64()
+                        .expect("known integer operands");
+                    assert_eq!(
+                        fold(&Expr::Lit(left), &Expr::Lit(right)),
+                        Some(u128::from(expected)),
+                        "left_width={left_width} right_width={right_width} base={base} exponent={exponent}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn folds_exact_composite_operands() {
+    assert_eq!(fold(&lit(32, 0), &lit(32, 0)), Some(1));
+    assert_eq!(
+        fold(&lit(32, 2), &bin(BinOp::Add, lit(32, 1), lit(32, 2)),),
+        Some(8)
+    );
+    assert_eq!(
+        fold(&bin(BinOp::Add, lit(32, 1), lit(32, 1)), &lit(32, 3),),
+        Some(8)
+    );
+    assert_eq!(
+        fold(&un(UnOp::Abs, signed(lit(32, 0xffff_fffe))), &lit(32, 3),),
+        Some(8)
+    );
+    assert_eq!(
+        fold(&signed(lit(32, 0xffff_fffe)), &lit(32, 3)),
+        Some(0xffff_fff8)
+    );
+    assert_eq!(fold(&lit(8, 2), &lit(32, 3)), Some(8));
+    assert_eq!(fold(&lit(64, 2), &lit(8, 63)), Some(0x8000_0000_0000_0000));
+}
+
+#[test]
+fn rejects_inexact_wide_and_nonconstant_operands() {
+    assert_eq!(fold(&lit(65, 2), &lit(65, 3)), None);
+    assert_eq!(fold(&signed(lit(4, 0xf)), &lit(6, 2)), None);
+    assert_eq!(
+        fold(&bin(BinOp::Add, signed(lit(4, 0xf)), lit(6, 0)), &lit(6, 1),),
+        None
+    );
+    assert_eq!(
+        fold(
+            &bin(BinOp::Mul, signed(lit(8, 0xfe)), signed(lit(8, 2))),
+            &lit(17, 1),
+        ),
+        None
+    );
+    assert_eq!(fold(&lit(32, 2), &Expr::Sig(0)), None);
+    assert_eq!(
+        fold(&lit(32, 2), &bin(BinOp::Div, lit(32, 6), lit(32, 3)),),
+        None
+    );
+    assert_eq!(
+        fold(&bin(BinOp::BOr, lit(8, 1), lit(16, 2)), &lit(32, 3),),
+        None
+    );
+    assert_eq!(fold(&pow(lit(32, 2), lit(32, 3)), &lit(32, 2)), None);
+    assert_eq!(fold(&Expr::Lit(Value::from_f64(2.0)), &lit(32, 3)), None);
+    assert_eq!(fold(&Expr::Lit(Value::x(32)), &lit(32, 3)), None);
+}
+
+#[test]
+fn const_eval_only_folds_a_root_pow() {
+    let root = pow(lit(32, 2), lit(32, 3));
+    assert_eq!(super::super::expr::const_eval(&root), Some(8));
+    let nested = bin(BinOp::Add, lit(32, 1), root.clone());
+    assert_eq!(super::super::expr::const_eval(&nested), None);
+    let unary = un(UnOp::Neg, root);
+    assert_eq!(super::super::expr::const_eval(&unary), None);
+}

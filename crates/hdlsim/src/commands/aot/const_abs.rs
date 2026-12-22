@@ -2,17 +2,23 @@ use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::Expr;
 
 #[derive(Clone, Copy)]
-struct Operand {
+pub(super) struct Operand {
     value: u128,
-    width: usize,
-    signed: bool,
+    pub(super) width: usize,
+    pub(super) signed: bool,
+}
+
+impl Operand {
+    pub(super) fn masked_value(&self) -> u128 {
+        self.value & mask(self.width)
+    }
 }
 
 pub(super) fn fold(e: &Expr) -> Option<u128> {
     abs(eval(e)?).map(|operand| operand.value)
 }
 
-fn eval(e: &Expr) -> Option<Operand> {
+pub(super) fn eval(e: &Expr) -> Option<Operand> {
     let operand = match e {
         Expr::Lit(v) if v.is_known() && !v.real => Operand {
             value: super::codegen::value_to_u128(v),
@@ -61,6 +67,9 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
         left.width.max(right.width)
     };
     if width == 0 || width > 64 {
+        return None;
+    }
+    if (left.signed || right.signed) && (left.width != width || right.width != width) {
         return None;
     }
     let left_value = left.value & mask(left.width);

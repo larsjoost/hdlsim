@@ -352,8 +352,13 @@ pub(super) fn expr_signed(flat: &Flat, e: &Expr) -> bool {
 /// constant-foldable binary/unary of literals). Required for part-select
 /// indices and replication counts in AOT codegen.
 fn check_const_expr(e: &Expr) -> Result<(), String> {
-    if !matches!(e, Expr::Un { op: UnOp::Abs, .. }) && contains_abs(e) {
+    let root_abs = matches!(e, Expr::Un { op: UnOp::Abs, .. });
+    let root_pow = matches!(e, Expr::Bin { op: BinOp::Pow, .. });
+    if !root_abs && !root_pow && contains_abs(e) {
         return Err("nested constant abs".into());
+    }
+    if !root_pow && super::const_pow::contains(e) {
+        return Err("nested constant pow".into());
     }
     match e {
         Expr::Lit(_) => Ok(()),
@@ -365,7 +370,17 @@ fn check_const_expr(e: &Expr) -> Result<(), String> {
             }
         }
         Expr::Un { e, .. } => check_const_expr(e),
-        Expr::Bin { op: BinOp::Pow, .. } => Err("constant pow".into()),
+        Expr::Bin {
+            op: BinOp::Pow,
+            l,
+            r,
+        } => {
+            if super::const_pow::fold(l, r).is_some() {
+                Ok(())
+            } else {
+                Err("inexact constant pow".into())
+            }
+        }
         Expr::Bin { l, r, .. } => {
             check_const_expr(l)?;
             check_const_expr(r)
