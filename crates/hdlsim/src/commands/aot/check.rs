@@ -282,6 +282,9 @@ fn check_unexpr(flat: &Flat, op: UnOp, e: &Expr) -> Result<(), String> {
 }
 
 fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
+    if matches!(op, BinOp::EqM | BinOp::NeM) {
+        return super::matching::check_bin(flat, l, r);
+    }
     if op == BinOp::Sar && super::expr::expr_width(flat, l) > 128 {
         return Err("wide arithmetic shift".into());
     }
@@ -293,7 +296,7 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
     check_expr(flat, r)
 }
 
-fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
+pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
     match e {
         Expr::Lit(_) | Expr::Sig(_) => Ok(()),
         Expr::SigAttr { sig, attr } => super::attrs::vector_length(flat, *sig, attr).map(|_| ()),
@@ -367,7 +370,7 @@ pub(super) fn expr_signed(flat: &Flat, e: &Expr) -> bool {
 /// Check that an expression is a compile-time constant (literal or
 /// constant-foldable binary/unary of literals). Required for part-select
 /// indices and replication counts in AOT codegen.
-fn check_const_expr(e: &Expr) -> Result<(), String> {
+pub(super) fn check_const_expr(e: &Expr) -> Result<(), String> {
     let root_abs = matches!(e, Expr::Un { op: UnOp::Abs, .. });
     let root_pow = matches!(e, Expr::Bin { op: BinOp::Pow, .. });
     if !root_abs && !root_pow && contains_abs(e) {
@@ -397,10 +400,7 @@ fn check_const_expr(e: &Expr) -> Result<(), String> {
                 Err("inexact constant pow".into())
             }
         }
-        Expr::Bin { l, r, .. } => {
-            check_const_expr(l)?;
-            check_const_expr(r)
-        }
+        Expr::Bin { op, l, r } => super::matching::check_const_bin(*op, l, r),
         _ => Err("non-constant index/count".into()),
     }
 }
