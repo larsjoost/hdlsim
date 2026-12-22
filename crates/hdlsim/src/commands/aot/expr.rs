@@ -103,13 +103,16 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
         Expr::Concat(parts) => parts.iter().map(|p| expr_width(flat, p)).sum(),
         Expr::Sel { e, msb, lsb } => super::select::select_width(flat, e, msb, lsb)
             .unwrap_or_else(|| expr_width(flat, e).max(1)),
-        Expr::Idx { .. } => 1,
+        Expr::Idx { e, .. } => super::const_mem::idx_width(flat, e),
         Expr::Stream { e, .. } => expr_width(flat, e),
         Expr::Replicate { count, e } => match const_eval(count) {
             Some(n) => n as usize * expr_width(flat, e),
             None => 64,
         },
         Expr::Call { name, args, .. } if is_current_time_call(name, args) => 64,
+        Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
+            super::const_mem::const_idx_width(args)
+        }
         _ => 64,
     }
 }

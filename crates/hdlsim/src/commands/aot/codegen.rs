@@ -56,6 +56,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         uses_dynamic_sel: std::cell::Cell::new(false),
         uses_dynamic_sel_write: std::cell::Cell::new(false),
         uses_stream: std::cell::Cell::new(false),
+        const_mems: super::const_mem::collect_const_mems(flat),
     };
     cg.gen(top_name);
     Ok(cg.out)
@@ -176,6 +177,10 @@ pub struct Codegen<'a> {
     pub uses_dynamic_sel_write: std::cell::Cell<bool>,
     /// Set when an exact streaming reversal needs the runtime helper.
     pub uses_stream: std::cell::Cell<bool>,
+    /// Read-only materialized-constant memories (`__const_<name>`), emitted
+    /// as plain Rust arrays initialized once at construction:
+    /// (sig_id, field_name, depth, elem_width).
+    pub const_mems: Vec<(hdl_ir::SigId, String, usize, usize)>,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.
@@ -402,6 +407,7 @@ impl Codegen<'_> {
         writeln!(self.out, "    cur_gen: u64,").expect("write to String is infallible");
         writeln!(self.out, "    repeat_counts: [{ty}; {n_repeats}],")
             .expect("write to String is infallible");
+        self.emit_const_mem_fields();
         writeln!(self.out, "    finished: bool,").expect("write to String is infallible");
         writeln!(self.out, "    exit_code: i32,").expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
@@ -457,9 +463,14 @@ impl Codegen<'_> {
         if self.has_wait_until {
             self.emit_wait_until_ctor(n_proc);
         }
+        self.emit_sim_ctor_tail(n_repeats);
+    }
+
+    fn emit_sim_ctor_tail(&mut self, n_repeats: usize) {
         writeln!(self.out, "            cur_gen: 1,").expect("write to String is infallible");
         writeln!(self.out, "            repeat_counts: [0; {n_repeats}],")
             .expect("write to String is infallible");
+        self.emit_const_mem_ctor();
         writeln!(self.out, "            finished: false,").expect("write to String is infallible");
         writeln!(self.out, "            exit_code: 0,").expect("write to String is infallible");
         writeln!(self.out, "        }}").expect("write to String is infallible");

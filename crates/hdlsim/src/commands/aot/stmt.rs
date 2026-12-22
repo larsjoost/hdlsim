@@ -357,6 +357,9 @@ impl Codegen<'_> {
             Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => {
                 return format!("self.time as {ty}");
             }
+            Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
+                return self.gen_const_idx(args);
+            }
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
             Expr::Signed(e) => self.gen_expr(e),
@@ -427,15 +430,6 @@ impl Codegen<'_> {
                 let lsb = self.gen_expr(lsb);
                 format!("self.hdl_sel({inner}, {msb}, {lsb}, {inner_width})")
             }
-        }
-    }
-
-    fn gen_idx(&self, e: &Expr, i: &Expr) -> String {
-        let ty = self.ty;
-        let inner = self.gen_expr(e);
-        match self.const_eval(i) {
-            Some(idx) => format!("(({inner} >> {idx}) & 1{ty})"),
-            None => format!("(({inner} >> {}) & 1{ty})", self.gen_expr(i)),
         }
     }
 
