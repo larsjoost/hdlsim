@@ -228,9 +228,21 @@ impl Codegen<'_> {
             .and_then(super::expr::lit_string)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let msg = args.get(1).and_then(super::expr::lit_string);
         let inner = format!("{pad}    ");
         writeln!(self.out, "{pad}if ({cond_code}) == 0 {{").expect("write to String is infallible");
+        self.emit_assert_message(args, &inner);
+        if severity == "failure" {
+            writeln!(self.out, "{inner}self.exit_code = 1;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "{inner}self.finished = true;")
+                .expect("write to String is infallible");
+            writeln!(self.out, "{inner}return;").expect("write to String is infallible");
+        }
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    fn emit_assert_message(&mut self, args: &[Expr], inner: &str) {
+        let msg = args.get(1).and_then(super::expr::lit_string);
         match (args.get(1), msg) {
             (Some(msg_expr), None) => {
                 let width = self.expr_width(msg_expr);
@@ -264,14 +276,6 @@ impl Codegen<'_> {
                     .expect("write to String is infallible");
             }
         }
-        if severity == "failure" {
-            writeln!(self.out, "{inner}self.exit_code = 1;")
-                .expect("write to String is infallible");
-            writeln!(self.out, "{inner}self.finished = true;")
-                .expect("write to String is infallible");
-            writeln!(self.out, "{inner}return;").expect("write to String is infallible");
-        }
-        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
     fn emit_report(&mut self, args: &[Expr], pad: &str) {
