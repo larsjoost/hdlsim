@@ -257,7 +257,7 @@ fn check_unexpr(flat: &Flat, op: UnOp, e: &Expr) -> Result<(), String> {
             return Ok(());
         }
         let width = super::expr::expr_width(flat, e);
-        if width == 0 || width > 64 {
+        if width == 0 {
             return Err("wide abs".into());
         }
         if !expr_signed(flat, e) {
