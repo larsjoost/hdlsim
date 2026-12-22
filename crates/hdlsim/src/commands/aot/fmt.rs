@@ -112,8 +112,14 @@ pub(super) fn dynamic_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
         Expr::Lit(v) if v.is_known() && !v.real => v.width(),
         Expr::Lit(_) => return None,
         Expr::Sig(sid) => flat.signals[*sid as usize].width,
-        Expr::Resize { e, width, .. } if matches!(&**e, Expr::Lit(v) if v.is_known() && !v.real) => {
+        Expr::Signed(e) => dynamic_string_width(flat, e)?,
+        Expr::Resize { e, width, .. } => {
+            dynamic_string_width(flat, e)?;
             *width
+        }
+        Expr::Sel { e, msb, lsb } => {
+            dynamic_string_width(flat, e)?;
+            super::select::select_width(flat, e, msb, lsb)?
         }
         Expr::Concat(parts) => parts.iter().try_fold(0usize, |total, part| {
             total.checked_add(dynamic_string_width(flat, part)?)
