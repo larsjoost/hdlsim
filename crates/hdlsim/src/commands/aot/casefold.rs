@@ -1,7 +1,8 @@
 //! Semantics-preserving case normalization for the existing AOT lowering.
 //!
 //! Supported cases become priority if chains before process flattening.
-//! Unsupported choices are left untouched for explicit capability fallback.
+//! Narrow metavalue choices are left for fallback because the kernel extends
+//! them with X. Unsupported choices retain explicit fallback.
 
 use hdl_ir::elab::Flat;
 use hdl_ir::value::{BinOp, V0, V1, VDASH};
@@ -114,7 +115,11 @@ fn wildcard_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
     if v.real {
         return None;
     }
-    let width = super::expr::expr_width(flat, expr).max(v.width()).max(1);
+    let selector_width = super::expr::expr_width(flat, expr).max(1);
+    if selector_width > v.width() && v.has_meta() {
+        return None;
+    }
+    let width = selector_width.max(v.width());
     if width > 128 {
         return None;
     }
