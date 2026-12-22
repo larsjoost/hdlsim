@@ -200,7 +200,8 @@ impl Codegen<'_> {
             "report" => self.emit_report(args, pad),
             "display" => self.emit_display(args, false, true, pad),
             "write" => self.emit_display(args, false, false, pad),
-            "error" | "fatal" => {
+            "error" => self.emit_display(args, true, true, pad),
+            "fatal" => {
                 self.emit_display(args, true, true, pad);
                 writeln!(self.out, "{pad}self.exit_code = 1;")
                     .expect("write to String is infallible");
