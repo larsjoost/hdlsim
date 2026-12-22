@@ -4,6 +4,12 @@ use std::process::{Command, Output};
 const AOT_CASES: &[(&str, &str, &str)] = &[
     ("pow_basic.v", "pow_basic", "PASS pow"),
     ("pow_signed.v", "pow_signed", "PASS pow signed"),
+    ("pow_constant.v", "pow_constant", "PASS pow constant"),
+    (
+        "pow_index_nested.v",
+        "pow_index_nested",
+        "PASS pow index nested",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
@@ -88,11 +94,41 @@ fn wide_exponentiation_uses_interpreter_fallback() {
 }
 
 #[test]
-fn constant_exponentiation_uses_interpreter_fallback() {
+fn nested_constant_exponentiation_uses_interpreter_fallback() {
     check_fallback(
-        "pow_constant.v",
-        "pow_constant",
-        "PASS pow constant fallback",
-        "constant pow",
+        "pow_constant_nested.v",
+        "pow_constant_nested",
+        "PASS pow constant nested fallback",
+        "nested constant pow",
+    );
+}
+
+#[test]
+fn inexact_constant_exponentiation_uses_interpreter_fallback() {
+    check_fallback(
+        "pow_constant_inexact.v",
+        "pow_constant_inexact",
+        "PASS pow constant inexact fallback",
+        "inexact constant pow",
+    );
+}
+
+#[test]
+fn signed_mixed_constant_exponentiation_uses_interpreter_fallback() {
+    check_fallback(
+        "pow_constant_signed_mixed.v",
+        "pow_constant_signed_mixed",
+        "PASS pow constant signed mixed fallback",
+        "inexact constant pow",
+    );
+}
+
+#[test]
+fn signed_nested_constant_exponentiation_uses_interpreter_fallback() {
+    check_fallback(
+        "pow_constant_signed_nested.v",
+        "pow_constant_signed_nested",
+        "PASS pow constant signed nested fallback",
+        "inexact constant pow",
     );
 }

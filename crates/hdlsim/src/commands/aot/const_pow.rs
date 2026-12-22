@@ -49,3 +49,6 @@ pub(super) fn contains(e: &Expr) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests;
