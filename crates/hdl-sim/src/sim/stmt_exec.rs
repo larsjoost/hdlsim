@@ -699,12 +699,23 @@ impl Simulator {
         }
     }
 
-    /// Concretize a call target: the shape binds' lo/asc evaluate now
-    /// (they index the target), the arguments recurse.
+    /// Concretize a call target: the shape binds' lo/asc and a `$const_idx`
+    /// index/width evaluate now (they index the target), other arguments recurse.
     fn concretize_call(&mut self, name: &str, args: &[Expr], shapes: &[ShapeBind]) -> Expr {
+        let args = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if name == "$const_idx" && i > 0 {
+                    Expr::Lit(self.eval_expr(a, None))
+                } else {
+                    self.concretize_target(a)
+                }
+            })
+            .collect();
         Expr::Call {
             name: name.to_string(),
-            args: args.iter().map(|a| self.concretize_target(a)).collect(),
+            args,
             shapes: shapes
                 .iter()
                 .map(|b| ShapeBind {
