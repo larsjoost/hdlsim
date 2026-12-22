@@ -53,6 +53,22 @@ fn const_array_reads_execute_through_aot() {
 }
 
 #[test]
+fn large_const_array_no_width_check_failure() {
+    let interpreted = run_fixture("const_array_large.vhd", "aot_const_mem_large", false);
+    let compiled = run_fixture("const_array_large.vhd", "aot_const_mem_large", true);
+    assert_passing(&interpreted, "PASS large const array");
+    assert_passing(&compiled, "PASS large const array");
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    let signal_width_error = stderr
+        .lines()
+        .any(|l| l.contains("signal '") && l.contains("bits (>128)"));
+    assert!(
+        !signal_width_error,
+        "const memory total flat width must not trigger the >128 signal width check\n{stderr}"
+    );
+}
+
+#[test]
 fn const_array_assertion_failure_matches_interpreter() {
     let interpreted = run_fixture("const_array_fail.vhd", "aot_const_mem_fail", false);
     let compiled = run_fixture("const_array_fail.vhd", "aot_const_mem_fail", true);

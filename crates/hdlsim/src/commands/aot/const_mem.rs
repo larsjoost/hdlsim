@@ -40,6 +40,31 @@ pub(super) fn mem_flat_width(flat: &Flat, sid: SigId) -> usize {
     }
 }
 
+/// Effective width of a signal for AOT type-checking and width limits.
+/// Const memories are stored as Rust arrays `[ty; depth]`, so only the
+/// element width matters — their total flat width is unbounded. All
+/// other signals (including read-write memories stored flat in
+/// `self.sig[sid]`) use the total flat width.
+pub(super) fn aot_sig_width(flat: &Flat, sid: SigId) -> usize {
+    let sig = &flat.signals[sid as usize];
+    if is_const_mem(flat, sid) {
+        sig.width.max(1)
+    } else {
+        mem_flat_width(flat, sid)
+    }
+}
+
+/// Validate the base literal width of a `$const_idx(val, i, w)` call.
+/// The base is emitted as a single Rust literal, so it must fit in u128.
+pub(super) fn check_const_idx_base_width(args: &[Expr]) -> Result<(), String> {
+    if let Expr::Lit(v) = &args[0] {
+        if v.width() > 128 {
+            return Err(format!("$const_idx base is {} bits (>128)", v.width()));
+        }
+    }
+    Ok(())
+}
+
 /// Code string for the element-width bit mask of a memory word.
 pub(super) fn mem_elem_mask(ty: &str, elem_w: usize) -> String {
     if elem_w >= 128 {
