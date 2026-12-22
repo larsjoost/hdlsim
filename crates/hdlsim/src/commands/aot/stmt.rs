@@ -542,6 +542,9 @@ impl Codegen<'_> {
         if matches!(op, BinOp::EqM | BinOp::NeM) {
             return self.gen_matching_eq(op, l, r);
         }
+        if matches!(op, BinOp::LtM | BinOp::LeM | BinOp::GtM | BinOp::GeM) {
+            return self.gen_matching_rel(op, l, r);
+        }
         if matches!(op, BinOp::LogAnd | BinOp::LogOr) {
             return self.gen_bin_compare(op, l, r);
         }

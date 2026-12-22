@@ -1,4 +1,4 @@
-//! VHDL matching-equality validation and masked comparison emission.
+//! VHDL matching-operator validation and comparison emission.
 
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
@@ -35,8 +35,35 @@ pub(super) fn check_eq(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn check_bin(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
-    check_eq(flat, l, r)?;
+fn check_rel(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
+    let Expr::Lit(choice) = r else {
+        return Err("matching relational runtime choice".into());
+    };
+    if choice.real || matches!(l, Expr::Lit(v) if v.real) {
+        return Err("matching relational on real literals".into());
+    }
+    if !known_bits(choice) {
+        return Err("matching relational metavalue choice".into());
+    }
+    let width = super::expr::expr_width(flat, l)
+        .max(1)
+        .max(choice.width())
+        .max(1);
+    if width > 64 {
+        return Err("wide matching relational".into());
+    }
+    if contains_meta(flat, l) {
+        return Err("matching relational metavalue operand".into());
+    }
+    Ok(())
+}
+
+pub(super) fn check_bin(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
+    match op {
+        BinOp::EqM | BinOp::NeM => check_eq(flat, l, r)?,
+        BinOp::LtM | BinOp::LeM | BinOp::GtM | BinOp::GeM => check_rel(flat, l, r)?,
+        _ => return Err(format!("binop '{op:?}'")),
+    }
     super::check::check_expr(flat, l)?;
     super::check::check_expr(flat, r)
 }
@@ -60,6 +87,10 @@ pub(super) fn check_const_bin(op: BinOp, l: &Expr, r: &Expr) -> Result<(), Strin
 
 fn supported_choice(value: &Value) -> bool {
     (0..value.width()).all(|i| matches!(value.bit(i), V0 | V1 | VDASH))
+}
+
+fn known_bits(value: &Value) -> bool {
+    (0..value.width()).all(|i| matches!(value.bit(i), V0 | V1))
 }
 
 fn contains_meta(flat: &Flat, e: &Expr) -> bool {
@@ -114,6 +145,26 @@ impl Codegen<'_> {
         let masked = format!("(({xor}) & {care}{ty})");
         let cmp = if op == BinOp::NeM { "!=" } else { "==" };
         format!("{ty}::from(({masked}) {cmp} 0{ty})")
+    }
+
+    pub(super) fn gen_matching_rel(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        let ty = self.ty;
+        let Expr::Lit(choice) = r else {
+            unreachable!("matching relational choice rejected by check_caps")
+        };
+        let width = self.expr_width(l).max(1).max(choice.width()).max(1);
+        let left_signed = super::check::expr_signed(self.flat, l);
+        let right_signed = super::check::expr_signed(self.flat, r);
+        let left = self.gen_resize(l, width, left_signed);
+        let right = self.gen_resize(r, width, right_signed);
+        let cmp = match op {
+            BinOp::LtM => "<",
+            BinOp::LeM => "<=",
+            BinOp::GtM => ">",
+            BinOp::GeM => ">=",
+            _ => unreachable!("matching relational operator rejected by check_caps"),
+        };
+        format!("{ty}::from(({left}) {cmp} ({right}))")
     }
 }
 
