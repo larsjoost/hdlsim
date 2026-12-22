@@ -79,7 +79,7 @@ pub(super) fn lit_string(e: &Expr) -> Option<String> {
 
 pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
     match e {
-        Expr::Sig(sid) => super::const_mem::mem_flat_width(flat, *sid),
+        Expr::Sig(sid) => super::const_mem::aot_sig_width(flat, *sid),
         Expr::Lit(v) => v.width(),
         Expr::Signed(e) => expr_width(flat, e),
         Expr::Un { e, .. } => expr_width(flat, e),
@@ -229,7 +229,7 @@ pub(super) fn max_design_width(flat: &Flat) -> usize {
         .signals
         .iter()
         .enumerate()
-        .map(|(i, _)| super::const_mem::mem_flat_width(flat, i as hdl_ir::SigId))
+        .map(|(i, _)| super::const_mem::aot_sig_width(flat, i as hdl_ir::SigId))
         .max()
         .unwrap_or(1);
     for a in &flat.assigns {
@@ -402,6 +402,12 @@ fn max_expr_width(flat: &Flat, e: &Expr, max: &mut usize) {
             max_expr_width(flat, e, max)
         }
         Expr::Resize { e, .. } => max_expr_width(flat, e, max),
+        Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
+            if let Expr::Lit(v) = &args[0] {
+                *max = (*max).max(v.width().min(128));
+            }
+            max_expr_width(flat, &args[1], max);
+        }
         _ => {}
     }
 }

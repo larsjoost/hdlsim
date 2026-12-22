@@ -327,6 +327,9 @@ impl Codegen<'_> {
     }
 
     pub fn sig_init(&self, i: usize) -> u128 {
+        if super::const_mem::is_const_mem(self.flat, i as hdl_ir::SigId) {
+            return 0;
+        }
         self.flat.signals[i]
             .init
             .as_ref()

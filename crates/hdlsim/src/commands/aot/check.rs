@@ -7,7 +7,7 @@ use hdl_ir::{Expr, Stmt};
 /// Check whether a design is within the AOT prototype's subset.
 pub fn check_caps(flat: &Flat) -> Result<(), String> {
     for (i, sig) in flat.signals.iter().enumerate() {
-        let total_width = super::const_mem::mem_flat_width(flat, i as hdl_ir::SigId);
+        let total_width = super::const_mem::aot_sig_width(flat, i as hdl_ir::SigId);
         if total_width > 128 {
             return Err(format!(
                 "signal '{}' is {} bits (>128)",
@@ -300,6 +300,7 @@ fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => Ok(()),
         Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
             super::const_mem::check_const_idx_args(args)?;
+            super::const_mem::check_const_idx_base_width(args)?;
             check_expr(flat, &args[1])
         }
         Expr::Un { op, e } => check_unexpr(flat, *op, e),
