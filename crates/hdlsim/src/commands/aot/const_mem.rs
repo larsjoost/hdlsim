@@ -13,10 +13,19 @@ use hdl_ir::elab::Flat;
 use hdl_ir::{Expr, SigId};
 use std::fmt::Write as _;
 
+/// True when any dot-separated component of a flat hierarchical signal
+/// name carries the `__const_` prefix. Flat names are `{instance_path}.
+/// {module_name}`; the hidden const prefix sits on the module-level name
+/// (the leaf, or an intermediate component when `hidden_const_name`
+/// embeds a generate path), not at the start of the full path.
+fn has_const_prefix(name: &str) -> bool {
+    name.split('.').any(|part| part.starts_with("__const_"))
+}
+
 /// True for read-only materialized-constant memories (`__const_<name>`).
 pub(super) fn is_const_mem(flat: &Flat, sid: SigId) -> bool {
     let sig = &flat.signals[sid as usize];
-    sig.mem.is_some() && sig.name.starts_with("__const_")
+    sig.mem.is_some() && has_const_prefix(&sig.name)
 }
 
 /// True for any memory-backed signal (const or read-write).
@@ -27,7 +36,7 @@ pub(super) fn is_mem(flat: &Flat, sid: SigId) -> bool {
 /// True for a read-write (non-`__const_`) memory signal.
 pub(super) fn is_rw_mem(flat: &Flat, sid: SigId) -> bool {
     let sig = &flat.signals[sid as usize];
-    sig.mem.is_some() && !sig.name.starts_with("__const_")
+    sig.mem.is_some() && !has_const_prefix(&sig.name)
 }
 
 /// Total flat width of a signal: element width × depth for memories,
@@ -107,7 +116,7 @@ pub(super) fn collect_const_mems(flat: &Flat) -> Vec<(SigId, String, usize, usiz
     flat.signals
         .iter()
         .enumerate()
-        .filter(|(_, s)| s.mem.is_some() && s.name.starts_with("__const_"))
+        .filter(|(_, s)| s.mem.is_some() && has_const_prefix(&s.name))
         .map(|(i, s)| {
             (
                 i as SigId,
