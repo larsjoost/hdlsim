@@ -13,7 +13,7 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
                 sig.name, sig.width
             ));
         }
-        if sig.mem.is_some() {
+        if sig.mem.is_some() && !sig.name.starts_with("__const_") {
             return Err(format!("signal '{}' is a memory", sig.name));
         }
     }
@@ -300,6 +300,12 @@ fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Lit(_) | Expr::Sig(_) => Ok(()),
         Expr::SigAttr { sig, attr } => super::attrs::vector_length(flat, *sig, attr).map(|_| ()),
         Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => Ok(()),
+        Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
+            if !matches!(&args[0], Expr::Lit(_)) || !matches!(&args[2], Expr::Lit(_)) {
+                return Err("non-constant $const_idx base/width".into());
+            }
+            check_expr(flat, &args[1])
+        }
         Expr::Un { op, e } => check_unexpr(flat, *op, e),
         Expr::Bin { op, l, r } => check_bin_expr(flat, *op, l, r),
         Expr::Signed(e) | Expr::ToInt(e) | Expr::Resize { e, .. } => check_expr(flat, e),
@@ -440,6 +446,10 @@ fn check_lhs_offset(e: &Expr) -> Result<(), String> {
 /// bit-select, or concatenation of those.
 fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
     match e {
+        Expr::Sig(sid) if super::const_mem::is_const_mem(flat, *sid) => Err(format!(
+            "write to const memory '{}'",
+            flat.signals[*sid as usize].name
+        )),
         Expr::Sig(_) => Ok(()),
         Expr::Sel { e, msb, lsb } => {
             check_lhs(flat, e)?;
