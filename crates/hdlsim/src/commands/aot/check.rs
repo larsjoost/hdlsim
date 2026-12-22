@@ -241,14 +241,29 @@ fn check_unop(op: UnOp) -> Result<(), String> {
         | UnOp::BNot
         | UnOp::Neg
         | UnOp::Pos
+        | UnOp::Abs
         | UnOp::RedAnd
         | UnOp::RedOr
         | UnOp::RedXor
         | UnOp::RedNand
         | UnOp::RedNor
         | UnOp::RedXnor => Ok(()),
-        _ => Err(format!("unop '{op:?}'")),
     }
+}
+
+fn check_unexpr(flat: &Flat, op: UnOp, e: &Expr) -> Result<(), String> {
+    check_unop(op)?;
+    check_expr(flat, e)?;
+    if op == UnOp::Abs {
+        let width = super::expr::expr_width(flat, e);
+        if width == 0 || width > 64 {
+            return Err("wide abs".into());
+        }
+        if !expr_signed(flat, e) {
+            return Err("abs operand not provably signed".into());
+        }
+    }
+    Ok(())
 }
 
 fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
@@ -275,10 +290,7 @@ fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
     match e {
         Expr::Lit(_) | Expr::Sig(_) => Ok(()),
         Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => Ok(()),
-        Expr::Un { op, e } => {
-            check_unop(*op)?;
-            check_expr(flat, e)
-        }
+        Expr::Un { op, e } => check_unexpr(flat, *op, e),
         Expr::Bin { op, l, r } => check_bin_expr(flat, *op, l, r),
         Expr::Signed(e) | Expr::ToInt(e) | Expr::Resize { e, .. } => check_expr(flat, e),
         Expr::Cond { c, t, e } => {
@@ -341,6 +353,7 @@ pub(super) fn expr_signed(flat: &Flat, e: &Expr) -> bool {
 fn check_const_expr(e: &Expr) -> Result<(), String> {
     match e {
         Expr::Lit(_) => Ok(()),
+        Expr::Un { op: UnOp::Abs, .. } => Err("constant abs".into()),
         Expr::Un { e, .. } => check_const_expr(e),
         Expr::Bin { op: BinOp::Pow, .. } => Err("constant pow".into()),
         Expr::Bin { l, r, .. } => {
@@ -351,9 +364,34 @@ fn check_const_expr(e: &Expr) -> Result<(), String> {
     }
 }
 
+fn contains_abs(e: &Expr) -> bool {
+    match e {
+        Expr::Un { op: UnOp::Abs, .. } => true,
+        Expr::Un { e, .. }
+        | Expr::Signed(e)
+        | Expr::Stream { e, .. }
+        | Expr::Rising(e)
+        | Expr::Falling(e)
+        | Expr::Prev(e)
+        | Expr::ToInt(e)
+        | Expr::ToString { e, .. }
+        | Expr::Resize { e, .. } => contains_abs(e),
+        Expr::Bin { l, r, .. } => contains_abs(l) || contains_abs(r),
+        Expr::Cond { c, t, e } => contains_abs(c) || contains_abs(t) || contains_abs(e),
+        Expr::Concat(parts) | Expr::Call { args: parts, .. } => parts.iter().any(contains_abs),
+        Expr::Sel { e, msb, lsb } => contains_abs(e) || contains_abs(msb) || contains_abs(lsb),
+        Expr::Idx { e, i } => contains_abs(e) || contains_abs(i),
+        Expr::Replicate { count, e } => contains_abs(count) || contains_abs(e),
+        _ => false,
+    }
+}
+
 /// Check that an LHS expression is supported: bare signal, part-select,
 /// bit-select, or concatenation of those.
 fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
+    if contains_abs(e) {
+        return Err("abs in lhs".into());
+    }
     match e {
         Expr::Sig(_) => Ok(()),
         Expr::Sel { e, msb, lsb } => {
