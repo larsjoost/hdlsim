@@ -191,11 +191,8 @@ impl Codegen<'_> {
 
     fn emit_syscall(&mut self, name: &str, args: &[Expr], pad: &str) {
         match name {
-            "finish" | "stop" | "$env_finish" => {
-                writeln!(self.out, "{pad}self.finished = true;")
-                    .expect("write to String is infallible");
-                writeln!(self.out, "{pad}return;").expect("write to String is infallible");
-            }
+            "finish" | "stop" => self.emit_finish(pad),
+            "$env_finish" => self.emit_env_finish(args, pad),
             "assert" => self.emit_assert(args, pad),
             "report" => self.emit_report(args, pad),
             "display" => self.emit_display(args, false, true, pad),
@@ -213,6 +210,23 @@ impl Codegen<'_> {
             "__repeat_load" => self.emit_repeat_load(args, pad),
             _ => {}
         }
+    }
+
+    fn emit_finish(&mut self, pad: &str) {
+        writeln!(self.out, "{pad}self.finished = true;").expect("write to String is infallible");
+        writeln!(self.out, "{pad}return;").expect("write to String is infallible");
+    }
+
+    fn emit_env_finish(&mut self, args: &[Expr], pad: &str) {
+        if let Some(status) = args.first() {
+            let status = self.gen_expr(status);
+            writeln!(
+                self.out,
+                "{pad}self.exit_code = ((({status}) as u32) as i32) & 0xFF;"
+            )
+            .expect("write to String is infallible");
+        }
+        self.emit_finish(pad);
     }
 
     /// Emit a VHDL assert: fires when the condition is definitely false.
