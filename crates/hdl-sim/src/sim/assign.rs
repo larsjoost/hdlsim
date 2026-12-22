@@ -84,6 +84,16 @@ impl Simulator {
 
     // ---- assignment targets -------------------------------------------------------------
 
+    fn assign_base_value(&self, sig: FlatSigId) -> Value {
+        if self.flat.signals[sig as usize].res_fn.is_some() {
+            self.proc_driver[sig as usize]
+                .clone()
+                .unwrap_or_else(|| self.vals[sig as usize].clone())
+        } else {
+            self.vals[sig as usize].clone()
+        }
+    }
+
     /// Assign `v` to the target of `lhs`. Returns true if a signal changed.
     pub(super) fn assign_to(&mut self, lhs: &Expr, v: Value, locals: Option<&Vec<Value>>) -> bool {
         // The `lhs` tree is not always flat-owned: the fixpoint clones it per
@@ -155,9 +165,9 @@ impl Simulator {
                     Expr::Sig(s) => *s as FlatSigId,
                     _ => return false,
                 };
-                let mut cur = self.vals[sig as usize].clone();
+                let mut cur = self.assign_base_value(sig);
                 cur.set_bit(a as usize, v.bit(0));
-                self.set_sig(sig, cur)
+                self.apply_whole_assign(sig, cur)
             }
         }
     }
@@ -277,12 +287,12 @@ impl Simulator {
         if self.is_mem[sig as usize] {
             return self.assign_slice_mem(sig as usize, msb, lsb, v);
         }
-        let mut cur = self.vals[sig as usize].clone();
+        let mut cur = self.assign_base_value(sig);
         let v = v.resize(msb - lsb + 1);
         for j in 0..=(msb - lsb) {
             cur.set_bit(lsb + j, v.bit(j));
         }
-        self.set_sig(sig, cur)
+        self.apply_whole_assign(sig, cur)
     }
 
     /// The mem-backed arm of [`Self::assign_slice`]: build the image from

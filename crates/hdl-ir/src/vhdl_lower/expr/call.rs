@@ -123,6 +123,20 @@ impl<'a> Lower<'a> {
         (name, fname, arg_nodes, args, named)
     }
 
+    fn subprogram_indexed_field_chain(
+        &mut self,
+        e: &SyntaxNode,
+        env: &HashMap<String, Value>,
+        name: &str,
+    ) -> Option<Expr> {
+        if self.fn_open_slot_lens.is_empty() || !name.contains(").") {
+            return None;
+        }
+        let root = name.split(['.', '(']).next()?.to_ascii_lowercase();
+        self.sig_id(&root)?;
+        self.lower_selected_chain(e, env)
+    }
+
     /// The sequential early-return routes after the callee/argument
     /// prelude, then the fname dispatch. The named-association formals
     /// ride along: only the user-subprogram dispatch (`plain_call`) binds
@@ -142,6 +156,9 @@ impl<'a> Lower<'a> {
             .next()
             .unwrap_or_default()
             .to_ascii_lowercase();
+        if let Some(ex) = self.subprogram_indexed_field_chain(e, env, &name) {
+            return ex;
+        }
         if let Some(ex) = self.const_chain_call(e, env, &name) {
             return ex;
         }

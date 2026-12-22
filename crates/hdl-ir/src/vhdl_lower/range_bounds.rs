@@ -35,9 +35,17 @@ impl<'a> Lower<'a> {
         })
     }
 
+    fn field_range_dim(&self, bn: &str) -> Option<(i64, usize, bool)> {
+        let (lo, ew, w, asc) = self.field_array_shape(bn)?;
+        Some((lo, (w / ew.max(1)).max(1) as usize, asc.unwrap_or(true)))
+    }
+
     /// Declared range direction of `bn`: `sig_asc` for signals, the type's
     /// `asc` for array types. Defaults to ascending when unknown.
     fn range_ascending(&self, bn: &str) -> bool {
+        if let Some((_, _, asc)) = self.field_range_dim(bn) {
+            return asc;
+        }
         self.object_id(bn)
             .and_then(|id| self.sig_asc.get(&id).map(|&(_, a)| a))
             .or_else(|| {
@@ -58,6 +66,9 @@ impl<'a> Lower<'a> {
     /// formal's dims come from its declared type even when no shape bind
     /// allocated slots), else the bare-name type lookup.
     fn attr_range_dims_by_name(&self, bn: &str) -> Option<Vec<(i64, usize)>> {
+        if let Some((lo, n, _)) = self.field_range_dim(bn) {
+            return Some(vec![(lo, n)]);
+        }
         self.object_id(bn)
             .and_then(|id| self.sig_dims.get(&id).cloned())
             .or_else(|| {
