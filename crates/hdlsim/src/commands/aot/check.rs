@@ -255,6 +255,9 @@ fn check_unexpr(flat: &Flat, op: UnOp, e: &Expr) -> Result<(), String> {
     check_unop(op)?;
     check_expr(flat, e)?;
     if op == UnOp::Abs {
+        if super::const_abs::fold(e).is_some() {
+            return Ok(());
+        }
         let width = super::expr::expr_width(flat, e);
         if width == 0 || width > 64 {
             return Err("wide abs".into());
@@ -351,9 +354,18 @@ pub(super) fn expr_signed(flat: &Flat, e: &Expr) -> bool {
 /// constant-foldable binary/unary of literals). Required for part-select
 /// indices and replication counts in AOT codegen.
 fn check_const_expr(e: &Expr) -> Result<(), String> {
+    if !matches!(e, Expr::Un { op: UnOp::Abs, .. }) && contains_abs(e) {
+        return Err("nested constant abs".into());
+    }
     match e {
         Expr::Lit(_) => Ok(()),
-        Expr::Un { op: UnOp::Abs, .. } => Err("constant abs".into()),
+        Expr::Un { op: UnOp::Abs, e } => {
+            if super::const_abs::fold(e).is_some() {
+                Ok(())
+            } else {
+                Err("inexact constant abs".into())
+            }
+        }
         Expr::Un { e, .. } => check_const_expr(e),
         Expr::Bin { op: BinOp::Pow, .. } => Err("constant pow".into()),
         Expr::Bin { l, r, .. } => {
@@ -386,16 +398,27 @@ fn contains_abs(e: &Expr) -> bool {
     }
 }
 
+fn check_lhs_offset(e: &Expr) -> Result<(), String> {
+    if !contains_abs(e) {
+        return Ok(());
+    }
+    if let Expr::Un { op: UnOp::Abs, e } = e {
+        if super::const_abs::fold(e).is_some() {
+            return Ok(());
+        }
+    }
+    Err("inexact abs in lhs".into())
+}
+
 /// Check that an LHS expression is supported: bare signal, part-select,
 /// bit-select, or concatenation of those.
 fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
-    if contains_abs(e) {
-        return Err("abs in lhs".into());
-    }
     match e {
         Expr::Sig(_) => Ok(()),
         Expr::Sel { e, msb, lsb } => {
             check_lhs(flat, e)?;
+            check_lhs_offset(msb)?;
+            check_lhs_offset(lsb)?;
             if matches!(&**e, Expr::Sig(_))
                 && (super::expr::const_eval(msb).is_none()
                     || super::expr::const_eval(lsb).is_none())
@@ -414,6 +437,7 @@ fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
         }
         Expr::Idx { e, i } => {
             check_lhs(flat, e)?;
+            check_lhs_offset(i)?;
             check_expr(flat, i)
         }
         Expr::Concat(parts) => {

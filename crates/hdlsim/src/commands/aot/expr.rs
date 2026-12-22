@@ -9,12 +9,14 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
     match e {
         Expr::Lit(v) => Some(super::codegen::value_to_u128(v)),
         Expr::Un { op, e } => {
+            if *op == hdl_ir::value::UnOp::Abs {
+                return super::const_abs::fold(e);
+            }
             let val = const_eval(e)?;
             match op {
                 hdl_ir::value::UnOp::BNot => Some(!val),
                 hdl_ir::value::UnOp::Neg => Some(val.wrapping_neg()),
                 hdl_ir::value::UnOp::Not => Some(u128::from(val == 0)),
-                hdl_ir::value::UnOp::Abs => None,
                 _ => Some(val),
             }
         }
