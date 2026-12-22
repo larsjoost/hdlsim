@@ -169,7 +169,19 @@ impl<'a> Lower<'a> {
         }
         // Ordered (both vector kinds) and signed equality: the integer
         // wraps to the vector's width with the vector's signedness
-        // (conv_unsigned / conv_signed).
+        // (conv_unsigned / conv_signed). A named integer constant folds
+        // to a `Signed`-wrapped literal (the integer-fold marker); that
+        // marker would defeat the Resize's unsigned reinterpretation —
+        // the kernel reads the inner Signed and compares 248 as -8 — so
+        // an unsigned wrap target unwraps the fold to its plain literal.
+        let i = if !signed {
+            match i {
+                Expr::Signed(inner) => *inner,
+                other => other,
+            }
+        } else {
+            i
+        };
         (
             v,
             Expr::Resize {
