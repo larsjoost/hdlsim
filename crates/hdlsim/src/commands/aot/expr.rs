@@ -461,6 +461,9 @@ impl Codegen<'_> {
         let lhs = self.gen_expr(l);
         let rhs = self.gen_expr(r);
         let width = self.expr_width(l).max(1);
+        if width > 64 {
+            return self.gen_bin_sar_wide(&lhs, &rhs, width);
+        }
         let extension = if width == 64 {
             "value".to_string()
         } else {
@@ -470,6 +473,20 @@ impl Codegen<'_> {
         };
         let code = format!(
             "{{ let value = {lhs}; let amount = (({rhs}) as u32) % 64; let extended = {extension}; ((extended as i64) >> amount) as u64 }}"
+        );
+        cast_width(self.ty, code, width)
+    }
+
+    fn gen_bin_sar_wide(&self, lhs: &str, rhs: &str, width: usize) -> String {
+        let mask = if width == 128 {
+            u128::MAX
+        } else {
+            (1u128 << width) - 1
+        };
+        let sign = 1u128 << (width - 1);
+        let high_fill = if width == 128 { 0 } else { u128::MAX << width };
+        let code = format!(
+            "{{ let value = ({lhs}) & {mask}u128; let amount = ({rhs}) as u64; let negative = value & {sign}u128 != 0; if amount >= {width}u64 {{ if negative {{ {mask}u128 }} else {{ 0u128 }} }} else {{ let extended = if negative {{ value | {high_fill}u128 }} else {{ value }}; ((extended as i128) >> (amount as u32)) as u128 & {mask}u128 }} }}"
         );
         cast_width(self.ty, code, width)
     }
