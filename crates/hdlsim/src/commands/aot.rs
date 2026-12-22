@@ -11,6 +11,7 @@
 //! (6.9x speedup on simulation time).
 
 mod assign;
+mod attrs;
 mod check;
 mod clockdetect;
 mod clockgen;
@@ -26,6 +27,7 @@ mod process;
 mod runloop;
 mod select;
 mod stmt;
+mod stream;
 
 use hdl_ir::elab::Flat;
 use std::io::Write as IoWrite;

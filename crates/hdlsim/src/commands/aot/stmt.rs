@@ -378,6 +378,7 @@ impl Codegen<'_> {
         let code = match e {
             Expr::Lit(v) => return format!("{}{ty}", super::codegen::value_to_u128(v)),
             Expr::Sig(sid) => return format!("self.sig[{sid}]"),
+            Expr::SigAttr { sig, attr } => return self.gen_sig_attr(*sig, attr),
             Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => {
                 return format!("self.time as {ty}");
             }
@@ -399,6 +400,7 @@ impl Codegen<'_> {
             Expr::Sel { e, msb, lsb } => self.gen_sel(e, msb, lsb),
             Expr::Idx { e, i } => self.gen_idx(e, i),
             Expr::Replicate { count, e } => self.gen_replicate(count, e),
+            Expr::Stream { e, slice } => self.gen_stream(e, *slice),
             _ => return format!("0{ty}"),
         };
         format!("({code})")

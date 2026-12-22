@@ -296,6 +296,7 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
 fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
     match e {
         Expr::Lit(_) | Expr::Sig(_) => Ok(()),
+        Expr::SigAttr { sig, attr } => super::attrs::vector_length(flat, *sig, attr).map(|_| ()),
         Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => Ok(()),
         Expr::Un { op, e } => check_unexpr(flat, *op, e),
         Expr::Bin { op, l, r } => check_bin_expr(flat, *op, l, r),
@@ -328,6 +329,10 @@ fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Replicate { count, e } => {
             check_const_expr(count)?;
             check_expr(flat, e)
+        }
+        Expr::Stream { e, slice } => {
+            check_expr(flat, e)?;
+            super::stream::check_exact(flat, e, *slice)
         }
         _ => Err("unsupported expr".into()),
     }
