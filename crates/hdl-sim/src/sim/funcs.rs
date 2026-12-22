@@ -299,6 +299,13 @@ impl Simulator {
             lvals.push(Value::x(f.slots[lvals.len()]));
         }
         self.fold_dyn_locals(&f.dyn_locals, &mut lvals);
+        // Seed the uplevel shadows from the flat objects they mirror
+        // (`FuncIr::uplevel`): the body's reads must see the enclosing
+        // object's current value; writes mirror back at the assignment
+        // sites (see `uplevel_mirror`).
+        for (sh, real) in f.uplevel.iter().copied() {
+            lvals[sh as usize] = self.eval_sig_read(real, None);
+        }
         lvals
     }
 
@@ -428,6 +435,11 @@ impl Simulator {
         }
         Self::fill_hidden(&f.hidden, shapes, &mut lvals, |e| self.eval_expr(e, caller));
         self.fold_dyn_locals(&f.dyn_locals, &mut lvals);
+        // Seed the uplevel shadows from the flat objects they mirror
+        // (`FuncIr::uplevel`, same rule as `func_frame`).
+        for (sh, real) in f.uplevel.iter().copied() {
+            lvals[sh as usize] = self.eval_sig_read(real, None);
+        }
         lvals
     }
 

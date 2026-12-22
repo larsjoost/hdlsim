@@ -146,6 +146,7 @@ impl<'a> Lower<'a> {
                 classes: Vec::new(),
                 locals: Vec::new(),
                 dyn_locals: Vec::new(),
+                uplevel: Vec::new(),
                 body: Stmt::Null,
                 hidden: Vec::new(),
             });

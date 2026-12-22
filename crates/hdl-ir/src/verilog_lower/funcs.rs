@@ -56,6 +56,7 @@ impl<'a> Lower<'a> {
             defaults: Vec::new(),
             locals,
             dyn_locals: Vec::new(),
+            uplevel: Vec::new(),
             body,
             hidden: Vec::new(),
         }

@@ -5,10 +5,10 @@
 //! signal formal (out/inout) onto the caller's actual signal.
 
 use super::nba_merge::NbaTxn;
-use super::{lhs_sig, Frame, Simulator};
+use super::{lhs_sig, Control, Frame, Simulator};
 use hdl_ir::elab::FlatSigId;
 use hdl_ir::value::{Value, VX};
-use hdl_ir::{ArgMode, Expr};
+use hdl_ir::{ArgMode, Expr, SigId};
 
 /// Write a local slot: direct, indexed (`v(i) := x`), or sliced
 /// (`v(hi downto lo) := x`), shared by `FnRunner` and `ProcRunner`.
@@ -107,6 +107,104 @@ pub(super) fn target_root(lhs: &Expr) -> Option<&Expr> {
         Expr::Sig(_) => Some(lhs),
         Expr::Idx { e, .. } | Expr::Sel { e, .. } => target_root(e),
         _ => None,
+    }
+}
+
+/// The flat object a frame-slot write mirrors (`FuncIr::uplevel`): the
+/// current subprogram's shadow map for `slot`. A shadow slot shares its id
+/// with a frame cell the lowerer allocated for a reference to an enclosing
+/// scope's object (slot ids alias the flat id space), so a write that stays
+/// in the frame would die there — it must reach the flat object. `cur_fn`
+/// is set on the runner paths; the statement path passes the innermost
+/// `ProcCall` frame's index instead (see `uplevel_mirror_in`).
+pub(super) fn uplevel_mirror(sim: &Simulator, slot: SigId) -> Option<SigId> {
+    uplevel_mirror_in(sim, sim.cur_fn.get(), slot)
+}
+
+/// `uplevel_mirror` with an explicit subprogram index: the statement
+/// executor's body frames don't hold `cur_fn`, so it derives the innermost
+/// procedure call's index from the frame stack.
+pub(super) fn uplevel_mirror_in(sim: &Simulator, fi: Option<usize>, slot: SigId) -> Option<SigId> {
+    let f = &sim.flat.functions[fi?];
+    f.uplevel
+        .iter()
+        .find(|(sh, _)| *sh == slot)
+        .map(|(_, r)| *r)
+}
+
+/// The local-variable arm of the statement executor's signal assignment
+/// (see `Stmt::Assign` in `stmt_exec.rs`): the root slot addresses a frame
+/// cell. An uplevel shadow targets an enclosing scope's object (see
+/// `FuncIr::uplevel`): a signal assignment schedules its NBA on the flat
+/// object and leaves the shadow cell at its seeded value — a
+/// same-activation read sees the pre-assignment value (LRM 1076 §8.4) —
+/// while a variable write updates the cell and mirrors it to the flat
+/// object immediately. The running subprogram is the innermost `ProcCall`
+/// frame (statement-path bodies don't hold `cur_fn`).
+pub(super) fn stmt_assign_local(
+    sim: &mut Simulator,
+    pid: u32,
+    lhs: &Expr,
+    rhs: &Expr,
+    v: Value,
+    nba: bool,
+) -> Control {
+    let cur_fi = sim.proc_rt[pid as usize]
+        .frames
+        .iter()
+        .rev()
+        .find_map(|f| match f {
+            Frame::ProcCall { fi, .. } => Some(*fi),
+            _ => None,
+        });
+    let mirror = match target_root(lhs) {
+        Some(Expr::Sig(s)) => uplevel_mirror_in(sim, cur_fi.or_else(|| sim.cur_fn.get()), *s),
+        _ => None,
+    };
+    if nba {
+        if let Some(real) = mirror {
+            sim.stmt_assign_nba(&Expr::Sig(real), rhs, v);
+            return Control::Done;
+        }
+        // An NBA signal assignment to a signal formal (out/inout) also
+        // forwards the NBA to the actual signal, so intermediate values
+        // are scheduled (not just the final copy-back value).
+        forward_signal_formal_nba(sim, pid, lhs, &v);
+    }
+    write_local_with_mirror(sim, pid, lhs, rhs, v, mirror);
+    Control::Done
+}
+
+/// Take the frame off the locals stack, write `lhs` (converting against
+/// the frame's type registry — not the flat signal table, see
+/// `convert_for_target`), and mirror an uplevel write to the flat object
+/// its shadow slot maps to (see `FuncIr::uplevel`).
+fn write_local_with_mirror(
+    sim: &mut Simulator,
+    pid: u32,
+    lhs: &Expr,
+    rhs: &Expr,
+    v: Value,
+    mirror: Option<SigId>,
+) {
+    // Take locals out of the stack to avoid double-borrow, write, put back.
+    let mut locals = sim
+        .proc_rt
+        .get_mut(pid as usize)
+        .and_then(|rt| rt.locals_stack.last_mut())
+        .map(std::mem::take);
+    if let Some(ref mut l) = locals {
+        let v = sim.convert_for_target(lhs, rhs, v.clone(), Some(l));
+        assign_local_slot(sim, l, lhs, v.clone());
+        if let Some(real) = mirror {
+            let v = sim.convert_for_target(&Expr::Sig(real), rhs, v, None);
+            sim.assign_to(&Expr::Sig(real), v, None);
+        }
+    }
+    if let (Some(locals), Some(rt)) = (locals, sim.proc_rt.get_mut(pid as usize)) {
+        if let Some(top) = rt.locals_stack.last_mut() {
+            *top = locals;
+        }
     }
 }
 

@@ -273,6 +273,7 @@ impl<'a> Lower<'a> {
             classes: Vec::new(),
             locals: Vec::new(),
             dyn_locals: Vec::new(),
+            uplevel: Vec::new(),
             body: Stmt::Block(ctor_stmts),
             hidden: Vec::new(),
         };

@@ -333,6 +333,14 @@ pub struct ShapeBind {
     pub ty: String,
 }
 
+/// Per-formal real-field bit ranges of a subprogram's arguments
+/// (`FuncIr::arg_real_ranges`), parallel to the formal list.
+pub type RealRanges = Vec<Vec<(u32, u32)>>;
+
+/// Per-slot real-field ranges of a subprogram's locals
+/// (`FuncIr::local_real_ranges`): (slot id, ranges).
+pub type LocalRealRanges = Vec<(SigId, Vec<(u32, u32)>)>;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct FuncIr {
     pub name: String,
@@ -383,6 +391,15 @@ pub struct FuncIr {
     /// re-folds the recorded bit-width expression per call and grows the
     /// slot. Empty for locals with static constraints.
     pub dyn_locals: Vec<(SigId, Expr)>,
+    /// Uplevel references in the body: (shadow slot id, enclosing flat id).
+    /// A body reference to an enclosing scope's object whose flat id falls
+    /// inside this subprogram's slot range would collide with an own slot
+    /// (slot ids alias the flat id space), so the lowerer allocates a
+    /// shadow local slot for it; the kernel seeds that cell from the flat
+    /// object at call time and forwards writes back. Ids at or above the
+    /// slot count need no shadow (the frame never covers them).
+    #[serde(default)]
+    pub uplevel: Vec<(SigId, SigId)>,
     pub body: Stmt,
 }
 

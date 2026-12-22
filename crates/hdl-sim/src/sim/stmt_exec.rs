@@ -422,30 +422,7 @@ impl Simulator {
             matches!(root, Some(Expr::Sig(s)) if rt.locals_stack.last().is_some_and(|l| (*s as usize) < l.len()))
         };
         if is_local {
-            // An NBA signal assignment to a signal formal (out/inout) also
-            // forwards the NBA to the actual signal, so intermediate values
-            // are scheduled (not just the final copy-back value).
-            if nba {
-                super::local_slot::forward_signal_formal_nba(self, pid, lhs, &v);
-            }
-            // Take locals out of the stack to avoid double-borrow, write, put back.
-            let mut locals = self
-                .proc_rt
-                .get_mut(pid as usize)
-                .and_then(|rt| rt.locals_stack.last_mut())
-                .map(std::mem::take);
-            if let Some(ref mut l) = locals {
-                // Convert against the frame (the slots' type registry), not
-                // the flat signal table — see `convert_for_target`.
-                let v = self.convert_for_target(lhs, rhs, v, Some(l));
-                super::local_slot::assign_local_slot(self, l, lhs, v);
-            }
-            if let (Some(locals), Some(rt)) = (locals, self.proc_rt.get_mut(pid as usize)) {
-                if let Some(top) = rt.locals_stack.last_mut() {
-                    *top = locals;
-                }
-            }
-            return Control::Done;
+            return super::local_slot::stmt_assign_local(self, pid, lhs, rhs, v, nba);
         }
         if nba {
             self.stmt_assign_nba(lhs, rhs, v);
@@ -480,7 +457,7 @@ impl Simulator {
     /// (`int_sig <= input & int_sig(0 to …)`) to one bit before
     /// `mem_distribute` ever sees it. Route it through the expression path,
     /// which distributes across words.
-    fn stmt_assign_nba(&mut self, lhs: &Expr, rhs: &Expr, v: Value) {
+    pub(super) fn stmt_assign_nba(&mut self, lhs: &Expr, rhs: &Expr, v: Value) {
         self.nba_assign_scalar(lhs, rhs, v);
     }
 
