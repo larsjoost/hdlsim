@@ -19,6 +19,36 @@ pub(super) fn is_const_mem(flat: &Flat, sid: SigId) -> bool {
     sig.mem.is_some() && sig.name.starts_with("__const_")
 }
 
+/// True for any memory-backed signal (const or read-write).
+pub(super) fn is_mem(flat: &Flat, sid: SigId) -> bool {
+    flat.signals[sid as usize].mem.is_some()
+}
+
+/// True for a read-write (non-`__const_`) memory signal.
+pub(super) fn is_rw_mem(flat: &Flat, sid: SigId) -> bool {
+    let sig = &flat.signals[sid as usize];
+    sig.mem.is_some() && !sig.name.starts_with("__const_")
+}
+
+/// Total flat width of a signal: element width × depth for memories,
+/// plain width otherwise.
+pub(super) fn mem_flat_width(flat: &Flat, sid: SigId) -> usize {
+    let sig = &flat.signals[sid as usize];
+    match sig.mem {
+        Some(depth) => sig.width.saturating_mul(depth.max(1)),
+        None => sig.width,
+    }
+}
+
+/// Code string for the element-width bit mask of a memory word.
+pub(super) fn mem_elem_mask(ty: &str, elem_w: usize) -> String {
+    if elem_w >= 128 {
+        format!("{ty}::MAX")
+    } else {
+        format!("{}{ty}", (1u128 << elem_w) - 1)
+    }
+}
+
 /// Validate a `$const_idx(val, i, w)` call's arguments: the base and element
 /// width must be literals; the index may be any supported expression.
 pub(super) fn check_const_idx_args(args: &[Expr]) -> Result<(), String> {
@@ -37,11 +67,11 @@ pub(super) fn const_idx_width(args: &[Expr]) -> usize {
     }
 }
 
-/// Static width of an `Idx` read: the element width for a const-memory
-/// word read, 1 for a plain bit-select.
+/// Static width of an `Idx` read: the element width for a memory word
+/// read (const or read-write), 1 for a plain bit-select.
 pub(super) fn idx_width(flat: &Flat, e: &Expr) -> usize {
     match e {
-        Expr::Sig(sid) if is_const_mem(flat, *sid) => flat.signals[*sid as usize].width.max(1),
+        Expr::Sig(sid) if is_mem(flat, *sid) => flat.signals[*sid as usize].width.max(1),
         _ => 1,
     }
 }
@@ -162,9 +192,11 @@ impl Codegen<'_> {
     }
 
     /// Index read: a word read on a read-only const memory emits an array
-    /// index; anything else is a plain bit-select. The interpreter
-    /// bounds-checks the index (out-of-range reads return X); AOT is
-    /// 2-state so clamp to 0.
+    /// index; a word read on a read-write memory emits a part-select from
+    /// the flat `self.sig[sid]` value (element `k` is MSB-first at shift
+    /// `(depth - 1 - k) * elem_width`); anything else is a plain
+    /// bit-select. The interpreter bounds-checks the index (out-of-range
+    /// reads return X); AOT is 2-state so clamp to 0.
     pub(super) fn gen_idx(&self, e: &Expr, i: &Expr) -> String {
         let ty = self.ty;
         if let Expr::Sig(sid) = e {
@@ -175,11 +207,45 @@ impl Codegen<'_> {
                     "(if ({idx}) < {depth}{ty} {{ self.{field}[({idx}) as usize] }} else {{ 0{ty} }})"
                 );
             }
+            if is_rw_mem(self.flat, *sid) {
+                return self.gen_rw_mem_idx(*sid, i);
+            }
         }
         let inner = self.gen_expr(e);
         match self.const_eval(i) {
             Some(idx) => format!("(({inner} >> {idx}) & 1{ty})"),
             None => format!("(({inner} >> {}) & 1{ty})", self.gen_expr(i)),
+        }
+    }
+
+    /// Word read on a read-write memory: part-select from the flat
+    /// `self.sig[sid]` value. Element `k` (MSB-first) sits at bit offset
+    /// `(depth - 1 - k) * elem_width`.
+    fn gen_rw_mem_idx(&self, sid: SigId, i: &Expr) -> String {
+        let ty = self.ty;
+        let sig = &self.flat.signals[sid as usize];
+        let elem_w = sig.width.max(1);
+        let depth = sig.mem.unwrap_or(0).max(1);
+        let mask = mem_elem_mask(ty, elem_w);
+        match self.const_eval(i) {
+            Some(idx) => {
+                let idx = idx as usize;
+                if idx >= depth {
+                    return format!("0{ty}");
+                }
+                let shift = (depth - 1 - idx) * elem_w;
+                if shift == 0 {
+                    format!("(self.sig[{sid}] & {mask})")
+                } else {
+                    format!("((self.sig[{sid}] >> {shift}) & {mask})")
+                }
+            }
+            None => {
+                let idx = self.gen_expr(i);
+                format!(
+                    "(if ({idx}) < {depth}{ty} {{ ((self.sig[{sid}] >> (({depth}{ty} - 1 - ({idx})) * {elem_w}{ty})) & {mask}) }} else {{ 0{ty} }})"
+                )
+            }
         }
     }
 }

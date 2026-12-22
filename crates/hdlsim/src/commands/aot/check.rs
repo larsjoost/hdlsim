@@ -6,15 +6,13 @@ use hdl_ir::{Expr, Stmt};
 
 /// Check whether a design is within the AOT prototype's subset.
 pub fn check_caps(flat: &Flat) -> Result<(), String> {
-    for sig in &flat.signals {
-        if sig.width > 128 {
+    for (i, sig) in flat.signals.iter().enumerate() {
+        let total_width = super::const_mem::mem_flat_width(flat, i as hdl_ir::SigId);
+        if total_width > 128 {
             return Err(format!(
                 "signal '{}' is {} bits (>128)",
-                sig.name, sig.width
+                sig.name, total_width
             ));
-        }
-        if sig.mem.is_some() && !sig.name.starts_with("__const_") {
-            return Err(format!("signal '{}' is a memory", sig.name));
         }
     }
     // Continuous assigns: bare-signal or part-select LHS supported.

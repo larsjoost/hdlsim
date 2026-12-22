@@ -65,7 +65,7 @@ impl Codegen<'_> {
         let rhs_code = self.gen_expr(rhs);
         match lhs {
             Expr::Sig(sid) => {
-                let width = self.flat.signals[*sid as usize].width;
+                let width = self.sig_total_width(*sid);
                 let masked_rhs = if width < 128 {
                     let mask = (1u128 << width) - 1;
                     format!("({rhs_code}) & {mask}")

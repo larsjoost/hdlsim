@@ -143,7 +143,7 @@ impl Codegen<'_> {
     fn emit_cont_assign(&mut self, lhs: &Expr, rhs_code: &str) {
         match lhs {
             Expr::Sig(sid) => {
-                let width = self.flat.signals[*sid as usize].width;
+                let width = self.sig_total_width(*sid);
                 let masked_rhs = if width < 128 {
                     let mask = (1u128 << width) - 1;
                     format!("({rhs_code}) & {mask}")
@@ -209,7 +209,7 @@ impl Codegen<'_> {
 
     fn emit_cont_assign_sel_dynamic(&mut self, sid: u32, msb: &Expr, lsb: &Expr, rhs_code: &str) {
         self.uses_dynamic_sel_write.set(true);
-        let width = self.flat.signals[sid as usize].width;
+        let width = self.sig_total_width(sid);
         let msb_code = self.gen_expr(msb);
         let lsb_code = self.gen_expr(lsb);
         writeln!(
@@ -226,6 +226,14 @@ impl Codegen<'_> {
         let Some(sid) = lhs_sig_id(lhs) else {
             return;
         };
+        if let Expr::Idx { e, .. } = lhs {
+            if let Expr::Sig(base_sid) = &**e {
+                if super::const_mem::is_rw_mem(self.flat, *base_sid) {
+                    self.emit_cont_assign_mem_idx(*base_sid, i, rhs_code);
+                    return;
+                }
+            }
+        }
         if let Some(idx) = self.const_eval(i) {
             let bit_mask = 1u128 << idx;
             writeln!(
@@ -244,6 +252,63 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         }
         self.emit_cont_update(sid, "new_val");
+    }
+
+    /// Continuous assign to a read-write memory element: RMW of the flat
+    /// `self.sig[sid]` value at the element's bit offset.
+    fn emit_cont_assign_mem_idx(&mut self, sid: u32, i: &Expr, rhs_code: &str) {
+        match self.const_eval(i) {
+            Some(idx) => self.emit_cont_assign_mem_idx_const(sid, idx as usize, rhs_code),
+            None => self.emit_cont_assign_mem_idx_dynamic(sid, i, rhs_code),
+        }
+    }
+
+    fn emit_cont_assign_mem_idx_const(&mut self, sid: u32, idx: usize, rhs_code: &str) {
+        let ty = self.ty;
+        let sig = &self.flat.signals[sid as usize];
+        let elem_w = sig.width.max(1);
+        let depth = sig.mem.unwrap_or(0).max(1);
+        if idx >= depth {
+            return;
+        }
+        let mask = super::const_mem::mem_elem_mask(ty, elem_w);
+        let shift = (depth - 1 - idx) * elem_w;
+        let shifted_mask: u128 = if elem_w >= 128 {
+            u128::MAX
+        } else {
+            ((1u128 << elem_w) - 1) << shift
+        };
+        writeln!(
+            self.out,
+            "        let new_val: {ty} = (self.sig[{sid}] & !{shifted_mask}{ty}) | (({rhs_code} & {mask}) << {shift});"
+        )
+        .expect("write to String is infallible");
+        self.emit_cont_update(sid, "new_val");
+    }
+
+    fn emit_cont_assign_mem_idx_dynamic(&mut self, sid: u32, i: &Expr, rhs_code: &str) {
+        let ty = self.ty;
+        let sig = &self.flat.signals[sid as usize];
+        let elem_w = sig.width.max(1);
+        let depth = sig.mem.unwrap_or(0).max(1);
+        let mask = super::const_mem::mem_elem_mask(ty, elem_w);
+        let idx_code = self.gen_expr(i);
+        writeln!(self.out, "        let midx: {ty} = {idx_code};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "        if midx < {depth}{ty} {{")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            let mshift: {ty} = ({depth}{ty} - 1 - midx) * {elem_w}{ty};"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            let new_val: {ty} = (self.sig[{sid}] & !(({mask}) << mshift)) | (({rhs_code} & {mask}) << mshift);"
+        )
+        .expect("write to String is infallible");
+        self.emit_cont_update(sid, "new_val");
+        writeln!(self.out, "        }}").expect("write to String is infallible");
     }
 
     fn emit_cont_assign_concat(&mut self, parts: &[Expr], rhs_code: &str) {
