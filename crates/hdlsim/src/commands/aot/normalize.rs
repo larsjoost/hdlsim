@@ -35,6 +35,9 @@ pub fn normalize(flat: &Flat) -> Option<Flat> {
             changed = true;
         }
     }
+    if super::casefold::normalize_flat(&mut out) {
+        changed = true;
+    }
     changed.then_some(out)
 }
 

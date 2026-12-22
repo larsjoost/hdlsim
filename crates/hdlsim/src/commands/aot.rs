@@ -12,6 +12,7 @@
 
 mod assign;
 mod attrs;
+mod casefold;
 mod check;
 mod clockdetect;
 mod clockgen;
