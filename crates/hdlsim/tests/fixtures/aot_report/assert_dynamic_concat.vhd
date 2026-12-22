@@ -10,7 +10,7 @@ begin
     msg := "dynamic";
     cond := false;
     assert cond report msg & "!" severity note;
-    report "PASS assert dynamic concat fallback";
+    report "PASS assert dynamic concat";
     std.env.finish;
   end process;
 end architecture;
