@@ -172,10 +172,11 @@ fn check_report(flat: &Flat, args: &[Expr]) -> Result<(), String> {
 }
 
 fn is_dynamic_string(flat: &Flat, e: &Expr) -> bool {
-    let Expr::Sig(sid) = e else {
-        return false;
+    let width = match e {
+        Expr::Sig(sid) => flat.signals[*sid as usize].width,
+        Expr::Resize { e, width, .. } if matches!(&**e, Expr::Lit(_)) => *width,
+        _ => return false,
     };
-    let width = flat.signals[*sid as usize].width;
     width > 0 && width % 8 == 0 && width <= 128
 }
 
