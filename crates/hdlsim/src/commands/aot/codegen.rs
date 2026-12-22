@@ -54,6 +54,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         uses_string: std::cell::Cell::new(false),
         uses_dynamic_sel: std::cell::Cell::new(false),
         uses_dynamic_sel_write: std::cell::Cell::new(false),
+        uses_stream: std::cell::Cell::new(false),
     };
     cg.gen(top_name);
     Ok(cg.out)
@@ -170,6 +171,8 @@ pub struct Codegen<'a> {
     pub uses_dynamic_sel: std::cell::Cell<bool>,
     /// Set when a dynamic part-select write needs the runtime RMW helper.
     pub uses_dynamic_sel_write: std::cell::Cell<bool>,
+    /// Set when an exact streaming reversal needs the runtime helper.
+    pub uses_stream: std::cell::Cell<bool>,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.
@@ -230,6 +233,7 @@ impl Codegen<'_> {
         self.emit_string_helper();
         self.emit_dynamic_sel_helper();
         self.emit_dynamic_sel_write_helper();
+        self.emit_stream_helper();
         self.emit_main();
     }
 

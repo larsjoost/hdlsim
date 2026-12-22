@@ -88,38 +88,7 @@ fn kahn_topological_sort(mut in_degree: Vec<u32>, edges: Vec<Vec<usize>>) -> Opt
 
 /// Collect signal ids read by an expression (conservative: all Sig nodes).
 fn collect_input_sigs(e: &Expr, out: &mut Vec<u32>) {
-    match e {
-        Expr::Sig(sid) => out.push(*sid),
-        Expr::Un { e, .. } => collect_input_sigs(e, out),
-        Expr::Bin { l, r, .. } => {
-            collect_input_sigs(l, out);
-            collect_input_sigs(r, out);
-        }
-        Expr::Cond { c, t, e } => {
-            collect_input_sigs(c, out);
-            collect_input_sigs(t, out);
-            collect_input_sigs(e, out);
-        }
-        Expr::Concat(parts) => {
-            for p in parts {
-                collect_input_sigs(p, out);
-            }
-        }
-        Expr::Sel { e, msb, lsb } => {
-            collect_input_sigs(e, out);
-            collect_input_sigs(msb, out);
-            collect_input_sigs(lsb, out);
-        }
-        Expr::Idx { e, i } => {
-            collect_input_sigs(e, out);
-            collect_input_sigs(i, out);
-        }
-        Expr::Replicate { count, e } => {
-            collect_input_sigs(count, out);
-            collect_input_sigs(e, out);
-        }
-        _ => {}
-    }
+    e.collect_sigs(out);
 }
 
 fn collect_lhs_input_sigs(e: &Expr, out: &mut Vec<u32>) {

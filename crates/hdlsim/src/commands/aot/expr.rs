@@ -104,6 +104,7 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
         Expr::Sel { e, msb, lsb } => super::select::select_width(flat, e, msb, lsb)
             .unwrap_or_else(|| expr_width(flat, e).max(1)),
         Expr::Idx { .. } => 1,
+        Expr::Stream { e, .. } => expr_width(flat, e),
         Expr::Replicate { count, e } => match const_eval(count) {
             Some(n) => n as usize * expr_width(flat, e),
             None => 64,

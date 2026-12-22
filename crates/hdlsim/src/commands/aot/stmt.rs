@@ -400,6 +400,7 @@ impl Codegen<'_> {
             Expr::Sel { e, msb, lsb } => self.gen_sel(e, msb, lsb),
             Expr::Idx { e, i } => self.gen_idx(e, i),
             Expr::Replicate { count, e } => self.gen_replicate(count, e),
+            Expr::Stream { e, slice } => self.gen_stream(e, *slice),
             _ => return format!("0{ty}"),
         };
         format!("({code})")
