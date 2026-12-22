@@ -334,6 +334,13 @@ impl Codegen<'_> {
             .unwrap_or(0)
     }
 
+    /// Total storage width of a signal: element width × depth for
+    /// memories, plain width otherwise. The flat `self.sig[sid]` slot
+    /// holds this many bits.
+    pub fn sig_total_width(&self, sid: u32) -> usize {
+        super::const_mem::mem_flat_width(self.flat, sid)
+    }
+
     fn emit_struct(&mut self) {
         let n_sig = self.flat.signals.len();
         let n_proc = self.flat.procs.len();

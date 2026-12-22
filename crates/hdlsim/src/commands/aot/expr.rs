@@ -79,7 +79,7 @@ pub(super) fn lit_string(e: &Expr) -> Option<String> {
 
 pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
     match e {
-        Expr::Sig(sid) => flat.signals[*sid as usize].width,
+        Expr::Sig(sid) => super::const_mem::mem_flat_width(flat, *sid),
         Expr::Lit(v) => v.width(),
         Expr::Signed(e) => expr_width(flat, e),
         Expr::Un { e, .. } => expr_width(flat, e),
@@ -225,7 +225,13 @@ fn signed_result_width(op: BinOp, wl: usize, wr: usize) -> usize {
 }
 
 pub(super) fn max_design_width(flat: &Flat) -> usize {
-    let mut max = flat.signals.iter().map(|s| s.width).max().unwrap_or(1);
+    let mut max = flat
+        .signals
+        .iter()
+        .enumerate()
+        .map(|(i, _)| super::const_mem::mem_flat_width(flat, i as hdl_ir::SigId))
+        .max()
+        .unwrap_or(1);
     for a in &flat.assigns {
         max_expr_width(flat, &a.lhs, &mut max);
         max_expr_width(flat, &a.rhs, &mut max);

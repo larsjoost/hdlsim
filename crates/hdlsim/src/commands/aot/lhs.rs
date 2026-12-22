@@ -134,7 +134,7 @@ impl Codegen<'_> {
         pad: &str,
     ) {
         self.uses_dynamic_sel_write.set(true);
-        let width = self.flat.signals[sid as usize].width;
+        let width = self.sig_total_width(sid);
         let msb_code = self.gen_expr(msb);
         let lsb_code = self.gen_expr(lsb);
         if nba {
@@ -161,6 +161,12 @@ impl Codegen<'_> {
     }
 
     pub fn emit_assign_idx(&mut self, e: &Expr, i: &Expr, rhs_code: &str, nba: bool, pad: &str) {
+        if let Expr::Sig(sid) = e {
+            if super::const_mem::is_rw_mem(self.flat, *sid) {
+                self.emit_assign_mem_idx(*sid, i, rhs_code, nba, pad);
+                return;
+            }
+        }
         let Some(sid) = lhs_sig_id(&Expr::Idx {
             e: Box::new(e.clone()),
             i: Box::new(i.clone()),
@@ -176,6 +182,99 @@ impl Codegen<'_> {
         } else {
             self.emit_assign_idx_dynamic(sid, e, i, rhs_code, nba, pad);
         }
+    }
+
+    /// Element write on a read-write memory: read-modify-write of the
+    /// flat `self.sig[sid]` value. Element `k` (MSB-first) sits at bit
+    /// offset `(depth - 1 - k) * elem_width` with an `elem_width`-bit
+    /// mask.
+    fn emit_assign_mem_idx(&mut self, sid: u32, i: &Expr, rhs_code: &str, nba: bool, pad: &str) {
+        match self.const_eval(i) {
+            Some(idx) => self.emit_assign_mem_idx_const(sid, idx as usize, rhs_code, nba, pad),
+            None => self.emit_assign_mem_idx_dynamic(sid, i, rhs_code, nba, pad),
+        }
+    }
+
+    fn emit_assign_mem_idx_const(
+        &mut self,
+        sid: u32,
+        idx: usize,
+        rhs_code: &str,
+        nba: bool,
+        pad: &str,
+    ) {
+        let ty = self.ty;
+        let sig = &self.flat.signals[sid as usize];
+        let elem_w = sig.width.max(1);
+        let depth = sig.mem.unwrap_or(0).max(1);
+        if idx >= depth {
+            writeln!(self.out, "{pad}// mem idx out of range")
+                .expect("write to String is infallible");
+            return;
+        }
+        let mask = super::const_mem::mem_elem_mask(ty, elem_w);
+        let shift = (depth - 1 - idx) * elem_w;
+        let shifted_mask: u128 = if elem_w >= 128 {
+            u128::MAX
+        } else {
+            ((1u128 << elem_w) - 1) << shift
+        };
+        if nba {
+            self.emit_nba_read_old(sid, pad);
+            writeln!(
+                self.out,
+                "{pad}self.sig_nba[{sid}] = Some((old & !{shifted_mask}{ty}) | (({rhs_code} & {mask}) << {shift}));"
+            )
+            .expect("write to String is infallible");
+        } else {
+            self.emit_blocking_read_prev(sid, pad);
+            writeln!(
+                self.out,
+                "{pad}self.sig[{sid}] = (self.sig[{sid}] & !{shifted_mask}{ty}) | (({rhs_code} & {mask}) << {shift});"
+            )
+            .expect("write to String is infallible");
+        }
+    }
+
+    fn emit_assign_mem_idx_dynamic(
+        &mut self,
+        sid: u32,
+        i: &Expr,
+        rhs_code: &str,
+        nba: bool,
+        pad: &str,
+    ) {
+        let ty = self.ty;
+        let sig = &self.flat.signals[sid as usize];
+        let elem_w = sig.width.max(1);
+        let depth = sig.mem.unwrap_or(0).max(1);
+        let mask = super::const_mem::mem_elem_mask(ty, elem_w);
+        let idx_code = self.gen_expr(i);
+        let inner = format!("{pad}    ");
+        writeln!(self.out, "{pad}let midx: {ty} = {idx_code};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{pad}if midx < {depth}{ty} {{").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "{inner}let mshift: {ty} = ({depth}{ty} - 1 - midx) * {elem_w}{ty};"
+        )
+        .expect("write to String is infallible");
+        if nba {
+            self.emit_nba_read_old(sid, &inner);
+            writeln!(
+                self.out,
+                "{inner}self.sig_nba[{sid}] = Some((old & !(({mask}) << mshift)) | (({rhs_code} & {mask}) << mshift));"
+            )
+            .expect("write to String is infallible");
+        } else {
+            self.emit_blocking_read_prev(sid, &inner);
+            writeln!(
+                self.out,
+                "{inner}self.sig[{sid}] = (self.sig[{sid}] & !(({mask}) << mshift)) | (({rhs_code} & {mask}) << mshift);"
+            )
+            .expect("write to String is infallible");
+        }
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
     fn emit_assign_idx_const(
