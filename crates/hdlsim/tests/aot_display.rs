@@ -42,7 +42,7 @@ fn display_arguments_match_interpreter_through_aot() {
         (
             "multi.v",
             "aot_display_multi",
-            "A2a05\nB2aC05\nPASS display multi\n",
+            "A2a05\nB2aC05\n2a05\nD{a}2a\nPASS display multi\n",
         ),
         (
             "formats.v",

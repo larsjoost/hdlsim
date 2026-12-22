@@ -6,6 +6,8 @@ module aot_display_multi;
         $display("A", a, b);
         $write("B", a);
         $display("C", b);
+        $display(a, b);
+        $display("D{a}", a);
         $display("PASS display multi");
         $finish(1);
     end
