@@ -432,7 +432,9 @@ impl<'a> Lower<'a> {
         let mut assigns: Vec<AssignIr> = Vec::new();
         let mut offset = 0usize;
         for t in &targets {
+            self.lhs_ctx = true;
             let te = self.lower_expr(t, &self.consts.clone());
+            self.lhs_ctx = false;
             let tw = self.est_width_warn(&te, Some(t.span()));
             if offset + tw > rhs_w {
                 return None;

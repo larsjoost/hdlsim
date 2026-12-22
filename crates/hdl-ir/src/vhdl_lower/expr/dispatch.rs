@@ -18,6 +18,10 @@ impl<'a> Lower<'a> {
     /// alias families, and finally the plain call. Each family helper
     /// returns `None` when its name/arity guard does not hold, which
     /// reproduces the match's fall-through to the next arm.
+    // The call's span rides along for the unresolved-callee diagnostic
+    // (LRM 10.3 analysis error) — the lowered pieces it dispatches on
+    // carry no span of their own (same shape as `bind_shaped`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn dispatch_call(
         &mut self,
         base_id: Option<SigId>,
@@ -26,6 +30,7 @@ impl<'a> Lower<'a> {
         arg_nodes: &[SyntaxNode],
         named: &NamedArgs,
         env: &HashMap<String, Value>,
+        span: Span,
     ) -> Expr {
         // Indexed write/read of a signal: v(i) → Idx; multi-dimensional
         // v(i, j, …) → flat index ((i-lo0)*n1 + (j-lo1))*… via sig_dims.
@@ -79,7 +84,7 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.math_real_call(&fname, &args) {
             return ex;
         }
-        self.plain_call(fname, args, arg_nodes, named)
+        self.plain_call(span, fname, args, arg_nodes, named)
     }
 
     /// Bodiless `ieee.math_real` transcendentals (`sqrt`, `log`, `arctan`,

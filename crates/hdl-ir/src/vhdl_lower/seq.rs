@@ -87,7 +87,12 @@ impl<'a> Lower<'a> {
     ) -> Option<Stmt> {
         self.lower_cond_waveform(tail, &self.consts.clone())
             .map(|e| Stmt::Assign {
-                lhs: self.lower_expr(l, &self.consts.clone()),
+                lhs: {
+                    self.lhs_ctx = true;
+                    let lhs = self.lower_expr(l, &self.consts.clone());
+                    self.lhs_ctx = false;
+                    lhs
+                },
                 rhs: e,
                 nba,
             })
@@ -116,7 +121,12 @@ impl<'a> Lower<'a> {
             return Stmt::Null;
         }
         Stmt::Assign {
-            lhs: self.lower_expr(l, &self.consts.clone()),
+            lhs: {
+                self.lhs_ctx = true;
+                let e = self.lower_expr(l, &self.consts.clone());
+                self.lhs_ctx = false;
+                e
+            },
             rhs: self.lower_rhs(l, r, &self.consts.clone()),
             nba,
         }
@@ -181,7 +191,9 @@ impl<'a> Lower<'a> {
                 .filter(|e| !self.is_unaffected_val(&e.val))
                 .collect();
             if !elems.is_empty() {
+                self.lhs_ctx = true;
                 let lhs_e = self.lower_expr(l, &self.consts.clone());
+                self.lhs_ctx = false;
                 let mut stmts = Vec::new();
                 for e in &elems {
                     // The delay may be a runtime expression (evaluated at

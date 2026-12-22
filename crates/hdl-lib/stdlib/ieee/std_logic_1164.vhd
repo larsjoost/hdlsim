@@ -50,6 +50,14 @@ package std_logic_1164 is
     function to_bitvector       (s : std_logic_vector) return bit_vector;
     function to_x01             (s : std_ulogic) return std_ulogic;
 
+    -- X detection (IEEE 1076-1993): TRUE iff the scalar is 'X' or 'W', or
+    -- any element of the vector is 'X' or 'W'. Vendor RTL guards meta-
+    -- value-sensitive conditions with it (e.g. a BRAM clear FSM's
+    -- `... = NOT done_addr AND NOT IS_X(addr)`).
+    function is_x (s : std_ulogic) return boolean;
+    function is_x (s : std_ulogic_vector) return boolean;
+    function is_x (s : std_logic_vector) return boolean;
+
     -- VHDL-2019: unresolved vector types (base of resolved vector subtypes).
     type unresolved_unsigned is array (natural range <>) of std_ulogic;
     type unresolved_signed is array (natural range <>) of std_ulogic;
@@ -72,5 +80,28 @@ package body std_logic_1164 is
         end loop;
         return result;
     end function to_bitvector;
+
+    function is_x (s : std_ulogic) return boolean is
+    begin
+        return (s = 'X') or (s = 'W');
+    end function is_x;
+
+    function is_x (s : std_ulogic_vector) return boolean is
+        variable result : boolean := false;
+    begin
+        for i in s'range loop
+            result := result or ((s(i) = 'X') or (s(i) = 'W'));
+        end loop;
+        return result;
+    end function is_x;
+
+    function is_x (s : std_logic_vector) return boolean is
+        variable result : boolean := false;
+    begin
+        for i in s'range loop
+            result := result or ((s(i) = 'X') or (s(i) = 'W'));
+        end loop;
+        return result;
+    end function is_x;
 
 end package body std_logic_1164;

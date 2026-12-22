@@ -57,4 +57,14 @@ package std_logic_arith is
     function shift_left  (arg : signed; count : in natural) return signed;
     function shift_right (arg : signed; count : in natural) return signed;
 
+    -- Min/max (the Synopsys package's own extension, used by vendor RTL —
+    -- Vivado's std_logic_arith carries these): bodiless specs; calls
+    -- evaluate natively in the kernel's minimum/maximum evaluator.
+    function min (l, r : unsigned) return unsigned;
+    function max (l, r : unsigned) return unsigned;
+    function min (l, r : signed) return signed;
+    function max (l, r : signed) return signed;
+    function min (l, r : integer) return integer;
+    function max (l, r : integer) return integer;
+
 end package std_logic_arith;

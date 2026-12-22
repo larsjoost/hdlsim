@@ -260,6 +260,7 @@ impl<'a> Lower<'a> {
             cur_scope: String::new(),
             str_ctx: false,
             report_ctx: false,
+            lhs_ctx: false,
             expected_ret_ty: None,
             per_instance_names: std::collections::HashSet::new(),
             impure_fns: std::collections::HashSet::new(),

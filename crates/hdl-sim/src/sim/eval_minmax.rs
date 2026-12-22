@@ -9,19 +9,19 @@ use hdl_ir::{Expr, ShapeBind};
 
 impl Simulator {
     /// Whether `bare` — the call designator with the unit qualifier already
-    /// split off — is the MINIMUM/MAXIMUM builtin, including the lowerer's
-    /// return-type suffix (`minimum#real`) on a resolved call site.
+    /// split off — is the MINIMUM/MAXIMUM builtin (VHDL-2008 std.standard
+    /// predefined, or std_logic_arith's MIN/MAX extension), including the
+    /// lowerer's return-type suffix (`minimum#real`) on a resolved call
+    /// site.
     pub(super) fn is_min_max_name(bare: &str) -> bool {
-        bare == "minimum"
-            || bare == "maximum"
-            || bare.starts_with("minimum#")
-            || bare.starts_with("maximum#")
+        let base = bare.split('#').next().unwrap_or(bare);
+        matches!(base, "minimum" | "maximum" | "min" | "max")
     }
 
-    /// The `minimum`/`maximum` system arm: a two-argument call. A bodied
-    /// user overload shadows the builtin (numeric_std's vector
-    /// MINIMUM/MAXIMUM; LRM 1076 §11.3 hides only the implicit declaration
-    /// with the same signature).
+    /// The `minimum`/`maximum`/`min`/`max` system arm: a two-argument call.
+    /// A bodied user overload shadows the builtin (numeric_std's vector
+    /// MINIMUM/MAXIMUM or a design's own MIN; LRM 1076 §11.3 hides only the
+    /// implicit declaration with the same signature).
     pub(super) fn eval_min_max_call(
         &self,
         name: &str,
@@ -33,7 +33,8 @@ impl Simulator {
             return self.run_func(fi, args, shapes, locals);
         }
         let bare = name.rsplit('\u{1f}').next().unwrap_or(name);
-        let want_max = bare.starts_with("maximum");
+        let base = bare.split('#').next().unwrap_or(bare);
+        let want_max = base == "maximum" || base == "max";
         self.eval_min_max(want_max, args, locals)
     }
 

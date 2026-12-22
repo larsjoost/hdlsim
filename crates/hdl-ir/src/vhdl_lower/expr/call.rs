@@ -183,7 +183,7 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.prot_self_call(&fname, &args) {
             return ex;
         }
-        self.dispatch_call(base_id, fname, args, &arg_nodes, named, env)
+        self.dispatch_call(base_id, fname, args, &arg_nodes, named, env, e.span())
     }
 
     /// Element-of-element reads over an array-of-arrays signal

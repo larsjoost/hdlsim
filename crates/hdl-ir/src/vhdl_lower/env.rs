@@ -358,6 +358,13 @@ pub(super) struct Lower<'a> {
     /// target), used to disambiguate overloads that differ only in return
     /// type (LRM 2.3/10.5). Set around RHS lowering, consulted by plain_call.
     pub(super) expected_ret_ty: Option<String>,
+    /// Assignment-target context: the expression being lowered is an
+    /// lvalue, so its call-shaped nodes are indexed chains (record fields,
+    /// element selects — `memory_v(row)(col).parity(i)`), never function
+    /// calls; the unknown-callee analysis error must not fire inside one
+    /// (the chain machinery resolves the shape). Set around target lowering
+    /// only — the target's INDEX expressions still lower as rvalues.
+    pub(super) lhs_ctx: bool,
     /// Enclosing function's return type is string-typed: `RETURN "0"` in a
     /// string-returning function is text, so the return expression lowers in
     /// the string context (set in `lower_fn_into_slots`, consulted by
