@@ -2,6 +2,7 @@
 
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
+use hdl_ir::internal_names::{FUNC_CONST_IDX, FUNC_NOW};
 use hdl_ir::value::BinOp;
 use hdl_ir::Expr;
 
@@ -53,7 +54,7 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
 }
 
 pub(super) fn is_current_time_call(name: &str, args: &[Expr]) -> bool {
-    args.is_empty() && matches!(name, "$now" | "time")
+    args.is_empty() && (name == FUNC_NOW || name == "time")
 }
 
 /// Decode a string literal (ASCII bytes packed MSB-first) to a String.
@@ -110,7 +111,7 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
             None => 64,
         },
         Expr::Call { name, args, .. } if is_current_time_call(name, args) => 64,
-        Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
+        Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             super::const_mem::const_idx_width(args)
         }
         _ => 64,
@@ -402,7 +403,7 @@ fn max_expr_width(flat: &Flat, e: &Expr, max: &mut usize) {
             max_expr_width(flat, e, max)
         }
         Expr::Resize { e, .. } => max_expr_width(flat, e, max),
-        Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
+        Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             if let Expr::Lit(v) = &args[0] {
                 *max = (*max).max(v.width().min(128));
             }

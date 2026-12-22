@@ -216,7 +216,7 @@ impl<'a> Lower<'a> {
     /// into the same word, so both are the current object).
     pub(super) fn this_expr(&self) -> Expr {
         Expr::Call {
-            name: "$this".to_string(),
+            name: crate::internal_names::FUNC_THIS.to_string(),
             args: vec![],
             shapes: Vec::new(),
         }

@@ -126,7 +126,7 @@ fn ce_builtin(
     // (`C_VERSION(0)`, `const_arr(i).field`) and record-internal array
     // reads lower to this call. Same semantics as the simulator's
     // eval_call arm.
-    if name == "$const_idx" && args.len() == 3 {
+    if name == crate::internal_names::FUNC_CONST_IDX && args.len() == 3 {
         return Some(ce_const_idx(
             &args[0], &args[1], &args[2], env, funcs, extras, slots,
         ));
@@ -135,7 +135,7 @@ fn ce_builtin(
     // integer result (positions are non-negative — a narrow enum's bits
     // must not sign-extend); 'val is identity (the lower site's Resize
     // applies the prefix type's width).
-    if name == "$pos" && args.len() == 1 {
+    if name == crate::internal_names::FUNC_POS && args.len() == 1 {
         return Some(
             ce_impl(&args[0], env, funcs, extras, slots).map(|v| match v.to_u64() {
                 Some(n) => Value::from_u64(32, n),
@@ -143,7 +143,7 @@ fn ce_builtin(
             }),
         );
     }
-    if name == "$val" && args.len() == 1 {
+    if name == crate::internal_names::FUNC_VAL && args.len() == 1 {
         return Some(ce_impl(&args[0], env, funcs, extras, slots));
     }
     None

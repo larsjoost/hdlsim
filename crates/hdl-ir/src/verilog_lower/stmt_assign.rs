@@ -189,7 +189,7 @@ impl<'a> Lower<'a> {
             .map(|k| self.lower_expr(&k, env))
             .unwrap_or_else(|| Expr::Lit(Value::from_u64(32, 0)));
         Some(Stmt::SysCall {
-            name: "$array_new".to_string(),
+            name: crate::internal_names::FUNC_ARRAY_NEW.to_string(),
             args: vec![self.lower_expr(l, env), size],
             shapes: Vec::new(),
         })

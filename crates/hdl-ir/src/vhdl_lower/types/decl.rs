@@ -251,7 +251,7 @@ impl<'a> Lower<'a> {
                     name: format!("$setf::{}::{}@{},{}", name, fn_, lsb, w),
                     args: vec![
                         Expr::Call {
-                            name: "$this".into(),
+                            name: crate::internal_names::FUNC_THIS.into(),
                             args: vec![],
                             shapes: Vec::new(),
                         },

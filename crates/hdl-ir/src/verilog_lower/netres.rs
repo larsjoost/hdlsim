@@ -27,9 +27,9 @@ impl NetKind {
     /// is the merge default, not the function).
     pub(crate) fn resolve_fn(self) -> &'static str {
         match self {
-            NetKind::Wand => "$resolve_wand",
-            NetKind::Wor => "$resolve_wor",
-            _ => "$resolve_tri",
+            NetKind::Wand => crate::internal_names::FUNC_RESOLVE_WAND,
+            NetKind::Wor => crate::internal_names::FUNC_RESOLVE_WOR,
+            _ => crate::internal_names::FUNC_RESOLVE_TRI,
         }
     }
 

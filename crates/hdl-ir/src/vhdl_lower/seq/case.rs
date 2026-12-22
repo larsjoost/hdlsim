@@ -45,7 +45,7 @@ impl<'a> Lower<'a> {
             {
                 let asc = self.kw(&ik[i + 1]) == "to";
                 conds.push(Expr::Call {
-                    name: "$case_range".into(),
+                    name: crate::internal_names::FUNC_CASE_RANGE.into(),
                     args: vec![
                         self.lower_expr(k, &self.consts.clone()),
                         self.lower_expr(&ik[i + 2], &self.consts.clone()),

@@ -310,7 +310,7 @@ impl Simulator {
         locals: Option<&Vec<hdl_ir::value::Value>>,
     ) -> Option<bool> {
         if let Expr::Call { name, args, .. } = c {
-            if name == "$case_range" && args.len() == 3 {
+            if name == hdl_ir::internal_names::FUNC_CASE_RANGE && args.len() == 3 {
                 let lo = self.eval_expr(&args[0], locals);
                 let hi = self.eval_expr(&args[1], locals);
                 let asc = self.eval_expr(&args[2], locals).to_u64().unwrap_or(1) != 0;

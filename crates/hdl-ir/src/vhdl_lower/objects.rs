@@ -230,7 +230,7 @@ impl<'a> Lower<'a> {
             val.real = true;
         }
         let elem = Expr::Call {
-            name: "$const_idx".into(),
+            name: crate::internal_names::FUNC_CONST_IDX.into(),
             args: vec![
                 Expr::Lit(val),
                 flat,

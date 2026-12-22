@@ -267,7 +267,7 @@ impl<'a> Lower<'a> {
             return None;
         }
         let mut args2 = vec![Expr::Call {
-            name: "$this".into(),
+            name: crate::internal_names::FUNC_THIS.into(),
             args: vec![],
             shapes: Vec::new(),
         }];

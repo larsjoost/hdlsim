@@ -213,7 +213,7 @@ pub fn wrap_top(design: &mut hdl_ir::Design, top: &str) -> Result<(), String> {
     let (signals, conns) = wrap_port_signals(m);
     let wrapper = ModuleIr {
         index_enums: std::collections::HashMap::new(),
-        name: "__hdlsim_prove_top".to_string(),
+        name: hdl_ir::internal_names::PROVE_TOP_NAME.to_string(),
         params: Vec::new(),
         ports: Vec::new(),
         signals,
@@ -309,7 +309,7 @@ mod tests {
     fn prove_src(src: &str, top: &str, steps: usize) -> Result<ProveResult, String> {
         let mut design = lower_top(src, top);
         wrap_top(&mut design, top)?;
-        let flat = elaborate(&design, "__hdlsim_prove_top")
+        let flat = elaborate(&design, hdl_ir::internal_names::PROVE_TOP_NAME)
             .map_err(|e| format!("elaboration error: {}", e))?;
         prove(&flat, steps)
     }

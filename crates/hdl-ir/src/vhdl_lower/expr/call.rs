@@ -205,7 +205,8 @@ impl<'a> Lower<'a> {
         // the single-bit `Idx` fallback read one bit of the row word
         // (`C_TEST_VECTOR(1)(1)` of a natural-matrix constant read bit 1
         // of the row's first element).
-        if matches!(&cur, Expr::Call { name, .. } if name == "$const_idx") {
+        if matches!(&cur, Expr::Call { name, .. } if name == crate::internal_names::FUNC_CONST_IDX)
+        {
             return self.postfix_const_chain(cur, exprs, env);
         }
         // A shape-bound formal's element window (`g(k)(r, c)` on an
@@ -245,7 +246,7 @@ impl<'a> Lower<'a> {
             };
             let i = self.lower_expr(idx, env);
             out = Expr::Call {
-                name: "$const_idx".into(),
+                name: crate::internal_names::FUNC_CONST_IDX.into(),
                 args: vec![out, i, Expr::Lit(Value::from_u64(32, elem.max(1) as u64))],
                 shapes: Vec::new(),
             };
@@ -310,7 +311,7 @@ impl<'a> Lower<'a> {
             let pairs = lit_dim_pairs(&dims);
             let ord = self.fold_flat_args(&group, &pairs);
             out = Expr::Call {
-                name: "$const_idx".into(),
+                name: crate::internal_names::FUNC_CONST_IDX.into(),
                 args: vec![out, ord, Expr::Lit(Value::from_u64(32, elem.max(1) as u64))],
                 shapes: Vec::new(),
             };
@@ -367,7 +368,7 @@ impl<'a> Lower<'a> {
             };
             let i = self.lower_expr(idx, env);
             out = Expr::Call {
-                name: "$const_idx".into(),
+                name: crate::internal_names::FUNC_CONST_IDX.into(),
                 args: vec![out, i, Expr::Lit(Value::from_u64(32, elem.max(1) as u64))],
                 shapes: Vec::new(),
             };
@@ -472,7 +473,7 @@ impl<'a> Lower<'a> {
             };
             let i = self.lower_expr(idx, env);
             out = Expr::Call {
-                name: "$const_idx".into(),
+                name: crate::internal_names::FUNC_CONST_IDX.into(),
                 args: vec![out, i, Expr::Lit(Value::from_u64(32, elem.max(1) as u64))],
                 shapes: Vec::new(),
             };
@@ -543,7 +544,7 @@ impl<'a> Lower<'a> {
                 return Some(cur);
             };
             cur = Expr::Call {
-                name: "$const_idx".into(),
+                name: crate::internal_names::FUNC_CONST_IDX.into(),
                 args: vec![cur, idx, Expr::Lit(Value::from_u64(32, elem.max(1) as u64))],
                 shapes: Vec::new(),
             };

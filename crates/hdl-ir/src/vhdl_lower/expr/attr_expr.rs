@@ -279,7 +279,7 @@ impl<'a> Lower<'a> {
             .unwrap_or_else(|| Expr::Lit(Value::from_u64(64, 0)));
         let sig = self.sig_id(bn).unwrap_or(0);
         Expr::Call {
-            name: "$delayed".into(),
+            name: crate::internal_names::FUNC_DELAYED.into(),
             args: vec![Expr::Sig(sig), t],
             shapes: Vec::new(),
         }
@@ -391,7 +391,7 @@ impl<'a> Lower<'a> {
                 .map(|(_, k)| self.lower_expr(k, env));
             let t = arg.unwrap_or_else(|| Expr::Lit(Value::from_u64(64, 0)));
             return Some(Expr::Call {
-                name: "$delayed".into(),
+                name: crate::internal_names::FUNC_DELAYED.into(),
                 args: vec![Expr::Sig(sig), t],
                 shapes: Vec::new(),
             });

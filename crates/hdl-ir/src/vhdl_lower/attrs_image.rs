@@ -53,7 +53,7 @@ impl<'a> Lower<'a> {
         // it to a dedicated builtin so only the attribute changes spelling.
         if prefix.eq_ignore_ascii_case("real") {
             return Expr::Call {
-                name: "$real_image".into(),
+                name: crate::internal_names::FUNC_REAL_IMAGE.into(),
                 args: vec![e],
                 shapes: Vec::new(),
             };

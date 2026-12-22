@@ -100,3 +100,67 @@ pub const FUNC_DELAYED: &str = "$delayed";
 
 /// `$this` — protected-type self reference.
 pub const FUNC_THIS: &str = "$this";
+
+/// `$finish` / `$stop` — simulation control.
+pub const FUNC_FINISH: &str = "$finish";
+pub const FUNC_STOP: &str = "$stop";
+
+/// `$random` — random value generation.
+pub const FUNC_RANDOM: &str = "$random";
+
+/// `$case_range` — case range check (AOT casefold).
+pub const FUNC_CASE_RANGE: &str = "$case_range";
+
+/// `$array_new` — array construction.
+pub const FUNC_ARRAY_NEW: &str = "$array_new";
+
+/// `$resolve_wand` / `$resolve_wor` / `$resolve_tri` — resolution functions.
+pub const FUNC_RESOLVE_WAND: &str = "$resolve_wand";
+pub const FUNC_RESOLVE_WOR: &str = "$resolve_wor";
+pub const FUNC_RESOLVE_TRI: &str = "$resolve_tri";
+
+/// `$textio_file_open` — file open.
+pub const FUNC_TEXTIO_FILE_OPEN: &str = "$textio_file_open";
+/// `$textio_file_close` — file close.
+pub const FUNC_TEXTIO_FILE_CLOSE: &str = "$textio_file_close";
+/// `$textio_read` — read from file.
+pub const FUNC_TEXTIO_READ: &str = "$textio_read";
+/// `$textio_readline` — read line from file.
+pub const FUNC_TEXTIO_READLINE: &str = "$textio_readline";
+/// `$textio_write` — write to file.
+pub const FUNC_TEXTIO_WRITE: &str = "$textio_write";
+/// `$textio_writeline` — write line to file.
+pub const FUNC_TEXTIO_WRITELINE: &str = "$textio_writeline";
+
+// ─── `$` namespace prefixes (used with `strip_prefix`/`starts_with`) ───
+
+/// `$mathreal::` — math real function namespace.
+pub const NS_MATHREAL: &str = "$mathreal::";
+/// `$method::` — protected type method call.
+pub const NS_METHOD: &str = "$method::";
+/// `$getf::` — protected type field getter.
+pub const NS_GETF: &str = "$getf::";
+/// `$setf::` — protected type field setter.
+pub const NS_SETF: &str = "$setf::";
+/// `$randomize::` — randomize method call.
+pub const NS_RANDOMIZE: &str = "$randomize::";
+/// `$callmethod::` — dynamic method call.
+pub const NS_CALLMETHOD: &str = "$callmethod::";
+/// `$new::` — object construction.
+pub const NS_NEW: &str = "$new::";
+
+/// `$array_` — array method namespace prefix (push_back, pop_front, etc.).
+pub const NS_ARRAY: &str = "$array_";
+
+// ─── Intra-crate internal names ───
+
+/// Top module name used for formal proof (BMC) elaboration.
+///
+/// Used by: `hdlsim/src/commands/prove.rs`, `hdl-sim/src/bmc.rs`.
+pub const PROVE_TOP_NAME: &str = "__hdlsim_prove_top";
+
+/// AOT internal syscall for repeat-loop counter load.
+///
+/// Used by: `hdlsim/src/commands/aot/control.rs`,
+/// `hdlsim/src/commands/aot/stmt.rs`.
+pub const AOT_REPEAT_LOAD: &str = "__repeat_load";

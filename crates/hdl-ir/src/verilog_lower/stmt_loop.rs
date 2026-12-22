@@ -221,7 +221,7 @@ fn foreach_bound(multi: bool, dims: Option<&[(i64, i64)]>, k: usize, arr: &Expr)
             .unwrap_or_else(|| Expr::Lit(Value::from_u64(32, 1)))
     } else {
         Expr::Call {
-            name: "$array_size".to_string(),
+            name: crate::internal_names::FUNC_ARRAY_SIZE.to_string(),
             args: vec![arr.clone()],
             shapes: Vec::new(),
         }
