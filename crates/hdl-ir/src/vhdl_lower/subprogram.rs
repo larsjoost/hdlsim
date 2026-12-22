@@ -7,11 +7,13 @@
 mod dyn_width;
 mod header;
 mod slot_records;
+mod uplevel;
 
 use header::SubprogramHeader;
 
 use super::slots::{FnLocalDecls, FnSpace};
 use super::*;
+use crate::ir::{LocalRealRanges, RealRanges};
 
 impl<'a> Lower<'a> {
     /// Lower an architecture-level function declaration to FuncIr. The body is
@@ -94,6 +96,7 @@ impl<'a> Lower<'a> {
             classes: vec![FormalClass::Constant; nargs],
             locals: Vec::new(),
             dyn_locals: Vec::new(),
+            uplevel: Vec::new(),
             body: Stmt::Null,
             hidden: Vec::new(),
         })
@@ -180,10 +183,15 @@ impl<'a> Lower<'a> {
     }
 
     /// Lower a subprogram's declarative part: pre-register nested
-    /// subprogram stubs, walk the declarative items in textual order (each
-    /// may reference the ones before it — parameters, types, constants,
-    /// locals), map record-typed locals, then lower the nested subprogram
-    /// bodies over their stubs.
+    /// subprogram stubs (so constant initializers can reference them —
+    /// `constant r : string := f;`), walk the declarative items in textual
+    /// order (each may reference the ones before it — parameters, types,
+    /// constants, locals; nested function declarations lower last, now
+    /// that all outer slots are visible), map record-typed locals, then
+    /// lower the nested subprogram bodies over their stubs. The
+    /// record-map pass walks all slots and drops stale entries at every
+    /// untyped slot id, so the formals mapped in `install_fn_slots` must
+    /// stay typed in `fd.local_types` before this runs.
     fn lower_fn_declarative_items(
         &mut self,
         decl_nodes: &[SyntaxNode],
@@ -234,17 +242,17 @@ impl<'a> Lower<'a> {
         ret_mark: &Option<SyntaxNode>,
         stmt_nodes: &[SyntaxNode],
         fd: &mut FnLocalDecls,
-    ) -> Stmt {
+    ) -> (Stmt, Vec<(SigId, SigId)>) {
         let saved_ret_str = self.fn_ret_str;
         self.fn_ret_str = ret_mark.as_ref().is_some_and(|tm| self.string_typed(tm));
-        let body = self.lower_fn_body(
+        let (body, uplevel) = self.lower_fn_body(
             stmt_nodes,
             &fd.slots,
             &mut fd.locals,
             std::mem::take(&mut fd.pending_const_inits),
         );
         self.fn_ret_str = saved_ret_str;
-        body
+        (body, uplevel)
     }
 
     fn lower_fn_body(
@@ -253,9 +261,14 @@ impl<'a> Lower<'a> {
         slots: &[(String, usize)],
         locals: &mut Vec<SignalIr>,
         pending_const_inits: Vec<(SigId, Expr)>,
-    ) -> Stmt {
+    ) -> (Stmt, Vec<(SigId, SigId)>) {
         self.extra_base = slots.len();
         self.extra_signals.clear();
+        // Pre-pass the body for uplevel references (see `capture_uplevel`):
+        // shadow slots for enclosing objects whose flat ids collide with
+        // the frame are allocated first, so the body's statement-region
+        // extras (for-loop counters) continue after them.
+        let uplevel = self.capture_uplevel(stmt_nodes, slots.len());
         let body = if stmt_nodes.len() == 1 {
             self.lower_seq_stmt(&stmt_nodes[0])
         } else {
@@ -279,7 +292,7 @@ impl<'a> Lower<'a> {
             locals.push(sig);
         }
         self.extra_base = 0;
-        body
+        (body, uplevel)
     }
 
     /// Width for an unconstrained vector/string return type mark (`return
@@ -367,18 +380,9 @@ impl<'a> Lower<'a> {
         // Locals whose constraint depends on subprogram formals — const-eval
         // re-folds their widths per call (see `FuncIr.dyn_locals`).
         let mut fd = FnLocalDecls::new(slots, hidden_sigs);
-        // Pre-register nested subprograms so constant initializers in the
-        // declarative part can reference them (`constant r : string := f;`);
-        // real bodies are lowered after the loop and overwrite the stubs.
-        // Declarative items in textual order: each may reference the ones
-        // before it (parameters, types, constants, locals). Nested function
-        // declarations lower last, now that all outer slots are visible.
-        // The record-map pass walks all slots and drops stale entries at
-        // every untyped slot id, so the formals mapped in `install_fn_slots`
-        // must stay typed here too.
         fd.local_types.extend(arg_types.iter().cloned());
         self.lower_fn_declarative_items(decl_nodes, nested_fns, &mut fd);
-        let body = self.lower_fn_body_in_ret_ctx(ret_mark, stmt_nodes, &mut fd);
+        let (body, uplevel) = self.lower_fn_body_in_ret_ctx(ret_mark, stmt_nodes, &mut fd);
         self.names = self.names_stack.pop().unwrap_or_default();
         self.fn_scope -= 1;
         let wspan = ret_mark
@@ -392,11 +396,8 @@ impl<'a> Lower<'a> {
         guard.restore(self);
         // Per-formal real-field ranges while the type registry is still
         // installed (slots carry no type metadata at runtime).
-        let arg_real_ranges = self.formals_real_ranges(&args);
-        let mut local_real_ranges = fd.local_real_ranges.clone();
-        if let Some(rr) = self.ret_slot_real_ranges(&ret_ty, ret_width) {
-            local_real_ranges.insert(0, rr);
-        }
+        let (arg_real_ranges, local_real_ranges) =
+            self.subprogram_real_ranges(&args, &fd, &ret_ty, ret_width);
         FuncIr {
             name,
             ret_width: ret_width.max(1),
@@ -409,9 +410,30 @@ impl<'a> Lower<'a> {
             classes,
             locals: fd.locals,
             dyn_locals: fd.dyn_locals,
+            uplevel,
             body,
             hidden,
         }
+    }
+
+    /// Per-formal and per-local real-field ranges while the type registry
+    /// is still installed (slots carry no type metadata at runtime): a
+    /// `real` formal's slot carries the IEEE-754 marker, a record with
+    /// real fields its per-field word spans, and a real return type's
+    /// slot 0 the matching span (registered on the local side, slot 0).
+    fn subprogram_real_ranges(
+        &self,
+        args: &[(String, usize, String)],
+        fd: &FnLocalDecls,
+        ret_ty: &str,
+        ret_width: usize,
+    ) -> (RealRanges, LocalRealRanges) {
+        let arg_real_ranges = self.formals_real_ranges(args);
+        let mut local_real_ranges = fd.local_real_ranges.clone();
+        if let Some(rr) = self.ret_slot_real_ranges(ret_ty, ret_width) {
+            local_real_ranges.insert(0, rr);
+        }
+        (arg_real_ranges, local_real_ranges)
     }
 
     /// Real-field bit ranges of a formal's declared type mark: record

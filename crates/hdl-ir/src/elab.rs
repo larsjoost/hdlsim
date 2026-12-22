@@ -142,6 +142,9 @@ pub struct FlatFunc {
     pub hidden: Vec<FormalShape>,
     /// Locals whose constraint reads formals (`string(1 to size)`): the recorded bit-width expressions, re-folded per call by the kernel and by const-eval (see [`FuncIr::dyn_locals`], which this carries).
     pub dyn_locals: Vec<(SigId, Expr)>,
+    /// Uplevel references in the body: (shadow slot id, enclosing flat id), carried from [`FuncIr::uplevel`]. The kernel seeds the shadow cells from the flat objects at call time and forwards writes back.
+    #[serde(default)]
+    pub uplevel: Vec<(SigId, SigId)>,
     /// Shared handle: the kernel can execute a body while mutably borrowing
     /// the simulator (procedure calls re-enter), and cloning stays cheap.
     #[serde(serialize_with = "serde_arc::stmt")]

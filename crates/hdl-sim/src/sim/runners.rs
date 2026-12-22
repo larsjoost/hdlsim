@@ -7,7 +7,7 @@
 //! Child module of `sim` so it can read the kernel's private fields, the
 //! same pattern as `sim/ckpt.rs`.
 
-use super::local_slot::{assign_local_slot, target_root};
+use super::local_slot::{assign_local_slot, target_root, uplevel_mirror};
 use super::nba_merge::NbaTxn;
 use super::value_util::{eq_strict, lhs_sig, truthy};
 use super::{Control, Ev, Simulator};
@@ -70,6 +70,11 @@ impl<'a> FnRunner<'a> {
             Stmt::If { cond, then, els } => self.exec_if(cond, then, els.as_deref()),
             Stmt::Assign { lhs, rhs, .. } => {
                 let v = self.sim.eval_expr(rhs, Some(self.locals));
+                // An uplevel shadow write stays in the frame cell here:
+                // `FnRunner` holds `&Simulator` (function bodies execute
+                // without flat-state mutation — the kernel's purity model),
+                // so the flat mirror is unavailable; procedures mirror at
+                // their write sites.
                 assign_local_slot(self.sim, self.locals, lhs, v);
             }
             Stmt::Case {
@@ -512,7 +517,21 @@ impl<'a> ProcRunner<'a> {
         };
         if let Some(Expr::Sig(s)) = base {
             if (*s as usize) < self.locals.len() {
-                assign_local_slot(self.sim, self.locals, lhs, v);
+                // An uplevel shadow targets an enclosing scope's object (see
+                // `FuncIr::uplevel`): same rule as the locals-stack path —
+                // the NBA schedules on the flat object (cell untouched),
+                // the variable write mirrors the cell immediately.
+                let mirror = uplevel_mirror(self.sim, *s);
+                if nba {
+                    if let Some(real) = mirror {
+                        self.sim.stmt_assign_nba(&Expr::Sig(real), rhs, v);
+                        return;
+                    }
+                }
+                assign_local_slot(self.sim, self.locals, lhs, v.clone());
+                if let Some(real) = mirror {
+                    self.sim.assign_to(&Expr::Sig(real), v, None);
+                }
                 return;
             }
         }

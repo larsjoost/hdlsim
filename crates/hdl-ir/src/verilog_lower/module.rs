@@ -541,6 +541,7 @@ impl<'a> Lower<'a> {
                     classes: vec![FormalClass::Constant; m.args.len()],
                     locals: m.locals.clone(),
                     dyn_locals: Vec::new(),
+                    uplevel: Vec::new(),
                     body: m.body.clone(),
                     hidden: Vec::new(),
                 })

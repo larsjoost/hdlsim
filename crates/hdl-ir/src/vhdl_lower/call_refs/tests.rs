@@ -37,6 +37,7 @@ fn fn_ir(name: &str, calls: &[&str], suspends: bool) -> FuncIr {
         classes: vec![FormalClass::Constant; calls.len()],
         locals: Vec::new(),
         dyn_locals: Vec::new(),
+        uplevel: Vec::new(),
         hidden: Vec::new(),
         body: Stmt::Block(body),
     }

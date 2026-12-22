@@ -41,6 +41,7 @@ fn func(name: &str, arity: usize, body: Stmt) -> FlatFunc {
         classes: vec![hdl_ir::FormalClass::Constant; arity],
         hidden: Vec::new(),
         dyn_locals: Vec::new(),
+        uplevel: Vec::new(),
         body: Arc::new(body),
     }
 }

@@ -2,7 +2,7 @@
   "cognitive_complexity": {},
   "module_lines": {
     "crates/hdl-sim/src/sim.rs": 615,
-    "crates/hdl-sim/src/sim/stmt_exec.rs": 709,
+    "crates/hdl-sim/src/sim/stmt_exec.rs": 686,
     "crates/hdl-syntax/src/verilog/parser.rs": 740,
     "crates/hdlsim/src/commands/lsp.rs": 650,
     "crates/hdlsim/src/commands/run.rs": 609,
