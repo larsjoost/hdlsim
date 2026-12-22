@@ -1,0 +1,103 @@
+//! AOT display and write formatting regression coverage.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_display")
+        .join(file);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+    command.arg("--no-cache").arg("run");
+    if aot {
+        command.arg("--aot");
+    }
+    command
+        .args(["--top", top, "--max-wall", "30s"])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs")
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn assert_output(output: &Output, expected: &str) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains(expected) && !text(output).contains("FAIL"),
+        "fixture failed\n{}",
+        text(output)
+    );
+}
+
+#[test]
+fn display_arguments_match_interpreter_through_aot() {
+    for (file, top, expected) in [
+        (
+            "multi.v",
+            "aot_display_multi",
+            "A2a05\nB2aC05\n2a05\nD{a}2a\nPASS display multi\n",
+        ),
+        (
+            "formats.v",
+            "aot_display_formats",
+            "hex=05 dec=5 bin=00000101 oct=x05 char=A str=Hi time=10000\n\
+             unknown=%q trailing05\n\
+             widths=x5 x0000000000000005 x5 x000000000000000000005 dec=5\n\
+             missing=\n\
+             PASS display formats\n",
+        ),
+    ] {
+        let interpreted = run_fixture(file, top, false);
+        let compiled = run_fixture(file, top, true);
+        assert_output(&interpreted, expected);
+        assert_output(&compiled, expected);
+        let stderr = String::from_utf8_lossy(&compiled.stderr);
+        assert!(
+            stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
+            "fixture {file} must execute through AOT\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn unsupported_display_forms_use_interpreter_fallback() {
+    for (file, top, expected, diagnostic) in [
+        (
+            "unsupported_real.v",
+            "aot_display_unsupported",
+            "PASS display unsupported fallback",
+            "display format '%f'",
+        ),
+        (
+            "unsupported_string.v",
+            "aot_display_string_fallback",
+            "PASS display string fallback",
+            "display string argument",
+        ),
+        (
+            "unsupported_wide.v",
+            "aot_display_wide_fallback",
+            "PASS display wide fallback",
+            "display argument width",
+        ),
+    ] {
+        let interpreted = run_fixture(file, top, false);
+        let compiled = run_fixture(file, top, true);
+        assert_output(&interpreted, expected);
+        assert_output(&compiled, expected);
+        let stderr = String::from_utf8_lossy(&compiled.stderr);
+        assert!(
+            stderr.contains(diagnostic)
+                && stderr.contains("falling back to interpreter")
+                && !stderr.contains("AOT run"),
+            "fixture {file} must fall back explicitly\n{stderr}"
+        );
+    }
+}

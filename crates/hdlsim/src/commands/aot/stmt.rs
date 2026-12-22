@@ -191,16 +191,14 @@ impl Codegen<'_> {
 
     fn emit_syscall(&mut self, name: &str, args: &[Expr], pad: &str) {
         match name {
-            "finish" | "stop" | "$env_finish" => {
-                writeln!(self.out, "{pad}self.finished = true;")
-                    .expect("write to String is infallible");
-                writeln!(self.out, "{pad}return;").expect("write to String is infallible");
-            }
+            "finish" | "stop" => self.emit_finish(pad),
+            "$env_finish" => self.emit_env_finish(args, pad),
             "assert" => self.emit_assert(args, pad),
             "report" => self.emit_report(args, pad),
             "display" => self.emit_display(args, false, true, pad),
             "write" => self.emit_display(args, false, false, pad),
-            "error" | "fatal" => {
+            "error" => self.emit_display(args, true, true, pad),
+            "fatal" => {
                 self.emit_display(args, true, true, pad);
                 writeln!(self.out, "{pad}self.exit_code = 1;")
                     .expect("write to String is infallible");
@@ -212,6 +210,23 @@ impl Codegen<'_> {
             "__repeat_load" => self.emit_repeat_load(args, pad),
             _ => {}
         }
+    }
+
+    fn emit_finish(&mut self, pad: &str) {
+        writeln!(self.out, "{pad}self.finished = true;").expect("write to String is infallible");
+        writeln!(self.out, "{pad}return;").expect("write to String is infallible");
+    }
+
+    fn emit_env_finish(&mut self, args: &[Expr], pad: &str) {
+        if let Some(status) = args.first() {
+            let status = self.gen_expr(status);
+            writeln!(
+                self.out,
+                "{pad}self.exit_code = ((({status}) as u32) as i32) & 0xFF;"
+            )
+            .expect("write to String is infallible");
+        }
+        self.emit_finish(pad);
     }
 
     /// Emit a VHDL assert: fires when the condition is definitely false.
@@ -318,46 +333,6 @@ impl Codegen<'_> {
         writeln!(self.out, "{pad}self.repeat_counts[{idx}] = {count_code};")
             .expect("write to String is infallible");
     }
-    /// Emit a $display/$write/$error call. Prints raw u64 values space-separated.
-    fn emit_display(&mut self, args: &[Expr], is_error: bool, newline: bool, pad: &str) {
-        let macro_name = match (is_error, newline) {
-            (true, true) => "eprintln",
-            (true, false) => "eprint",
-            (false, true) => "println",
-            (false, false) => "print",
-        };
-        if let Some((rust_fmt, arg_offset)) = super::fmt::detect_format(args) {
-            let parts: Vec<String> = args[arg_offset..]
-                .iter()
-                .map(|a| self.gen_expr(a))
-                .collect();
-            if parts.is_empty() {
-                writeln!(self.out, "{pad}{macro_name}!(\"{rust_fmt}\");")
-                    .expect("write to String is infallible");
-            } else {
-                writeln!(
-                    self.out,
-                    "{pad}{macro_name}!(\"{rust_fmt}\", {});",
-                    parts.join(", ")
-                )
-                .expect("write to String is infallible");
-            }
-            return;
-        }
-        // No format string: print args space-separated.
-        let parts: Vec<String> = args.iter().map(|a| self.gen_expr(a)).collect();
-        if parts.is_empty() {
-            writeln!(self.out, "{pad}{macro_name}!(\"\");").expect("write to String is infallible");
-        } else {
-            writeln!(
-                self.out,
-                "{pad}{macro_name}!(\"{{}}\", {});",
-                parts.join(", ")
-            )
-            .expect("write to String is infallible");
-        }
-    }
-
     /// Evaluate a constant expression to a u128 value. Returns None if
     /// the expression is not compile-time constant.
     pub fn const_eval(&self, e: &Expr) -> Option<u128> {

@@ -19,6 +19,7 @@ mod codegen;
 mod const_abs;
 mod const_pow;
 mod control;
+mod display;
 mod expr;
 mod fmt;
 mod lhs;

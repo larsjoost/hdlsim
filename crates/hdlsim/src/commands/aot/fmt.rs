@@ -30,25 +30,42 @@ pub fn string_of(v: &Value) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Parse a Verilog format string into Rust format string + arg count.
-/// Returns the Rust format string and the number of args consumed.
-pub fn parse_format(fmt: &str) -> (String, usize) {
-    let mut rust = String::new();
-    let mut arg_count = 0;
+#[derive(Clone, Copy)]
+pub(super) enum FormatArg {
+    Hex,
+    Decimal,
+    Binary,
+    Octal,
+    Char,
+    String,
+    Time,
+}
+
+pub(super) enum FormatPart {
+    Literal(String),
+    Arg(FormatArg),
+}
+
+pub(super) fn format_parts(args: &[Expr]) -> Result<(Vec<FormatPart>, usize), String> {
+    let Some(Expr::Lit(v)) = args.first() else {
+        return Ok((Vec::new(), 0));
+    };
+    parse_format(&string_of(v)).map(|parts| (parts, 1))
+}
+
+fn parse_format(fmt: &str) -> Result<Vec<FormatPart>, String> {
+    let mut parts = Vec::new();
     let mut chars = fmt.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '%' {
-            skip_modifiers(&mut chars);
-            let spec = chars.next().unwrap_or('%');
-            emit_spec(spec, &mut rust, &mut arg_count);
-        } else if c == '{' || c == '}' {
-            rust.push(c);
-            rust.push(c);
-        } else {
-            rust.push(c);
+        if c != '%' {
+            parts.push(FormatPart::Literal(c.to_string()));
+            continue;
         }
+        skip_modifiers(&mut chars);
+        let spec = chars.next().unwrap_or('\n');
+        parts.push(format_spec(spec)?);
     }
-    (rust, arg_count)
+    Ok(parts)
 }
 
 /// Skip flags/width modifiers after '%': %0d, %5h, %-10s …
@@ -58,53 +75,22 @@ fn skip_modifiers(chars: &mut std::iter::Peekable<std::str::Chars>) {
     }
 }
 
-/// Emit the Rust format fragment for one Verilog format specifier.
-fn emit_spec(spec: char, rust: &mut String, arg_count: &mut usize) {
-    match spec {
-        '%' => rust.push('%'),
-        'h' | 'x' => {
-            rust.push_str("{:x}");
-            *arg_count += 1;
+fn format_spec(spec: char) -> Result<FormatPart, String> {
+    let arg = match spec {
+        '%' => return Ok(FormatPart::Literal("%".into())),
+        'h' | 'x' => FormatArg::Hex,
+        'd' => FormatArg::Decimal,
+        'b' => FormatArg::Binary,
+        'o' => FormatArg::Octal,
+        'c' => FormatArg::Char,
+        's' => FormatArg::String,
+        't' => FormatArg::Time,
+        'f' | 'e' | 'g' | 'm' | 'v' => {
+            return Err(format!("display format '%{spec}'"));
         }
-        'd' | 'c' | 's' | 't' => {
-            rust.push_str("{}");
-            *arg_count += 1;
-        }
-        'b' => {
-            rust.push_str("{:b}");
-            *arg_count += 1;
-        }
-        'o' => {
-            rust.push_str("{:o}");
-            *arg_count += 1;
-        }
-        other => {
-            rust.push('%');
-            rust.push(other);
-        }
-    }
-}
-
-/// Check if the first arg is a format string literal and return the
-/// parsed (rust_format, arg_offset) if so.
-pub fn detect_format(args: &[Expr]) -> Option<(String, usize)> {
-    let Some(Expr::Lit(v)) = args.first() else {
-        return None;
+        other => return Ok(FormatPart::Literal(format!("%{other}"))),
     };
-    let text = string_of(v);
-    // Heuristic: it's a format string if it contains '%' or there are
-    // more args beyond the first.
-    if text.contains('%') || args.len() > 1 {
-        let (rust_fmt, _count) = parse_format(&text);
-        Some((rust_fmt, 1))
-    } else {
-        // Single string literal with no % — print it directly.
-        Some((escape_braces(&text), 1))
-    }
-}
-
-fn escape_braces(s: &str) -> String {
-    s.replace('{', "{{").replace('}', "}}")
+    Ok(FormatPart::Arg(arg))
 }
 
 pub(super) fn dynamic_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
@@ -127,6 +113,36 @@ pub(super) fn dynamic_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
         _ => return None,
     };
     (width > 0 && width % 8 == 0 && width <= 128).then_some(width)
+}
+
+pub(super) fn check_display(flat: &Flat, args: &[Expr]) -> Result<(), String> {
+    let (parts, offset) = format_parts(args)?;
+    for e in &args[offset..] {
+        if super::expr::expr_width(flat, e) > 128 {
+            return Err("display argument width".into());
+        }
+    }
+    let mut argi = offset;
+    for part in parts {
+        let FormatPart::Arg(kind) = part else {
+            continue;
+        };
+        let index = argi;
+        argi += 1;
+        let Some(e) = args.get(index) else {
+            continue;
+        };
+        match kind {
+            FormatArg::String if dynamic_string_width(flat, e).is_none() => {
+                return Err("display string argument".into());
+            }
+            FormatArg::Time if flat.time_precision_fs == 0 => {
+                return Err("display time precision".into());
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 impl Codegen<'_> {

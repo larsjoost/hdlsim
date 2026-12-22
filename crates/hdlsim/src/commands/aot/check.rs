@@ -131,8 +131,10 @@ fn check_wait_until(
 
 fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     match name {
-        "display" | "write" | "finish" | "error" | "fatal" | "warning" | "info" | "stop"
-        | "$env_finish" => {}
+        "display" | "write" | "error" | "fatal" | "warning" | "info" => {
+            super::fmt::check_display(flat, args)?;
+        }
+        "finish" | "stop" | "$env_finish" => {}
         "assert" => check_assert(flat, args)?,
         "report" => check_report(flat, args)?,
         _ => return Err(format!("syscall '{name}'")),
