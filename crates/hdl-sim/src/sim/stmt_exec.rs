@@ -699,29 +699,6 @@ impl Simulator {
         }
     }
 
-    /// Concretize a call target: the shape binds' lo/asc evaluate now
-    /// (they index the target), the arguments recurse.
-    fn concretize_call(&mut self, name: &str, args: &[Expr], shapes: &[ShapeBind]) -> Expr {
-        Expr::Call {
-            name: name.to_string(),
-            args: args.iter().map(|a| self.concretize_target(a)).collect(),
-            shapes: shapes
-                .iter()
-                .map(|b| ShapeBind {
-                    formal: b.formal,
-                    lo: self.concretize_target(&b.lo),
-                    asc: self.concretize_target(&b.asc),
-                    dims: b
-                        .dims
-                        .iter()
-                        .map(|(lo, n)| (self.concretize_target(lo), self.concretize_target(n)))
-                        .collect(),
-                    ty: b.ty.clone(),
-                })
-                .collect(),
-        }
-    }
-
     pub(super) fn nba_apply_later(&mut self, lhs: Expr, v: Value) {
         // Part-select/concat/memory NBA: wrap as a synthetic one-shot assign
         // executed in the NBA region via a synthetic process-less path. Phase 1:

@@ -8,7 +8,7 @@
 use super::value_util::clamp_slice_bounds;
 use super::Simulator;
 use hdl_ir::elab::FlatSigId;
-use hdl_ir::{BinOp, Expr, UnOp, Value};
+use hdl_ir::{BinOp, Expr, ShapeBind, UnOp, Value};
 
 /// Which operands of a binary op are context-determined (re-extended to the
 /// assignment context width) vs self-determined (LRM 11.6, Table 11-21):
@@ -84,6 +84,55 @@ impl Simulator {
 
     // ---- assignment targets -------------------------------------------------------------
 
+    fn assign_base_value(&self, sig: FlatSigId) -> Value {
+        if self.flat.signals[sig as usize].res_fn.is_some() {
+            self.proc_driver[sig as usize]
+                .clone()
+                .unwrap_or_else(|| self.vals[sig as usize].clone())
+        } else {
+            self.vals[sig as usize].clone()
+        }
+    }
+
+    /// Concretize a call target: the shape binds' lo/asc and a `$const_idx`
+    /// index/width evaluate now (they index the target), other arguments recurse.
+    pub(super) fn concretize_call(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        shapes: &[ShapeBind],
+    ) -> Expr {
+        let args = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if name == "$const_idx" && i > 0 {
+                    Expr::Lit(self.eval_expr(a, None))
+                } else {
+                    self.concretize_target(a)
+                }
+            })
+            .collect();
+        Expr::Call {
+            name: name.to_string(),
+            args,
+            shapes: shapes
+                .iter()
+                .map(|b| ShapeBind {
+                    formal: b.formal,
+                    lo: self.concretize_target(&b.lo),
+                    asc: self.concretize_target(&b.asc),
+                    dims: b
+                        .dims
+                        .iter()
+                        .map(|(lo, n)| (self.concretize_target(lo), self.concretize_target(n)))
+                        .collect(),
+                    ty: b.ty.clone(),
+                })
+                .collect(),
+        }
+    }
+
     /// Assign `v` to the target of `lhs`. Returns true if a signal changed.
     pub(super) fn assign_to(&mut self, lhs: &Expr, v: Value, locals: Option<&Vec<Value>>) -> bool {
         // The `lhs` tree is not always flat-owned: the fixpoint clones it per
@@ -155,9 +204,9 @@ impl Simulator {
                     Expr::Sig(s) => *s as FlatSigId,
                     _ => return false,
                 };
-                let mut cur = self.vals[sig as usize].clone();
+                let mut cur = self.assign_base_value(sig);
                 cur.set_bit(a as usize, v.bit(0));
-                self.set_sig(sig, cur)
+                self.apply_whole_assign(sig, cur)
             }
         }
     }
@@ -277,12 +326,12 @@ impl Simulator {
         if self.is_mem[sig as usize] {
             return self.assign_slice_mem(sig as usize, msb, lsb, v);
         }
-        let mut cur = self.vals[sig as usize].clone();
+        let mut cur = self.assign_base_value(sig);
         let v = v.resize(msb - lsb + 1);
         for j in 0..=(msb - lsb) {
             cur.set_bit(lsb + j, v.bit(j));
         }
-        self.set_sig(sig, cur)
+        self.apply_whole_assign(sig, cur)
     }
 
     /// The mem-backed arm of [`Self::assign_slice`]: build the image from

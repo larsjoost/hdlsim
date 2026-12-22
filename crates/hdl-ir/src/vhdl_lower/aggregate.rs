@@ -93,11 +93,12 @@ impl<'a> Lower<'a> {
         if lhs.kind() != SyntaxKind::Name {
             return None;
         }
-        let name = self.text(lhs);
-        let base = name.split('.').next().unwrap_or("").to_ascii_lowercase();
-        let id = self.sig_id(&base)?;
-        let tn = self.sig_rec.get(&id)?;
-        let out = self.record_fields_of_type(tn);
+        let name = self.text(lhs).to_ascii_lowercase();
+        let mut segs = name.split('.');
+        let base = segs.next()?;
+        let path: Vec<&str> = segs.collect();
+        let tn = self.record_type_at_path(base, &path)?;
+        let out = self.record_fields_of_type(&tn);
         if out.is_empty() {
             None
         } else {
