@@ -1,0 +1,140 @@
+//! VHDL matching-equality validation and masked comparison emission.
+
+use super::codegen::Codegen;
+use hdl_ir::elab::Flat;
+use hdl_ir::value::{BinOp, V0, V1, VDASH};
+use hdl_ir::{Expr, Value};
+
+pub(super) fn check_eq(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
+    if let (Expr::Lit(a), Expr::Lit(b)) = (l, r) {
+        return if a.real || b.real {
+            Err("matching equality on real literals".into())
+        } else {
+            Ok(())
+        };
+    }
+    let Expr::Lit(choice) = r else {
+        return Err("matching equality runtime choice".into());
+    };
+    if choice.real {
+        return Err("matching equality on a real choice".into());
+    }
+    if !supported_choice(choice) {
+        return Err("matching equality metavalue choice".into());
+    }
+    let left_width = super::expr::expr_width(flat, l).max(1);
+    if left_width > choice.width() && choice.has_meta() {
+        return Err("narrow matching equality choice".into());
+    }
+    if left_width.max(choice.width()) > 128 {
+        return Err("wide matching equality".into());
+    }
+    if contains_meta(flat, l) {
+        return Err("matching equality metavalue operand".into());
+    }
+    Ok(())
+}
+
+pub(super) fn check_bin(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
+    check_eq(flat, l, r)?;
+    super::check::check_expr(flat, l)?;
+    super::check::check_expr(flat, r)
+}
+
+pub(super) fn check_const(op: BinOp) -> Result<(), String> {
+    if matches!(
+        op,
+        BinOp::EqM | BinOp::NeM | BinOp::LtM | BinOp::LeM | BinOp::GtM | BinOp::GeM
+    ) {
+        Err("matching operator in constant index/count".into())
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn check_const_bin(op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
+    check_const(op)?;
+    super::check::check_const_expr(l)?;
+    super::check::check_const_expr(r)
+}
+
+fn supported_choice(value: &Value) -> bool {
+    (0..value.width()).all(|i| matches!(value.bit(i), V0 | V1 | VDASH))
+}
+
+fn contains_meta(flat: &Flat, e: &Expr) -> bool {
+    match e {
+        Expr::Lit(v) => v.has_meta(),
+        Expr::Sig(sig) => flat
+            .signals
+            .get(*sig as usize)
+            .and_then(|s| s.init.as_ref())
+            .is_some_and(Value::has_meta),
+        Expr::Un { e, .. }
+        | Expr::Signed(e)
+        | Expr::Stream { e, .. }
+        | Expr::Rising(e)
+        | Expr::Falling(e)
+        | Expr::Prev(e)
+        | Expr::ToInt(e)
+        | Expr::ToString { e, .. }
+        | Expr::Resize { e, .. } => contains_meta(flat, e),
+        Expr::Bin { l, r, .. } => contains_meta(flat, l) || contains_meta(flat, r),
+        Expr::Cond { c, t, e } => {
+            contains_meta(flat, c) || contains_meta(flat, t) || contains_meta(flat, e)
+        }
+        Expr::Concat(parts) | Expr::Call { args: parts, .. } => {
+            parts.iter().any(|p| contains_meta(flat, p))
+        }
+        Expr::Sel { e, msb, lsb } => {
+            contains_meta(flat, e) || contains_meta(flat, msb) || contains_meta(flat, lsb)
+        }
+        Expr::Idx { e, i } => contains_meta(flat, e) || contains_meta(flat, i),
+        Expr::Replicate { count, e } => contains_meta(flat, count) || contains_meta(flat, e),
+        _ => false,
+    }
+}
+
+impl Codegen<'_> {
+    pub(super) fn gen_matching_eq(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        let ty = self.ty;
+        if let (Expr::Lit(a), Expr::Lit(b)) = (l, r) {
+            let equal = a.matches_case(b);
+            let result = if op == BinOp::NeM { !equal } else { equal };
+            return format!("{}{ty}", u128::from(result));
+        }
+        let Expr::Lit(choice) = r else {
+            unreachable!("matching equality choice rejected by check_caps")
+        };
+        let width = self.expr_width(l).max(1).max(choice.width()).max(1);
+        let (value, care) = literal_mask(choice, width);
+        let signed = super::check::expr_signed(self.flat, l);
+        let left = self.gen_resize(l, width, signed);
+        let xor = format!("(({left}) ^ {value}{ty})");
+        let masked = format!("(({xor}) & {care}{ty})");
+        let cmp = if op == BinOp::NeM { "!=" } else { "==" };
+        format!("{ty}::from(({masked}) {cmp} 0{ty})")
+    }
+}
+
+fn literal_mask(choice: &Value, width: usize) -> (u128, u128) {
+    let mut value = 0u128;
+    let mut care = 0u128;
+    for i in 0..width {
+        let bit = if i < choice.width() {
+            choice.bit(i)
+        } else {
+            V0
+        };
+        match bit {
+            VDASH => {}
+            V0 => care |= 1u128 << i,
+            V1 => {
+                value |= 1u128 << i;
+                care |= 1u128 << i;
+            }
+            _ => unreachable!("matching equality metavalue rejected by check_caps"),
+        }
+    }
+    (value, care)
+}

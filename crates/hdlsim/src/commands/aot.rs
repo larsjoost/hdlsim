@@ -25,6 +25,7 @@ mod display;
 mod expr;
 mod fmt;
 mod lhs;
+mod matching;
 mod normalize;
 mod process;
 mod runloop;
