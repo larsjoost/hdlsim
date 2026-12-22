@@ -8,7 +8,7 @@
 use super::value_util::clamp_slice_bounds;
 use super::Simulator;
 use hdl_ir::elab::FlatSigId;
-use hdl_ir::{BinOp, Expr, UnOp, Value};
+use hdl_ir::{BinOp, Expr, ShapeBind, UnOp, Value};
 
 /// Which operands of a binary op are context-determined (re-extended to the
 /// assignment context width) vs self-determined (LRM 11.6, Table 11-21):
@@ -91,6 +91,45 @@ impl Simulator {
                 .unwrap_or_else(|| self.vals[sig as usize].clone())
         } else {
             self.vals[sig as usize].clone()
+        }
+    }
+
+    /// Concretize a call target: the shape binds' lo/asc and a `$const_idx`
+    /// index/width evaluate now (they index the target), other arguments recurse.
+    pub(super) fn concretize_call(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        shapes: &[ShapeBind],
+    ) -> Expr {
+        let args = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if name == "$const_idx" && i > 0 {
+                    Expr::Lit(self.eval_expr(a, None))
+                } else {
+                    self.concretize_target(a)
+                }
+            })
+            .collect();
+        Expr::Call {
+            name: name.to_string(),
+            args,
+            shapes: shapes
+                .iter()
+                .map(|b| ShapeBind {
+                    formal: b.formal,
+                    lo: self.concretize_target(&b.lo),
+                    asc: self.concretize_target(&b.asc),
+                    dims: b
+                        .dims
+                        .iter()
+                        .map(|(lo, n)| (self.concretize_target(lo), self.concretize_target(n)))
+                        .collect(),
+                    ty: b.ty.clone(),
+                })
+                .collect(),
         }
     }
 
