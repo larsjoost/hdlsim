@@ -448,12 +448,7 @@ fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
                     || super::expr::const_eval(lsb).is_none())
             {
                 check_expr(flat, msb)?;
-                check_expr(flat, lsb)?;
-                if super::select::select_width(flat, e, msb, lsb).is_some() {
-                    Ok(())
-                } else {
-                    Err("non-constant select width".into())
-                }
+                check_expr(flat, lsb)
             } else {
                 check_const_expr(msb)?;
                 check_const_expr(lsb)
