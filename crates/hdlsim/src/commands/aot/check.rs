@@ -276,12 +276,6 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
     if op == BinOp::Sar && super::expr::expr_width(flat, l) > 128 {
         return Err("wide arithmetic shift".into());
     }
-    if matches!(op, BinOp::Rol | BinOp::Ror)
-        && super::expr::expr_width(flat, l) > 64
-        && (expr_signed(flat, l) || expr_signed(flat, r))
-    {
-        return Err("wide rotate".into());
-    }
     check_binop(op)?;
     if expr_signed(flat, l) || expr_signed(flat, r) {
         check_signed_binop(op)?;
