@@ -32,12 +32,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         .iter()
         .any(|proc| super::check::has_wait_until(&proc.body));
     let wait_iff = flat.procs.iter().any(|proc| has_wait_iff_stmt(&proc.body));
-    let edge_iff = wait_iff
-        || flat.procs.iter().any(|proc| match &proc.sens {
-            hdl_ir::Sens::List(edges) => edges.iter().any(|e| e.iff.is_some()),
-            _ => false,
-        });
-    let clock = if edge_iff { None } else { detect_clock(flat) };
+    let clock = detect_clock_checked(flat, wait_iff);
     let mut cg = Codegen {
         flat,
         out: String::new(),
@@ -57,9 +52,26 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         uses_dynamic_sel_write: std::cell::Cell::new(false),
         uses_stream: std::cell::Cell::new(false),
         const_mems: super::const_mem::collect_const_mems(flat),
+        wide_sigs: super::wide::collect_wide(flat),
     };
     cg.gen(top_name);
     Ok(cg.out)
+}
+
+/// Detect the design clock, returning None when any wait or edge
+/// carries an `iff` qualifier (qualified edges need the event-driven
+/// run loop, not the clock-driven one).
+fn detect_clock_checked(flat: &Flat, wait_iff: bool) -> Option<ClockInfo> {
+    let edge_iff = wait_iff
+        || flat.procs.iter().any(|proc| match &proc.sens {
+            hdl_ir::Sens::List(edges) => edges.iter().any(|e| e.iff.is_some()),
+            _ => false,
+        });
+    if edge_iff {
+        None
+    } else {
+        detect_clock(flat)
+    }
 }
 
 /// Compute the maximum number of edges in any single Wait statement
@@ -181,6 +193,9 @@ pub struct Codegen<'a> {
     /// as plain Rust arrays initialized once at construction:
     /// (sig_id, field_name, depth, elem_width).
     pub const_mems: Vec<(hdl_ir::SigId, String, usize, usize)>,
+    /// Wide signals (>128 bits, non-const-mem) stored as chunked
+    /// `Vec<u64>` in `self.wide`. The wide index is the position here.
+    pub wide_sigs: Vec<super::wide::WideSignal>,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.
@@ -243,6 +258,7 @@ impl Codegen<'_> {
         self.emit_dynamic_sel_helper();
         self.emit_dynamic_sel_write_helper();
         self.emit_stream_helper();
+        self.emit_wide_helpers();
         self.emit_main();
     }
 
@@ -327,7 +343,8 @@ impl Codegen<'_> {
     }
 
     pub fn sig_init(&self, i: usize) -> u128 {
-        if super::const_mem::is_const_mem(self.flat, i as hdl_ir::SigId) {
+        let sid = i as hdl_ir::SigId;
+        if super::const_mem::is_const_mem(self.flat, sid) || super::wide::is_wide(self.flat, sid) {
             return 0;
         }
         self.flat.signals[i]
@@ -335,6 +352,11 @@ impl Codegen<'_> {
             .as_ref()
             .map(value_to_u128)
             .unwrap_or(0)
+    }
+
+    /// Wide index of a signal, if it uses chunked wide storage.
+    pub fn wide_index(&self, sid: hdl_ir::SigId) -> Option<usize> {
+        self.wide_sigs.iter().position(|w| w.sid == sid)
     }
 
     /// Total storage width of a signal: element width × depth for
@@ -418,6 +440,9 @@ impl Codegen<'_> {
         writeln!(self.out, "    repeat_counts: [{ty}; {n_repeats}],")
             .expect("write to String is infallible");
         self.emit_const_mem_fields();
+        if !self.wide_sigs.is_empty() {
+            writeln!(self.out, "    wide: Vec<Vec<u64>>,").expect("write to String is infallible");
+        }
         writeln!(self.out, "    finished: bool,").expect("write to String is infallible");
         writeln!(self.out, "    exit_code: i32,").expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
@@ -481,6 +506,7 @@ impl Codegen<'_> {
         writeln!(self.out, "            repeat_counts: [0; {n_repeats}],")
             .expect("write to String is infallible");
         self.emit_const_mem_ctor();
+        self.emit_wide_ctor();
         writeln!(self.out, "            finished: false,").expect("write to String is infallible");
         writeln!(self.out, "            exit_code: 0,").expect("write to String is infallible");
         writeln!(self.out, "        }}").expect("write to String is infallible");

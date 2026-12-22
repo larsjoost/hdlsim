@@ -352,7 +352,12 @@ impl Codegen<'_> {
         // only to the first token of the inner expression.
         let code = match e {
             Expr::Lit(v) => return format!("{}{ty}", super::codegen::value_to_u128(v)),
-            Expr::Sig(sid) => return format!("self.sig[{sid}]"),
+            Expr::Sig(sid) => {
+                if super::wide::is_wide(self.flat, *sid) {
+                    return format!("0{ty}");
+                }
+                return format!("self.sig[{sid}]");
+            }
             Expr::SigAttr { sig, attr } => return self.gen_sig_attr(*sig, attr),
             Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => {
                 return format!("self.time as {ty}");
@@ -412,6 +417,14 @@ impl Codegen<'_> {
 
     fn gen_sel(&self, e: &Expr, msb: &Expr, lsb: &Expr) -> String {
         let ty = self.ty;
+        if let Expr::Sig(sid) = e {
+            if let Some(widx) = self.wide_index(*sid) {
+                if let (Some(m), Some(l)) = (self.const_eval(msb), self.const_eval(lsb)) {
+                    let width = m - l + 1;
+                    return format!("self.wide_read({widx}, {l}, {width})");
+                }
+            }
+        }
         let inner = self.gen_expr(e);
         match (self.const_eval(msb), self.const_eval(lsb)) {
             (Some(m), Some(l)) => {

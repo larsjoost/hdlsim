@@ -110,5 +110,29 @@ fn mask(width: usize) -> u128 {
     (1u128 << width) - 1
 }
 
+/// True if the expression tree contains an `Abs` unary operator
+/// anywhere. Used by check_caps to reject nested/inexact constant abs.
+pub(super) fn contains_abs(e: &Expr) -> bool {
+    match e {
+        Expr::Un { op: UnOp::Abs, .. } => true,
+        Expr::Un { e, .. }
+        | Expr::Signed(e)
+        | Expr::Stream { e, .. }
+        | Expr::Rising(e)
+        | Expr::Falling(e)
+        | Expr::Prev(e)
+        | Expr::ToInt(e)
+        | Expr::ToString { e, .. }
+        | Expr::Resize { e, .. } => contains_abs(e),
+        Expr::Bin { l, r, .. } => contains_abs(l) || contains_abs(r),
+        Expr::Cond { c, t, e } => contains_abs(c) || contains_abs(t) || contains_abs(e),
+        Expr::Concat(parts) | Expr::Call { args: parts, .. } => parts.iter().any(contains_abs),
+        Expr::Sel { e, msb, lsb } => contains_abs(e) || contains_abs(msb) || contains_abs(lsb),
+        Expr::Idx { e, i } => contains_abs(e) || contains_abs(i),
+        Expr::Replicate { count, e } => contains_abs(count) || contains_abs(e),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -87,6 +87,17 @@ impl Codegen<'_> {
     ) {
         let ty = self.ty;
         if let Expr::Sig(sid) = e {
+            if let Some(widx) = self.wide_index(*sid) {
+                if let (Some(m), Some(l)) = (self.const_eval(msb), self.const_eval(lsb)) {
+                    let width = m - l + 1;
+                    writeln!(
+                        self.out,
+                        "{pad}self.wide_write({widx}, {l}, {width}, {rhs_code});"
+                    )
+                    .expect("write to String is infallible");
+                    return;
+                }
+            }
             if self.const_eval(msb).is_none() || self.const_eval(lsb).is_none() {
                 self.emit_assign_sel_dynamic(*sid, msb, lsb, rhs_code, nba, pad);
                 return;
@@ -162,6 +173,16 @@ impl Codegen<'_> {
 
     pub fn emit_assign_idx(&mut self, e: &Expr, i: &Expr, rhs_code: &str, nba: bool, pad: &str) {
         if let Expr::Sig(sid) = e {
+            if let Some(widx) = self.wide_index(*sid) {
+                if let Some(idx) = self.const_eval(i) {
+                    writeln!(
+                        self.out,
+                        "{pad}self.wide_write({widx}, {idx}, 1, {rhs_code});"
+                    )
+                    .expect("write to String is infallible");
+                    return;
+                }
+            }
             if super::const_mem::is_rw_mem(self.flat, *sid) {
                 self.emit_assign_mem_idx(*sid, i, rhs_code, nba, pad);
                 return;
@@ -374,6 +395,11 @@ impl Codegen<'_> {
     pub fn emit_assign_expr_str(&mut self, lhs: &Expr, rhs_code: &str, nba: bool, pad: &str) {
         match lhs {
             Expr::Sig(sid) => {
+                if self.wide_index(*sid).is_some() {
+                    writeln!(self.out, "{pad}// unsupported wide signal write")
+                        .expect("write to String is infallible");
+                    return;
+                }
                 if nba {
                     writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({rhs_code});")
                         .expect("write to String is infallible");
@@ -397,6 +423,11 @@ impl Codegen<'_> {
     }
 
     fn emit_nba_read_old(&mut self, sid: u32, pad: &str) {
+        if self.wide_index(sid).is_some() {
+            writeln!(self.out, "{pad}let old = 0{};", self.ty)
+                .expect("write to String is infallible");
+            return;
+        }
         writeln!(
             self.out,
             "{pad}let old = self.sig_nba[{sid}].unwrap_or(self.sig[{sid}]);"
@@ -405,6 +436,9 @@ impl Codegen<'_> {
     }
 
     fn emit_blocking_read_prev(&mut self, sid: u32, pad: &str) {
+        if self.wide_index(sid).is_some() {
+            return;
+        }
         writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
             .expect("write to String is infallible");
     }
