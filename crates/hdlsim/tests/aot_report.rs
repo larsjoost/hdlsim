@@ -141,6 +141,28 @@ fn dynamic_assert_message_executes_through_aot() {
 }
 
 #[test]
+fn resized_literal_assert_message_executes_through_aot() {
+    let interpreted = run_fixture("assert_literal_resize.vhd", "assert_literal_resize", false);
+    let compiled = run_fixture("assert_literal_resize.vhd", "assert_literal_resize", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains("literal"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_err.contains("assertion failed: literal")
+            && compiled_out.contains("PASS assert literal resize"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "resized literal assert message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
 fn unsupported_dynamic_assert_message_uses_interpreter_fallback() {
     let interpreted = run_fixture("assert_dynamic_concat.vhd", "assert_dynamic_concat", false);
     let compiled = run_fixture("assert_dynamic_concat.vhd", "assert_dynamic_concat", true);
