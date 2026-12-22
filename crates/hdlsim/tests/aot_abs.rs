@@ -24,13 +24,25 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "abs_constant.vhd",
         "abs_constant",
         "PASS abs constant fallback",
-        "constant abs",
+        "inexact constant abs",
+    ),
+    (
+        "abs_constant_nested.vhd",
+        "abs_constant_nested",
+        "PASS abs constant nested fallback",
+        "nested constant abs",
     ),
     (
         "abs_lhs.vhd",
         "abs_lhs",
         "PASS abs lhs fallback",
-        "abs in lhs",
+        "inexact abs in lhs",
+    ),
+    (
+        "abs_lhs_nested.vhd",
+        "abs_lhs_nested",
+        "PASS abs lhs nested fallback",
+        "inexact abs in lhs",
     ),
 ];
 

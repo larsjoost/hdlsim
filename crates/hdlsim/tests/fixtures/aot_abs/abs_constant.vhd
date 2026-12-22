@@ -10,8 +10,8 @@ begin
   begin
     i := 7;
     case i is
-      when abs 7 => null;
-      when others => assert false report "FAIL constant abs" severity failure;
+      when abs(0 - 7) => null;
+      when others => assert false report "FAIL ambiguous constant abs" severity failure;
     end case;
     report "PASS abs constant fallback";
     finish;
