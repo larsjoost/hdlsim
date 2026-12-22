@@ -227,6 +227,7 @@ fn inst_merge_parts(
         pkg.functions.extend(part.functions);
         pkg.uses.extend(part.uses);
         pkg.attr_decls.extend(part.attr_decls);
+        pkg.alias_names.extend(part.alias_names);
         pkg.rec_field_tys.extend(part.rec_field_tys);
         pkg.rec_field_dims.extend(part.rec_field_dims);
         pkg.prot_tys.extend(part.prot_tys);

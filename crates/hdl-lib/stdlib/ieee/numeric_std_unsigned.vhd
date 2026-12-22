@@ -9,4 +9,5 @@ package numeric_std_unsigned is
 
   function to_slv (arg : unsigned) return std_logic_vector;
   function to_slv (arg : signed) return std_logic_vector;
+  function to_std_logic_vector (arg : unsigned; size : natural) return std_logic_vector;
 end package numeric_std_unsigned;

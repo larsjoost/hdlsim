@@ -198,6 +198,7 @@ impl<'a> Lower<'a> {
         args: Vec<Expr>,
         arg_nodes: &[SyntaxNode],
         named: &NamedArgs,
+        callee_indexed: bool,
     ) -> Expr {
         // No visible declaration for the callee: LRM 10.3 makes the call
         // unresolvable — an analysis error, not a silently-unknown value
@@ -206,15 +207,31 @@ impl<'a> Lower<'a> {
         // without a visible declaration (the to_string family, endfile,
         // the system RNG, time reads, VHDL-2008 minimum/maximum) stay
         // legal; everything else must resolve through a visible subprogram.
-        // Two shape gaps keep the pre-guard behavior: an EMPTY designator
+        // Shape gaps keep the pre-guard behavior: an EMPTY designator
         // (attribute-call forms whose callee is not in the Name position —
-        // `m'range(2)`) is not an LRM unknown-identifier case, and an
-        // lvalue context (`lhs_ctx`) means the node is an indexed chain
-        // component (a record field with an index suffix), resolved by the
-        // chain machinery, never a function call.
+        // `m'range(2)`) is not an LRM unknown-identifier case; an lvalue
+        // context (`lhs_ctx`) means the node is an indexed chain component
+        // (a record field with an index suffix), resolved by the chain
+        // machinery, never a function call; a protected-type body lowers
+        // unresolved names to placeholders by design (see
+        // `prot_or_pkg_placeholder`), so the error must not fire inside
+        // one; an alias declaration is itself a visible declaration — an
+        // aliased name (declared here in `aliases` or exported by a use'd
+        // package in `pkg_aliases`) is not an unknown identifier; and a
+        // package-level signal or shared variable (`pkg_sig_types`) used
+        // with index syntax (`shared_flag_array(i)`) is an indexed object
+        // read, never a function call; and a composite callee name
+        // (`callee_indexed` — `c(1).t(0)`, `min.x((0))`) is an indexed chain
+        // whose last segment is a field/index component, resolved by the
+        // chain machinery, never a function designator.
         if !self.lhs_ctx
+            && !callee_indexed
             && !fname.is_empty()
+            && self.prot_body_ctx.is_none()
             && self.func_cands(&fname).is_none()
+            && !self.aliases.contains_key(&fname)
+            && !self.pkg_aliases.contains(&fname)
+            && !self.pkg_sig_types.contains_key(&fname)
             && !is_kernel_resolvable_call(&fname)
         {
             self.err(span, format!("unknown function '{fname}'"));

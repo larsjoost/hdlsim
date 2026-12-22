@@ -39,6 +39,10 @@ static IEEE_UNITS: &[(&str, &str)] = &[
         "std_logic_textio",
         include_str!("../../stdlib/ieee/std_logic_textio.vhd"),
     ),
+    (
+        "std_logic_misc",
+        include_str!("../../stdlib/ieee/std_logic_misc.vhd"),
+    ),
     ("fixed_pkg", include_str!("../../stdlib/ieee/fixed_pkg.vhd")),
     ("float_pkg", include_str!("../../stdlib/ieee/float_pkg.vhd")),
     (

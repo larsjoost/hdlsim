@@ -420,3 +420,115 @@ fn invalid_generate_range_and_literal_base_do_not_panic() {
         );
     }
 }
+
+#[test]
+fn undefined_call_in_protected_body_is_placeholder_not_error() {
+    // The unknown-callee analysis error (LRM 10.3) must not fire inside a
+    // protected-type body: unresolved names there lower to placeholders by
+    // design (prot_or_pkg_placeholder) — state variables are handle fields
+    // and access-type state does not lower, so the call-shaped reads of
+    // `CovStructPtr(ID)` shape are not function calls.
+    let diags = lower_src("package p is\n  type pt is protected\n    impure function get return integer;\n  end protected;\nend package;\npackage body p is\n  type pt is protected body\n    variable v : integer := 0;\n    impure function get return integer is\n    begin\n      return undefined_inner_fn(v) + v;\n    end function;\n  end protected body;\nend package body;\n");
+    assert_no_errors(&diags);
+}
+
+#[test]
+fn undefined_call_in_process_is_still_an_analysis_error() {
+    // Counter-check for the protected-body/alias/attribute exemptions: a
+    // bare call whose name is declared nowhere, in a fully-lowered context,
+    // must still fail analysis naming the identifier.
+    let diags = lower_src("entity top is end entity;\narchitecture rtl of top is\nbegin\n  process\n    variable r : boolean;\n  begin\n    r := totally_undefined_fn(3);\n    wait;\n  end process;\nend architecture;\n");
+    let errs: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert!(
+        errs.iter()
+            .any(|d| d.message.contains("totally_undefined_fn")),
+        "expected an unknown-function error naming the identifier, got {:?}",
+        errs.iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn unhandled_attribute_call_with_name_arg_is_not_unknown_function() {
+    // `mode_t'value(K)`: 'value has no lower_attr_callee route, so the call
+    // falls through with the attribute as callee — the argument Name `K` is
+    // not the callee and must not be reported as an unknown function (the
+    // same empty-designator shape as `m'range(2)` with a literal argument).
+    let diags = lower_src("package p is\n  type mode_t is (AT_LEAST, REMAIN);\nend package;\nuse work.p.all;\nentity top is end entity;\narchitecture rtl of top is\n  constant K : integer := 1;\n  constant m : mode_t := mode_t'value(K);\nbegin\n  process begin\n    wait;\n  end process;\nend architecture;\n");
+    assert_no_errors(&diags);
+}
+
+#[test]
+fn package_function_alias_call_in_using_file_is_not_unknown_function() {
+    // `alias fmt_alias is fmt[integer return string];` in a package header:
+    // an alias is a visible declaration (LRM 6.6), so a call to it in a
+    // file that `use`s the package is not an unknown-identifier error. The
+    // per-file `aliases` table does not cross files; the name travels via
+    // PackageIr::alias_names into the using file's pkg_aliases set.
+    let mut db = SourceDb::new();
+    let id1 = db.add_file("p.vhd".to_string(), "package p is\n  function fmt(x : integer) return string;\n  alias fmt_alias is fmt[integer return string];\nend package;\npackage body p is\n  function fmt(x : integer) return string is\n  begin\n    return \"n\";\n  end function;\nend package body;\n".to_string()).unwrap();
+    let parsed1 = hdl_syntax::vhdl::parser::parse_file(id1, db.file(id1));
+    let mut diags = Vec::new();
+    let mut pkgs: HashMap<String, std::rc::Rc<PackageIr>> = HashMap::new();
+    let lowered = lower_file(
+        id1,
+        &parsed1.root,
+        &db,
+        &mut diags,
+        1_000_000,
+        &HashMap::new(),
+        &std::rc::Rc::new(HashMap::new()),
+        &HashMap::new(),
+    );
+    for p in lowered.packages {
+        // Mirror the design-level spec+body merge (hdl-lib pkgmerge): the
+        // header and body arrive as separate entries and their alias_names
+        // extend, so a header-declared alias survives the body's arrival.
+        let key = p.name.to_ascii_lowercase();
+        match pkgs.entry(key) {
+            std::collections::hash_map::Entry::Occupied(mut e) => {
+                let existing = std::rc::Rc::make_mut(e.get_mut());
+                existing.alias_names.extend(p.alias_names.iter().cloned());
+            }
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(std::rc::Rc::new(p));
+            }
+        }
+    }
+    let id2 = db.add_file("top.vhd".to_string(), "use work.p.all;\nentity top is end entity;\narchitecture rtl of top is\nbegin\n  process\n    variable r : string(1 to 4);\n  begin\n    r := fmt_alias(3);\n    wait;\n  end process;\nend architecture;\n".to_string()).unwrap();
+    let parsed2 = hdl_syntax::vhdl::parser::parse_file(id2, db.file(id2));
+    let _ = lower_file(
+        id2,
+        &parsed2.root,
+        &db,
+        &mut diags,
+        1_000_000,
+        &pkgs,
+        &pkg_funcs_from(&pkgs),
+        &HashMap::new(),
+    );
+    assert_no_errors(&diags);
+}
+
+#[test]
+fn indexed_chain_callee_is_not_an_unknown_function() {
+    // `c(1).t(0)` / `sig(1).t(0)`: index a record array, select a field,
+    // index the field. The callee name carries a parenthesized component,
+    // so its last segment (`t`) is a field/index component owned by the
+    // chain machinery — never a function designator — and the unknown-
+    // callee error must not fire on it (same rationale as `lhs_ctx`).
+    let diags = lower_src("entity top is end entity;\narchitecture rtl of top is\n  type data_t is record\n    t : bit_vector(3 downto 0);\n  end record;\n  type bv_array_t is array (natural range <>) of data_t;\n  signal sig_arr : bv_array_t(0 to 2);\nbegin\n  process\n  begin\n    assert sig_arr(1).t(0) = '1';\n    wait;\n  end process;\nend architecture;\n");
+    assert_no_errors(&diags);
+}
+
+#[test]
+fn generic_formal_function_call_resolves() {
+    // A function generic (`function transition (val : thetype) return thetype`
+    // in a generic clause) parses as a Function node, not a GenericDecl; the
+    // formal is visible throughout the generic unit (LRM 10.1), so the call
+    // in the package body must resolve, not report an unknown function.
+    let diags = lower_src("package p is\n  generic (\n    type thetype;\n    function transition(val : thetype) return thetype\n  );\n  procedure unity_proc(signal inVal : in thetype; signal outVal : out thetype);\nend package;\npackage body p is\n  procedure unity_proc(signal inVal : in thetype; signal outVal : out thetype) is\n  begin\n    outVal <= transition(inVal);\n  end procedure;\nend package body;\n");
+    assert_no_errors(&diags);
+}

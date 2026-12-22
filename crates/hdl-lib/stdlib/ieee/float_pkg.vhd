@@ -18,4 +18,11 @@ package float_pkg is
 
     function resize (arg : float; exp_width, frac_width : in integer) return float;
 
+    -- Unresolved (array) form, referenced by conversion-heavy user code.
+    type unresolved_float is array (natural range <>) of std_logic;
+
+    -- Vector view of a float (float_generic_pkg's to_sulv family). Decl-only.
+    function to_sulv (arg : float) return std_ulogic_vector;
+    function to_sulv (arg : unresolved_float) return std_ulogic_vector;
+
 end package float_pkg;

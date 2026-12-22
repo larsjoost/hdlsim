@@ -58,6 +58,22 @@ package std_logic_1164 is
     function is_x (s : std_ulogic_vector) return boolean;
     function is_x (s : std_logic_vector) return boolean;
 
+    -- State-vector conversions (IEEE 1076.3-1997/2008): vendor RTL and
+    -- verification libraries call these constantly (OSVVM's UART/spacewire
+    -- cores guard every input with to_01, neorv32 converts with
+    -- to_bit/to_stdulogic). Decl-only like the operators above — the names
+    -- resolve through the normal pipeline.
+    function to_01 (s : std_ulogic; xmap : std_ulogic := '0') return std_ulogic;
+    function to_01 (s : std_ulogic_vector; xmap : std_ulogic := '0') return std_ulogic_vector;
+    function to_01 (s : std_logic_vector; xmap : std_ulogic := '0') return std_logic_vector;
+    function to_bit (s : std_ulogic; xmap : bit := '0') return bit;
+    function to_stdulogic (b : bit) return std_ulogic;
+    function to_x01 (s : std_ulogic_vector) return std_ulogic_vector;
+    function to_x01 (s : std_logic_vector) return std_logic_vector;
+    function to_x01z (s : std_ulogic) return std_ulogic;
+    function to_x01z (s : std_ulogic_vector) return std_ulogic_vector;
+    function to_x01z (s : std_logic_vector) return std_logic_vector;
+
     -- VHDL-2019: unresolved vector types (base of resolved vector subtypes).
     type unresolved_unsigned is array (natural range <>) of std_ulogic;
     type unresolved_signed is array (natural range <>) of std_ulogic;

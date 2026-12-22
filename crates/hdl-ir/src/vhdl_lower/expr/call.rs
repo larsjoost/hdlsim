@@ -99,7 +99,14 @@ impl<'a> Lower<'a> {
         attr_pos: Option<usize>,
         env: &HashMap<String, Value>,
     ) -> (String, String, Vec<SyntaxNode>, Vec<Expr>, NamedArgs) {
-        let name_pos = kids.iter().position(|k| k.kind() == SyntaxKind::Name);
+        // An unhandled attribute callee (`T'value(x)`, where
+        // `lower_attr_callee` returned None) owns the call: the first Name
+        // child is an ARGUMENT, not the callee, so the designator stays
+        // empty — the same shape as `m'range(2)` with a literal argument.
+        let name_pos = kids
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Name)
+            .filter(|_| attr_pos.is_none());
         let name = name_pos.map(|i| self.text(&kids[i])).unwrap_or_default();
         let fname = name
             .rsplit('.')
@@ -183,7 +190,21 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.prot_self_call(&fname, &args) {
             return ex;
         }
-        self.dispatch_call(base_id, fname, args, &arg_nodes, named, env, e.span())
+        // A callee name carrying a parenthesized component (`c(1).t`,
+        // `min.x((0))`) is an indexed/selected chain, not a simple function
+        // designator — the chain machinery owns those shapes (best-effort),
+        // so the unknown-callee error must not fire on their last segment.
+        let callee_indexed = name.contains('(');
+        self.dispatch_call(
+            base_id,
+            fname,
+            args,
+            &arg_nodes,
+            named,
+            env,
+            e.span(),
+            callee_indexed,
+        )
     }
 
     /// Element-of-element reads over an array-of-arrays signal

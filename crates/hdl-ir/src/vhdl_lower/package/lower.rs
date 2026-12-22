@@ -84,6 +84,10 @@ impl<'a> Lower<'a> {
         let consts_before = self.consts.clone();
         // Snapshot so the body's protected-type entry is exported too.
         let prot_before = self.prot_types.clone();
+        // Snapshot so the package's own alias declarations export as a
+        // delta (same pattern as types/consts above).
+        let aliases_before: std::collections::HashSet<String> =
+            self.aliases.keys().cloned().collect();
         let generics = self.package_generics(p, overrides);
         let mut items = PkgItems::new(self.db, root, &name.to_ascii_lowercase());
         self.lower_package_items(p, &mut items);
@@ -116,6 +120,12 @@ impl<'a> Lower<'a> {
             src: Some(root.clone()),
             uses: items.uses,
             attr_decls: items.attr_decls,
+            alias_names: self
+                .aliases
+                .keys()
+                .filter(|k| !aliases_before.contains(*k))
+                .cloned()
+                .collect(),
         }
     }
 

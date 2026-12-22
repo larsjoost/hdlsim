@@ -31,6 +31,7 @@ impl<'a> Lower<'a> {
         named: &NamedArgs,
         env: &HashMap<String, Value>,
         span: Span,
+        callee_indexed: bool,
     ) -> Expr {
         // Indexed write/read of a signal: v(i) → Idx; multi-dimensional
         // v(i, j, …) → flat index ((i-lo0)*n1 + (j-lo1))*… via sig_dims.
@@ -84,7 +85,7 @@ impl<'a> Lower<'a> {
         if let Some(ex) = self.math_real_call(&fname, &args) {
             return ex;
         }
-        self.plain_call(span, fname, args, arg_nodes, named)
+        self.plain_call(span, fname, args, arg_nodes, named, callee_indexed)
     }
 
     /// Bodiless `ieee.math_real` transcendentals (`sqrt`, `log`, `arctan`,

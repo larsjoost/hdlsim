@@ -10,6 +10,10 @@ package env is
 
     function resolution_limit return delay_length;
 
+    -- VHDL-2008 environment query: the value of an OS environment variable
+    -- (empty string when unset). Decl-only; not simulated.
+    impure function getenv (constant name : in string) return string;
+
     constant VHDL_VERSION : string := "2019";
     constant TOOL_TYPE    : string := "simulator";
     constant TOOL_VENDOR  : string := "hdlsim";

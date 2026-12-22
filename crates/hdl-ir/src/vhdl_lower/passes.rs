@@ -98,6 +98,7 @@ fn context_decl_package(lx: &mut Lower, decl: &SyntaxNode, root: &SyntaxNode) ->
         src: Some(root.clone()),
         uses,
         attr_decls: Vec::new(),
+        alias_names: Vec::new(),
     };
     lx.pkgs.entry(name).or_insert_with(|| Rc::new(p.clone()));
     Some(p)

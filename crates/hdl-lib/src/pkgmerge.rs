@@ -100,6 +100,7 @@ fn merge_package_entry(
         e.generics = p.generics;
     }
     e.uses.extend(p.uses);
+    e.alias_names.extend(p.alias_names);
     if e.decl.is_none() {
         e.decl = p.decl;
     }

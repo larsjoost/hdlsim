@@ -47,4 +47,9 @@ package textio is
     function file_state (file f : text) return file_state;
     function file_mode (file f : text) return file_open_kind;
 
+    -- VHDL-2008 file-state queries (decl-only; not simulated).
+    function file_size (file f : text) return integer;
+    function file_position (file f : text) return integer;
+    function file_canseek (file f : text) return boolean;
+
 end package textio;

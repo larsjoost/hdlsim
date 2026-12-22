@@ -365,6 +365,12 @@ pub(super) struct Lower<'a> {
     /// (the chain machinery resolves the shape). Set around target lowering
     /// only — the target's INDEX expressions still lower as rvalues.
     pub(super) lhs_ctx: bool,
+    /// Alias names exported by use'd packages (`PackageIr::alias_names`):
+    /// an alias declaration is a visible declaration, so a call to one of
+    /// these names is not an unknown-identifier error even though the
+    /// per-file `aliases` table does not cross files. Consulted only by
+    /// the unknown-callee guard in `plain_call`.
+    pub(super) pkg_aliases: std::collections::HashSet<String>,
     /// Enclosing function's return type is string-typed: `RETURN "0"` in a
     /// string-returning function is text, so the return expression lowers in
     /// the string context (set in `lower_fn_into_slots`, consulted by

@@ -26,6 +26,10 @@ package math_real is
     constant math_deg_to_rad  : real := 0.017453292519943;
     constant math_rad_to_deg  : real := 57.295779513082323;
 
+    -- Two-operand max/min (math_real's REALMAX/REALMIN functions).
+    function realmax (x, y : real) return real;
+    function realmin (x, y : real) return real;
+
     function sqrt  (x : real) return real;
     function log   (x : real) return real;
     function log2  (x : real) return real;

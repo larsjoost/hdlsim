@@ -67,4 +67,13 @@ package std_logic_arith is
     function min (l, r : integer) return integer;
     function max (l, r : integer) return integer;
 
+    -- Sign/zero extension to a new size (the Synopsys package's EXT/SXT):
+    -- ext zero-extends unsigned, sxt sign-extends signed.
+    function ext (arg : unsigned; size : integer) return unsigned;
+    function ext (arg : signed; size : integer) return signed;
+    function ext (arg : std_logic_vector; size : integer) return std_logic_vector;
+    function sxt (arg : unsigned; size : integer) return unsigned;
+    function sxt (arg : signed; size : integer) return signed;
+    function sxt (arg : std_logic_vector; size : integer) return std_logic_vector;
+
 end package std_logic_arith;

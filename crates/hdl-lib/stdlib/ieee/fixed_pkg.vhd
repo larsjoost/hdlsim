@@ -32,4 +32,17 @@ package fixed_pkg is
     function resize (arg : ufixed; left_index, right_index : in integer) return ufixed;
     function resize (arg : sfixed; left_index, right_index : in integer) return sfixed;
 
+    -- String conversions (fixed_generic_pkg's from_* family): binary/octal/
+    -- hex strings with explicit left/right indices. Decl-only.
+    function from_string (bstring : string; left_index, right_index : in integer) return ufixed;
+    function from_string (bstring : string; left_index, right_index : in integer) return sfixed;
+    function from_ostring (ostring : string; left_index, right_index : in integer) return ufixed;
+    function from_ostring (ostring : string; left_index, right_index : in integer) return sfixed;
+    function from_hstring (hstring : string; left_index, right_index : in integer) return ufixed;
+    function from_hstring (hstring : string; left_index, right_index : in integer) return sfixed;
+
+    -- 1/arg with the result range derived from the argument's range.
+    function reciprocal (arg : ufixed) return ufixed;
+    function reciprocal (arg : sfixed) return sfixed;
+
 end package fixed_pkg;
