@@ -29,7 +29,7 @@ impl<'a> Lower<'a> {
         for n in &idx_names {
             let id = self.alloc_statement_signal(
                 SignalIr {
-                    name: format!("__foreach_{}", n),
+                    name: format!("{}{}", crate::internal_names::FOREACH_PREFIX, n),
                     width: 32,
                     kind: SigKind::Wire,
                     init: None,

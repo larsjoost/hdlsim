@@ -167,7 +167,7 @@ impl<'a> Lower<'a> {
         let ci = self.classes.get(cn)?.clone();
         let id = (self.extra_base + self.extra_signals.len()) as SigId;
         self.extra_signals.push(SignalIr {
-            name: format!("__objmem_{}", cn),
+            name: format!("{}{}", crate::internal_names::OBJMEM_PREFIX, cn),
             width: ci.width,
             kind: SigKind::Wire,
             init: None,

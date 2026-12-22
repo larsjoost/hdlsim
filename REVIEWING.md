@@ -18,6 +18,10 @@
 - One grammar production / one idea per function, typically < 60 lines. Parsers
   mirror the IEEE 1364 / 1076 grammar so reviewers can diff against the standard.
 - No magic numbers; enums instead of boolean flags at call sites.
+- No magic internal names; prefixes (`__const_`, `__p{}_var_`, …) and system
+  function names (`$const_idx`, `$now`, …) are referenced via the constants in
+  `crates/hdl-ir/src/internal_names.rs`, never inlined. If a PR creates or
+  parses an internal name, reviewers ask: should this be an IR flag instead?
 - `///` on every public item; inline comments only for invariants and "why".
 - Deterministic output (sorted iteration where order isn't semantic) so golden
   diffs are meaningful.

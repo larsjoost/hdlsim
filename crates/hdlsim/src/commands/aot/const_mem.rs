@@ -19,7 +19,8 @@ use std::fmt::Write as _;
 /// (the leaf, or an intermediate component when `hidden_const_name`
 /// embeds a generate path), not at the start of the full path.
 fn has_const_prefix(name: &str) -> bool {
-    name.split('.').any(|part| part.starts_with("__const_"))
+    name.split('.')
+        .any(|part| part.starts_with(hdl_ir::internal_names::CONST_MEM_PREFIX))
 }
 
 /// True for read-only materialized-constant memories (`__const_<name>`).

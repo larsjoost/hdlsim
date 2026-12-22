@@ -414,9 +414,14 @@ impl Lower<'_> {
     /// reference-side lookups construct this through the same helper.
     pub(super) fn hidden_const_name(&self, n: &str) -> String {
         if self.gen_path.is_empty() {
-            format!("__const_{}", n)
+            format!("{}{}", crate::internal_names::CONST_MEM_PREFIX, n)
         } else {
-            format!("__const_{}_{}", self.gen_path.join("."), n)
+            format!(
+                "{}{}_{}",
+                crate::internal_names::CONST_MEM_PREFIX,
+                self.gen_path.join("."),
+                n
+            )
         }
     }
 }

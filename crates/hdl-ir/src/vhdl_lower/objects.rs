@@ -382,7 +382,11 @@ impl<'a> Lower<'a> {
     pub(super) fn object_id(&self, name: &str) -> Option<SigId> {
         self.sig_id(name).or_else(|| {
             self.names
-                .get(&format!("__const_{}", name.to_ascii_lowercase()))
+                .get(&format!(
+                    "{}{}",
+                    crate::internal_names::CONST_MEM_PREFIX,
+                    name.to_ascii_lowercase()
+                ))
                 .copied()
         })
     }

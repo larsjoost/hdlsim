@@ -202,7 +202,7 @@ impl Simulator {
                 s.name
                     .rsplit('.')
                     .next()
-                    .is_some_and(|n| n.starts_with("__"))
+                    .is_some_and(|n| n.starts_with(hdl_ir::internal_names::HIDDEN_PREFIX))
             })
             .collect();
         self.mems = init_mems(&self.flat);
@@ -441,8 +441,13 @@ fn build_objmem(flat: &Flat) -> HashMap<String, FlatSigId> {
     flat.signals
         .iter()
         .enumerate()
-        .filter(|(_, s)| s.name.starts_with("__objmem_"))
-        .map(|(i, s)| (s.name["__objmem_".len()..].to_string(), i as FlatSigId))
+        .filter(|(_, s)| s.name.starts_with(hdl_ir::internal_names::OBJMEM_PREFIX))
+        .map(|(i, s)| {
+            (
+                s.name[hdl_ir::internal_names::OBJMEM_PREFIX.len()..].to_string(),
+                i as FlatSigId,
+            )
+        })
         .collect()
 }
 

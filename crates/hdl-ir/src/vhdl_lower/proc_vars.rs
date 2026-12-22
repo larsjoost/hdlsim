@@ -164,7 +164,13 @@ impl<'a> Lower<'a> {
     ) {
         let id = module.signals.len() as SigId;
         // Key the elab real-range map by the flat signal name.
-        let flat = format!("__p{}_var_{}", proc_idx, n);
+        let flat = format!(
+            "{}{}{}{}",
+            crate::internal_names::PROC_VAR_PREFIX,
+            proc_idx,
+            crate::internal_names::PROC_VAR_INFIX,
+            n
+        );
         module.signals.push(SignalIr {
             name: flat.clone(),
             width: shape.width,
