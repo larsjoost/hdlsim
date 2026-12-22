@@ -268,11 +268,6 @@ fn check_unexpr(flat: &Flat, op: UnOp, e: &Expr) -> Result<(), String> {
 }
 
 fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
-    if op == BinOp::Pow
-        && super::expr::expr_width(flat, l).max(super::expr::expr_width(flat, r)) > 64
-    {
-        return Err("wide pow".into());
-    }
     if op == BinOp::Sar && super::expr::expr_width(flat, l) > 128 {
         return Err("wide arithmetic shift".into());
     }
