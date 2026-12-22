@@ -1,8 +1,10 @@
 //! Semantics-preserving case normalization for the existing AOT lowering.
 //!
 //! Supported cases become priority if chains before process flattening.
-//! Narrow metavalue choices are left for fallback because the kernel extends
-//! them with X. Unsupported choices retain explicit fallback.
+//! Range operands are zero-extended or truncated to 64 bits before signed
+//! comparison, matching the kernel's `to_i128_signed(64)` conversion.
+//! Narrow metavalue choices are also left for fallback because the kernel
+//! extends them with X. Unsupported choices retain explicit fallback.
 
 use hdl_ir::elab::Flat;
 use hdl_ir::value::{BinOp, V0, V1, VDASH};
@@ -61,20 +63,29 @@ fn normalize_stmt(flat: &Flat, s: &mut Stmt) -> bool {
         }
         _ => {}
     }
-    let replacement = match &*s {
-        Stmt::Case {
-            expr,
-            items,
-            default,
-            matching: true,
-        } => rewrite_wildcard(flat, expr, items, default),
-        _ => None,
-    };
-    if let Some(rewritten) = replacement {
+    if let Some(rewritten) = rewrite_case_stmt(flat, s) {
         *s = rewritten;
         return true;
     }
     changed
+}
+
+fn rewrite_case_stmt(flat: &Flat, s: &Stmt) -> Option<Stmt> {
+    let Stmt::Case {
+        expr,
+        items,
+        default,
+        matching,
+    } = s
+    else {
+        return None;
+    };
+    let wildcard = if *matching {
+        rewrite_wildcard(flat, expr, items, default)
+    } else {
+        None
+    };
+    wildcard.or_else(|| rewrite_ranges(expr, items, default))
 }
 
 fn rewrite_wildcard(
@@ -86,6 +97,53 @@ fn rewrite_wildcard(
     rewrite_case(items, default, |choice| {
         wildcard_condition(flat, expr, choice)
     })
+}
+
+fn rewrite_ranges(
+    expr: &Expr,
+    items: &[(Vec<Expr>, Stmt)],
+    default: &Option<Box<Stmt>>,
+) -> Option<Stmt> {
+    if !items
+        .iter()
+        .any(|(conds, _)| conds.iter().any(|c| range_args(c).is_some()))
+    {
+        return None;
+    }
+    rewrite_case(items, default, |choice| range_condition(expr, choice))
+}
+
+fn range_args(e: &Expr) -> Option<&[Expr]> {
+    let Expr::Call { name, args, .. } = e else {
+        return None;
+    };
+    (name == "$case_range" && args.len() == 3).then_some(args)
+}
+
+fn range_condition(expr: &Expr, choice: &Expr) -> Option<Expr> {
+    let args = range_args(choice)?;
+    let selector = signed64(expr);
+    let lo = signed64(&args[0]);
+    let hi = signed64(&args[1]);
+    let ascending = bin(
+        BinOp::LogAnd,
+        bin(BinOp::Ge, selector.clone(), lo.clone()),
+        bin(BinOp::Le, selector.clone(), hi.clone()),
+    );
+    let descending = bin(
+        BinOp::LogAnd,
+        bin(BinOp::Ge, selector.clone(), hi),
+        bin(BinOp::Le, selector, lo),
+    );
+    Some(Expr::Cond {
+        c: Box::new(args[2].clone()),
+        t: Box::new(ascending),
+        e: Box::new(descending),
+    })
+}
+
+fn signed64(e: &Expr) -> Expr {
+    Expr::Signed(Box::new(resized(e, 64)))
 }
 
 fn rewrite_case(
