@@ -1,7 +1,7 @@
 //! VHDL idiom normalization: rewrite common VHDL process shapes into the
 //! equivalent Verilog-style IR the AOT backend already supports.
 //!
-//! Two patterns are recognized (both semantics-preserving):
+//! Three patterns are recognized (all semantics-preserving):
 //!
 //! 1. **Clock generator**: `clk <= not clk after T;` lowers to
 //!    `For(true) { AssignDelayed(clk, ~clk, T); Wait(Any clk) }`.
@@ -17,6 +17,9 @@
 //!    initial=false — the sensitivity edge *is* the guard. At t=0 the
 //!    guard is false (no edge has occurred), so not running the process
 //!    at t=0 is equivalent. `falling_edge` maps to Neg symmetrically.
+//!
+//! 3. **Case normalization**: supported wildcard and range-only cases become
+//!    priority if chains before capability checking and process flattening.
 //!
 //! Anything not matching the strict patterns is left untouched; the
 //! capability check then rejects it and falls back to the interpreter.
@@ -34,6 +37,9 @@ pub fn normalize(flat: &Flat) -> Option<Flat> {
         if normalize_clock_gen(&mut out, pid, &drivers) || normalize_guard_proc(&mut out, pid) {
             changed = true;
         }
+    }
+    if super::casefold::normalize_flat(&mut out) {
+        changed = true;
     }
     changed.then_some(out)
 }
