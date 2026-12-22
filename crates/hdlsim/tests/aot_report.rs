@@ -77,16 +77,112 @@ fn failure_report_matches_exit_and_stops() {
 }
 
 #[test]
-fn dynamic_message_uses_interpreter_fallback() {
+fn dynamic_message_executes_through_aot() {
+    let interpreted = run_fixture("report_dynamic_msg.vhd", "report_dynamic_msg", false);
     let compiled = run_fixture("report_dynamic_msg.vhd", "report_dynamic_msg", true);
-    let (stdout, stderr) = text(&compiled);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
     assert!(
-        compiled.status.success() && stdout.contains("dynamic"),
-        "fallback fixture failed\n{stdout}{stderr}"
+        interpreted.status.success() && compiled.status.success(),
+        "dynamic report failed\n{interpreted_out}{interpreted_err}{compiled_out}{compiled_err}"
+    );
+    for line in ["[note] dynamic", "[note] abcdefghijklmnop"] {
+        assert!(interpreted_out.contains(line), "interpreter missing {line}");
+        assert!(compiled_out.contains(line), "AOT missing {line}");
+    }
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic report message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn unsupported_dynamic_message_uses_interpreter_fallback() {
+    let interpreted = run_fixture("report_dynamic_concat.vhd", "report_dynamic_concat", false);
+    let compiled = run_fixture("report_dynamic_concat.vhd", "report_dynamic_concat", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains("dynamic!"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
     );
     assert!(
-        stderr.contains("dynamic report message") && stderr.contains("falling back to interpreter"),
-        "dynamic report message must fall back\n{stderr}"
+        compiled.status.success()
+            && compiled_out.contains("dynamic!")
+            && compiled_err.contains("dynamic report message")
+            && compiled_err.contains("falling back to interpreter")
+            && !compiled_err.contains("AOT run"),
+        "unsupported dynamic report message must fall back\n{compiled_out}{compiled_err}"
+    );
+}
+
+#[test]
+fn dynamic_assert_message_executes_through_aot() {
+    let interpreted = run_fixture("assert_dynamic_msg.vhd", "assert_dynamic_msg", false);
+    let compiled = run_fixture("assert_dynamic_msg.vhd", "assert_dynamic_msg", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains("dynamic")
+            && interpreted_out.contains("2 assertion(s) evaluated"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_err.contains("assertion failed: dynamic")
+            && compiled_out.contains("PASS assert dynamic"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic assert message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn resized_literal_assert_message_executes_through_aot() {
+    let interpreted = run_fixture("assert_literal_resize.vhd", "assert_literal_resize", false);
+    let compiled = run_fixture("assert_literal_resize.vhd", "assert_literal_resize", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains("literal"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_err.contains("assertion failed: literal")
+            && compiled_out.contains("PASS assert literal resize"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "resized literal assert message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn unsupported_dynamic_assert_message_uses_interpreter_fallback() {
+    let interpreted = run_fixture("assert_dynamic_concat.vhd", "assert_dynamic_concat", false);
+    let compiled = run_fixture("assert_dynamic_concat.vhd", "assert_dynamic_concat", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    let expected = "PASS assert dynamic concat fallback";
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains("dynamic!")
+            && interpreted_out.contains(expected),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains("dynamic!")
+            && compiled_out.contains(expected)
+            && compiled_err.contains("dynamic assert message")
+            && compiled_err.contains("falling back to interpreter")
+            && !compiled_err.contains("AOT run"),
+        "unsupported dynamic assert message must fall back\n{compiled_out}{compiled_err}"
     );
 }
 

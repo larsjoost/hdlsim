@@ -5,8 +5,10 @@
 //! specifiers (%h, %d, %s, …), and emit a Rust println!/eprintln! with
 //! the converted format string and runtime expression arguments.
 
+use super::codegen::Codegen;
 use hdl_ir::value::V1;
 use hdl_ir::{Expr, Value};
+use std::fmt::Write as _;
 
 /// Extract a string from a Value: bits → bytes, MSB chunk first,
 /// skipping null bytes. Matches the interpreter's `string_of`.
@@ -102,4 +104,37 @@ pub fn detect_format(args: &[Expr]) -> Option<(String, usize)> {
 
 fn escape_braces(s: &str) -> String {
     s.replace('{', "{{").replace('}', "}}")
+}
+
+impl Codegen<'_> {
+    pub(super) fn emit_string_helper(&mut self) {
+        if !self.uses_string.get() {
+            return;
+        }
+        writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "    fn hdl_string(&self, value: u128, width: usize) -> String {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        let mut bytes = Vec::new();")
+            .expect("write to String is infallible");
+        writeln!(self.out, "        for index in (0..width / 8).rev() {{")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            let byte = (value >> (index * 8)) as u8;"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "            if byte != 0 {{ bytes.push(byte); }}")
+            .expect("write to String is infallible");
+        writeln!(self.out, "        }}").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        String::from_utf8_lossy(&bytes).into_owned()"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
+        writeln!(self.out, "}}").expect("write to String is infallible");
+    }
 }

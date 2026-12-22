@@ -132,8 +132,9 @@ fn check_wait_until(
 fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     match name {
         "display" | "write" | "finish" | "error" | "fatal" | "warning" | "info" | "stop"
-        | "assert" | "$env_finish" => {}
-        "report" => check_report(args)?,
+        | "$env_finish" => {}
+        "assert" => check_assert(flat, args)?,
+        "report" => check_report(flat, args)?,
         _ => return Err(format!("syscall '{name}'")),
     }
     for a in args {
@@ -142,11 +143,20 @@ fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     Ok(())
 }
 
-fn check_report(args: &[Expr]) -> Result<(), String> {
+fn check_assert(flat: &Flat, args: &[Expr]) -> Result<(), String> {
+    if let Some(msg) = args.get(1) {
+        if super::expr::lit_string(msg).is_none() && !is_dynamic_string(flat, msg) {
+            return Err("dynamic assert message".into());
+        }
+    }
+    Ok(())
+}
+
+fn check_report(flat: &Flat, args: &[Expr]) -> Result<(), String> {
     if args.is_empty() || args.len() > 2 {
         return Err("report arguments".into());
     }
-    if super::expr::lit_string(&args[0]).is_none() {
+    if super::expr::lit_string(&args[0]).is_none() && !is_dynamic_string(flat, &args[0]) {
         return Err("dynamic report message".into());
     }
     let Some(severity) = args.get(1) else {
@@ -159,6 +169,15 @@ fn check_report(args: &[Expr]) -> Result<(), String> {
         "note" | "warning" | "error" | "failure" => Ok(()),
         _ => Err("report severity".into()),
     }
+}
+
+fn is_dynamic_string(flat: &Flat, e: &Expr) -> bool {
+    let width = match e {
+        Expr::Sig(sid) => flat.signals[*sid as usize].width,
+        Expr::Resize { e, width, .. } if matches!(&**e, Expr::Lit(_)) => *width,
+        _ => return false,
+    };
+    width > 0 && width % 8 == 0 && width <= 128
 }
 
 /// Binary operators the AOT codegen emits. Anything else is rejected here
