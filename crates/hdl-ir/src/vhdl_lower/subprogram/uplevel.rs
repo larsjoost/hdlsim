@@ -74,6 +74,7 @@ impl Lower<'_> {
                 init: None,
                 mem: None,
                 signed: self.sig_signed.get(&real).copied().unwrap_or(false),
+                origin: crate::ir::SignalOrigin::Hidden,
                 res_fn: None,
                 dims: self.sig_dims.get(&real).cloned().unwrap_or_default(),
             });

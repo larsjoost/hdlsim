@@ -291,6 +291,7 @@ impl<'a> Lower<'a> {
             init: s.init.clone(),
             mem: s.mem,
             signed: s.signed,
+            origin: crate::ir::SignalOrigin::Normal,
             res_fn,
             // `record_obj_shape` above writes the per-dim shape into
             // `sig_dims`; `Lower::store_sig_dims` copies it here at the

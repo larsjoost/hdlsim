@@ -198,12 +198,7 @@ impl Simulator {
             .flat
             .signals
             .iter()
-            .map(|s| {
-                s.name
-                    .rsplit('.')
-                    .next()
-                    .is_some_and(|n| n.starts_with(hdl_ir::internal_names::HIDDEN_PREFIX))
-            })
+            .map(|s| s.origin != hdl_ir::ir::SignalOrigin::Normal)
             .collect();
         self.mems = init_mems(&self.flat);
         self.is_mem = self.flat.signals.iter().map(|s| s.mem.is_some()).collect();
@@ -441,12 +436,13 @@ fn build_objmem(flat: &Flat) -> HashMap<String, FlatSigId> {
     flat.signals
         .iter()
         .enumerate()
-        .filter(|(_, s)| s.name.starts_with(hdl_ir::internal_names::OBJMEM_PREFIX))
-        .map(|(i, s)| {
-            (
-                s.name[hdl_ir::internal_names::OBJMEM_PREFIX.len()..].to_string(),
-                i as FlatSigId,
-            )
+        .filter(|(_, s)| s.origin == hdl_ir::ir::SignalOrigin::ObjMem)
+        .filter_map(|(i, s)| {
+            // Extract the class name from the last path component:
+            // `{instance_path}.__objmem_{ClassName}` → `ClassName`.
+            let leaf = s.name.rsplit('.').next()?;
+            let class_name = leaf.strip_prefix(hdl_ir::internal_names::OBJMEM_PREFIX)?;
+            Some((class_name.to_string(), i as FlatSigId))
         })
         .collect()
 }
@@ -476,6 +472,7 @@ mod tests {
                     res_fn: None,
                     dims: Vec::new(),
                     is_vhdl: false,
+                    origin: hdl_ir::ir::SignalOrigin::Normal,
                 })
                 .collect(),
             procs: Vec::new(),

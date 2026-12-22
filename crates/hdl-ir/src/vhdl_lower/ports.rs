@@ -48,6 +48,7 @@ impl<'a> Lower<'a> {
                     init: init_v.clone(),
                     mem,
                     signed,
+                    origin: crate::ir::SignalOrigin::Normal,
                     res_fn: None,
                     dims: Vec::new(),
                 });

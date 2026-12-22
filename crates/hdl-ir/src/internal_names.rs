@@ -9,25 +9,18 @@
 //! prefix was an implicit convention rather than a shared constant.
 //!
 //! Coding rule: never inline these strings. Always use the constants.
-
-/// Catch-all prefix for compiler-generated (hidden) signals. Any
-/// signal with a name component starting with `__` is internal.
-///
-/// Detected by: `hdl-ir/src/optimise.rs` (keep_sig),
-/// `hdl-sim/src/sim/build.rs` (hidden signal init).
-pub const HIDDEN_PREFIX: &str = "__";
+//!
+//! Note: signal classification now uses the `SignalOrigin` enum on
+//! `SignalIr`/`FlatSig` rather than name-prefix detection. The prefix
+//! constants below are used by creators when constructing names; detectors
+//! should check `signal.origin` instead of parsing names.
 
 /// Prefix for materialized constant-array memory signals.
 ///
 /// Created by: `hidden_const_name` in `hdl-ir/src/vhdl_lower/env.rs`,
 /// `hdl-ir/src/vhdl_lower/objects.rs`.
-/// Detected by: `has_const_prefix` in
-/// `hdlsim/src/commands/aot/const_mem.rs`.
-///
-/// The prefix appears on a single dot-separated name component (the
-/// module-level name), not necessarily at the start of the full
-/// hierarchical path. Detectors must split on `.` and check each
-/// component.
+/// Detected by: `SignalOrigin::ConstMemory` on the signal (set during
+/// lowering), checked in `hdlsim/src/commands/aot/const_mem.rs`.
 pub const CONST_MEM_PREFIX: &str = "__const_";
 
 /// Prefix for process-variable signals: `__p{proc_idx}_var_{name}`.
@@ -65,7 +58,8 @@ pub const UDP_PREFIX: &str = "__udp_";
 /// Prefix for Verilog class object memory signals.
 ///
 /// Created by: `hdl-ir/src/verilog_lower/class.rs`.
-/// Detected by: `build_objmem` in `hdl-sim/src/sim/build.rs`.
+/// Detected by: `SignalOrigin::ObjMem` on the signal, checked in
+/// `build_objmem` in `hdl-sim/src/sim/build.rs`.
 pub const OBJMEM_PREFIX: &str = "__objmem_";
 
 /// `$const_idx(val, idx, width)` — flattened constant-array read.

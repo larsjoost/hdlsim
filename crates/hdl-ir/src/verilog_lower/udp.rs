@@ -437,6 +437,7 @@ impl<'a> Lower<'a> {
             init,
             mem: None,
             signed: false,
+            origin: crate::ir::SignalOrigin::Hidden,
             res_fn: None,
             dims: Vec::new(),
         });

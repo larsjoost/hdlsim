@@ -96,6 +96,7 @@ impl<'a> Lower<'a> {
             // reads 4294967295 and the loop guard stays true for
             // ~2^31 iterations).
             signed: true,
+            origin: crate::ir::SignalOrigin::Hidden,
             res_fn: None,
             dims: Vec::new(),
         });

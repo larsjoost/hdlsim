@@ -23,6 +23,7 @@ fn sig(name: &str, width: usize) -> FlatSig {
         res_fn: None,
         dims: Vec::new(),
         is_vhdl: false,
+        origin: hdl_ir::ir::SignalOrigin::Normal,
     }
 }
 

@@ -246,6 +246,7 @@ impl<'a> Lower<'a> {
                     init: None,
                     mem: None,
                     signed: false,
+                    origin: crate::ir::SignalOrigin::Normal,
                     res_fn: None,
                     dims: Vec::new(),
                 });
@@ -410,6 +411,7 @@ impl<'a> Lower<'a> {
                     .as_ref()
                     .and_then(|t| self.types.get(t))
                     .is_some_and(|t| t.signed),
+                origin: crate::ir::SignalOrigin::Normal,
                 res_fn: None,
                 dims: Vec::new(),
             });

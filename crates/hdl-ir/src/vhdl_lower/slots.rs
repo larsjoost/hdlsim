@@ -301,6 +301,7 @@ impl<'a> Lower<'a> {
             init: None,
             mem: None,
             signed: false,
+            origin: crate::ir::SignalOrigin::Normal,
             res_fn: None,
             dims: Vec::new(),
         });

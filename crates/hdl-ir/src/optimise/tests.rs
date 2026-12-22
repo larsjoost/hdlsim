@@ -17,6 +17,7 @@ fn sig(name: &str) -> FlatSig {
         res_fn: None,
         dims: Vec::new(),
         is_vhdl: false,
+        origin: crate::ir::SignalOrigin::Normal,
     }
 }
 
@@ -46,8 +47,10 @@ fn proc(label: &str, sens: SigId, body: Stmt) -> FlatProc {
 
 /// clk(0) -> q(1) live through the watch on q; dead(2) written only by
 /// a dead process; unused(3) referenced by nothing; internal(4) kept by
-/// the `__` rule; assign 0 drives q from clk, assign 1 drives unused.
+/// its `Hidden` origin; assign 0 drives q from clk, assign 1 drives unused.
 fn sample_flat() -> Flat {
+    let mut internal = sig("__objmem_c");
+    internal.origin = crate::ir::SignalOrigin::Hidden;
     Flat {
         elem_dims: HashMap::new(),
         index_enums: HashMap::new(),
@@ -57,7 +60,7 @@ fn sample_flat() -> Flat {
             sig("tb.q"),
             sig("tb.dead"),
             sig("tb.unused"),
-            sig("__objmem_c"),
+            internal,
         ],
         procs: vec![
             proc("main", 0, assign(1, 0)),

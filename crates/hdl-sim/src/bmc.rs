@@ -255,6 +255,7 @@ fn wrap_port_signals(m: &hdl_ir::ir::ModuleIr) -> (Vec<SignalIr>, Vec<Conn>) {
             init: None,
             mem: None,
             signed: ps.signed,
+            origin: hdl_ir::ir::SignalOrigin::Normal,
             res_fn: None,
             dims: Vec::new(),
         });

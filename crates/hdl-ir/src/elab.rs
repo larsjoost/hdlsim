@@ -65,6 +65,11 @@ pub struct FlatSig {
     pub scope: ScopeId,
     /// Signed arithmetic/comparison (VHDL `signed`, Verilog `signed`).
     pub signed: bool,
+    /// Origin classification, copied from `SignalIr::origin` during
+    /// elaboration. Replaces name-prefix parsing for detecting
+    /// compiler-generated signals.
+    #[serde(default)]
+    pub origin: crate::ir::SignalOrigin,
     /// User resolution function of a resolved subtype (VHDL): multi-driven
     /// signals resolve through this function instead of last-write-wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -376,6 +381,7 @@ impl Flat {
         init: Option<Value>,
         scope: ScopeId,
         signed: bool,
+        origin: crate::ir::SignalOrigin,
         res_fn: Option<String>,
         is_vhdl: bool,
     ) -> FlatSigId {
@@ -387,6 +393,7 @@ impl Flat {
             init,
             mem: None,
             signed,
+            origin,
             res_fn,
             scope,
             real_ranges: Vec::new(),
@@ -411,6 +418,7 @@ mod tests {
             signed: false,
             res_fn: None,
             dims: Vec::new(),
+            origin: crate::ir::SignalOrigin::Normal,
         }
     }
 

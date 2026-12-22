@@ -398,6 +398,7 @@ fn build_signals(
             mem: None,
             scope,
             signed: false,
+            origin: hdl_ir::ir::SignalOrigin::Normal,
             real_ranges: Vec::new(),
             dims: Vec::new(),
             res_fn: None,

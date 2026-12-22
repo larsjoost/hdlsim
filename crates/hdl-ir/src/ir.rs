@@ -7,7 +7,7 @@
 
 use crate::value::{BinOp, UnOp, Value};
 use hdl_syntax::source::Span;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub use formals::{dim_attr, parse_dim_attr, FormalClass};
@@ -175,6 +175,22 @@ pub enum Dir {
     Inout,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum SignalOrigin {
+    /// User-declared signal, variable, or port.
+    #[default]
+    Normal,
+    /// Materialized constant-array memory (`__const_<name>`).
+    ConstMemory,
+    /// Process-local variable (`__p{proc_idx}_var_{name}`).
+    ProcessVar,
+    /// Verilog class object memory (`__objmem_<name>`).
+    ObjMem,
+    /// Other compiler-generated hidden signal (`__for_`, `__up_`,
+    /// `__foreach_`, `__udp_`, …).
+    Hidden,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct SignalIr {
     pub name: String,
@@ -186,6 +202,11 @@ pub struct SignalIr {
     /// VHDL `signed` types (and Verilog `signed` regs): arithmetic/comparisons
     /// sign-extend instead of zero-extend.
     pub signed: bool,
+    /// Origin classification: replaces name-prefix parsing for detecting
+    /// compiler-generated signals. Defaults to `Normal` for backward
+    /// compatibility with cached IR.
+    #[serde(default)]
+    pub origin: SignalOrigin,
     /// User resolution function of a resolved subtype (`subtype s is f t`):
     /// multi-driven signals of this subtype resolve through `f`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

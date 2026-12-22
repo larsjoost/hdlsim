@@ -98,15 +98,13 @@ impl Flat {
                 s.init.clone(),
                 scope,
                 s.signed,
+                s.origin,
                 s.res_fn.clone(),
                 m.is_vhdl,
             );
             self.signals[id as usize].mem = s.mem;
-            // Multi-dim shape for the runtime dim-shape reads (see
-            // `bind_connected_port`).
             self.signals[id as usize].dims = s.dims.clone();
-            // Array-of-array signals: the element's own index shape, for
-            // the port bridge (see `Flat::elem_dims`).
+            // Array-of-array element index shape for the port bridge (see `Flat::elem_dims`).
             if let Some(ed) = m.elem_dims.get(&s.name) {
                 self.elem_dims.insert(id, ed.clone());
             }
@@ -127,14 +125,12 @@ impl Flat {
         // variable's constraint may read an earlier one's `'length`).
         for (name, wexpr, iexpr) in &m.proc_dyn_locals {
             if let Some(i) = m.signals.iter().position(|s| &s.name == name) {
-                if let Some(&fid) = map.get(i) {
-                    if fid != FlatSigId::MAX {
-                        self.proc_dyn_locals.push((
-                            fid,
-                            remap_expr(wexpr, &map),
-                            iexpr.as_ref().map(|e| remap_expr(e, &map)),
-                        ));
-                    }
+                if let Some(&fid) = map.get(i).filter(|&&f| f != FlatSigId::MAX) {
+                    self.proc_dyn_locals.push((
+                        fid,
+                        remap_expr(wexpr, &map),
+                        iexpr.as_ref().map(|e| remap_expr(e, &map)),
+                    ));
                 }
             }
         }
@@ -204,6 +200,7 @@ impl Flat {
                         psig.init.clone(),
                         scope,
                         psig.signed,
+                        crate::ir::SignalOrigin::Normal,
                         psig.res_fn.clone(),
                         m.is_vhdl,
                     );
@@ -314,6 +311,7 @@ impl Flat {
             psig.init.clone(),
             scope,
             psig.signed,
+            crate::ir::SignalOrigin::Normal,
             psig.res_fn.clone(),
             m.is_vhdl,
         );
@@ -449,6 +447,7 @@ impl Flat {
             init,
             scope,
             psig.signed,
+            crate::ir::SignalOrigin::Normal,
             psig.res_fn.clone(),
             m.is_vhdl,
         );
