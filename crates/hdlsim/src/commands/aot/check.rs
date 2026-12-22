@@ -132,12 +132,22 @@ fn check_wait_until(
 fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     match name {
         "display" | "write" | "finish" | "error" | "fatal" | "warning" | "info" | "stop"
-        | "assert" | "$env_finish" => {}
+        | "$env_finish" => {}
+        "assert" => check_assert(flat, args)?,
         "report" => check_report(flat, args)?,
         _ => return Err(format!("syscall '{name}'")),
     }
     for a in args {
         check_expr(flat, a)?;
+    }
+    Ok(())
+}
+
+fn check_assert(flat: &Flat, args: &[Expr]) -> Result<(), String> {
+    if let Some(msg) = args.get(1) {
+        if super::expr::lit_string(msg).is_none() && !is_dynamic_string(flat, msg) {
+            return Err("dynamic assert message".into());
+        }
     }
     Ok(())
 }
