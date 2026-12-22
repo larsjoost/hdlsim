@@ -457,7 +457,12 @@ impl Codegen<'_> {
         let rhs = self.gen_expr(r);
         let ty = self.ty;
         // A huge shift amount must not truncate when cast to u32.
-        let amount = format!("u32::try_from({rhs}).unwrap_or(u32::MAX)");
+        let amount_rhs = if ty == "u128" {
+            format!("({rhs}) as u64")
+        } else {
+            rhs
+        };
+        let amount = format!("u32::try_from({amount_rhs}).unwrap_or(u32::MAX)");
         if op == BinOp::Shl {
             let code = format!("({lhs}).checked_shl({amount}).unwrap_or(0{ty})");
             mask_width(ty, code, self.expr_width(l))
