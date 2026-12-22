@@ -318,46 +318,6 @@ impl Codegen<'_> {
         writeln!(self.out, "{pad}self.repeat_counts[{idx}] = {count_code};")
             .expect("write to String is infallible");
     }
-    /// Emit a $display/$write/$error call. Prints raw u64 values space-separated.
-    fn emit_display(&mut self, args: &[Expr], is_error: bool, newline: bool, pad: &str) {
-        let macro_name = match (is_error, newline) {
-            (true, true) => "eprintln",
-            (true, false) => "eprint",
-            (false, true) => "println",
-            (false, false) => "print",
-        };
-        if let Some((rust_fmt, arg_offset)) = super::fmt::detect_format(args) {
-            let parts: Vec<String> = args[arg_offset..]
-                .iter()
-                .map(|a| self.gen_expr(a))
-                .collect();
-            if parts.is_empty() {
-                writeln!(self.out, "{pad}{macro_name}!(\"{rust_fmt}\");")
-                    .expect("write to String is infallible");
-            } else {
-                writeln!(
-                    self.out,
-                    "{pad}{macro_name}!(\"{rust_fmt}\", {});",
-                    parts.join(", ")
-                )
-                .expect("write to String is infallible");
-            }
-            return;
-        }
-        // No format string: print args space-separated.
-        let parts: Vec<String> = args.iter().map(|a| self.gen_expr(a)).collect();
-        if parts.is_empty() {
-            writeln!(self.out, "{pad}{macro_name}!(\"\");").expect("write to String is infallible");
-        } else {
-            writeln!(
-                self.out,
-                "{pad}{macro_name}!(\"{{}}\", {});",
-                parts.join(", ")
-            )
-            .expect("write to String is infallible");
-        }
-    }
-
     /// Evaluate a constant expression to a u128 value. Returns None if
     /// the expression is not compile-time constant.
     pub fn const_eval(&self, e: &Expr) -> Option<u128> {
