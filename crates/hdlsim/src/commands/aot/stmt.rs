@@ -478,6 +478,12 @@ impl Codegen<'_> {
     fn gen_abs(&self, e: &Expr, inner: &str) -> String {
         let ty = self.ty;
         let width = self.expr_width(e).max(1);
+        if width > 64 {
+            let code = format!(
+                "{{ let value = ({inner}) as u64; (value as i64).unsigned_abs() as u128 }}"
+            );
+            return super::expr::mask_width(ty, code, width);
+        }
         let mask = if width == 64 && ty == "u64" {
             "u64::MAX".to_string()
         } else {

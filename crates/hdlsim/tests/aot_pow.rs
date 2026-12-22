@@ -4,6 +4,7 @@ use std::process::{Command, Output};
 const AOT_CASES: &[(&str, &str, &str)] = &[
     ("pow_basic.v", "pow_basic", "PASS pow"),
     ("pow_signed.v", "pow_signed", "PASS pow signed"),
+    ("pow_wide.v", "pow_wide", "PASS pow wide"),
     ("pow_constant.v", "pow_constant", "PASS pow constant"),
     (
         "pow_index_nested.v",
@@ -84,12 +85,12 @@ fn check_fallback(file: &str, top: &str, expected: &str, diagnostic: &str) {
 }
 
 #[test]
-fn wide_exponentiation_uses_interpreter_fallback() {
+fn too_wide_exponentiation_uses_interpreter_fallback() {
     check_fallback(
-        "pow_wide.v",
-        "pow_wide",
-        "PASS pow wide fallback",
-        "wide pow",
+        "pow_too_wide.v",
+        "pow_too_wide",
+        "PASS pow too wide fallback",
+        "expression width 130 (>128)",
     );
 }
 
