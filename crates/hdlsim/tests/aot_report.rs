@@ -97,7 +97,7 @@ fn dynamic_message_executes_through_aot() {
 }
 
 #[test]
-fn unsupported_dynamic_message_uses_interpreter_fallback() {
+fn dynamic_concat_message_executes_through_aot() {
     let interpreted = run_fixture("report_dynamic_concat.vhd", "report_dynamic_concat", false);
     let compiled = run_fixture("report_dynamic_concat.vhd", "report_dynamic_concat", true);
     let (interpreted_out, interpreted_err) = text(&interpreted);
@@ -107,12 +107,12 @@ fn unsupported_dynamic_message_uses_interpreter_fallback() {
         "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
     );
     assert!(
-        compiled.status.success()
-            && compiled_out.contains("dynamic!")
-            && compiled_err.contains("dynamic report message")
-            && compiled_err.contains("falling back to interpreter")
-            && !compiled_err.contains("AOT run"),
-        "unsupported dynamic report message must fall back\n{compiled_out}{compiled_err}"
+        compiled.status.success() && compiled_out.contains("[note] dynamic!"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic concat report message must execute through AOT\n{compiled_err}"
     );
 }
 
@@ -163,12 +163,12 @@ fn resized_literal_assert_message_executes_through_aot() {
 }
 
 #[test]
-fn unsupported_dynamic_assert_message_uses_interpreter_fallback() {
+fn dynamic_concat_assert_message_executes_through_aot() {
     let interpreted = run_fixture("assert_dynamic_concat.vhd", "assert_dynamic_concat", false);
     let compiled = run_fixture("assert_dynamic_concat.vhd", "assert_dynamic_concat", true);
     let (interpreted_out, interpreted_err) = text(&interpreted);
     let (compiled_out, compiled_err) = text(&compiled);
-    let expected = "PASS assert dynamic concat fallback";
+    let expected = "PASS assert dynamic concat";
     assert!(
         interpreted.status.success()
             && interpreted_out.contains("dynamic!")
@@ -177,12 +177,75 @@ fn unsupported_dynamic_assert_message_uses_interpreter_fallback() {
     );
     assert!(
         compiled.status.success()
-            && compiled_out.contains("dynamic!")
-            && compiled_out.contains(expected)
-            && compiled_err.contains("dynamic assert message")
+            && compiled_err.contains("assertion failed: dynamic!")
+            && compiled_out.contains(expected),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic concat assert message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn dynamic_slice_message_executes_through_aot() {
+    let interpreted = run_fixture("report_dynamic_slice.vhd", "report_dynamic_slice", false);
+    let compiled = run_fixture("report_dynamic_slice.vhd", "report_dynamic_slice", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains("yna"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success() && compiled_out.contains("[note] yna"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic slice report message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn dynamic_slice_assert_message_executes_through_aot() {
+    let interpreted = run_fixture("assert_dynamic_slice.vhd", "assert_dynamic_slice", false);
+    let compiled = run_fixture("assert_dynamic_slice.vhd", "assert_dynamic_slice", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains("yna"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_err.contains("assertion failed: yna")
+            && compiled_out.contains("PASS assert dynamic slice"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic slice assert message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn variable_slice_message_uses_interpreter_fallback() {
+    let interpreted = run_fixture("report_variable_slice.vhd", "report_variable_slice", false);
+    let compiled = run_fixture("report_variable_slice.vhd", "report_variable_slice", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains("yna"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains("yna")
+            && compiled_err.contains("dynamic report message")
             && compiled_err.contains("falling back to interpreter")
             && !compiled_err.contains("AOT run"),
-        "unsupported dynamic assert message must fall back\n{compiled_out}{compiled_err}"
+        "variable-width slice must fall back\n{compiled_out}{compiled_err}"
     );
 }
 
