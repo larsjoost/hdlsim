@@ -256,18 +256,28 @@ impl Codegen<'_> {
     }
 
     fn emit_report(&mut self, args: &[Expr], pad: &str) {
-        let msg = args
-            .first()
-            .and_then(super::expr::lit_string)
-            .unwrap_or_default();
+        let Some(msg_expr) = args.first() else {
+            return;
+        };
         let severity = args
             .get(1)
             .and_then(super::expr::lit_string)
             .unwrap_or_else(|| "note".into())
             .to_ascii_lowercase();
-        let msg = format!("{msg:?}");
-        writeln!(self.out, "{pad}println!(\"[{severity}] {{}}\", {msg});")
+        if let Some(msg) = super::expr::lit_string(msg_expr) {
+            let msg = format!("{msg:?}");
+            writeln!(self.out, "{pad}println!(\"[{severity}] {{}}\", {msg});")
+                .expect("write to String is infallible");
+        } else {
+            let width = self.expr_width(msg_expr);
+            let value = self.gen_expr(msg_expr);
+            self.uses_string.set(true);
+            writeln!(
+                self.out,
+                "{pad}println!(\"[{severity}] {{}}\", self.hdl_string(({value}) as u128, {width}));"
+            )
             .expect("write to String is infallible");
+        }
         if severity == "failure" {
             writeln!(self.out, "{pad}self.exit_code = 1;").expect("write to String is infallible");
             writeln!(self.out, "{pad}self.finished = true;")
