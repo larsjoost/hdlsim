@@ -9,10 +9,10 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "abs operand not provably signed",
     ),
     (
-        "abs_wide.vhd",
-        "abs_wide",
-        "PASS abs wide fallback",
-        "wide abs",
+        "abs_wide_unsigned.vhd",
+        "abs_wide_unsigned",
+        "PASS abs wide unsigned fallback",
+        "abs operand not provably signed",
     ),
     (
         "abs_real.vhd",
@@ -92,6 +92,32 @@ fn signed_abs_matches_interpreter_through_aot() {
     assert!(
         compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
         "fixture must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn wide_signed_abs_matches_interpreter_through_aot() {
+    let interpreted = run_fixture("abs_wide.vhd", "abs_wide", false);
+    let compiled = run_fixture("abs_wide.vhd", "abs_wide", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains("PASS abs wide")
+            && interpreted_out.contains("6 assertion(s) evaluated")
+            && !interpreted_out.contains("FAIL"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains("PASS abs wide")
+            && !compiled_out.contains("FAIL")
+            && !compiled_err.contains("assertion failed"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "wide signed abs must execute through AOT\n{compiled_err}"
     );
 }
 
