@@ -14,6 +14,7 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
                 hdl_ir::value::UnOp::BNot => Some(!val),
                 hdl_ir::value::UnOp::Neg => Some(val.wrapping_neg()),
                 hdl_ir::value::UnOp::Not => Some(u128::from(val == 0)),
+                hdl_ir::value::UnOp::Abs => None,
                 _ => Some(val),
             }
         }

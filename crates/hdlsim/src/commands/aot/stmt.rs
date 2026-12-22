@@ -465,14 +465,28 @@ impl Codegen<'_> {
             ),
             UnOp::Not => format!("{ty}::from({inner} == 0)"),
             UnOp::Pos => inner,
+            UnOp::Abs => self.gen_abs(e, &inner),
             UnOp::RedAnd
             | UnOp::RedNand
             | UnOp::RedOr
             | UnOp::RedNor
             | UnOp::RedXor
             | UnOp::RedXnor => self.gen_reduction(op, &inner, self.expr_width(e)),
-            _ => unreachable!("unop rejected by check_unop: {op:?}"),
         }
+    }
+
+    fn gen_abs(&self, e: &Expr, inner: &str) -> String {
+        let ty = self.ty;
+        let width = self.expr_width(e).max(1);
+        let mask = if width == 64 && ty == "u64" {
+            "u64::MAX".to_string()
+        } else {
+            format!("{}{ty}", (1u128 << width) - 1)
+        };
+        let sign = format!("{}{ty}", 1u128 << (width - 1));
+        format!(
+            "{{ let value = ({inner}) & {mask}; if value & {sign} != 0 {{ value.wrapping_neg() & {mask} }} else {{ value }} }}"
+        )
     }
 
     /// Reduction operators (`&sig`, `|sig`, `^sig` and inverses). The
