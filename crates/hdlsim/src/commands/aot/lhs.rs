@@ -221,25 +221,27 @@ impl Codegen<'_> {
         } else {
             format!("({index_code} + {base_offset})")
         };
+        let width = self.flat.signals[sid as usize].width;
+        let inner = format!("{pad}    ");
+        writeln!(self.out, "{pad}let idx: {ty} = {offset_expr};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{pad}if idx < {width}{ty} {{").expect("write to String is infallible");
         if nba {
-            self.emit_nba_read_old(sid, pad);
-            writeln!(self.out, "{pad}let idx: {ty} = {offset_expr};")
-                .expect("write to String is infallible");
+            self.emit_nba_read_old(sid, &inner);
             writeln!(
                 self.out,
-                "{pad}self.sig_nba[{sid}] = Some((old & !({ty}::from(1u8) << idx)) | (({rhs_code} & 1{ty}) << idx));"
+                "{inner}self.sig_nba[{sid}] = Some((old & !({ty}::from(1u8) << idx)) | (({rhs_code} & 1{ty}) << idx));"
             )
             .expect("write to String is infallible");
         } else {
-            self.emit_blocking_read_prev(sid, pad);
-            writeln!(self.out, "{pad}let idx: {ty} = {offset_expr};")
-                .expect("write to String is infallible");
+            self.emit_blocking_read_prev(sid, &inner);
             writeln!(
                 self.out,
-                "{pad}self.sig[{sid}] = (self.sig[{sid}] & !({ty}::from(1u8) << idx)) | (({rhs_code} & 1{ty}) << idx);"
+                "{inner}self.sig[{sid}] = (self.sig[{sid}] & !({ty}::from(1u8) << idx)) | (({rhs_code} & 1{ty}) << idx);"
             )
             .expect("write to String is infallible");
         }
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
     pub fn emit_assign_concat(&mut self, parts: &[Expr], rhs_code: &str, nba: bool, pad: &str) {
