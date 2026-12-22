@@ -30,10 +30,8 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
         if let hdl_ir::Sens::List(edges) = &proc.sens {
             check_edge_conds(flat, edges).map_err(|r| format!("process {i}: {r}"))?;
         }
-        if has_wait_until(&proc.body)
-            && !matches!(&proc.sens, hdl_ir::Sens::List(edges) if edges.is_empty())
-        {
-            return Err(format!("process {i}: wait until with declared sensitivity"));
+        if has_wait_until(&proc.body) && matches!(proc.sens, hdl_ir::Sens::All) {
+            return Err(format!("process {i}: wait until with sensitivity all"));
         }
         check_stmt(flat, &proc.body).map_err(|r| format!("process {i}: {r}"))?;
     }
