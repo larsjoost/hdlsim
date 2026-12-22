@@ -79,12 +79,38 @@ fn unsigned_wide_rotate_matches_interpreter() {
 }
 
 #[test]
-fn signed_wide_rotate_falls_back() {
+fn signed_wide_rotate_matches_interpreter() {
     let interpreted = run_fixture("signed_wide_rotate.vhd", "signed_wide_rotate_vhd", false);
     let compiled = run_fixture("signed_wide_rotate.vhd", "signed_wide_rotate_vhd", true);
     let (interpreted_out, interpreted_err) = text(&interpreted);
     let (compiled_out, compiled_err) = text(&compiled);
-    let expected = "PASS signed wide rotate fallback";
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains("PASS signed wide rotate")
+            && interpreted_out.contains("7 assertion(s) evaluated")
+            && !interpreted_out.contains("FAIL"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains("PASS signed wide rotate")
+            && !compiled_out.contains("FAIL")
+            && !compiled_err.contains("assertion failed"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "signed wide rotate must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn too_wide_rotate_uses_interpreter_fallback() {
+    let interpreted = run_fixture("too_wide_rotate.vhd", "too_wide_rotate_vhd", false);
+    let compiled = run_fixture("too_wide_rotate.vhd", "too_wide_rotate_vhd", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    let expected = "PASS too wide rotate fallback";
     assert!(
         interpreted.status.success() && interpreted_out.contains(expected),
         "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
@@ -92,9 +118,9 @@ fn signed_wide_rotate_falls_back() {
     assert!(
         compiled.status.success()
             && compiled_out.contains(expected)
-            && compiled_err.contains("wide rotate")
+            && compiled_err.contains("expression width 130 (>128)")
             && compiled_err.contains("falling back to interpreter")
             && !compiled_err.contains("AOT run"),
-        "signed wide rotate must use the interpreter\n{compiled_out}{compiled_err}"
+        "130-bit rotate must use the interpreter\n{compiled_out}{compiled_err}"
     );
 }
