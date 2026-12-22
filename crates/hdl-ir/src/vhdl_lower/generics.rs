@@ -31,6 +31,7 @@ impl<'a> Lower<'a> {
         overrides: &HashMap<String, Value>,
     ) -> Vec<(String, Value, Option<String>)> {
         let mut out = Vec::new();
+        self.register_function_generics(g);
         for d in real_children(g)
             .into_iter()
             .filter(|k| k.kind() == SyntaxKind::GenericDecl)
@@ -76,6 +77,23 @@ impl<'a> Lower<'a> {
             ));
         }
         out
+    }
+
+    /// Function/procedure generics (`function f (x : T) return T;` in a
+    /// generic clause) parse as Function nodes, not GenericDecls. A generic
+    /// formal subprogram is visible throughout the generic unit (LRM 10.1),
+    /// so register a stub under the current scope key — calls inside the
+    /// generic package body / entity architecture then resolve instead of
+    /// reporting an unknown function.
+    fn register_function_generics(&mut self, g: &SyntaxNode) {
+        for d in real_children(g)
+            .into_iter()
+            .filter(|k| k.kind() == SyntaxKind::Function)
+        {
+            if let Some(stub) = self.subprogram_stub(&d) {
+                self.register_unit_func(stub);
+            }
+        }
     }
 
     /// The declared names and children of one generic declaration; `colon`

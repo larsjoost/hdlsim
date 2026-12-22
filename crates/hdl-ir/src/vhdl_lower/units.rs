@@ -168,6 +168,12 @@ pub struct PackageIr {
     /// User-defined attribute names declared in this package
     /// (`attribute a : T;`), made visible by `use` clauses like other items.
     pub attr_decls: Vec<String>,
+    /// Names declared by this package's alias declarations
+    /// (`alias a is …;`). An alias is a visible declaration (LRM 6.6), so
+    /// files that `use` the package must not report a call to one of these
+    /// names as an unknown identifier; the per-file `aliases` table does
+    /// not cross files, so the names travel here instead.
+    pub alias_names: Vec<String>,
 }
 
 /// A lowered configuration declaration: `configuration cfg of ent is ... end;`.

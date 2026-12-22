@@ -163,6 +163,11 @@ impl<'a> Lower<'a> {
                 self.attr_decls.insert(a.clone());
             }
         }
+        for a in &p.alias_names {
+            if item.is_none_or(|i| i == a) {
+                self.pkg_aliases.insert(a.clone());
+            }
+        }
     }
 
     /// Record field types/dims, protected types (last wins: the package

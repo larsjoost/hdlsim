@@ -193,11 +193,50 @@ impl<'a> Lower<'a> {
     /// unknown or a formal cannot be resolved.
     pub(super) fn plain_call(
         &mut self,
+        span: Span,
         fname: String,
         args: Vec<Expr>,
         arg_nodes: &[SyntaxNode],
         named: &NamedArgs,
+        callee_indexed: bool,
     ) -> Expr {
+        // No visible declaration for the callee: LRM 10.3 makes the call
+        // unresolvable — an analysis error, not a silently-unknown value
+        // (which is how the vendor IS_X stall in the all-devices acceptance
+        // run stayed invisible). Names the kernel resolves at runtime
+        // without a visible declaration (the to_string family, endfile,
+        // the system RNG, time reads, VHDL-2008 minimum/maximum) stay
+        // legal; everything else must resolve through a visible subprogram.
+        // Shape gaps keep the pre-guard behavior: an EMPTY designator
+        // (attribute-call forms whose callee is not in the Name position —
+        // `m'range(2)`) is not an LRM unknown-identifier case; an lvalue
+        // context (`lhs_ctx`) means the node is an indexed chain component
+        // (a record field with an index suffix), resolved by the chain
+        // machinery, never a function call; a protected-type body lowers
+        // unresolved names to placeholders by design (see
+        // `prot_or_pkg_placeholder`), so the error must not fire inside
+        // one; an alias declaration is itself a visible declaration — an
+        // aliased name (declared here in `aliases` or exported by a use'd
+        // package in `pkg_aliases`) is not an unknown identifier; and a
+        // package-level signal or shared variable (`pkg_sig_types`) used
+        // with index syntax (`shared_flag_array(i)`) is an indexed object
+        // read, never a function call; and a composite callee name
+        // (`callee_indexed` — `c(1).t(0)`, `min.x((0))`) is an indexed chain
+        // whose last segment is a field/index component, resolved by the
+        // chain machinery, never a function designator.
+        if !self.lhs_ctx
+            && !callee_indexed
+            && !fname.is_empty()
+            && self.prot_body_ctx.is_none()
+            && self.func_cands(&fname).is_none()
+            && !self.aliases.contains_key(&fname)
+            && !self.pkg_aliases.contains(&fname)
+            && !self.pkg_sig_types.contains_key(&fname)
+            && !is_kernel_resolvable_call(&fname)
+        {
+            self.err(span, format!("unknown function '{fname}'"));
+            return Expr::Lit(Value::x(32));
+        }
         // The emitted name must match the callee's flat-pool entry:
         // unit-local functions register under their unit-qualified key
         // (see `unit_fn_key`), everything else stays bare.
@@ -279,4 +318,31 @@ pub(super) fn lit_dim_pairs(dims: &[(i64, usize)]) -> Vec<(BinOp, Expr, Expr)> {
             )
         })
         .collect()
+}
+
+/// Bare designators the kernel resolves at runtime without any visible
+/// declaration (eval_call's system arms), so a call to them stays legal
+/// even though no subprogram candidate exists: the VHDL-2008 image
+/// functions, textio endfile, the system RNG, time reads, type-mark
+/// conversions the runtime casts through, and std.standard
+/// minimum/maximum.
+fn is_kernel_resolvable_call(name: &str) -> bool {
+    matches!(
+        name,
+        "clog2"
+            | "unsigned"
+            | "signed"
+            | "to_string"
+            | "to_hstring"
+            | "to_ostring"
+            | "to_bstring"
+            | "time"
+            | "realtime"
+            | "endfile"
+            | "random"
+            | "urandom"
+            | "urandom_range"
+            | "minimum"
+            | "maximum"
+    )
 }

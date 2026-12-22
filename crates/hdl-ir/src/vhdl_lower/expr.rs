@@ -134,11 +134,14 @@ impl<'a> Lower<'a> {
             // bound the treat-as-integer `conv_float(unsigned)` overload and
             // returned the raw bit-pattern integer.
             let conv = self.conversion_type_mark(node);
-            let ty = if conv.is_empty() {
+            let mut ty = if conv.is_empty() {
                 self.actual_type_mark(a)
             } else {
                 conv
             };
+            if ty.is_empty() {
+                ty = self.qualified_actual_mark(node);
+            }
             let shape = self.actual_shape(a, node);
             // The formal's dim-slot count (over the overload pool): how
             // many runtime dim reads a shape-unknown signal actual must
@@ -184,6 +187,30 @@ impl<'a> Lower<'a> {
         if let Some(d0) = dims.first_mut() {
             d0.0 = lo.clone();
         }
+    }
+
+    /// A qualified-expression actual's type mark (`std_ulogic_vector'("1X011")`,
+    /// LRM 8.6): the qualifier IS the type mark. The lowered literal carries
+    /// no recorded object for `actual_type_mark` to walk, so without this
+    /// the shape bind's mark stays empty and the runtime type filter cannot
+    /// keep a same-width scalar overload from stealing the call
+    /// (`is_x(std_ulogic_vector'("1X011"))` bound the `std_ulogic`
+    /// overload and read the vector's X through a 1-bit compare).
+    fn qualified_actual_mark(&self, node: Option<&SyntaxNode>) -> String {
+        let Some(n) = node else {
+            return String::new();
+        };
+        if n.kind() != SyntaxKind::Qualified {
+            return String::new();
+        }
+        real_children(n)
+            .first()
+            .map(|k| self.kw(k))
+            .unwrap_or_default()
+            .rsplit('.')
+            .next()
+            .unwrap_or_default()
+            .to_string()
     }
 
     /// The actual's declared type mark for dispatch hints: the root

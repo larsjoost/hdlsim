@@ -104,6 +104,11 @@ impl<'a> Lower<'a> {
                 SyntaxKind::TypeDecl => self.lower_type_decl(k),
                 SyntaxKind::SubtypeDecl => self.lower_subtype_decl(k),
                 SyntaxKind::ViewDecl => self.lower_view_decl(k),
+                // Entity-declared subprograms: the architecture body sees the
+                // entity's declarative region (LRM 10.1), so these must
+                // register under the entity's scope key for the arch's
+                // func_cands walk (same mechanism as arch-level functions).
+                SyntaxKind::Function => self.lower_function_decl(module, k),
                 SyntaxKind::AliasDecl => self.lower_alias_decl(k),
                 SyntaxKind::AttrDecl => {
                     self.register_attr_decl(k);

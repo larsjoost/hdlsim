@@ -185,6 +185,16 @@ impl<'a> Lower<'a> {
                 None => break,
             }
         }
+        // Entity-declared subprograms: an architecture body sees the entity's
+        // declarative region (LRM 10.1). Those register under the entity's
+        // own scope key — the FIRST '/'-segment of the arch's ent/arch scope
+        // (the loop above walks trailing segments, so it never tries this).
+        if let Some((ent, _)) = scope.split_once('/') {
+            let key = format!("{}\u{1f}{}", ent, lc);
+            if let Some(c) = self.funcs.get(&key) {
+                return Some((key, c));
+            }
+        }
         let c = self.funcs.get(&lc)?;
         Some((lc, c))
     }
