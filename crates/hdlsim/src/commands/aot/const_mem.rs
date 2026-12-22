@@ -19,6 +19,15 @@ pub(super) fn is_const_mem(flat: &Flat, sid: SigId) -> bool {
     sig.mem.is_some() && sig.name.starts_with("__const_")
 }
 
+/// Validate a `$const_idx(val, i, w)` call's arguments: the base and element
+/// width must be literals; the index may be any supported expression.
+pub(super) fn check_const_idx_args(args: &[Expr]) -> Result<(), String> {
+    if !matches!(&args[0], Expr::Lit(_)) || !matches!(&args[2], Expr::Lit(_)) {
+        return Err("non-constant $const_idx base/width".into());
+    }
+    Ok(())
+}
+
 /// Static width of a `$const_idx` call: the element width from the third
 /// argument (a literal at every lowering site), matching the interpreter.
 pub(super) fn const_idx_width(args: &[Expr]) -> usize {

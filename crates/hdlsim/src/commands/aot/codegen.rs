@@ -38,7 +38,6 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
             _ => false,
         });
     let clock = if edge_iff { None } else { detect_clock(flat) };
-    let const_mems = super::const_mem::collect_const_mems(flat);
     let mut cg = Codegen {
         flat,
         out: String::new(),
@@ -57,7 +56,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         uses_dynamic_sel: std::cell::Cell::new(false),
         uses_dynamic_sel_write: std::cell::Cell::new(false),
         uses_stream: std::cell::Cell::new(false),
-        const_mems,
+        const_mems: super::const_mem::collect_const_mems(flat),
     };
     cg.gen(top_name);
     Ok(cg.out)

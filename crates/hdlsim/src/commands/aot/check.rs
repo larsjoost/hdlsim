@@ -301,9 +301,7 @@ fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::SigAttr { sig, attr } => super::attrs::vector_length(flat, *sig, attr).map(|_| ()),
         Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => Ok(()),
         Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
-            if !matches!(&args[0], Expr::Lit(_)) || !matches!(&args[2], Expr::Lit(_)) {
-                return Err("non-constant $const_idx base/width".into());
-            }
+            super::const_mem::check_const_idx_args(args)?;
             check_expr(flat, &args[1])
         }
         Expr::Un { op, e } => check_unexpr(flat, *op, e),
