@@ -11,6 +11,7 @@
 //! (6.9x speedup on simulation time).
 
 mod assign;
+mod attrs;
 mod check;
 mod clockdetect;
 mod clockgen;
