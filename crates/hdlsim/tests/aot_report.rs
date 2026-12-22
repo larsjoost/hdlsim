@@ -188,6 +188,68 @@ fn dynamic_concat_assert_message_executes_through_aot() {
 }
 
 #[test]
+fn dynamic_slice_message_executes_through_aot() {
+    let interpreted = run_fixture("report_dynamic_slice.vhd", "report_dynamic_slice", false);
+    let compiled = run_fixture("report_dynamic_slice.vhd", "report_dynamic_slice", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains("yna"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success() && compiled_out.contains("[note] yna"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic slice report message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn dynamic_slice_assert_message_executes_through_aot() {
+    let interpreted = run_fixture("assert_dynamic_slice.vhd", "assert_dynamic_slice", false);
+    let compiled = run_fixture("assert_dynamic_slice.vhd", "assert_dynamic_slice", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains("yna"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_err.contains("assertion failed: yna")
+            && compiled_out.contains("PASS assert dynamic slice"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic slice assert message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn variable_slice_message_uses_interpreter_fallback() {
+    let interpreted = run_fixture("report_variable_slice.vhd", "report_variable_slice", false);
+    let compiled = run_fixture("report_variable_slice.vhd", "report_variable_slice", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains("yna"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains("yna")
+            && compiled_err.contains("dynamic report message")
+            && compiled_err.contains("falling back to interpreter")
+            && !compiled_err.contains("AOT run"),
+        "variable-width slice must fall back\n{compiled_out}{compiled_err}"
+    );
+}
+
+#[test]
 fn long_literal_messages_execute_through_aot() {
     const REPORT: &str = "this report message is longer than sixteen bytes";
     const ASSERT: &str = "this assertion message is also longer than sixteen bytes";
