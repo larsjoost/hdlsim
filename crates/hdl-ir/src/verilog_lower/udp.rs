@@ -426,8 +426,8 @@ impl<'a> Lower<'a> {
     /// instance (per-bit name for range instances), returning its expr.
     fn udp_state_sig(&mut self, name: &str, bit: Option<usize>, init: Option<Value>) -> Expr {
         let state_name = match bit {
-            Some(b) => format!("__udp_{name}_{b}_state"),
-            None => format!("__udp_{name}_state"),
+            Some(b) => format!("{}{name}_{b}_state", crate::internal_names::UDP_PREFIX),
+            None => format!("{}{name}_state", crate::internal_names::UDP_PREFIX),
         };
         let state_id = (self.extra_base + self.extra_signals.len()) as SigId;
         self.extra_signals.push(SignalIr {

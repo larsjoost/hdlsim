@@ -1,6 +1,7 @@
 //! Capability checking: determine whether a design fits the AOT subset.
 
 use hdl_ir::elab::Flat;
+use hdl_ir::internal_names::{FUNC_CONST_IDX, FUNC_ENV_FINISH};
 use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::{Expr, Stmt};
 
@@ -132,7 +133,8 @@ fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
         "display" | "write" | "error" | "fatal" | "warning" | "info" => {
             super::fmt::check_display(flat, args)?;
         }
-        "finish" | "stop" | "$env_finish" => {}
+        "finish" | "stop" => {}
+        _ if name == FUNC_ENV_FINISH => {}
         "assert" => check_assert(flat, args)?,
         "report" => check_report(flat, args)?,
         _ => return Err(format!("syscall '{name}'")),
@@ -304,7 +306,7 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Lit(_) | Expr::Sig(_) => Ok(()),
         Expr::SigAttr { sig, attr } => super::attrs::vector_length(flat, *sig, attr).map(|_| ()),
         Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => Ok(()),
-        Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
+        Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             super::const_mem::check_const_idx_args(args)?;
             super::const_mem::check_const_idx_base_width(args)?;
             check_expr(flat, &args[1])

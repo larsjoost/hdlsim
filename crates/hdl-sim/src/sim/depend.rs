@@ -276,7 +276,7 @@ impl Simulator {
             }
             Expr::Idx { e, .. } | Expr::Sel { e, .. } => Self::assign_target_sigs(e, out),
             Expr::Concat(parts) => parts.iter().all(|p| Self::assign_target_sigs(p, out)),
-            Expr::Call { name, args, .. } if name == "$const_idx" => args
+            Expr::Call { name, args, .. } if name == hdl_ir::internal_names::FUNC_CONST_IDX => args
                 .first()
                 .is_some_and(|b| Self::assign_target_sigs(b, out)),
             _ => false,

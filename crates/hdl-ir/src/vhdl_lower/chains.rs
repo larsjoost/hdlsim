@@ -454,7 +454,7 @@ impl<'a> Lower<'a> {
                 }
                 return Some((
                     Expr::Call {
-                        name: "$const_idx".into(),
+                        name: crate::internal_names::FUNC_CONST_IDX.into(),
                         args: vec![
                             Expr::Sig(sid),
                             idx,
@@ -512,7 +512,7 @@ impl<'a> Lower<'a> {
             flatten_dims(args, &dims, env, self)
         };
         Some(Expr::Call {
-            name: "$const_idx".into(),
+            name: crate::internal_names::FUNC_CONST_IDX.into(),
             args: vec![
                 cur,
                 flat,

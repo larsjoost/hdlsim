@@ -300,7 +300,7 @@ impl<'a> Lower<'a> {
             return None;
         }
         Some(Expr::Call {
-            name: "$array_size".to_string(),
+            name: crate::internal_names::FUNC_ARRAY_SIZE.to_string(),
             args: vec![Expr::Sig(id)],
             shapes: Vec::new(),
         })

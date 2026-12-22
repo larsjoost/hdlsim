@@ -106,7 +106,7 @@ impl Simulator {
             .iter()
             .enumerate()
             .map(|(i, a)| {
-                if name == "$const_idx" && i > 0 {
+                if name == hdl_ir::internal_names::FUNC_CONST_IDX && i > 0 {
                     Expr::Lit(self.eval_expr(a, None))
                 } else {
                     self.concretize_target(a)
@@ -161,7 +161,7 @@ impl Simulator {
             // the same window `eval_const_idx` reads — so it is a slice
             // write with constant bounds (a memory-row base routes to the
             // mem-slice write in `assign_slice`).
-            Expr::Call { name, args, .. } if name == "$const_idx" => {
+            Expr::Call { name, args, .. } if name == hdl_ir::internal_names::FUNC_CONST_IDX => {
                 let Some((hi, lo)) = self.const_idx_window(args, locals) else {
                     return false;
                 };
@@ -293,7 +293,7 @@ impl Simulator {
         // A `$const_idx` base (`arr(i).field <= v` on a runtime-indexed
         // element): shift the field bounds into the base span.
         if let Expr::Call { name, args, .. } = e {
-            if name == "$const_idx" {
+            if name == hdl_ir::internal_names::FUNC_CONST_IDX {
                 return self.assign_const_idx_slice(args, msb, lsb, v, locals);
             }
         }

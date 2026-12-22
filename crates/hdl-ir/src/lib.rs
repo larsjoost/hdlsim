@@ -26,6 +26,7 @@ pub mod debug;
 pub mod doc;
 pub mod elab;
 pub mod gen;
+pub mod internal_names;
 pub mod ir;
 pub mod math_real;
 pub mod optimise;

@@ -70,8 +70,12 @@ impl Command for Prove {
             None => super::pick_default_top(&design)?,
         };
         wrap_top(&mut design, &top_name).map_err(anyhow::Error::msg)?;
-        let flat = elab::elaborate_with(&mut design, "__hdlsim_prove_top", &mut mgr)
-            .map_err(|e| anyhow::anyhow!("elaboration error: {}", e))?;
+        let flat = elab::elaborate_with(
+            &mut design,
+            hdl_ir::internal_names::PROVE_TOP_NAME,
+            &mut mgr,
+        )
+        .map_err(|e| anyhow::anyhow!("elaboration error: {}", e))?;
         let r = prove(&flat, bmc).map_err(anyhow::Error::msg)?;
         if !mgr.diags().is_empty() {
             super::emit_diags(mgr.diags(), mgr.db());

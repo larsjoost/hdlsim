@@ -37,8 +37,9 @@ pub(super) fn resolve_net(name: &str, vals: &[Value]) -> Value {
 /// pull/idle bit: wand lets 0 dominate, wor lets 1, tri yields x on conflict.
 fn resolve_bit(name: &str, ds: &[u8], idle_bit: u8) -> u8 {
     let xish = ds.iter().any(|b| is_xz(*b));
+    use hdl_ir::internal_names::*;
     match name {
-        "$resolve_wand" => {
+        _ if name == FUNC_RESOLVE_WAND => {
             if ds.contains(&V0) {
                 V0
             } else if xish {
@@ -49,7 +50,7 @@ fn resolve_bit(name: &str, ds: &[u8], idle_bit: u8) -> u8 {
                 idle_bit
             }
         }
-        "$resolve_wor" => {
+        _ if name == FUNC_RESOLVE_WOR => {
             if ds.contains(&V1) {
                 V1
             } else if xish {

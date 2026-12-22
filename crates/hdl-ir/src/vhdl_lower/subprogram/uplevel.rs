@@ -68,7 +68,7 @@ impl Lower<'_> {
             let id = (self.extra_base + self.extra_signals.len()) as SigId;
             let w = self.sig_width.get(&real).copied().unwrap_or(1).max(1);
             self.extra_signals.push(SignalIr {
-                name: format!("__up_{}", root),
+                name: format!("{}{}", crate::internal_names::UPLEVEL_PREFIX, root),
                 width: w,
                 kind: SigKind::Wire,
                 init: None,

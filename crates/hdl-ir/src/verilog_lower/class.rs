@@ -167,7 +167,7 @@ impl<'a> Lower<'a> {
         let ci = self.classes.get(cn)?.clone();
         let id = (self.extra_base + self.extra_signals.len()) as SigId;
         self.extra_signals.push(SignalIr {
-            name: format!("__objmem_{}", cn),
+            name: format!("{}{}", crate::internal_names::OBJMEM_PREFIX, cn),
             width: ci.width,
             kind: SigKind::Wire,
             init: None,
@@ -216,7 +216,7 @@ impl<'a> Lower<'a> {
     /// into the same word, so both are the current object).
     pub(super) fn this_expr(&self) -> Expr {
         Expr::Call {
-            name: "$this".to_string(),
+            name: crate::internal_names::FUNC_THIS.to_string(),
             args: vec![],
             shapes: Vec::new(),
         }

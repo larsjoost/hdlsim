@@ -117,7 +117,7 @@ fn range_args(e: &Expr) -> Option<&[Expr]> {
     let Expr::Call { name, args, .. } = e else {
         return None;
     };
-    (name == "$case_range" && args.len() == 3).then_some(args)
+    (name == hdl_ir::internal_names::FUNC_CASE_RANGE && args.len() == 3).then_some(args)
 }
 
 fn range_condition(expr: &Expr, choice: &Expr) -> Option<Expr> {

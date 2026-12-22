@@ -209,8 +209,11 @@ impl Simulator {
         // user-function dispatch below still sees the full name, and the
         // runtime registry carries a bare fallback for qualified entries.
         let bare = name.rsplit('\u{1f}').next().unwrap_or(name);
+        use hdl_ir::internal_names::*;
         Some(match bare {
-            "$delayed" => return Some(self.eval_delayed(&args[0], &args[1], locals)),
+            _ if bare == FUNC_DELAYED => {
+                return Some(self.eval_delayed(&args[0], &args[1], locals))
+            }
             "clog2" => return self.eval_clog2(name, args, locals),
             // VHDL `type'val(x)` / `type'pos(x)`. 'pos zero-extends to the
             // 32-bit integer result — positions are non-negative, so a
@@ -218,26 +221,28 @@ impl Simulator {
             // (`VitalTableSymbolType'pos('S')` is 22, not -10). 'val keeps
             // the argument's value; the lower site's Resize applies the
             // prefix type's width.
-            "$pos" if !args.is_empty() => {
+            _ if bare == FUNC_POS && !args.is_empty() => {
                 let v = self.eval_expr(&args[0], locals);
                 match v.to_u64() {
                     Some(n) => Value::from_u64(32, n),
                     None => Value::x(32),
                 }
             }
-            "$val" if !args.is_empty() => self.eval_expr(&args[0], locals),
+            _ if bare == FUNC_VAL && !args.is_empty() => self.eval_expr(&args[0], locals),
             // `real'image(x)`: LRM 14.1 exponent format, unlike the plain
             // rendering of `to_string(real)` / string `&` (see
             // `attr_image_expr` in the VHDL lowerer).
-            "$real_image" if !args.is_empty() => self.eval_real_image(&args[0], locals),
+            _ if bare == FUNC_REAL_IMAGE && !args.is_empty() => {
+                self.eval_real_image(&args[0], locals)
+            }
             "unsigned" | "signed" => self.eval_expr(&args[0], locals),
             // std.standard `now` — current simulation time in fs.
-            "$now" => Value::from_u64(64, self.time),
+            _ if bare == FUNC_NOW => Value::from_u64(64, self.time),
             // `$const_idx(val, i, w)`: element `i` (MSB-first) of a flat
             // constant array value with element width `w`.
-            "$const_idx" if args.len() == 3 => self.eval_const_idx(args, locals),
+            _ if bare == FUNC_CONST_IDX && args.len() == 3 => self.eval_const_idx(args, locals),
             // Array size: `$array_size(arr)` (foreach) or `q.size()`.
-            "$array_size" => {
+            _ if bare == FUNC_ARRAY_SIZE => {
                 if let Some(Expr::Sig(sig)) = args.first() {
                     let sig = *sig as FlatSigId;
                     let n = self.mems.get(sig as usize).map_or(0, |m| m.len());
@@ -259,15 +264,15 @@ impl Simulator {
             // lowerer folds all of a net's continuous drivers into one
             // `$resolve_*(d1, ..., dn, default)` call — the last argument is
             // the pull/idle value (z, or the pullup/pulldown/tri0/tri1 bit).
-            "$resolve_wand" | "$resolve_wor" | "$resolve_tri" => {
+            _ if [FUNC_RESOLVE_WAND, FUNC_RESOLVE_WOR, FUNC_RESOLVE_TRI].contains(&bare) => {
                 let vals: Vec<Value> = args.iter().map(|a| self.eval_expr(a, locals)).collect();
                 resolve_net(name, &vals)
             }
             // ieee.math_real transcendentals: `$mathreal::<op>(args)` —
             // the simulator's real-math builtins (see the lowerer's
             // `math_real_call` and `hdl_ir::math_real_call`).
-            name if name.starts_with("$mathreal::") => {
-                self.eval_math_real(&name["$mathreal::".len()..], args, locals)
+            name if name.starts_with(NS_MATHREAL) => {
+                self.eval_math_real(&name[NS_MATHREAL.len()..], args, locals)
             }
             // VHDL-2008 std.standard MINIMUM/MAXIMUM — see `sim/eval_minmax`.
             bare if args.len() == 2 && Self::is_min_max_name(bare) => {
@@ -437,22 +442,23 @@ impl Simulator {
         args: &[Expr],
         locals: Option<&Vec<Value>>,
     ) -> Option<Value> {
-        if name == "$this" {
+        use hdl_ir::internal_names::*;
+        if name == FUNC_THIS {
             return Some(Value::from_u64(64, self.cur_obj.get()));
         }
         // Field write `obj.field = v` (expression form, works in functions too).
-        if let Some(rest) = name.strip_prefix("$setf::") {
+        if let Some(rest) = name.strip_prefix(NS_SETF) {
             return Some(self.eval_setf_field(rest, args, locals));
         }
         // `c.randomize()` — solve rand-field domains + constraints, write the
         // object's fields, return 1 on success / 0 on failure.
-        if let Some(rest) = name.strip_prefix("$randomize::") {
+        if let Some(rest) = name.strip_prefix(NS_RANDOMIZE) {
             return Some(self.eval_randomize_fields(rest, args, locals));
         }
-        if let Some(rest) = name.strip_prefix("$getf::") {
+        if let Some(rest) = name.strip_prefix(NS_GETF) {
             return Some(self.eval_getf_field(rest, args, locals));
         }
-        if let Some(rest) = name.strip_prefix("$method::") {
+        if let Some(rest) = name.strip_prefix(NS_METHOD) {
             return Some(self.eval_method_call(rest, args, locals));
         }
         None

@@ -129,7 +129,7 @@ impl<'a> Lower<'a> {
                     return Some(Expr::Call {
                         name: format!("$getf::{}::{}@{},{}", t, key, lsb, w),
                         args: vec![Expr::Call {
-                            name: "$this".into(),
+                            name: crate::internal_names::FUNC_THIS.into(),
                             args: vec![],
                             shapes: Vec::new(),
                         }],

@@ -278,7 +278,9 @@ impl Simulator {
                     self.const_sel_chain(inner, self.const_bound(m1)?, self.const_bound(l1)?)?;
                 Some((root, bl + m, bl + l))
             }
-            Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
+            Expr::Call { name, args, .. }
+                if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 =>
+            {
                 let Expr::Sig(_) = &args[0] else { return None };
                 let idx = self.const_bound(&args[1])?;
                 let w = self.const_bound(&args[2])?.max(1);

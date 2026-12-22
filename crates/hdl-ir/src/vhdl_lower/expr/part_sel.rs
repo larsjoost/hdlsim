@@ -344,7 +344,7 @@ impl<'a> Lower<'a> {
         let Expr::Call { name, args, .. } = base_e else {
             return None;
         };
-        if name != "$const_idx" || dir != "to" {
+        if name != crate::internal_names::FUNC_CONST_IDX || dir != "to" {
             return None;
         }
         let Expr::Lit(ewv) = args.get(2)? else {

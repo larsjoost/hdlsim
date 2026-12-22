@@ -85,7 +85,7 @@ impl<'a> Lower<'a> {
         // type mark a previously lowered function left at this id.
         self.drop_slot_type_marks(id);
         self.extra_signals.push(SignalIr {
-            name: format!("__for_{}", var),
+            name: format!("{}{}", crate::internal_names::FOR_LOOP_PREFIX, var),
             width: 32,
             kind: SigKind::Wire,
             init: None,

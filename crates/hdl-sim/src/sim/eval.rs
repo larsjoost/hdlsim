@@ -429,7 +429,7 @@ impl Simulator {
                 // (a width-1 formal) then absorbs a call an exact-width
                 // overload should take — `to_string(integer_expr)` bound the
                 // `std_ulogic_vector` overload and rendered bit characters.
-                if name == "$const_idx" {
+                if name == hdl_ir::internal_names::FUNC_CONST_IDX {
                     if let Some(w) = args.get(2) {
                         return self.eval_tree(w, locals).to_u64().unwrap_or(1).max(1) as usize;
                     }

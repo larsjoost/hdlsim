@@ -103,7 +103,7 @@ impl<'a> Lower<'a> {
                 name: format!("$setf::{}::{}@{},{}", t, f, lsb, w),
                 args: vec![
                     Expr::Call {
-                        name: "$this".into(),
+                        name: crate::internal_names::FUNC_THIS.into(),
                         args: vec![],
                         shapes: Vec::new(),
                     },
@@ -395,7 +395,7 @@ impl<'a> Lower<'a> {
             return stmt;
         }
         let name = if name == "finish" {
-            "$env_finish".to_string()
+            crate::internal_names::FUNC_ENV_FINISH.to_string()
         } else {
             name
         };
@@ -403,7 +403,7 @@ impl<'a> Lower<'a> {
         // `order_named_call_args`); a default-filled gap carries no node
         // and omits its shape bind. Unresolved names keep the positional
         // lowering and its shape binds.
-        let (args, shapes) = if name == "$textio_write" {
+        let (args, shapes) = if name == crate::internal_names::FUNC_TEXTIO_WRITE {
             // std.textio WRITE: bind its parameters to the LRM 16.4.1
             // formal order (L, VALUE, JUSTIFIED, FIELD, UNIT) so the kernel
             // sees a stable argument layout regardless of association style.
@@ -461,7 +461,7 @@ impl<'a> Lower<'a> {
                 .is_some_and(|p| p.methods.iter().any(|m| m == name))
             {
                 let mut args2 = vec![Expr::Call {
-                    name: "$this".into(),
+                    name: crate::internal_names::FUNC_THIS.into(),
                     args: vec![],
                     shapes: Vec::new(),
                 }];

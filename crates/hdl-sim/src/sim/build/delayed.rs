@@ -65,7 +65,7 @@ pub(super) fn collect_delayed_sigs(e: &Expr, needs: &mut Vec<bool>) {
 /// Handle the two `Expr::Call` arms: `$delayed` marks its first argument,
 /// then both arms recurse into args and shape binds.
 fn collect_delayed_call(name: &str, args: &[Expr], shapes: &[ShapeBind], needs: &mut Vec<bool>) {
-    if name == "$delayed" {
+    if name == hdl_ir::internal_names::FUNC_DELAYED {
         if let Some(Expr::Sig(s)) = args.first() {
             if (*s as usize) < needs.len() {
                 needs[*s as usize] = true;

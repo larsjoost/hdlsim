@@ -170,3 +170,12 @@ tb author's own verdict — the transcript prints
   entry in `COMMANDS` (a unit test asserts every command has a help section).
   New debug knobs are global flags stripped in `apply_global_args`, never
   environment variables (no spell check on env vars).
+- **Internal names**: all compiler-generated name prefixes (`__const_`,
+  `__p{}_var_`, `__for_`, `__up_`, `__foreach_`, `__udp_`, `__objmem_`, `__`)
+  and magic function names (`$const_idx`, `$now`, `$array_size`, …) must be
+  referenced via the constants in `crates/hdl-ir/src/internal_names.rs` —
+  never inline the string literal. Creators and detectors in any crate must
+  use the same constant. When a signal or function needs special semantics
+  that downstream code detects, prefer adding a flag/enum field to the IR
+  struct over encoding the semantics in the name. Name strings are for
+  humans, not for programmatic classification.

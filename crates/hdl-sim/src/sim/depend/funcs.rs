@@ -291,8 +291,8 @@ fn value_inert_syscall(name: &str) -> bool {
 /// conservative eager classification, and so does any future builtin until
 /// it is added here with the same argument.
 pub(super) fn kernel_pure_builtin(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "$const_idx" | "$array_size" | "$real_image"
-    )
+    let lower = name.to_ascii_lowercase();
+    lower == hdl_ir::internal_names::FUNC_CONST_IDX
+        || lower == hdl_ir::internal_names::FUNC_ARRAY_SIZE
+        || lower == hdl_ir::internal_names::FUNC_REAL_IMAGE
 }

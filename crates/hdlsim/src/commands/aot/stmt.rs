@@ -192,7 +192,7 @@ impl Codegen<'_> {
     fn emit_syscall(&mut self, name: &str, args: &[Expr], pad: &str) {
         match name {
             "finish" | "stop" => self.emit_finish(pad),
-            "$env_finish" => self.emit_env_finish(args, pad),
+            _ if name == hdl_ir::internal_names::FUNC_ENV_FINISH => self.emit_env_finish(args, pad),
             "assert" => self.emit_assert(args, pad),
             "report" => self.emit_report(args, pad),
             "display" => self.emit_display(args, false, true, pad),
@@ -207,7 +207,9 @@ impl Codegen<'_> {
                 writeln!(self.out, "{pad}return;").expect("write to String is infallible");
             }
             "warning" | "info" => self.emit_display(args, true, true, pad),
-            "__repeat_load" => self.emit_repeat_load(args, pad),
+            _ if name == hdl_ir::internal_names::AOT_REPEAT_LOAD => {
+                self.emit_repeat_load(args, pad)
+            }
             _ => {}
         }
     }
@@ -362,7 +364,9 @@ impl Codegen<'_> {
             Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => {
                 return format!("self.time as {ty}");
             }
-            Expr::Call { name, args, .. } if name == "$const_idx" && args.len() == 3 => {
+            Expr::Call { name, args, .. }
+                if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 =>
+            {
                 return self.gen_const_idx(args);
             }
             Expr::Un { op, e } => self.gen_un(*op, e),

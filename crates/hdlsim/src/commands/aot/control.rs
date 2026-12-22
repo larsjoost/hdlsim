@@ -173,7 +173,7 @@ impl Codegen<'_> {
         let idx = *repeat_idx;
         *repeat_idx += 1;
         current.push(Stmt::SysCall {
-            name: "__repeat_load".into(),
+            name: hdl_ir::internal_names::AOT_REPEAT_LOAD.into(),
             args: vec![
                 count.clone(),
                 Expr::Lit(hdl_ir::Value::from_u64(64, idx as u64)),

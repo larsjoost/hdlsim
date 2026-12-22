@@ -183,7 +183,7 @@ impl<'a> Lower<'a> {
                 .or_else(|| self.sig_elem_rec.get(id))
                 .cloned(),
             Expr::Call { name, .. }
-                if name == "$const_idx"
+                if name == crate::internal_names::FUNC_CONST_IDX
                     || self.const_types.contains_key(&name.to_ascii_lowercase()) =>
             {
                 self.const_idx_elem_rec(base, call)
@@ -207,7 +207,7 @@ impl<'a> Lower<'a> {
         let elem_ty = match args.first()? {
             // `F(a)(i).field`: the element type of the callee's array
             // return type.
-            Expr::Call { name, .. } if name != "$const_idx" => {
+            Expr::Call { name, .. } if name != crate::internal_names::FUNC_CONST_IDX => {
                 let fname = name.rsplit('.').next().unwrap_or(name).to_ascii_lowercase();
                 let fis = self.func_cands(&fname)?.1;
                 if fis.is_empty() || fis.iter().any(|f| crate::ir::is_bodiless(&f.body)) {
@@ -419,7 +419,7 @@ impl<'a> Lower<'a> {
         // std.standard `now` — current simulation time (sim: `$now`).
         if key == "now" {
             return Some(Expr::Call {
-                name: "$now".into(),
+                name: crate::internal_names::FUNC_NOW.into(),
                 args: Vec::new(),
                 shapes: Vec::new(),
             });
