@@ -4,13 +4,14 @@
 //! assignment assigns each element its positional value; every element
 //! must read back its own value.
 //!
-//! EXPECTED-RED bug spec (reference = Questa 2021.4 on the same fixture,
-//! R1: '0''1''0''1', R2: '0''1''0''1', PASS, 0 errors):
+//! Original EXPECTED-RED bug spec (fixed on this branch; reference =
+//! Questa 2021.4 on the same fixture, R1: '0''1''0''1', R2: '0''1''0''1',
+//! PASS, 0 errors):
 //! - R1: `reg_i.data <= ('0', '1', '0', '1')` reads back '0''0''0''1' —
 //!   element 1 of the aggregate never lands; the whole-field aggregate
 //!   write mis-maps one element.
-//! - Control R2 (static per-element writes into the same field) passes
-//!   today.
+//! - Control R2 (static per-element writes into the same field) passed
+//!   before the fix.
 //!
 //! Related but distinct: the open `v_composite_elem_store` spec covers
 //! stores of record VALUES into elements/subarrays of two-level arrays;

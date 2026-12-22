@@ -5,8 +5,9 @@
 //! assignment statement executes — inside a for-loop, each iteration
 //! assigns its own current index.
 //!
-//! EXPECTED-RED bug spec (reference = Questa 2021.4 on the same fixture,
-//! R1: '1''0''0''1', R2: '1''0''0''0', R3: '1''1''1''1', PASS, 0 errors):
+//! Original EXPECTED-RED bug spec (fixed on this branch; reference =
+//! Questa 2021.4 on the same fixture, R1: '1''0''0''1', R2: '1''0''0''0',
+//! R3: '1''1''1''1', PASS, 0 errors):
 //! - R3: `chan_i.lane(k) <= '1'` in a `for k in 1 to 4` loop reads back
 //!   '0''0''0''0' — every loop-indexed write is dropped. Mechanism
 //!   evidence (probes): a one-iteration loop lands its write one element
@@ -16,7 +17,7 @@
 //!   loop-counter signal has advanced, instead of freezing it at
 //!   assignment time.
 //! - Controls R1 (static index) and R2 (constant index inside the loop)
-//!   pass today.
+//!   passed before the fix.
 //!
 //! Vendor shape: clocked bookkeeping processes write per-lane flag arrays
 //! inside record signals with a loop-indexed field select; every flag is

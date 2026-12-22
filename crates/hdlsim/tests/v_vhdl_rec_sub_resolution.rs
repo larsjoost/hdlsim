@@ -4,14 +4,15 @@
 //! value is the resolution of its drivers through the resolution function;
 //! a write to a field the function does not copy resolves away.
 //!
-//! EXPECTED-RED bug spec (reference = Questa 2021.4 on the same fixture,
-//! R1: '0''0''0''0', R2: '1''0''1''0', PASS, 0 errors):
+//! Original EXPECTED-RED bug spec (fixed on this branch; reference =
+//! Questa 2021.4 on the same fixture, R1: '0''0''0''0', R2: '1''0''1''0',
+//! PASS, 0 errors):
 //! - R1: element writes into the field the resolution function ignores
 //!   (`data`) read back '1''0''1''0' — the writes land in the raw mirror
 //!   and the record resolution function is never applied to subelement
 //!   stores.
 //! - Control R2 (element writes into the merged field `mark`, whose
-//!   resolution result equals the driven values here) passes today.
+//!   resolution result equals the driven values here) passed before the fix.
 //!
 //! Same family, noted in the PR: undriven subelements of an
 //! UNINITIALIZED resolved record read 'X' under hdlsim vs 'U' under
