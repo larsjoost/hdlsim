@@ -273,7 +273,7 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
     {
         return Err("wide pow".into());
     }
-    if op == BinOp::Sar && super::expr::expr_width(flat, l) > 64 {
+    if op == BinOp::Sar && super::expr::expr_width(flat, l) > 128 {
         return Err("wide arithmetic shift".into());
     }
     if matches!(op, BinOp::Rol | BinOp::Ror) && super::expr::expr_width(flat, l) > 64 {

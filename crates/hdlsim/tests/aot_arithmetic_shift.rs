@@ -51,21 +51,56 @@ fn arithmetic_shift_matches_interpreter() {
 }
 
 #[test]
-fn wide_arithmetic_shift_falls_back() {
+fn wide_arithmetic_shift_matches_interpreter() {
     let interpreted = run_fixture("wide_arithmetic_shift.v", "wide_arithmetic_shift", false);
     let compiled = run_fixture("wide_arithmetic_shift.v", "wide_arithmetic_shift", true);
     let (interpreted_out, interpreted_err) = text(&interpreted);
     let (compiled_out, compiled_err) = text(&compiled);
     assert!(
-        interpreted.status.success() && interpreted_out.contains("PASS wide arithmetic shift"),
+        interpreted.status.success()
+            && interpreted_out.contains("PASS wide arithmetic shift")
+            && !interpreted_out.contains("FAIL"),
         "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
     );
     assert!(
         compiled.status.success()
             && compiled_out.contains("PASS wide arithmetic shift")
+            && !compiled_out.contains("FAIL")
+            && !compiled_err.contains("FAIL"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "wide arithmetic shift must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn too_wide_arithmetic_shift_falls_back() {
+    let interpreted = run_fixture(
+        "too_wide_arithmetic_shift.v",
+        "too_wide_arithmetic_shift",
+        false,
+    );
+    let compiled = run_fixture(
+        "too_wide_arithmetic_shift.v",
+        "too_wide_arithmetic_shift",
+        true,
+    );
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    let expected = "PASS too wide arithmetic shift fallback";
+    assert!(
+        interpreted.status.success() && interpreted_out.contains(expected),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains(expected)
+            && !compiled_out.contains("FAIL")
             && compiled_err.contains("wide arithmetic shift")
             && compiled_err.contains("falling back to interpreter")
             && !compiled_err.contains("AOT run"),
-        "wide arithmetic shift must use the interpreter\n{compiled_out}{compiled_err}"
+        "130-bit arithmetic shift must use the interpreter\n{compiled_out}{compiled_err}"
     );
 }
