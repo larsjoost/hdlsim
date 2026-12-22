@@ -234,6 +234,11 @@ impl Codegen<'_> {
     pub(super) fn gen_idx(&self, e: &Expr, i: &Expr) -> String {
         let ty = self.ty;
         if let Expr::Sig(sid) = e {
+            if let Some(widx) = self.wide_index(*sid) {
+                if let Some(idx) = self.const_eval(i) {
+                    return format!("self.wide_read({widx}, {idx}, 1)");
+                }
+            }
             if let Some(field) = self.const_mem_field(*sid) {
                 let depth = self.flat.signals[*sid as usize].mem.unwrap_or(0);
                 let idx = self.gen_expr(i);

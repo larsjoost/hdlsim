@@ -7,16 +7,14 @@ use hdl_ir::{Expr, Stmt};
 /// Check whether a design is within the AOT prototype's subset.
 pub fn check_caps(flat: &Flat) -> Result<(), String> {
     for (i, sig) in flat.signals.iter().enumerate() {
-        let total_width = super::const_mem::aot_sig_width(flat, i as hdl_ir::SigId);
-        if total_width > 128 {
-            return Err(format!(
-                "signal '{}' is {} bits (>128)",
-                sig.name, total_width
-            ));
+        let w = super::wide::expr_sig_width(flat, i as hdl_ir::SigId);
+        if w > 128 {
+            return Err(format!("signal '{}' is {w} bits (>128)", sig.name));
         }
     }
     // Continuous assigns: bare-signal or part-select LHS supported.
     for a in &flat.assigns {
+        super::wide::check_cont_assign(flat, &a.lhs)?;
         check_lhs(flat, &a.lhs)?;
         check_expr(flat, &a.rhs)?;
     }
@@ -45,7 +43,8 @@ fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
             }
             Ok(())
         }
-        Stmt::Assign { lhs, rhs, .. } => {
+        Stmt::Assign { lhs, rhs, nba } => {
+            super::wide::check_nba(flat, lhs, *nba)?;
             check_lhs(flat, lhs)?;
             check_expr(flat, rhs)
         }
@@ -99,6 +98,7 @@ fn check_loop_depth(depth: u32, keyword: &str) -> Result<(), String> {
 
 fn check_edge_conds(flat: &Flat, edges: &[hdl_ir::Edge]) -> Result<(), String> {
     for e in edges {
+        super::wide::check_edge_sig(flat, e.sig)?;
         if let Some(cond) = &e.iff {
             check_expr(flat, cond)?;
         }
@@ -294,6 +294,9 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
 }
 
 fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
+    if let Some(r) = super::wide::check_wide_access(flat, e, false) {
+        return r;
+    }
     match e {
         Expr::Lit(_) | Expr::Sig(_) => Ok(()),
         Expr::SigAttr { sig, attr } => super::attrs::vector_length(flat, *sig, attr).map(|_| ()),
@@ -370,7 +373,7 @@ pub(super) fn expr_signed(flat: &Flat, e: &Expr) -> bool {
 fn check_const_expr(e: &Expr) -> Result<(), String> {
     let root_abs = matches!(e, Expr::Un { op: UnOp::Abs, .. });
     let root_pow = matches!(e, Expr::Bin { op: BinOp::Pow, .. });
-    if !root_abs && !root_pow && contains_abs(e) {
+    if !root_abs && !root_pow && super::const_abs::contains_abs(e) {
         return Err("nested constant abs".into());
     }
     if !root_pow && super::const_pow::contains(e) {
@@ -405,30 +408,8 @@ fn check_const_expr(e: &Expr) -> Result<(), String> {
     }
 }
 
-fn contains_abs(e: &Expr) -> bool {
-    match e {
-        Expr::Un { op: UnOp::Abs, .. } => true,
-        Expr::Un { e, .. }
-        | Expr::Signed(e)
-        | Expr::Stream { e, .. }
-        | Expr::Rising(e)
-        | Expr::Falling(e)
-        | Expr::Prev(e)
-        | Expr::ToInt(e)
-        | Expr::ToString { e, .. }
-        | Expr::Resize { e, .. } => contains_abs(e),
-        Expr::Bin { l, r, .. } => contains_abs(l) || contains_abs(r),
-        Expr::Cond { c, t, e } => contains_abs(c) || contains_abs(t) || contains_abs(e),
-        Expr::Concat(parts) | Expr::Call { args: parts, .. } => parts.iter().any(contains_abs),
-        Expr::Sel { e, msb, lsb } => contains_abs(e) || contains_abs(msb) || contains_abs(lsb),
-        Expr::Idx { e, i } => contains_abs(e) || contains_abs(i),
-        Expr::Replicate { count, e } => contains_abs(count) || contains_abs(e),
-        _ => false,
-    }
-}
-
 fn check_lhs_offset(e: &Expr) -> Result<(), String> {
-    if !contains_abs(e) {
+    if !super::const_abs::contains_abs(e) {
         return Ok(());
     }
     if let Expr::Un { op: UnOp::Abs, e } = e {
@@ -442,6 +423,9 @@ fn check_lhs_offset(e: &Expr) -> Result<(), String> {
 /// Check that an LHS expression is supported: bare signal, part-select,
 /// bit-select, or concatenation of those.
 fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
+    if let Some(r) = super::wide::check_wide_access(flat, e, true) {
+        return r;
+    }
     match e {
         Expr::Sig(sid) if super::const_mem::is_const_mem(flat, *sid) => Err(format!(
             "write to const memory '{}'",
