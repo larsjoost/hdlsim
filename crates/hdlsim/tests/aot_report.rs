@@ -117,6 +117,54 @@ fn unsupported_dynamic_message_uses_interpreter_fallback() {
 }
 
 #[test]
+fn dynamic_assert_message_executes_through_aot() {
+    let interpreted = run_fixture("assert_dynamic_msg.vhd", "assert_dynamic_msg", false);
+    let compiled = run_fixture("assert_dynamic_msg.vhd", "assert_dynamic_msg", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains("dynamic")
+            && interpreted_out.contains("2 assertion(s) evaluated"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_err.contains("assertion failed: dynamic")
+            && compiled_out.contains("PASS assert dynamic"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic assert message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn unsupported_dynamic_assert_message_uses_interpreter_fallback() {
+    let interpreted = run_fixture("assert_dynamic_concat.vhd", "assert_dynamic_concat", false);
+    let compiled = run_fixture("assert_dynamic_concat.vhd", "assert_dynamic_concat", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    let expected = "PASS assert dynamic concat fallback";
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains("dynamic!")
+            && interpreted_out.contains(expected),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains("dynamic!")
+            && compiled_out.contains(expected)
+            && compiled_err.contains("dynamic assert message")
+            && compiled_err.contains("falling back to interpreter")
+            && !compiled_err.contains("AOT run"),
+        "unsupported dynamic assert message must fall back\n{compiled_out}{compiled_err}"
+    );
+}
+
+#[test]
 fn long_literal_messages_execute_through_aot() {
     const REPORT: &str = "this report message is longer than sixteen bytes";
     const ASSERT: &str = "this assertion message is also longer than sixteen bytes";
