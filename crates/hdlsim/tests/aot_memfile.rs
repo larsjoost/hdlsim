@@ -52,6 +52,42 @@ const IMAGE_CASES: &[ImageCase] = &[
         "PASS memfile range init",
         &[("init_range.txt", "12 34 ")],
     ),
+    (
+        "conditional.v",
+        "aot_memfile_conditional",
+        "PASS memfile conditional",
+        &[("conditional.txt", "56 78 ")],
+    ),
+    (
+        "case.v",
+        "aot_memfile_case",
+        "PASS memfile case",
+        &[("case.txt", "30 31 ")],
+    ),
+    (
+        "branch_call.v",
+        "aot_memfile_branch_call",
+        "PASS memfile branch call",
+        &[("else.txt", "56 78 ")],
+    ),
+    (
+        "nba_delay.v",
+        "aot_memfile_nba_delay",
+        "PASS memfile nba delay",
+        &[("nba_delay.txt", "12 34 ")],
+    ),
+    (
+        "nba_zero.v",
+        "aot_memfile_nba_zero",
+        "PASS memfile nba zero",
+        &[("nba_zero.txt", "12 34 ")],
+    ),
+    (
+        "nba_wait.v",
+        "aot_memfile_nba_wait",
+        "PASS memfile nba wait",
+        &[("nba_wait.txt", "12 34 ")],
+    ),
 ];
 
 const ERROR_CASES: &[ErrorCase] = &[
@@ -143,11 +179,18 @@ const FALLBACK_CASES: &[FallbackCase] = &[
         None,
     ),
     (
-        "nba_fallback.v",
-        "aot_memfile_nba_fallback",
-        "PASS memfile nba fallback",
+        "partial_fallback.v",
+        "aot_memfile_partial_fallback",
+        "PASS memfile partial fallback",
         "memory file task unknown data",
-        None,
+        Some(("partial.txt", "56 xx ")),
+    ),
+    (
+        "nba_immediate_fallback.v",
+        "aot_memfile_nba_immediate_fallback",
+        "PASS memfile nba immediate fallback",
+        "memory file task unknown data",
+        Some(("nba_immediate.txt", "xx xx ")),
     ),
     (
         "loop_fallback.v",
