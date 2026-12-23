@@ -32,6 +32,7 @@ mod matching;
 mod normalize;
 mod pca;
 mod process;
+mod real;
 mod runloop;
 mod select;
 mod stmt;
