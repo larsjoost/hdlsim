@@ -136,6 +136,30 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS delayed same time reversal",
         "2 assertion(s) evaluated",
     ),
+    (
+        "mem_bit.vhd",
+        "aot_delayed_mem_bit",
+        "PASS delayed mem bit",
+        "1 assertion(s) evaluated",
+    ),
+    (
+        "mem_element.vhd",
+        "aot_delayed_mem_element",
+        "PASS delayed mem element",
+        "4 assertion(s) evaluated",
+    ),
+    (
+        "mem_zero.vhd",
+        "aot_delayed_mem_zero",
+        "PASS delayed mem zero",
+        "3 assertion(s) evaluated",
+    ),
+    (
+        "mem_reversal.vhd",
+        "aot_delayed_mem_reversal",
+        "PASS delayed mem reversal",
+        "1 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -152,9 +176,33 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "delayed assignment on multi-driven signal",
     ),
     (
-        "mem_fallback.vhd",
-        "aot_delayed_mem_fallback",
-        "PASS delayed mem fallback",
+        "mem_dynamic_fallback.vhd",
+        "aot_delayed_mem_dynamic_fallback",
+        "PASS delayed mem dynamic fallback",
+        "delayed assignment on unsupported storage",
+    ),
+    (
+        "mem_oob_fallback.vhd",
+        "aot_delayed_mem_oob_fallback",
+        "PASS delayed mem oob fallback",
+        "delayed assignment on unsupported storage",
+    ),
+    (
+        "mem_sensitive_fallback.vhd",
+        "aot_delayed_mem_sensitive_fallback",
+        "PASS delayed mem sensitive fallback",
+        "delayed assignment on unsupported storage",
+    ),
+    (
+        "mem_wait_fallback.vhd",
+        "aot_delayed_mem_wait_fallback",
+        "PASS delayed mem wait fallback",
+        "delayed assignment on unsupported storage",
+    ),
+    (
+        "mem_whole_fallback.vhd",
+        "aot_delayed_mem_whole_fallback",
+        "PASS delayed mem whole fallback",
         "delayed assignment on unsupported storage",
     ),
     (
