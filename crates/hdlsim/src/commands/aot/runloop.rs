@@ -8,7 +8,7 @@ impl Codegen<'_> {
     pub fn emit_run_loop(&mut self) {
         let n_sig = self.flat.signals.len();
         let n_proc = self.flat.procs.len();
-        let has_assigns = !self.assign_schedule.is_empty();
+        let has_assigns = !self.assign_schedule.is_empty() || self.pca.has_dynamic();
         let start_list = initial_active_procs(self.flat)
             .iter()
             .map(|pid| pid.to_string())

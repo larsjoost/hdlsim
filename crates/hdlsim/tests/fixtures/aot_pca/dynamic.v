@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module aot_pca_dynamic_fallback;
+module aot_pca_dynamic;
     reg y = 1'b0;
     reg d = 1'b0;
     initial begin
@@ -12,7 +12,7 @@ module aot_pca_dynamic_fallback;
         d = 1'b0;
         #1;
         if (y !== 1'b1) $fatal("FAIL pca dynamic hold");
-        $display("PASS pca dynamic fallback");
+        $display("PASS pca dynamic");
         $finish;
     end
 endmodule

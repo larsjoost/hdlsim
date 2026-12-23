@@ -23,8 +23,8 @@ impl Codegen<'_> {
                 delay,
                 transport,
             } => self.emit_delayed_assign(lhs, rhs, delay, *transport, &pad),
-            Stmt::ProcContAssign { lhs, rhs } => self.emit_assign(lhs, rhs, false, &pad),
-            Stmt::Deassign { .. } => {}
+            Stmt::ProcContAssign { lhs, rhs } => self.emit_pca_assign(lhs, rhs, &pad),
+            Stmt::Deassign { lhs } => self.emit_pca_deassign(lhs, &pad),
             Stmt::If { cond, then, els } => self.emit_if(cond, then, els.as_deref(), indent, &pad),
             Stmt::Case {
                 expr,
@@ -47,7 +47,7 @@ impl Codegen<'_> {
         }
     }
 
-    fn emit_assign(&mut self, lhs: &Expr, rhs: &Expr, nba: bool, pad: &str) {
+    pub(super) fn emit_assign(&mut self, lhs: &Expr, rhs: &Expr, nba: bool, pad: &str) {
         let rhs_code = self.gen_expr(rhs);
         match lhs {
             Expr::Sig(sid) => {

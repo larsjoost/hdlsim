@@ -116,7 +116,7 @@ impl Codegen<'_> {
     /// Emit the continuous assign evaluation function. Called from the
     /// run loop after NBA and before edge detection.
     pub fn emit_assigns(&mut self, schedule: &[usize]) {
-        if schedule.is_empty() {
+        if schedule.is_empty() && !self.pca.has_dynamic() {
             return;
         }
         writeln!(self.out, "// Continuous assigns (static schedule)")
@@ -132,6 +132,7 @@ impl Codegen<'_> {
             let rhs_code = self.gen_expr(&a.rhs);
             self.emit_cont_assign(&a.lhs, &rhs_code);
         }
+        self.emit_pca_eval();
         writeln!(self.out, "        changed").expect("write to String is infallible");
         writeln!(self.out, "    }}").expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");

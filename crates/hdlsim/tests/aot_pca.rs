@@ -1,4 +1,4 @@
-//! AOT constant procedural-continuous-assignment and fallback coverage.
+//! AOT procedural-continuous-assignment execution and fallback coverage.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -6,15 +6,17 @@ use std::process::{Command, Output};
 const AOT_CASES: &[(&str, &str, &str)] = &[
     ("constant.v", "aot_pca_constant", "PASS pca constant"),
     ("stateless.v", "aot_pca_stateless", "PASS pca stateless"),
+    ("dynamic.v", "aot_pca_dynamic", "PASS pca dynamic"),
+    ("replace.v", "aot_pca_replace", "PASS pca replace"),
+    (
+        "stateless_dynamic.v",
+        "aot_pca_stateless_dynamic",
+        "PASS pca stateless dynamic",
+    ),
+    ("continuous.v", "aot_pca_continuous", "PASS pca continuous"),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
-    (
-        "dynamic_fallback.v",
-        "aot_pca_dynamic_fallback",
-        "PASS pca dynamic fallback",
-        "procedural continuous assignment RHS",
-    ),
     (
         "multi_fallback.v",
         "aot_pca_multi_fallback",
@@ -32,6 +34,30 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_pca_select_fallback",
         "PASS pca select fallback",
         "procedural continuous assignment target",
+    ),
+    (
+        "continuous_fallback.v",
+        "aot_pca_continuous_fallback",
+        "PASS pca continuous fallback",
+        "procedural continuous assignment dependency",
+    ),
+    (
+        "feedback_fallback.v",
+        "aot_pca_feedback_fallback",
+        "PASS pca feedback fallback",
+        "procedural continuous assignment dependency",
+    ),
+    (
+        "expr_unknown_fallback.v",
+        "aot_pca_expr_unknown_fallback",
+        "PASS pca expression unknown fallback",
+        "procedural continuous assignment RHS",
+    ),
+    (
+        "call_fallback.v",
+        "aot_pca_call_fallback",
+        "PASS pca call fallback",
+        "procedural continuous assignment RHS",
     ),
 ];
 
@@ -80,7 +106,7 @@ fn markers(output: &Output) -> Vec<String> {
 }
 
 #[test]
-fn constant_procedural_continuous_assigns_execute_through_aot() {
+fn procedural_continuous_assigns_execute_through_aot() {
     for &(file, top, expected) in AOT_CASES {
         let interpreted = run_fixture(file, top, false);
         let compiled = run_fixture(file, top, true);
