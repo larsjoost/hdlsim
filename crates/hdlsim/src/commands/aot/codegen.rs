@@ -280,16 +280,8 @@ impl Codegen<'_> {
         if !self.uses_real.get() {
             return;
         }
-        writeln!(
-            self.out,
-            "#[inline(always)]"
-        )
-        .expect("write to String is infallible");
-        writeln!(
-            self.out,
-            "fn hdl_ftz(r: f64) -> f64 {{"
-        )
-        .expect("write to String is infallible");
+        writeln!(self.out, "#[inline(always)]").expect("write to String is infallible");
+        writeln!(self.out, "fn hdl_ftz(r: f64) -> f64 {{").expect("write to String is infallible");
         writeln!(
             self.out,
             "    if r != 0.0 && r.abs() < 2.0_f64.powi(-1023) {{ 0.0_f64.copysign(r) }} else {{ r }}"

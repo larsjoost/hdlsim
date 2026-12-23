@@ -341,11 +341,8 @@ impl Codegen<'_> {
 
     pub fn gen_expr(&self, e: &Expr) -> String {
         let ty = self.ty;
-        // Real-typed expressions generate f64 code, wrapped with .to_bits()
-        // to fit the u64/u128 signal storage.
-        if super::real::expr_is_real(self.flat, e) {
-            let f64_code = self.gen_operand_f64(e);
-            return format!("({f64_code}).to_bits()");
+        if let Some(code) = self.try_gen_expr_real(e) {
+            return code;
         }
         // Compound expressions are wrapped in parens so every interpolation
         // site (gen_bin operands, assign RHS, concat parts, …) is safe:
@@ -552,12 +549,8 @@ impl Codegen<'_> {
     }
 
     fn gen_bin(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
-        // Real operand comparison: generate f64 comparison returning u64.
-        // (Real arithmetic is dispatched earlier by gen_expr's real check.)
-        if super::real::expr_is_real(self.flat, l) || super::real::expr_is_real(self.flat, r) {
-            if super::real::is_real_compare(op) {
-                return self.gen_bin_real_compare(op, l, r);
-            }
+        if let Some(code) = self.try_gen_bin_real_compare(op, l, r) {
+            return code;
         }
         if matches!(op, BinOp::EqM | BinOp::NeM) {
             return self.gen_matching_eq(op, l, r);

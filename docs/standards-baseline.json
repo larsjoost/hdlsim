@@ -4,6 +4,9 @@
     "crates/hdl-sim/src/sim.rs": 615,
     "crates/hdl-sim/src/sim/stmt_exec.rs": 686,
     "crates/hdl-syntax/src/verilog/parser.rs": 740,
+    "crates/hdlsim/src/commands/aot/check.rs": 601,
+    "crates/hdlsim/src/commands/aot/expr.rs": 603,
+    "crates/hdlsim/src/commands/aot/stmt.rs": 602,
     "crates/hdlsim/src/commands/lsp.rs": 650,
     "crates/hdlsim/src/commands/run.rs": 609,
     "crates/hdlsim/src/tcl.rs": 627

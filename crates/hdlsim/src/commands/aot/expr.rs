@@ -3,7 +3,7 @@
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
 use hdl_ir::internal_names::{FUNC_CONST_IDX, FUNC_NOW};
-use hdl_ir::value::{BinOp, UnOp};
+use hdl_ir::value::BinOp;
 use hdl_ir::Expr;
 
 pub(super) fn const_eval(e: &Expr) -> Option<u128> {
@@ -79,19 +79,12 @@ pub(super) fn lit_string(e: &Expr) -> Option<String> {
 }
 
 pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
-    // Real-typed expressions are 64-bit f64 (comparisons yield 1 bit).
-    if super::real::expr_is_real(flat, e) {
-        if let Expr::Bin { op, .. } = e {
-            if super::real::is_real_compare(*op) {
-                return 1;
-            }
-        }
-        return 64;
+    if let Some(w) = super::real::expr_width_override(flat, e) {
+        return w;
     }
     match e {
         Expr::Sig(sid) => super::wide::expr_sig_width(flat, *sid),
         Expr::Lit(v) => v.width(),
-        Expr::Real(_) => 64,
         Expr::Signed(e) | Expr::Prev(e) => expr_width(flat, e),
         Expr::Rising(_) | Expr::Falling(_) => 1,
         Expr::Un { e, .. } => expr_width(flat, e),
@@ -605,101 +598,6 @@ impl Codegen<'_> {
             wl.saturating_add(wr).saturating_add(1)
         } else {
             wl.max(wr)
-        }
-    }
-
-    /// Generate an f64 expression for any operand (real or integer).
-    /// Real-typed operands decode their bit pattern; integer operands
-    /// convert as signed at their own width (matching the interpreter's
-    /// `operand_f64_flagged`).
-    pub(super) fn gen_operand_f64(&self, e: &Expr) -> String {
-        match e {
-            Expr::Real(x) => format!("{}_f64", x),
-            Expr::Sig(sid) if super::real::sig_is_real(self.flat, *sid) => {
-                format!("f64::from_bits(self.sig[{sid}])")
-            }
-            Expr::Bin { op, l, r } if super::real::expr_is_real(self.flat, e) => {
-                self.gen_bin_real(*op, l, r)
-            }
-            Expr::Un { op, e: inner } if super::real::expr_is_real(self.flat, e) => {
-                self.gen_un_real(*op, inner)
-            }
-            Expr::Cond { c, t, e: els } if super::real::expr_is_real(self.flat, e) => {
-                let c_code = self.gen_expr(c);
-                let t_code = self.gen_operand_f64(t);
-                let e_code = self.gen_operand_f64(els);
-                format!("if ({c_code}) != 0 {{ {t_code} }} else {{ {e_code} }}")
-            }
-            Expr::Signed(inner) | Expr::Stream { e: inner, .. } => self.gen_operand_f64(inner),
-            Expr::Resize { e: inner, .. } if super::real::expr_is_real(self.flat, inner) => {
-                self.gen_operand_f64(inner)
-            }
-            _ => {
-                let code = self.gen_expr(e);
-                let width = self.expr_width(e);
-                self.gen_int_to_f64(&code, width)
-            }
-        }
-    }
-
-    /// Convert an integer expression to f64, decoding as signed at the
-    /// given width (matching the interpreter's sign-aware conversion).
-    fn gen_int_to_f64(&self, code: &str, width: usize) -> String {
-        if width == 0 || width > 64 {
-            return format!("({code} as i64) as f64");
-        }
-        if width < 64 {
-            let shift = 64 - width;
-            format!("((({code}) << {shift}) as i64 >> {shift}) as f64")
-        } else {
-            format!("({code} as i64) as f64")
-        }
-    }
-
-    /// Generate f64 code for a real-typed binary arithmetic operation.
-    /// Returns an f64 expression (caller wraps with `.to_bits()`).
-    pub(super) fn gen_bin_real(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
-        self.uses_real.set(true);
-        let lhs = self.gen_operand_f64(l);
-        let rhs = self.gen_operand_f64(r);
-        match op {
-            BinOp::Add => format!("hdl_ftz({lhs} + {rhs})"),
-            BinOp::Sub => format!("hdl_ftz({lhs} - {rhs})"),
-            BinOp::Mul => format!("hdl_ftz({lhs} * {rhs})"),
-            BinOp::Div => format!("hdl_ftz({lhs} / {rhs})"),
-            BinOp::Mod | BinOp::Rem => format!("hdl_ftz({lhs} % {rhs})"),
-            BinOp::Pow => format!("hdl_ftz({lhs}.powf({rhs}))"),
-            _ => format!("0.0_f64"),
-        }
-    }
-
-    /// Generate code for a comparison with real operands.
-    /// Returns a `u64` expression (0 or 1), matching the interpreter's
-    /// 1-bit comparison result.
-    pub(super) fn gen_bin_real_compare(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
-        let ty = self.ty;
-        let lhs = self.gen_operand_f64(l);
-        let rhs = self.gen_operand_f64(r);
-        match op {
-            BinOp::Eq | BinOp::EqStrict => format!("{ty}::from({lhs} == {rhs})"),
-            BinOp::Ne | BinOp::NeStrict => format!("{ty}::from({lhs} != {rhs})"),
-            BinOp::Lt => format!("{ty}::from({lhs} < {rhs})"),
-            BinOp::Le => format!("{ty}::from({lhs} <= {rhs})"),
-            BinOp::Gt => format!("{ty}::from({lhs} > {rhs})"),
-            BinOp::Ge => format!("{ty}::from({lhs} >= {rhs})"),
-            _ => format!("0{ty}"),
-        }
-    }
-
-    /// Generate f64 code for a real-typed unary operation.
-    /// Returns an f64 expression (caller wraps with `.to_bits()`).
-    pub(super) fn gen_un_real(&self, op: UnOp, e: &Expr) -> String {
-        let inner = self.gen_operand_f64(e);
-        match op {
-            UnOp::Neg => format!("(-{inner})"),
-            UnOp::Pos => inner,
-            UnOp::Abs => format!("{inner}.abs()"),
-            _ => format!("0.0_f64"),
         }
     }
 }

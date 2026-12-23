@@ -278,13 +278,6 @@ fn check_unop(op: UnOp) -> Result<(), String> {
 }
 
 fn check_unexpr(flat: &Flat, op: UnOp, e: &Expr) -> Result<(), String> {
-    // Real operands: only Neg/Pos/Abs are valid.
-    if super::real::expr_is_real(flat, e) {
-        if !super::real::is_real_unop(op) {
-            return Err(format!("unop '{op:?}' on real operand"));
-        }
-        return check_expr(flat, e);
-    }
     check_unop(op)?;
     check_expr(flat, e)?;
     if op == UnOp::Abs {
@@ -312,18 +305,6 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
     if op == BinOp::Sar && super::expr::expr_width(flat, l) > 128 {
         return Err("wide arithmetic shift".into());
     }
-    // Real operands: only arithmetic, comparison, and power are valid.
-    // Bitwise/shift/rotate ops on reals are undefined (matches interpreter).
-    let l_real = super::real::expr_is_real(flat, l);
-    let r_real = super::real::expr_is_real(flat, r);
-    if l_real || r_real {
-        if !super::real::is_real_arith(op) && !super::real::is_real_compare(op) {
-            return Err(format!("binop '{op:?}' on real operand"));
-        }
-        check_expr(flat, l)?;
-        check_expr(flat, r)?;
-        return Ok(());
-    }
     check_binop(op)?;
     if expr_signed(flat, l) || expr_signed(flat, r) {
         check_signed_binop(op)?;
@@ -333,7 +314,9 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
 }
 
 pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
-    if let Some(r) = super::wide::check_wide_access(flat, e, false) {
+    if let Some(r) = super::real::check_real_expr(flat, e)
+        .or_else(|| super::wide::check_wide_access(flat, e, false))
+    {
         return r;
     }
     if let Some(r) = super::const_mem::check_const_idx_sel(flat, e) {
