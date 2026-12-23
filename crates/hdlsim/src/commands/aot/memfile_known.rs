@@ -14,10 +14,7 @@ pub(super) fn check_flat(flat: &Flat) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     check_ranges(flat, &drivers)?;
-    for sid in memory_targets(flat) {
-        check_memory_driver(flat, sid, &drivers)?;
-    }
-    Ok(())
+    super::memfile_data::check_flat(flat, &drivers)
 }
 
 fn check_ranges(flat: &Flat, drivers: &[Vec<SigId>]) -> Result<(), String> {
@@ -205,186 +202,6 @@ fn range_error() -> String {
     "memory file task range".into()
 }
 
-fn memory_targets(flat: &Flat) -> std::collections::BTreeSet<SigId> {
-    let mut targets = std::collections::BTreeSet::new();
-    for proc in &flat.procs {
-        walk_stmt(&proc.body, &mut |stmt| {
-            if let Stmt::SysCall { name, args, .. } = stmt {
-                if is_writemem(name) {
-                    if let Some(sid) = call_memory(args) {
-                        if super::const_mem::is_rw_mem(flat, sid) {
-                            targets.insert(sid);
-                        }
-                    }
-                }
-            }
-        });
-    }
-    targets
-}
-
-fn check_memory_driver(flat: &Flat, sid: SigId, drivers: &[Vec<SigId>]) -> Result<(), String> {
-    let sig = &flat.signals[sid as usize];
-    if matches!(sig.kind, hdl_ir::SigKind::Input | hdl_ir::SigKind::Inout)
-        || sig.res_fn.is_some()
-        || flat
-            .assigns
-            .iter()
-            .any(|assign| drives_expr(&assign.lhs, sid))
-    {
-        return Err(unknown_data());
-    }
-    let pids = drivers
-        .iter()
-        .enumerate()
-        .filter_map(|(pid, driven)| driven.contains(&sid).then_some(pid))
-        .collect::<Vec<_>>();
-    match pids.as_slice() {
-        [] if initial_known_words(sig).iter().all(|known| *known) => Ok(()),
-        [pid] => {
-            for (other, proc) in flat.procs.iter().enumerate() {
-                if other != *pid && has_writemem(&proc.body, sid) {
-                    return Err(unknown_data());
-                }
-            }
-            let mut known = initial_known_words(sig);
-            check_known_stmt(&flat.procs[*pid].body, sid, &mut known)
-        }
-        _ => Err(unknown_data()),
-    }
-}
-
-fn initial_known_words(sig: &hdl_ir::elab::FlatSig) -> Vec<bool> {
-    let depth = sig.mem.unwrap_or(0);
-    let flat_w = sig.width.max(1).saturating_mul(depth);
-    let known = sig
-        .init
-        .as_ref()
-        .is_some_and(|value| known_literal(value) && value.width() >= flat_w);
-    vec![known; depth]
-}
-
-fn check_known_stmt(stmt: &Stmt, sid: SigId, known: &mut [bool]) -> Result<(), String> {
-    match stmt {
-        Stmt::Spanned { inner, .. } => check_known_stmt(inner, sid, known),
-        Stmt::Block(stmts) => {
-            for stmt in stmts {
-                check_known_stmt(stmt, sid, known)?;
-            }
-            Ok(())
-        }
-        Stmt::Assign { lhs, rhs, nba } => check_known_assign(lhs, rhs, *nba, sid, known),
-        Stmt::AssignDelayed { lhs, .. }
-        | Stmt::ProcContAssign { lhs, .. }
-        | Stmt::Deassign { lhs } => reject_target_write(lhs, sid),
-        Stmt::If { .. } | Stmt::Case { .. } | Stmt::For { .. } | Stmt::Repeat { .. } => {
-            check_control_flow(stmt, sid, known)
-        }
-        Stmt::Delay { stmt, .. } | Stmt::Wait { body: stmt, .. } => {
-            check_known_stmt(stmt, sid, known)
-        }
-        Stmt::SysCall { name, args, .. } => check_known_syscall(name, args, sid, known),
-        _ => Ok(()),
-    }
-}
-
-fn check_known_assign(
-    lhs: &Expr,
-    rhs: &Expr,
-    nba: bool,
-    sid: SigId,
-    known: &mut [bool],
-) -> Result<(), String> {
-    if !drives_expr(lhs, sid) {
-        return Ok(());
-    }
-    if nba {
-        return Err(unknown_data());
-    }
-    match (lhs, rhs) {
-        (Expr::Sig(_), Expr::Lit(value)) if known_literal(value) => {
-            known.fill(true);
-            Ok(())
-        }
-        (Expr::Idx { e, i }, Expr::Lit(value)) if known_literal(value) => {
-            let Expr::Sig(base) = e.as_ref() else {
-                return Err(unknown_data());
-            };
-            let Expr::Lit(index_value) = i.as_ref() else {
-                return Err(unknown_data());
-            };
-            if index_value.width() > 128 || !known_literal(index_value) {
-                return Err(unknown_data());
-            }
-            let Ok(index) = usize::try_from(super::codegen::value_to_u128(index_value)) else {
-                return Err(unknown_data());
-            };
-            if base != &sid || index >= known.len() {
-                return Err(unknown_data());
-            }
-            known[index] = true;
-            Ok(())
-        }
-        _ => Err(unknown_data()),
-    }
-}
-
-fn check_control_flow(stmt: &Stmt, sid: SigId, known: &mut [bool]) -> Result<(), String> {
-    if drives_stmt(stmt, sid) {
-        return Err(unknown_data());
-    }
-    match stmt {
-        Stmt::If { then, els, .. } => {
-            check_known_stmt(then, sid, known)?;
-            if let Some(els) = els {
-                check_known_stmt(els, sid, known)?;
-            }
-        }
-        Stmt::Case { items, default, .. } => {
-            for (_, body) in items {
-                check_known_stmt(body, sid, known)?;
-            }
-            if let Some(body) = default {
-                check_known_stmt(body, sid, known)?;
-            }
-        }
-        Stmt::For {
-            init, step, body, ..
-        } => {
-            check_known_stmt(init, sid, known)?;
-            check_known_stmt(step, sid, known)?;
-            check_known_stmt(body, sid, known)?;
-        }
-        Stmt::Repeat { body, .. } => check_known_stmt(body, sid, known)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-fn check_known_syscall(
-    name: &str,
-    args: &[Expr],
-    sid: SigId,
-    known: &[bool],
-) -> Result<(), String> {
-    if !is_writemem(name) || call_memory(args) != Some(sid) {
-        return Ok(());
-    }
-    if known.iter().all(|known| *known) {
-        Ok(())
-    } else {
-        Err(unknown_data())
-    }
-}
-
-fn reject_target_write(lhs: &Expr, sid: SigId) -> Result<(), String> {
-    if drives_expr(lhs, sid) {
-        Err(unknown_data())
-    } else {
-        Ok(())
-    }
-}
-
 fn known_literal(value: &Value) -> bool {
     !value.real && value.is_known()
 }
@@ -401,29 +218,8 @@ fn drives_stmt(stmt: &Stmt, sid: SigId) -> bool {
     driven.contains(&sid)
 }
 
-fn has_writemem(stmt: &Stmt, sid: SigId) -> bool {
-    let mut found = false;
-    walk_stmt(stmt, &mut |stmt| {
-        if let Stmt::SysCall { name, args, .. } = stmt {
-            found |= is_writemem(name) && call_memory(args) == Some(sid);
-        }
-    });
-    found
-}
-
-fn call_memory(args: &[Expr]) -> Option<SigId> {
-    match args.get(1) {
-        Some(Expr::Sig(sid)) => Some(*sid),
-        _ => None,
-    }
-}
-
 fn is_writemem(name: &str) -> bool {
     matches!(name, "writememh" | "writememb")
-}
-
-fn unknown_data() -> String {
-    "memory file task unknown data".into()
 }
 
 fn walk_stmt<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
