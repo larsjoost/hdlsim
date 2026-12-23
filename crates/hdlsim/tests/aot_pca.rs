@@ -1,0 +1,115 @@
+//! AOT constant procedural-continuous-assignment and fallback coverage.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const AOT_CASES: &[(&str, &str, &str)] = &[
+    ("constant.v", "aot_pca_constant", "PASS pca constant"),
+    ("stateless.v", "aot_pca_stateless", "PASS pca stateless"),
+];
+
+const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "dynamic_fallback.v",
+        "aot_pca_dynamic_fallback",
+        "PASS pca dynamic fallback",
+        "procedural continuous assignment RHS",
+    ),
+    (
+        "multi_fallback.v",
+        "aot_pca_multi_fallback",
+        "PASS pca multi fallback",
+        "procedural continuous assignment target",
+    ),
+    (
+        "unknown_fallback.v",
+        "aot_pca_unknown_fallback",
+        "PASS pca unknown fallback",
+        "procedural continuous assignment RHS",
+    ),
+    (
+        "select_fallback.v",
+        "aot_pca_select_fallback",
+        "PASS pca select fallback",
+        "procedural continuous assignment target",
+    ),
+];
+
+fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_pca")
+        .join(file);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+    command.arg("--no-cache").arg("--no-color").arg("run");
+    if aot {
+        command.arg("--aot");
+    }
+    command
+        .args(["--top", top, "--max-wall", "30s"])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs")
+}
+
+fn text(output: &Output) -> (String, String) {
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+fn assert_passing(output: &Output, expected: &str) {
+    let (stdout, stderr) = text(output);
+    assert!(
+        output.status.success()
+            && stdout.contains(expected)
+            && !stdout.contains("FAIL")
+            && !stderr.contains("FAIL"),
+        "fixture failed\n{stdout}{stderr}"
+    );
+}
+
+fn markers(output: &Output) -> Vec<String> {
+    let (stdout, stderr) = text(output);
+    stdout
+        .lines()
+        .chain(stderr.lines())
+        .filter(|line| line.contains("PASS ") || line.contains("[error]"))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn constant_procedural_continuous_assigns_execute_through_aot() {
+    for &(file, top, expected) in AOT_CASES {
+        let interpreted = run_fixture(file, top, false);
+        let compiled = run_fixture(file, top, true);
+        assert_passing(&interpreted, expected);
+        assert_passing(&compiled, expected);
+        assert_eq!(markers(&interpreted), markers(&compiled), "fixture {file}");
+        let (_, compiled_err) = text(&compiled);
+        assert!(
+            compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "fixture {file} must execute through AOT\n{compiled_err}"
+        );
+    }
+}
+
+#[test]
+fn inexact_procedural_continuous_assigns_use_interpreter_fallback() {
+    for &(file, top, expected, diagnostic) in FALLBACK_CASES {
+        let interpreted = run_fixture(file, top, false);
+        let compiled = run_fixture(file, top, true);
+        assert_passing(&interpreted, expected);
+        assert_passing(&compiled, expected);
+        assert_eq!(markers(&interpreted), markers(&compiled), "fixture {file}");
+        let (_, compiled_err) = text(&compiled);
+        assert!(
+            compiled_err.contains(diagnostic)
+                && compiled_err.contains("falling back to interpreter")
+                && !compiled_err.contains("AOT run"),
+            "fixture {file} must fall back explicitly\n{compiled_err}"
+        );
+    }
+}
