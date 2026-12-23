@@ -147,6 +147,7 @@ pub struct Codegen<'a> {
     pub clock: Option<ClockInfo>,
     pub pca: super::pca::Pca<'a>,
     pub monitors: super::monitor::Monitors<'a>,
+    pub current_scope: String,
     /// Stack of (outer_label, body_label) for nested For loops.
     /// Used to emit correct break/continue targets.
     pub loop_labels: Vec<(String, String)>,

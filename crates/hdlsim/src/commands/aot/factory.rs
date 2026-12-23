@@ -32,6 +32,7 @@ pub(super) fn build<'a>(
         clock,
         pca,
         monitors,
+        current_scope: String::new(),
         loop_labels: Vec::new(),
         loop_counter: 0,
         uses_divrem: std::cell::Cell::new(false),
