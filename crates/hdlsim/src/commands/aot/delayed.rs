@@ -1,4 +1,4 @@
-//! Constant-delay transport and inertial assignments with event-queue support.
+//! Delayed transport and inertial assignments with event-queue support.
 
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
@@ -7,10 +7,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> Result<(), String> {
-    let Some(t) = super::expr::const_eval(delay) else {
-        return Err("dynamic delayed assignment".into());
-    };
-    if t > u128::from(u64::MAX) {
+    if super::expr::const_eval(delay).is_some_and(|t| t > u128::from(u64::MAX)) {
         return Err("delayed assignment delay too large".into());
     }
     let Expr::Sig(sid) = lhs else {
@@ -76,7 +73,7 @@ fn has_delayed_stmt(body: &Stmt) -> bool {
     let mut found = false;
     walk_stmt(body, &mut |s| {
         if let Stmt::AssignDelayed { delay, .. } = s {
-            found |= super::expr::const_eval(delay).is_some_and(|t| t > 0);
+            found |= super::expr::const_eval(delay).is_none_or(|t| t > 0);
         }
     });
     found
@@ -152,19 +149,36 @@ impl Codegen<'_> {
         transport: bool,
         pad: &str,
     ) {
-        let t = super::expr::const_eval(delay)
-            .unwrap_or_else(|| unreachable!("delay rejected by check_caps"));
         let Expr::Sig(sid) = lhs else {
             unreachable!("delayed assignment lhs rejected by check_caps")
         };
+        let value = self.delayed_value(*sid, rhs);
+        if let Some(t) = super::expr::const_eval(delay) {
+            self.emit_constant_delayed(*sid, &value, t, transport, pad);
+        } else {
+            self.emit_dynamic_delayed(*sid, &value, delay, transport, pad);
+        }
+    }
+
+    fn delayed_value(&self, sid: SigId, rhs: &Expr) -> String {
         let rhs_code = self.gen_expr(rhs);
-        let width = self.sig_total_width(*sid);
-        let value = if width < 128 {
+        let width = self.sig_total_width(sid);
+        if width < 128 {
             let mask = (1u128 << width) - 1;
             format!("({rhs_code}) & {mask}")
         } else {
             rhs_code
-        };
+        }
+    }
+
+    fn emit_constant_delayed(
+        &mut self,
+        sid: SigId,
+        value: &str,
+        t: u128,
+        transport: bool,
+        pad: &str,
+    ) {
         let reject = if transport { 0 } else { t };
         if t == 0 {
             writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({value});")
@@ -176,6 +190,41 @@ impl Codegen<'_> {
             )
             .expect("write to String is infallible");
         }
+    }
+
+    fn emit_dynamic_delayed(
+        &mut self,
+        sid: SigId,
+        value: &str,
+        delay: &Expr,
+        transport: bool,
+        pad: &str,
+    ) {
+        let delay_code = self.gen_expr(delay);
+        let reject = if transport { "0" } else { "delayed_time" };
+        writeln!(self.out, "{pad}{{").expect("write to String is infallible");
+        writeln!(self.out, "{pad}    let delayed_value = {value};")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "{pad}    let delayed_time = ({delay_code}) as u64;"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "{pad}    if delayed_time == 0 {{")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "{pad}        self.sig_nba[{sid}] = Some(delayed_value);"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "{pad}    }} else {{").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "{pad}        self.schedule_delayed({sid}, delayed_value, self.time + delayed_time, {reject});"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "{pad}    }}").expect("write to String is infallible");
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
     pub(super) fn emit_delayed_helper(&mut self) {
