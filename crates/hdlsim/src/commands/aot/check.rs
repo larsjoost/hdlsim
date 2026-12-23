@@ -146,6 +146,7 @@ fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
         }
         "finish" | "stop" => {}
         "writememh" | "writememb" => super::memfile::check_syscall(flat, name, args)?,
+        "sva_assert" if args.len() == 1 => {}
         _ if name == FUNC_ENV_FINISH => {}
         "assert" => check_assert(flat, args)?,
         "report" => check_report(flat, args)?,
