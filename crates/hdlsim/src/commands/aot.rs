@@ -34,6 +34,7 @@ mod runloop;
 mod select;
 mod stmt;
 mod stream;
+mod tostring;
 mod wide;
 
 use hdl_ir::elab::Flat;
