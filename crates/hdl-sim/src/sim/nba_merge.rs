@@ -248,6 +248,7 @@ mod tests {
             res_fn,
             dims: Vec::new(),
             is_vhdl: false,
+            origin: hdl_ir::ir::SignalOrigin::Normal,
         }
     }
 

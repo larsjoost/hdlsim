@@ -13,20 +13,11 @@ use hdl_ir::elab::Flat;
 use hdl_ir::{Expr, SigId};
 use std::fmt::Write as _;
 
-/// True when any dot-separated component of a flat hierarchical signal
-/// name carries the `__const_` prefix. Flat names are `{instance_path}.
-/// {module_name}`; the hidden const prefix sits on the module-level name
-/// (the leaf, or an intermediate component when `hidden_const_name`
-/// embeds a generate path), not at the start of the full path.
-fn has_const_prefix(name: &str) -> bool {
-    name.split('.')
-        .any(|part| part.starts_with(hdl_ir::internal_names::CONST_MEM_PREFIX))
-}
-
-/// True for read-only materialized-constant memories (`__const_<name>`).
+/// True for read-only materialized-constant memories.
+/// Uses the `origin` field set during lowering, not name parsing.
 pub(super) fn is_const_mem(flat: &Flat, sid: SigId) -> bool {
     let sig = &flat.signals[sid as usize];
-    sig.mem.is_some() && has_const_prefix(&sig.name)
+    sig.mem.is_some() && sig.origin == hdl_ir::ir::SignalOrigin::ConstMemory
 }
 
 /// True for any memory-backed signal (const or read-write).
@@ -34,10 +25,10 @@ pub(super) fn is_mem(flat: &Flat, sid: SigId) -> bool {
     flat.signals[sid as usize].mem.is_some()
 }
 
-/// True for a read-write (non-`__const_`) memory signal.
+/// True for a read-write (non-const) memory signal.
 pub(super) fn is_rw_mem(flat: &Flat, sid: SigId) -> bool {
     let sig = &flat.signals[sid as usize];
-    sig.mem.is_some() && !has_const_prefix(&sig.name)
+    sig.mem.is_some() && sig.origin != hdl_ir::ir::SignalOrigin::ConstMemory
 }
 
 /// Total flat width of a signal: element width × depth for memories,
@@ -117,7 +108,7 @@ pub(super) fn collect_const_mems(flat: &Flat) -> Vec<(SigId, String, usize, usiz
     flat.signals
         .iter()
         .enumerate()
-        .filter(|(_, s)| s.mem.is_some() && has_const_prefix(&s.name))
+        .filter(|(_, s)| s.mem.is_some() && s.origin == hdl_ir::ir::SignalOrigin::ConstMemory)
         .map(|(i, s)| {
             (
                 i as SigId,

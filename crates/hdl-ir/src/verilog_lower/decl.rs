@@ -140,6 +140,7 @@ impl<'a> Lower<'a> {
             init: None,
             mem: None,
             signed: false,
+            origin: crate::ir::SignalOrigin::Normal,
             res_fn: None,
             dims: Vec::new(),
         });
@@ -210,6 +211,7 @@ impl<'a> Lower<'a> {
                 init: None,
                 mem: m.mem,
                 signed: m.signed,
+                origin: crate::ir::SignalOrigin::Normal,
                 res_fn: m.res_fn.clone(),
                 dims: Vec::new(),
             });

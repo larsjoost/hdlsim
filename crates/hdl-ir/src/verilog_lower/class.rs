@@ -152,6 +152,7 @@ impl<'a> Lower<'a> {
             init: None,
             mem: None,
             signed: false,
+            origin: crate::ir::SignalOrigin::Normal,
             res_fn: None,
             dims: Vec::new(),
         });
@@ -173,6 +174,7 @@ impl<'a> Lower<'a> {
             init: None,
             mem: Some(0), // dynamic: one word per object
             signed: false,
+            origin: crate::ir::SignalOrigin::ObjMem,
             res_fn: None,
             dims: Vec::new(),
         });

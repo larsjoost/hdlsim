@@ -418,6 +418,7 @@ mod tests {
 
                     dims: Vec::new(),
                     is_vhdl: false,
+                    origin: hdl_ir::ir::SignalOrigin::Normal,
                 },
                 FlatSig {
                     name: "tb.q".into(),
@@ -432,6 +433,7 @@ mod tests {
 
                     dims: Vec::new(),
                     is_vhdl: false,
+                    origin: hdl_ir::ir::SignalOrigin::Normal,
                 },
             ],
             procs: vec![],

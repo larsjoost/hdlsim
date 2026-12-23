@@ -182,6 +182,7 @@ impl<'a> Lower<'a> {
             init: init_v,
             mem: None,
             signed: shape.signed,
+            origin: crate::ir::SignalOrigin::ProcessVar,
             res_fn: None,
             dims: Vec::new(),
         });

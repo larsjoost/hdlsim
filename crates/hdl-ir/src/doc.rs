@@ -425,6 +425,7 @@ mod tests {
             signed: false,
             res_fn: None,
             dims: Vec::new(),
+            origin: crate::ir::SignalOrigin::Normal,
         }
     }
 

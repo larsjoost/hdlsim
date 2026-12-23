@@ -139,7 +139,7 @@ fn resolve_keep(flat: &Flat, patterns: &[String]) -> (HashSet<FlatSigId>, HashSe
         }
     }
     for (i, s) in flat.signals.iter().enumerate() {
-        if s.name.starts_with(crate::internal_names::HIDDEN_PREFIX) {
+        if s.origin != crate::ir::SignalOrigin::Normal {
             keep_sig.insert(i as FlatSigId);
         }
     }
