@@ -15,10 +15,14 @@ use std::fmt::Write as _;
 /// Bits per storage chunk.
 pub(super) const CHUNK_BITS: usize = 64;
 
-/// True if a signal needs wide (chunked) storage: total width > 128
-/// and not a const memory (those use array storage).
+/// True if a signal needs wide (chunked) storage. This includes
+/// non-const-memory signals with total width > 128 and const memories
+/// whose individual elements exceed 128 bits (stored as flat chunked
+/// data; only constant part-selects of element reads are supported).
 pub(super) fn is_wide(flat: &Flat, sid: SigId) -> bool {
-    !super::const_mem::is_const_mem(flat, sid) && super::const_mem::aot_sig_width(flat, sid) > 128
+    super::const_mem::is_wide_const_mem(flat, sid)
+        || (!super::const_mem::is_const_mem(flat, sid)
+            && super::const_mem::aot_sig_width(flat, sid) > 128)
 }
 
 /// Width of a signal for expression type purposes. Wide signals
@@ -74,6 +78,13 @@ pub(super) fn check_wide_access(flat: &Flat, e: &Expr, is_lhs: bool) -> Option<R
             flat.signals[*sid as usize].name
         ))),
         Expr::Sel { e: inner, msb, lsb } => {
+            if let Expr::Idx { e: idx_e, i } = &**inner {
+                if let Expr::Sig(sid) = &**idx_e {
+                    if super::const_mem::is_wide_const_mem(flat, *sid) {
+                        return Some(check_wide_const_mem_sel(flat, *sid, i, msb, lsb, action));
+                    }
+                }
+            }
             let Expr::Sig(sid) = &**inner else {
                 return None;
             };
@@ -91,6 +102,13 @@ pub(super) fn check_wide_access(flat: &Flat, e: &Expr, is_lhs: bool) -> Option<R
             let Expr::Sig(sid) = &**inner else {
                 return None;
             };
+            if super::const_mem::is_wide_const_mem(flat, *sid) {
+                return Some(Err(format!(
+                    "whole-element {action} on wide const memory '{}'; \
+                     use a part-select (msb downto lsb) with width <= 128",
+                    flat.signals[*sid as usize].name
+                )));
+            }
             if !is_wide(flat, *sid) {
                 return None;
             }
@@ -104,6 +122,27 @@ pub(super) fn check_wide_access(flat: &Flat, e: &Expr, is_lhs: bool) -> Option<R
     }
 }
 
+/// Validate a part-select of a wide const-memory element read:
+/// `Sel(Idx(Sig(wide_const_mem), i), msb, lsb)`. The select bounds must
+/// be constant with width <= 128; the element index `i` may be dynamic.
+fn check_wide_const_mem_sel(
+    flat: &Flat,
+    sid: SigId,
+    _i: &Expr,
+    msb: &Expr,
+    lsb: &Expr,
+    action: &str,
+) -> Result<(), String> {
+    let elem_w = flat.signals[sid as usize].width.max(1);
+    match (super::expr::const_eval(msb), super::expr::const_eval(lsb)) {
+        (Some(m), Some(l)) if m >= l && m < elem_w as u128 && (m - l + 1) <= 128 => Ok(()),
+        (Some(_), Some(_)) => Err(format!(
+            "select bounds out of range or too wide for {action} on wide const memory"
+        )),
+        _ => Err(format!("dynamic select {action} on wide const memory")),
+    }
+}
+
 /// One wide signal's storage shape.
 pub(super) struct WideSignal {
     pub sid: SigId,
@@ -111,7 +150,9 @@ pub(super) struct WideSignal {
 }
 
 /// Collect wide signals in signal-id order. A signal's wide index is
-/// its position in this vector.
+/// its position in this vector. Chunk count uses the total flat width
+/// (element width × depth for memories) so wide const memories get
+/// enough chunks for all elements.
 pub(super) fn collect_wide(flat: &Flat) -> Vec<WideSignal> {
     flat.signals
         .iter()
@@ -119,7 +160,7 @@ pub(super) fn collect_wide(flat: &Flat) -> Vec<WideSignal> {
         .filter(|(i, _)| is_wide(flat, *i as SigId))
         .map(|(i, _)| WideSignal {
             sid: i as SigId,
-            n_chunks: super::const_mem::aot_sig_width(flat, i as SigId).div_ceil(CHUNK_BITS),
+            n_chunks: super::const_mem::mem_flat_width(flat, i as SigId).div_ceil(CHUNK_BITS),
         })
         .collect()
 }
@@ -140,6 +181,49 @@ pub(super) fn value_to_chunks(v: &hdl_ir::Value, n_chunks: usize) -> Vec<u64> {
 }
 
 impl Codegen<'_> {
+    /// Code for `Sel(Idx(Sig(wide_const_mem), i), msb, lsb)`: a
+    /// constant-width part-select of a wide const-memory element.
+    /// Element `k` (MSB-first) sits at bit offset `(depth-1-k)*elem_w`
+    /// in the flat chunked storage. Returns `None` when `sid` is not a
+    /// wide const memory or the select bounds are not constant.
+    pub(super) fn gen_wide_const_mem_sel(
+        &self,
+        sid: SigId,
+        i: &Expr,
+        msb: &Expr,
+        lsb: &Expr,
+    ) -> Option<String> {
+        if !super::const_mem::is_wide_const_mem(self.flat, sid) {
+            return None;
+        }
+        let widx = self.wide_index(sid)?;
+        let sig = &self.flat.signals[sid as usize];
+        let elem_w = sig.width.max(1);
+        let depth = sig.mem.unwrap_or(0).max(1);
+        let ty = self.ty;
+        let (Some(m), Some(l)) = (self.const_eval(msb), self.const_eval(lsb)) else {
+            return None;
+        };
+        let width = m - l + 1;
+        let l = l as usize;
+        match self.const_eval(i) {
+            Some(idx) => {
+                let idx = idx as usize;
+                if idx >= depth {
+                    return Some(format!("0{ty}"));
+                }
+                let offset = (depth - 1 - idx) * elem_w + l;
+                Some(format!("self.wide_read({widx}, {offset}, {width})"))
+            }
+            None => {
+                let idx_code = self.gen_expr(i);
+                Some(format!(
+                    "self.wide_read({widx}, (({depth}{ty} - 1 - ({idx_code})) * {elem_w}{ty} + {l}{ty}) as usize, {width})"
+                ))
+            }
+        }
+    }
+
     /// Emit the `wide` field initializer: one `vec![...]` per wide
     /// signal, chunked from the signal's init Value.
     pub(super) fn emit_wide_ctor(&mut self) {

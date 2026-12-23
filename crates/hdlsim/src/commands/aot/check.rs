@@ -305,6 +305,9 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
     if let Some(r) = super::wide::check_wide_access(flat, e, false) {
         return r;
     }
+    if let Some(r) = super::const_mem::check_const_idx_sel(flat, e) {
+        return r;
+    }
     match e {
         Expr::Lit(_) | Expr::Sig(_) => Ok(()),
         Expr::SigAttr { sig, attr } => super::attrs::vector_length(flat, *sig, attr).map(|_| ()),
@@ -332,16 +335,11 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
             check_expr(flat, e)?;
             check_expr(flat, msb)?;
             check_expr(flat, lsb)?;
-            if super::select::select_width(flat, e, msb, lsb).is_some() {
-                Ok(())
-            } else {
-                Err("non-constant select width".into())
-            }
+            super::select::select_width(flat, e, msb, lsb)
+                .map(|_| ())
+                .ok_or_else(|| "non-constant select width".into())
         }
-        Expr::Idx { e, i } => {
-            check_expr(flat, e)?;
-            check_expr(flat, i)
-        }
+        Expr::Idx { e, i } => check_expr(flat, e).and_then(|_| check_expr(flat, i)),
         Expr::Replicate { count, e } => {
             check_const_expr(count)?;
             check_expr(flat, e)
