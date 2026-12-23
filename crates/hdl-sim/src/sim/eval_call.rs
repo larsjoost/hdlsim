@@ -229,11 +229,10 @@ impl Simulator {
                 }
             }
             _ if bare == FUNC_VAL && !args.is_empty() => self.eval_expr(&args[0], locals),
-            // `real'image(x)`: LRM 14.1 exponent format, unlike the plain
-            // rendering of `to_string(real)` / string `&` (see
-            // `attr_image_expr` in the VHDL lowerer).
-            _ if bare == FUNC_REAL_IMAGE && !args.is_empty() => {
-                self.eval_real_image(&args[0], locals)
+            // `real'image` / physical `t'image`: dedicated spelling, unlike
+            // the plain `ToString` path (see `attr_image_expr`).
+            _ if (bare == FUNC_REAL_IMAGE || bare == FUNC_PHYS_IMAGE) && !args.is_empty() => {
+                self.eval_image_builtin(bare, &args[0], locals)
             }
             "unsigned" | "signed" => self.eval_expr(&args[0], locals),
             // std.standard `now` — current simulation time in fs.
@@ -287,11 +286,20 @@ impl Simulator {
     /// like a real simulator. Integer operands convert numerically; an
     /// unknown operand or an out-of-domain result reads X.
     /// `$real_image(x)` (`real'image`): LRM 14.1 exponent format.
-    fn eval_real_image(&self, arg: &Expr, locals: Option<&Vec<Value>>) -> Value {
+    /// `$phys_image(x)` (`time'image` and other physical types): renders
+    /// the base-unit value with a unit suffix via `hdl_ir::fmt_time`.
+    fn eval_image_builtin(&self, name: &str, arg: &Expr, locals: Option<&Vec<Value>>) -> Value {
         let v = self.eval_expr(arg, locals);
-        match v.to_f64() {
-            Some(f) => pack_str_value(&super::image::format_real_image(f)),
-            None => pack_str_value("x"),
+        if name == hdl_ir::internal_names::FUNC_REAL_IMAGE {
+            match v.to_f64() {
+                Some(f) => pack_str_value(&super::image::format_real_image(f)),
+                None => pack_str_value("x"),
+            }
+        } else {
+            match v.to_u64() {
+                Some(fs) => pack_str_value(&hdl_ir::fmt_time(fs)),
+                None => pack_str_value("x"),
+            }
         }
     }
 

@@ -31,11 +31,11 @@ fn real_wait_literal_suspends_its_exact_femtoseconds() {
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     for (line, why) in [
-        ("RDEL cnt=1 now=1250000", "first posedge at 1.25 ns"),
-        ("RDEL cnt=2 now=3750000", "second posedge at 3.75 ns"),
-        ("RDEL cnt=3 now=6250000", "third posedge at 6.25 ns"),
+        ("RDEL cnt=1 now=1.25ns", "first posedge at 1.25 ns"),
+        ("RDEL cnt=2 now=3.75ns", "second posedge at 3.75 ns"),
+        ("RDEL cnt=3 now=6.25ns", "third posedge at 6.25 ns"),
         (
-            "RDEL cnt=5 now=11250000",
+            "RDEL cnt=5 now=11.25ns",
             "the 2.5 ns period keeps exact fs grid",
         ),
     ] {

@@ -83,6 +83,9 @@ pub const FUNC_ENV_FINISH: &str = "$env_finish";
 /// `$real_image` — real-to-string conversion.
 pub const FUNC_REAL_IMAGE: &str = "$real_image";
 
+/// `$phys_image` — physical-type-to-string conversion with units.
+pub const FUNC_PHYS_IMAGE: &str = "$phys_image";
+
 /// `$pos` — enumeration position query.
 pub const FUNC_POS: &str = "$pos";
 
