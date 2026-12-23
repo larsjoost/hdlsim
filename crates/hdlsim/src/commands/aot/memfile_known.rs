@@ -13,10 +13,196 @@ pub(super) fn check_flat(flat: &Flat) -> Result<(), String> {
             driven
         })
         .collect::<Vec<_>>();
+    check_ranges(flat, &drivers)?;
     for sid in memory_targets(flat) {
         check_memory_driver(flat, sid, &drivers)?;
     }
     Ok(())
+}
+
+fn check_ranges(flat: &Flat, drivers: &[Vec<SigId>]) -> Result<(), String> {
+    check_range_forms(flat)?;
+    for sid in range_targets(flat) {
+        check_range_driver(flat, sid, drivers)?;
+    }
+    Ok(())
+}
+
+fn check_range_forms(flat: &Flat) -> Result<(), String> {
+    for proc in &flat.procs {
+        let mut result = Ok(());
+        walk_stmt(&proc.body, &mut |stmt| {
+            if result.is_err() {
+                return;
+            }
+            let Stmt::SysCall { name, args, .. } = stmt else {
+                return;
+            };
+            if is_writemem(name) && args.iter().skip(2).any(|arg| !supported_range_arg(arg)) {
+                result = Err(range_error());
+            }
+        });
+        result?;
+    }
+    Ok(())
+}
+
+fn supported_range_arg(arg: &Expr) -> bool {
+    match arg {
+        Expr::Lit(value) => known_literal(value),
+        Expr::Sig(_) => true,
+        _ => false,
+    }
+}
+
+fn range_targets(flat: &Flat) -> std::collections::BTreeSet<SigId> {
+    let mut targets = std::collections::BTreeSet::new();
+    for proc in &flat.procs {
+        walk_stmt(&proc.body, &mut |stmt| {
+            if let Stmt::SysCall { name, args, .. } = stmt {
+                if is_writemem(name) {
+                    for arg in args.iter().skip(2) {
+                        if let Expr::Sig(sid) = arg {
+                            targets.insert(*sid);
+                        }
+                    }
+                }
+            }
+        });
+    }
+    targets
+}
+
+fn check_range_driver(flat: &Flat, sid: SigId, drivers: &[Vec<SigId>]) -> Result<(), String> {
+    let sig = &flat.signals[sid as usize];
+    if matches!(sig.kind, hdl_ir::SigKind::Input | hdl_ir::SigKind::Inout)
+        || sig.res_fn.is_some()
+        || flat
+            .assigns
+            .iter()
+            .any(|assign| drives_expr(&assign.lhs, sid))
+    {
+        return Err(range_error());
+    }
+    let pids = drivers
+        .iter()
+        .enumerate()
+        .filter_map(|(pid, driven)| driven.contains(&sid).then_some(pid))
+        .collect::<Vec<_>>();
+    match pids.as_slice() {
+        [] if initial_known_scalar(sig) => Ok(()),
+        [pid] => {
+            for (other, proc) in flat.procs.iter().enumerate() {
+                if other != *pid && has_range_use(&proc.body, sid) {
+                    return Err(range_error());
+                }
+            }
+            let mut known = initial_known_scalar(sig);
+            check_range_stmt(&flat.procs[*pid].body, sid, &mut known)
+        }
+        _ => Err(range_error()),
+    }
+}
+
+fn initial_known_scalar(sig: &hdl_ir::elab::FlatSig) -> bool {
+    sig.init.as_ref().is_some_and(known_literal)
+}
+
+fn check_range_stmt(stmt: &Stmt, sid: SigId, known: &mut bool) -> Result<(), String> {
+    match stmt {
+        Stmt::Spanned { inner, .. } => check_range_stmt(inner, sid, known),
+        Stmt::Block(stmts) => {
+            for stmt in stmts {
+                check_range_stmt(stmt, sid, known)?;
+            }
+            Ok(())
+        }
+        Stmt::Assign { lhs, rhs, nba } => check_range_assign(lhs, rhs, *nba, sid, known),
+        Stmt::AssignDelayed { lhs, .. }
+        | Stmt::ProcContAssign { lhs, .. }
+        | Stmt::Deassign { lhs } => reject_range_write(lhs, sid),
+        Stmt::If { .. } | Stmt::Case { .. } | Stmt::For { .. } | Stmt::Repeat { .. } => {
+            check_range_control_flow(stmt, sid, *known)
+        }
+        Stmt::Delay { stmt, .. } | Stmt::Wait { body: stmt, .. } => {
+            check_range_stmt(stmt, sid, known)
+        }
+        Stmt::SysCall { name, args, .. } => check_range_syscall(name, args, sid, *known),
+        _ => Ok(()),
+    }
+}
+
+fn check_range_assign(
+    lhs: &Expr,
+    rhs: &Expr,
+    nba: bool,
+    sid: SigId,
+    known: &mut bool,
+) -> Result<(), String> {
+    if !drives_expr(lhs, sid) {
+        return Ok(());
+    }
+    if nba {
+        return Err(range_error());
+    }
+    match (lhs, rhs) {
+        (Expr::Sig(base), Expr::Lit(value)) if base == &sid && known_literal(value) => {
+            *known = true;
+            Ok(())
+        }
+        _ => Err(range_error()),
+    }
+}
+
+fn check_range_control_flow(stmt: &Stmt, sid: SigId, known: bool) -> Result<(), String> {
+    if drives_stmt(stmt, sid) {
+        return Err(range_error());
+    }
+    let mut result = Ok(());
+    walk_stmt(stmt, &mut |nested| {
+        if result.is_ok() {
+            if let Stmt::SysCall { name, args, .. } = nested {
+                result = check_range_syscall(name, args, sid, known);
+            }
+        }
+    });
+    result
+}
+
+fn check_range_syscall(name: &str, args: &[Expr], sid: SigId, known: bool) -> Result<(), String> {
+    if is_writemem(name) && range_use(args, sid) && !known {
+        Err(range_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn reject_range_write(lhs: &Expr, sid: SigId) -> Result<(), String> {
+    if drives_expr(lhs, sid) {
+        Err(range_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn has_range_use(stmt: &Stmt, sid: SigId) -> bool {
+    let mut found = false;
+    walk_stmt(stmt, &mut |stmt| {
+        if let Stmt::SysCall { name, args, .. } = stmt {
+            found |= is_writemem(name) && range_use(args, sid);
+        }
+    });
+    found
+}
+
+fn range_use(args: &[Expr], sid: SigId) -> bool {
+    args.iter()
+        .skip(2)
+        .any(|arg| matches!(arg, Expr::Sig(other) if other == &sid))
+}
+
+fn range_error() -> String {
+    "memory file task range".into()
 }
 
 fn memory_targets(flat: &Flat) -> std::collections::BTreeSet<SigId> {
