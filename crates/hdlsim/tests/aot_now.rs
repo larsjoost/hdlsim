@@ -72,7 +72,7 @@ fn realtime_call_uses_interpreter_fallback() {
         "fallback fixture failed\n{stdout}{stderr}"
     );
     assert!(
-        stderr.contains("unsupported expr") && stderr.contains("falling back to interpreter"),
+        stderr.contains("real signal") && stderr.contains("falling back to interpreter"),
         "realtime must fall back\n{stderr}"
     );
 }

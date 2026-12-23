@@ -7,6 +7,7 @@ use hdl_ir::{Expr, Stmt};
 
 /// Check whether a design is within the AOT prototype's subset.
 pub fn check_caps(flat: &Flat) -> Result<(), String> {
+    super::real::check(flat)?;
     let edge_sigs = super::edge::collect_signals(flat);
     super::edge::check_writes(flat, &edge_sigs)?;
     for (i, sig) in flat.signals.iter().enumerate() {

@@ -18,7 +18,7 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "abs_real.vhd",
         "abs_real",
         "PASS abs real fallback",
-        "unsupported expr",
+        "real signal",
     ),
     (
         "abs_constant.vhd",
