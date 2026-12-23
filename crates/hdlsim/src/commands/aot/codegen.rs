@@ -170,6 +170,7 @@ pub struct Codegen<'a> {
     /// Set when a `$const_idx` base literal exceeds 128 bits and needs
     /// the chunked-read helper.
     pub uses_wide_const_idx: std::cell::Cell<bool>,
+    pub uses_sva: bool,
     /// Read-only materialized-constant memories (`__const_<name>`), emitted
     /// as plain Rust arrays initialized once at construction:
     /// (sig_id, field_name, depth, elem_width).
@@ -242,6 +243,7 @@ impl Codegen<'_> {
         self.emit_wide_helpers();
         self.emit_wide_const_idx_helper();
         self.emit_delayed_helper();
+        self.emit_sva_helper();
         self.emit_main();
     }
 

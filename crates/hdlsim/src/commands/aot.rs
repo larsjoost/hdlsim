@@ -41,6 +41,7 @@ mod runloop;
 mod select;
 mod stmt;
 mod stream;
+mod sva;
 mod tostring;
 mod wide;
 

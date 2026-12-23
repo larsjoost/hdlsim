@@ -125,8 +125,7 @@ impl Codegen<'_> {
             writeln!(self.out, "                    continue;")
                 .expect("write to String is infallible");
         } else if is_always {
-            let action = if super::check::has_wait_until(&self.flat.procs[pid].body)
-                && matches!(&self.flat.procs[pid].sens, hdl_ir::Sens::List(edges) if !edges.is_empty())
+            let action = if matches!(&self.flat.procs[pid].sens, hdl_ir::Sens::List(edges) if !edges.is_empty())
             {
                 "return"
             } else {

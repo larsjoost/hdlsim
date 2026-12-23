@@ -180,6 +180,7 @@ impl Codegen<'_> {
             "finish" | "stop" => self.emit_finish(pad),
             _ if name == hdl_ir::internal_names::FUNC_ENV_FINISH => self.emit_env_finish(args, pad),
             "assert" => self.emit_assert(args, pad),
+            "sva_assert" => self.emit_sva_assert(args, pad),
             "report" => self.emit_report(args, pad),
             "display" => self.emit_display(args, false, true, pad),
             "write" => self.emit_display(args, false, false, pad),
