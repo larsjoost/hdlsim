@@ -28,6 +28,7 @@ mod expr;
 mod factory;
 mod fmt;
 mod force;
+mod functions;
 mod lhs;
 mod matching;
 mod memfile;
