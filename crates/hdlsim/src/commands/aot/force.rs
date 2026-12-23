@@ -1,0 +1,260 @@
+//! Guarded whole-signal `force`/`release` checks and emission.
+
+use super::codegen::Codegen;
+use hdl_ir::elab::Flat;
+use hdl_ir::value::BinOp;
+use hdl_ir::{Expr, SigId, Stmt};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+pub(super) fn collect_targets(flat: &Flat) -> Vec<SigId> {
+    let mut targets = BTreeSet::new();
+    for proc in &flat.procs {
+        walk_stmt(&proc.body, &mut |stmt| {
+            if let Stmt::SysCall { name, args, .. } = stmt {
+                if is_force(name) {
+                    if let Some(Expr::Sig(sid)) = args.first() {
+                        targets.insert(*sid);
+                    }
+                }
+            }
+        });
+    }
+    targets.into_iter().collect()
+}
+
+pub(super) fn check_flat(flat: &Flat) -> Result<(), String> {
+    let targets = collect_targets(flat);
+    for assign in &flat.assigns {
+        if lhs_has_target(&assign.lhs, &targets) {
+            return Err("force/release continuous driver".into());
+        }
+    }
+    for proc in &flat.procs {
+        let mut result = Ok(());
+        walk_stmt(&proc.body, &mut |stmt| {
+            if result.is_err() {
+                return;
+            }
+            result = match stmt {
+                Stmt::SysCall { name, args, .. } if is_force(name) => check_call(flat, name, args),
+                Stmt::Assign { lhs, rhs, .. } => check_whole_write(lhs, rhs, &targets),
+                Stmt::AssignDelayed { lhs, .. }
+                | Stmt::ProcContAssign { lhs, .. }
+                | Stmt::Deassign { lhs } => reject_target_write(lhs, &targets),
+                _ => Ok(()),
+            };
+        });
+        result?;
+    }
+    Ok(())
+}
+
+fn check_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
+    let expected = if name == "force" { 2 } else { 1 };
+    if args.len() != expected {
+        return Err("force/release arguments".into());
+    }
+    let Some(Expr::Sig(sid)) = args.first() else {
+        return Err("force/release target".into());
+    };
+    let sig = flat
+        .signals
+        .get(*sid as usize)
+        .ok_or_else(|| "force/release target".to_string())?;
+    if sig.width == 0
+        || sig.mem.is_some()
+        || sig.res_fn.is_some()
+        || matches!(sig.kind, hdl_ir::SigKind::Input | hdl_ir::SigKind::Inout)
+        || super::wide::is_wide(flat, *sid)
+    {
+        return Err("force/release storage".into());
+    }
+    if name == "force" {
+        if contains_divrem(&args[1]) {
+            return Err("force/release faulting expression".into());
+        }
+        if super::expr::expr_width(flat, &args[1]) != sig.width.max(1) {
+            return Err("force/release width".into());
+        }
+    }
+    Ok(())
+}
+
+fn check_whole_write(lhs: &Expr, rhs: &Expr, targets: &[SigId]) -> Result<(), String> {
+    if !lhs_has_target(lhs, targets) {
+        return Ok(());
+    }
+    match lhs {
+        Expr::Sig(sid) if targets.contains(sid) && !contains_divrem(rhs) => Ok(()),
+        Expr::Sig(sid) if targets.contains(sid) => Err("force/release faulting expression".into()),
+        _ => Err("force/release partial write".into()),
+    }
+}
+
+fn contains_divrem(expr: &Expr) -> bool {
+    match expr {
+        Expr::Bin { op, l, r } => {
+            matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem)
+                || contains_divrem(l)
+                || contains_divrem(r)
+        }
+        Expr::Un { e, .. }
+        | Expr::Signed(e)
+        | Expr::ToInt(e)
+        | Expr::Resize { e, .. }
+        | Expr::Stream { e, .. }
+        | Expr::Rising(e)
+        | Expr::Falling(e)
+        | Expr::Prev(e)
+        | Expr::ToString { e, .. } => contains_divrem(e),
+        Expr::Cond { c, t, e } => contains_divrem(c) || contains_divrem(t) || contains_divrem(e),
+        Expr::Call { args, .. } | Expr::Concat(args) => args.iter().any(contains_divrem),
+        Expr::Sel { e, msb, lsb } => {
+            contains_divrem(e) || contains_divrem(msb) || contains_divrem(lsb)
+        }
+        Expr::Idx { e, i } | Expr::Replicate { count: i, e } => {
+            contains_divrem(e) || contains_divrem(i)
+        }
+        _ => false,
+    }
+}
+
+fn reject_target_write(lhs: &Expr, targets: &[SigId]) -> Result<(), String> {
+    if lhs_has_target(lhs, targets) {
+        Err("force/release unsupported write".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn lhs_has_target(lhs: &Expr, targets: &[SigId]) -> bool {
+    let mut signals = Vec::new();
+    super::lhs::lhs_sig_ids(lhs, &mut signals);
+    signals.iter().any(|sid| targets.contains(sid))
+}
+
+fn is_force(name: &str) -> bool {
+    matches!(name, "force" | "release")
+}
+
+impl Codegen<'_> {
+    pub(super) fn emit_force_fields(&mut self, n_sig: usize) {
+        if self.force_sigs.is_empty() {
+            return;
+        }
+        let ty = self.ty;
+        writeln!(self.out, "    forced: [Option<{ty}>; {n_sig}],")
+            .expect("write to String is infallible");
+    }
+
+    pub(super) fn emit_force_ctor(&mut self, n_sig: usize) {
+        if self.force_sigs.is_empty() {
+            return;
+        }
+        writeln!(self.out, "            forced: [None; {n_sig}],")
+            .expect("write to String is infallible");
+    }
+
+    pub(super) fn emit_force_release(&mut self, name: &str, args: &[Expr], pad: &str) {
+        let sid = match args.first() {
+            Some(Expr::Sig(sid)) => *sid,
+            _ => unreachable!("force target validated by check_caps"),
+        };
+        if name == "release" {
+            writeln!(self.out, "{pad}self.forced[{sid}] = None;")
+                .expect("write to String is infallible");
+            return;
+        }
+        let rhs = args.get(1).expect("force RHS validated by check_caps");
+        let rhs = self.gen_expr(rhs);
+        let value = self.force_rhs(sid, &rhs);
+        writeln!(self.out, "{pad}let force_value = {value};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{pad}self.forced[{sid}] = Some(force_value);")
+            .expect("write to String is infallible");
+        self.emit_force_write(sid, "force_value", pad);
+    }
+
+    pub(super) fn emit_forced_blocking(&mut self, sid: SigId, rhs: &str, pad: &str) {
+        writeln!(self.out, "{pad}let forced_rhs = {rhs};").expect("write to String is infallible");
+        writeln!(self.out, "{pad}if self.forced[{sid}].is_none() {{")
+            .expect("write to String is infallible");
+        let inner = format!("{pad}    ");
+        self.emit_force_write(sid, "forced_rhs", &inner);
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    pub(super) fn emit_forced_nba(&mut self, sid: SigId, pad: &str) {
+        writeln!(
+            self.out,
+            "{pad}if let Some(v) = self.sig_nba[{sid}].take() {{"
+        )
+        .expect("write to String is infallible");
+        let inner = format!("{pad}    ");
+        writeln!(self.out, "{inner}if self.forced[{sid}].is_none() {{")
+            .expect("write to String is infallible");
+        let write_pad = format!("{inner}    ");
+        self.emit_force_write(sid, "v", &write_pad);
+        writeln!(self.out, "{inner}}}").expect("write to String is infallible");
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    fn emit_force_write(&mut self, sid: SigId, value: &str, pad: &str) {
+        writeln!(self.out, "{pad}if self.sig[{sid}] != {value} {{")
+            .expect("write to String is infallible");
+        let inner = format!("{pad}    ");
+        self.emit_edge_capture(sid, &inner);
+        writeln!(self.out, "{inner}self.sig_prev[{sid}] = self.sig[{sid}];")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{inner}self.sig[{sid}] = {value};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    fn force_rhs(&self, sid: SigId, rhs: &str) -> String {
+        let width = self.sig_total_width(sid);
+        if width >= 128 {
+            return rhs.to_string();
+        }
+        let mask = (1u128 << width) - 1;
+        format!("({rhs}) & {mask}{}", self.ty)
+    }
+}
+
+fn walk_stmt<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
+    f(stmt);
+    match stmt {
+        Stmt::Spanned { inner, .. } => walk_stmt(inner, f),
+        Stmt::Block(stmts) => {
+            for stmt in stmts {
+                walk_stmt(stmt, f);
+            }
+        }
+        Stmt::If { then, els, .. } => {
+            walk_stmt(then, f);
+            if let Some(stmt) = els {
+                walk_stmt(stmt, f);
+            }
+        }
+        Stmt::Case { items, default, .. } => {
+            for (_, body) in items {
+                walk_stmt(body, f);
+            }
+            if let Some(stmt) = default {
+                walk_stmt(stmt, f);
+            }
+        }
+        Stmt::Delay { stmt, .. }
+        | Stmt::Wait { body: stmt, .. }
+        | Stmt::Repeat { body: stmt, .. } => walk_stmt(stmt, f),
+        Stmt::For {
+            init, body, step, ..
+        } => {
+            walk_stmt(init, f);
+            walk_stmt(body, f);
+            walk_stmt(step, f);
+        }
+        _ => {}
+    }
+}

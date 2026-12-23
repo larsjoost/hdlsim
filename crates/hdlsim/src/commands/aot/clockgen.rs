@@ -205,6 +205,10 @@ impl Codegen<'_> {
     fn emit_clock_apply_nba(&mut self) {
         let nba_sigs = self.collect_nba_signals();
         for sid in &nba_sigs {
+            if self.force_sigs.contains(sid) {
+                self.emit_forced_nba(*sid, "        ");
+                continue;
+            }
             writeln!(
                 self.out,
                 "        if let Some(v) = self.sig_nba[{sid}].take() {{"
