@@ -34,6 +34,24 @@ const IMAGE_CASES: &[ImageCase] = &[
         "PASS memfile rows",
         &[("rows.txt", "0 1 2 3 4 5 6 7 \n@8\n8 9 ")],
     ),
+    (
+        "range_dynamic.v",
+        "aot_memfile_range_dynamic",
+        "PASS memfile range dynamic",
+        &[("range.txt", "12 34 ")],
+    ),
+    (
+        "range_window.v",
+        "aot_memfile_range_window",
+        "PASS memfile range window",
+        &[("window.txt", "@1\n11 22 ")],
+    ),
+    (
+        "range_init.v",
+        "aot_memfile_range_init",
+        "PASS memfile range init",
+        &[("init_range.txt", "12 34 ")],
+    ),
 ];
 
 const ERROR_CASES: &[ErrorCase] = &[
@@ -69,9 +87,44 @@ const FALLBACK_CASES: &[FallbackCase] = &[
         None,
     ),
     (
-        "range_fallback.v",
-        "aot_memfile_range_fallback",
-        "PASS memfile range fallback",
+        "range_unknown_fallback.v",
+        "aot_memfile_range_unknown_fallback",
+        "PASS memfile range unknown fallback",
+        "memory file task range",
+        Some(("unknown_range.txt", "12 34 ")),
+    ),
+    (
+        "range_expr_fallback.v",
+        "aot_memfile_range_expr_fallback",
+        "PASS memfile range expr fallback",
+        "memory file task range",
+        None,
+    ),
+    (
+        "range_nba_fallback.v",
+        "aot_memfile_range_nba_fallback",
+        "PASS memfile range nba fallback",
+        "memory file task range",
+        None,
+    ),
+    (
+        "range_multidriver_fallback.v",
+        "aot_memfile_range_multidriver_fallback",
+        "PASS memfile range multidriver fallback",
+        "memory file task range",
+        None,
+    ),
+    (
+        "range_cross_fallback.v",
+        "aot_memfile_range_cross_fallback",
+        "PASS memfile range cross fallback",
+        "memory file task range",
+        None,
+    ),
+    (
+        "range_control_fallback.v",
+        "aot_memfile_range_control_fallback",
+        "PASS memfile range control fallback",
         "memory file task range",
         None,
     ),
