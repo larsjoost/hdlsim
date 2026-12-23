@@ -31,9 +31,9 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         .procs
         .iter()
         .any(|proc| super::check::has_wait_until(&proc.body));
-    let has_transport = super::delayed::has_transport(flat);
+    let has_delayed = super::delayed::has_delayed(flat);
     let wait_iff = flat.procs.iter().any(|proc| has_wait_iff_stmt(&proc.body));
-    let clock = detect_clock_checked(flat, wait_iff || has_transport);
+    let clock = detect_clock_checked(flat, wait_iff || has_delayed);
     let mut cg = Codegen {
         flat,
         out: String::new(),
@@ -41,7 +41,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         ty,
         max_wait_edges,
         has_wait_until,
-        has_transport,
+        has_delayed,
         has_wait_iff: wait_iff,
         wait_conds: Vec::new(),
         clock,
@@ -165,7 +165,7 @@ pub struct Codegen<'a> {
     pub max_wait_edges: usize,
     /// Whether any process contains a WaitUntil suspension.
     pub has_wait_until: bool,
-    pub has_transport: bool,
+    pub has_delayed: bool,
     /// Whether any dynamic wait has an edge qualifier.
     pub has_wait_iff: bool,
     /// Expressions referenced by qualified dynamic wait edges.
@@ -267,7 +267,7 @@ impl Codegen<'_> {
         self.emit_stream_helper();
         self.emit_wide_helpers();
         self.emit_wide_const_idx_helper();
-        self.emit_transport_helper();
+        self.emit_delayed_helper();
         self.emit_main();
     }
 
@@ -379,7 +379,7 @@ impl Codegen<'_> {
         let n_sig = self.flat.signals.len();
         let n_proc = self.flat.procs.len();
         let n_repeats = self.count_repeats();
-        if self.has_wait_until || self.has_transport {
+        if self.has_wait_until || self.has_delayed {
             self.emit_event_types();
         }
         self.emit_struct_fields(n_sig, n_proc, n_repeats);
@@ -387,7 +387,7 @@ impl Codegen<'_> {
     }
 
     fn emit_event_field(&mut self) {
-        let event_ty = if self.has_wait_until || self.has_transport {
+        let event_ty = if self.has_wait_until || self.has_delayed {
             "Event"
         } else {
             "usize"

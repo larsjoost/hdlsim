@@ -152,7 +152,7 @@ impl Codegen<'_> {
         let next = self.next_pc(si, n_seg, is_always);
         writeln!(self.out, "                    let wake = self.time + {fs};")
             .expect("write to String is infallible");
-        let event = if self.has_wait_until || self.has_transport {
+        let event = if self.has_wait_until || self.has_delayed {
             format!("Event::Resume({pid})")
         } else {
             pid.to_string()

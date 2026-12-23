@@ -52,11 +52,8 @@ fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
             check_expr(flat, rhs)
         }
         Stmt::AssignDelayed {
-            lhs,
-            rhs,
-            delay,
-            transport,
-        } => super::delayed::check_stmt(flat, lhs, rhs, delay, *transport),
+            lhs, rhs, delay, ..
+        } => super::delayed::check_stmt(flat, lhs, rhs, delay),
         Stmt::If { cond, then, els } => check_if(flat, cond, then, els.as_deref()),
         Stmt::Case {
             expr,

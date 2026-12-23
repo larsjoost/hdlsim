@@ -1,4 +1,4 @@
-//! Constant-delay transport assignments and their event-queue support.
+//! Constant-delay transport and inertial assignments with event-queue support.
 
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
@@ -6,21 +6,12 @@ use hdl_ir::{Expr, SigId, Stmt};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-pub(super) fn check_stmt(
-    flat: &Flat,
-    lhs: &Expr,
-    rhs: &Expr,
-    delay: &Expr,
-    transport: bool,
-) -> Result<(), String> {
+pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> Result<(), String> {
     let Some(t) = super::expr::const_eval(delay) else {
         return Err("dynamic delayed assignment".into());
     };
     if t > u128::from(u64::MAX) {
         return Err("delayed assignment delay too large".into());
-    }
-    if t > 0 && !transport {
-        return Err("inertial delayed assignment".into());
     }
     let Expr::Sig(sid) = lhs else {
         return Err("delayed assignment lhs".into());
@@ -77,18 +68,15 @@ fn multi_driver(flat: &Flat, pid: usize, sid: SigId) -> bool {
     })
 }
 
-pub(super) fn has_transport(flat: &Flat) -> bool {
-    flat.procs.iter().any(|proc| has_transport_stmt(&proc.body))
+pub(super) fn has_delayed(flat: &Flat) -> bool {
+    flat.procs.iter().any(|proc| has_delayed_stmt(&proc.body))
 }
 
-fn has_transport_stmt(body: &Stmt) -> bool {
+fn has_delayed_stmt(body: &Stmt) -> bool {
     let mut found = false;
     walk_stmt(body, &mut |s| {
-        if let Stmt::AssignDelayed {
-            delay, transport, ..
-        } = s
-        {
-            found |= *transport && super::expr::const_eval(delay).is_some_and(|t| t > 0);
+        if let Stmt::AssignDelayed { delay, .. } = s {
+            found |= super::expr::const_eval(delay).is_some_and(|t| t > 0);
         }
     });
     found
@@ -149,14 +137,21 @@ impl Codegen<'_> {
             writeln!(self.out, "    WaitTimeout {{ pid: usize, gen: u64 }},")
                 .expect("write to String is infallible");
         }
-        if self.has_transport {
+        if self.has_delayed {
             writeln!(self.out, "    Assign(usize, {ty}),").expect("write to String is infallible");
         }
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }
 
-    pub(super) fn emit_delayed_assign(&mut self, lhs: &Expr, rhs: &Expr, delay: &Expr, pad: &str) {
+    pub(super) fn emit_delayed_assign(
+        &mut self,
+        lhs: &Expr,
+        rhs: &Expr,
+        delay: &Expr,
+        transport: bool,
+        pad: &str,
+    ) {
         let t = super::expr::const_eval(delay)
             .unwrap_or_else(|| unreachable!("delay rejected by check_caps"));
         let Expr::Sig(sid) = lhs else {
@@ -170,32 +165,35 @@ impl Codegen<'_> {
         } else {
             rhs_code
         };
+        let reject = if transport { 0 } else { t };
         if t == 0 {
             writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({value});")
                 .expect("write to String is infallible");
         } else {
             writeln!(
                 self.out,
-                "{pad}self.schedule_transport({sid}, {value}, self.time + {t});"
+                "{pad}self.schedule_delayed({sid}, {value}, self.time + {t}, {reject});"
             )
             .expect("write to String is infallible");
         }
     }
 
-    pub(super) fn emit_transport_helper(&mut self) {
-        if !self.has_transport {
+    pub(super) fn emit_delayed_helper(&mut self) {
+        if !self.has_delayed {
             return;
         }
         let ty = self.ty;
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
         writeln!(
             self.out,
-            "    fn schedule_transport(&mut self, sid: usize, value: {ty}, wake: u64) {{"
+            "    fn schedule_delayed(&mut self, sid: usize, value: {ty}, wake: u64, reject: u64) {{"
         )
         .expect("write to String is infallible");
+        writeln!(self.out, "        let start = wake.saturating_sub(reject);")
+            .expect("write to String is infallible");
         writeln!(
             self.out,
-            "        for (_t, events) in self.events.range_mut(wake..) {{"
+            "        for (_t, events) in self.events.range_mut(start..) {{"
         )
         .expect("write to String is infallible");
         writeln!(
@@ -214,7 +212,7 @@ impl Codegen<'_> {
         writeln!(self.out).expect("write to String is infallible");
     }
 
-    pub(super) fn emit_transport_event(&mut self) {
+    pub(super) fn emit_delayed_event(&mut self) {
         writeln!(
             self.out,
             "                                Event::Assign(sid, value) => {{"

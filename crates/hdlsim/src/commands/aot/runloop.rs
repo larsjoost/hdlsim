@@ -355,7 +355,7 @@ impl Codegen<'_> {
             "                    if let Some(events) = self.events.remove(&t) {{"
         )
         .expect("write to String is infallible");
-        if self.has_wait_until || self.has_transport {
+        if self.has_wait_until || self.has_delayed {
             self.emit_run_events();
         } else {
             writeln!(self.out, "                        active.extend(events);")
@@ -381,8 +381,8 @@ impl Codegen<'_> {
         if self.has_wait_until {
             self.emit_wait_timeout_event();
         }
-        if self.has_transport {
-            self.emit_transport_event();
+        if self.has_delayed {
+            self.emit_delayed_event();
         }
         writeln!(self.out, "                            }}")
             .expect("write to String is infallible");
