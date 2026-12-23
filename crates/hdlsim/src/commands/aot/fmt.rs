@@ -110,7 +110,7 @@ pub(super) fn dynamic_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
         Expr::Concat(parts) => parts.iter().try_fold(0usize, |total, part| {
             total.checked_add(dynamic_string_width(flat, part)?)
         })?,
-        _ => return None,
+        _ => super::tostring::expr_width(flat, e)?,
     };
     (width > 0 && width % 8 == 0 && width <= 128).then_some(width)
 }

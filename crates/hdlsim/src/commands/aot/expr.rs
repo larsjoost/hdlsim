@@ -115,7 +115,7 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
         Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             super::const_mem::const_idx_width(args)
         }
-        _ => 64,
+        _ => super::tostring::expr_width(flat, e).unwrap_or(64),
     }
 }
 

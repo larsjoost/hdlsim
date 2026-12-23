@@ -356,6 +356,7 @@ impl Codegen<'_> {
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
             Expr::Signed(e) => self.gen_expr(e),
+            Expr::ToString { e, .. } => self.gen_tostring_char(e),
             Expr::Rising(e) => self.gen_edge(e, true),
             Expr::Falling(e) => self.gen_edge(e, false),
             Expr::Prev(e) => self.gen_prev(e),
