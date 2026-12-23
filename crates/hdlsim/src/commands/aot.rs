@@ -27,6 +27,7 @@ mod edge;
 mod expr;
 mod factory;
 mod fmt;
+mod force;
 mod lhs;
 mod matching;
 mod memfile;
@@ -41,6 +42,7 @@ mod runloop;
 mod select;
 mod stmt;
 mod stream;
+mod sva;
 mod tostring;
 mod wide;
 

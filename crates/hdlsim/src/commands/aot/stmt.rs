@@ -58,7 +58,9 @@ impl Codegen<'_> {
                 } else {
                     rhs_code.clone()
                 };
-                if nba {
+                if !nba && self.force_sigs.contains(sid) {
+                    self.emit_forced_blocking(*sid, &masked_rhs, pad);
+                } else if nba {
                     writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({masked_rhs});")
                         .expect("write to String is infallible");
                 } else if !self.emit_edge_blocking_write(*sid, &masked_rhs, pad) {
@@ -178,8 +180,10 @@ impl Codegen<'_> {
     fn emit_syscall(&mut self, name: &str, args: &[Expr], pad: &str) {
         match name {
             "finish" | "stop" => self.emit_finish(pad),
+            "force" | "release" => self.emit_force_release(name, args, pad),
             _ if name == hdl_ir::internal_names::FUNC_ENV_FINISH => self.emit_env_finish(args, pad),
             "assert" => self.emit_assert(args, pad),
+            "sva_assert" => self.emit_sva_assert(args, pad),
             "report" => self.emit_report(args, pad),
             "display" => self.emit_display(args, false, true, pad),
             "write" => self.emit_display(args, false, false, pad),

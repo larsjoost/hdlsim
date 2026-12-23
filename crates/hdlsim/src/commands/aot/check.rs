@@ -7,6 +7,7 @@ use hdl_ir::{Expr, Stmt};
 
 /// Check whether a design is within the AOT prototype's subset.
 pub fn check_caps(flat: &Flat) -> Result<(), String> {
+    super::force::check_flat(flat)?;
     super::memfile_known::check_flat(flat)?;
     let edge_sigs = super::edge::collect_signals(flat);
     super::edge::check_writes(flat, &edge_sigs)?;
@@ -39,7 +40,6 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
     }
     Ok(())
 }
-
 fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
     match s {
         Stmt::Spanned { inner, .. } => check_stmt(flat, inner),
@@ -143,8 +143,9 @@ fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
         "display" | "write" | "monitor" | "error" | "fatal" | "warning" | "info" => {
             super::fmt::check_display(flat, args)?;
         }
-        "finish" | "stop" => {}
+        "finish" | "stop" | "force" | "release" => {}
         "writememh" | "writememb" => super::memfile::check_syscall(flat, name, args)?,
+        "sva_assert" if args.len() == 1 => {}
         _ if name == FUNC_ENV_FINISH => {}
         "assert" => check_assert(flat, args)?,
         "report" => check_report(flat, args)?,

@@ -137,6 +137,7 @@ pub struct Codegen<'a> {
     pub has_wait_until: bool,
     pub has_delayed: bool,
     pub edge_sigs: Vec<SigId>,
+    pub force_sigs: Vec<SigId>,
     /// Whether any dynamic wait has an edge qualifier.
     pub has_wait_iff: bool,
     /// Expressions referenced by qualified dynamic wait edges.
@@ -172,6 +173,7 @@ pub struct Codegen<'a> {
     pub uses_wide_const_idx: std::cell::Cell<bool>,
     /// Set when any real-typed expression needs the FTZ helper.
     pub uses_real: std::cell::Cell<bool>,
+    pub uses_sva: bool,
     /// Read-only materialized-constant memories (`__const_<name>`), emitted
     /// as plain Rust arrays initialized once at construction:
     /// (sig_id, field_name, depth, elem_width).
@@ -245,6 +247,7 @@ impl Codegen<'_> {
         self.emit_wide_helpers();
         self.emit_wide_const_idx_helper();
         self.emit_delayed_helper();
+        self.emit_sva_helper();
         self.emit_main();
     }
 
@@ -407,6 +410,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "    sig_nba: [Option<{ty}>; {n_sig}],")
             .expect("write to String is infallible");
+        self.emit_force_fields(n_sig);
         self.emit_edge_fields();
         self.emit_pca_fields();
         self.emit_monitor_fields();
@@ -470,6 +474,7 @@ impl Codegen<'_> {
         writeln!(self.out, "            sig_prev: sig,").expect("write to String is infallible");
         writeln!(self.out, "            sig_nba: [None; {n_sig}],")
             .expect("write to String is infallible");
+        self.emit_force_ctor(n_sig);
         self.emit_edge_ctor();
         self.emit_pca_ctor();
         self.emit_monitor_ctor();
