@@ -31,8 +31,9 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         .procs
         .iter()
         .any(|proc| super::check::has_wait_until(&proc.body));
+    let has_transport = super::delayed::has_transport(flat);
     let wait_iff = flat.procs.iter().any(|proc| has_wait_iff_stmt(&proc.body));
-    let clock = detect_clock_checked(flat, wait_iff);
+    let clock = detect_clock_checked(flat, wait_iff || has_transport);
     let mut cg = Codegen {
         flat,
         out: String::new(),
@@ -40,6 +41,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         ty,
         max_wait_edges,
         has_wait_until,
+        has_transport,
         has_wait_iff: wait_iff,
         wait_conds: Vec::new(),
         clock,
@@ -163,6 +165,7 @@ pub struct Codegen<'a> {
     pub max_wait_edges: usize,
     /// Whether any process contains a WaitUntil suspension.
     pub has_wait_until: bool,
+    pub has_transport: bool,
     /// Whether any dynamic wait has an edge qualifier.
     pub has_wait_iff: bool,
     /// Expressions referenced by qualified dynamic wait edges.
@@ -264,6 +267,7 @@ impl Codegen<'_> {
         self.emit_stream_helper();
         self.emit_wide_helpers();
         self.emit_wide_const_idx_helper();
+        self.emit_transport_helper();
         self.emit_main();
     }
 
@@ -375,32 +379,15 @@ impl Codegen<'_> {
         let n_sig = self.flat.signals.len();
         let n_proc = self.flat.procs.len();
         let n_repeats = self.count_repeats();
-        if self.has_wait_until {
-            self.emit_wait_until_types();
+        if self.has_wait_until || self.has_transport {
+            self.emit_event_types();
         }
         self.emit_struct_fields(n_sig, n_proc, n_repeats);
         self.emit_struct_ctor(n_sig, n_proc, n_repeats);
     }
 
-    fn emit_wait_until_types(&mut self) {
-        writeln!(self.out, "#[derive(Clone, Copy, PartialEq)]")
-            .expect("write to String is infallible");
-        writeln!(self.out, "#[repr(u8)]").expect("write to String is infallible");
-        writeln!(self.out, "enum WaitState {{").expect("write to String is infallible");
-        writeln!(self.out, "    Idle,").expect("write to String is infallible");
-        writeln!(self.out, "    Parked,").expect("write to String is infallible");
-        writeln!(self.out, "    Timeout,").expect("write to String is infallible");
-        writeln!(self.out, "}}").expect("write to String is infallible");
-        writeln!(self.out, "enum Event {{").expect("write to String is infallible");
-        writeln!(self.out, "    Resume(usize),").expect("write to String is infallible");
-        writeln!(self.out, "    WaitTimeout {{ pid: usize, gen: u64 }},")
-            .expect("write to String is infallible");
-        writeln!(self.out, "}}").expect("write to String is infallible");
-        writeln!(self.out).expect("write to String is infallible");
-    }
-
     fn emit_event_field(&mut self) {
-        let event_ty = if self.has_wait_until {
+        let event_ty = if self.has_wait_until || self.has_transport {
             "Event"
         } else {
             "usize"
