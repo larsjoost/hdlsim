@@ -149,6 +149,24 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "4 assertion(s) evaluated",
     ),
     (
+        "mem_whole.vhd",
+        "aot_delayed_mem_whole",
+        "PASS delayed mem whole",
+        "2 assertion(s) evaluated",
+    ),
+    (
+        "mem_whole_dynamic.vhd",
+        "aot_delayed_mem_whole_dynamic",
+        "PASS delayed mem whole dynamic",
+        "6 assertion(s) evaluated",
+    ),
+    (
+        "mem_whole_stateless.vhd",
+        "aot_delayed_mem_whole_stateless",
+        "PASS delayed mem whole stateless",
+        "3 assertion(s) evaluated",
+    ),
+    (
         "mem_zero.vhd",
         "aot_delayed_mem_zero",
         "PASS delayed mem zero",
@@ -194,15 +212,15 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "delayed assignment on unsupported storage",
     ),
     (
-        "mem_wait_fallback.vhd",
-        "aot_delayed_mem_wait_fallback",
-        "PASS delayed mem wait fallback",
+        "mem_whole_sensitive_fallback.vhd",
+        "aot_delayed_mem_whole_sensitive_fallback",
+        "PASS delayed mem whole sensitive fallback",
         "delayed assignment on unsupported storage",
     ),
     (
-        "mem_whole_fallback.vhd",
-        "aot_delayed_mem_whole_fallback",
-        "PASS delayed mem whole fallback",
+        "mem_wait_fallback.vhd",
+        "aot_delayed_mem_wait_fallback",
+        "PASS delayed mem wait fallback",
         "delayed assignment on unsupported storage",
     ),
     (

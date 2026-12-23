@@ -56,6 +56,8 @@ fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
         Stmt::AssignDelayed {
             lhs, rhs, delay, ..
         } => super::delayed::check_stmt(flat, lhs, rhs, delay),
+        Stmt::ProcContAssign { lhs, rhs } => super::pca::check_assign(flat, lhs, rhs),
+        Stmt::Deassign { lhs } => super::pca::check_deassign(flat, lhs),
         Stmt::If { cond, then, els } => check_if(flat, cond, then, els.as_deref()),
         Stmt::Case {
             expr,

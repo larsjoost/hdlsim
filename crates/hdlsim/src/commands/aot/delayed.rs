@@ -31,12 +31,21 @@ pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> R
 }
 
 fn check_memory_target(flat: &Flat, lhs: &Expr, sid: SigId) -> Result<(), String> {
-    if flat.signals[sid as usize].mem.is_some()
-        && (memory_element_bounds(flat, lhs, sid).is_none() || memory_sensitive(flat, sid))
-    {
+    let supported = match lhs {
+        Expr::Sig(_) => super::const_mem::is_rw_mem(flat, sid),
+        _ => memory_element_bounds(flat, lhs, sid).is_some(),
+    };
+    if flat.signals[sid as usize].mem.is_some() && (!supported || memory_sensitive(flat, sid)) {
         return Err("delayed assignment on unsupported storage".into());
     }
     Ok(())
+}
+
+fn whole_memory_target(flat: &Flat, lhs: &Expr) -> Option<SigId> {
+    let Expr::Sig(sid) = lhs else {
+        return None;
+    };
+    super::const_mem::is_rw_mem(flat, *sid).then_some(*sid)
 }
 
 fn memory_element_bounds(flat: &Flat, lhs: &Expr, sid: SigId) -> Option<(u128, u128)> {
@@ -123,8 +132,9 @@ fn has_delayed_target(flat: &Flat) -> bool {
         let mut found = false;
         walk_stmt(&proc.body, &mut |s| {
             if let Stmt::AssignDelayed { lhs, delay, .. } = s {
-                found |= !matches!(lhs, Expr::Sig(_))
-                    && super::expr::const_eval(delay).is_none_or(|t| t > 0);
+                let future = super::expr::const_eval(delay).is_none_or(|t| t > 0);
+                found |= future
+                    && (!matches!(lhs, Expr::Sig(_)) || whole_memory_target(flat, lhs).is_some());
             }
         });
         found
@@ -218,7 +228,7 @@ impl Codegen<'_> {
         transport: bool,
         pad: &str,
     ) {
-        if !matches!(lhs, Expr::Sig(_)) {
+        if !matches!(lhs, Expr::Sig(_)) || whole_memory_target(self.flat, lhs).is_some() {
             self.emit_target_delayed(lhs, rhs, delay, pad);
             return;
         }
@@ -246,6 +256,12 @@ impl Codegen<'_> {
 
     fn delayed_target_parts(&self, lhs: &Expr) -> (SigId, String, Option<String>, usize) {
         match lhs {
+            Expr::Sig(sid) if whole_memory_target(self.flat, lhs).is_some() => {
+                let ty = self.ty;
+                let width = self.sig_total_width(*sid);
+                let msb = width.saturating_sub(1);
+                (*sid, format!("{msb}{ty}"), Some(format!("0{ty}")), width)
+            }
             Expr::Idx { e, i } => {
                 let Expr::Sig(sid) = e.as_ref() else {
                     unreachable!("delayed target root rejected by check_caps")

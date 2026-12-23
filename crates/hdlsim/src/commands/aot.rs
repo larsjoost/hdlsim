@@ -29,6 +29,7 @@ mod fmt;
 mod lhs;
 mod matching;
 mod normalize;
+mod pca;
 mod process;
 mod runloop;
 mod select;

@@ -2,8 +2,8 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use std.env.all;
-entity aot_delayed_mem_whole_fallback is end entity;
-architecture tb of aot_delayed_mem_whole_fallback is
+entity aot_delayed_mem_whole is end entity;
+architecture tb of aot_delayed_mem_whole is
     type byte_arr_t is array (0 to 3) of unsigned(7 downto 0);
     signal mem : byte_arr_t := (x"11", x"22", x"33", x"44");
 begin
@@ -13,7 +13,7 @@ begin
         wait for 6 ns;
         assert mem(0) = x"AA" report "FAIL whole memory delayed" severity failure;
         assert mem(3) = x"DD" report "FAIL whole memory delayed last" severity failure;
-        report "PASS delayed mem whole fallback";
+        report "PASS delayed mem whole";
         finish;
     end process;
 end architecture;
