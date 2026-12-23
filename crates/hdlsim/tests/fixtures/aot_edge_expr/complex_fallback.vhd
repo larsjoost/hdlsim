@@ -1,0 +1,23 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use std.env.all;
+entity aot_edge_complex_fallback is end entity;
+architecture tb of aot_edge_complex_fallback is
+    signal clk : std_logic := '0';
+    signal enable : std_logic := '0';
+begin
+    process(clk, enable)
+    begin
+        if rising_edge(clk and enable) then
+            assert false report "FAIL complex operand" severity failure;
+        end if;
+    end process;
+    process
+    begin
+        clk <= '1';
+        enable <= '1';
+        wait for 1 ns;
+        report "PASS edge complex fallback";
+        finish;
+    end process;
+end architecture;
