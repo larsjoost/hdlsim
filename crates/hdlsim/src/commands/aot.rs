@@ -27,6 +27,7 @@ mod edge;
 mod expr;
 mod factory;
 mod fmt;
+mod force;
 mod lhs;
 mod matching;
 mod memfile;

@@ -137,6 +137,7 @@ pub struct Codegen<'a> {
     pub has_wait_until: bool,
     pub has_delayed: bool,
     pub edge_sigs: Vec<SigId>,
+    pub force_sigs: Vec<SigId>,
     /// Whether any dynamic wait has an edge qualifier.
     pub has_wait_iff: bool,
     /// Expressions referenced by qualified dynamic wait edges.
@@ -381,6 +382,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "    sig_nba: [Option<{ty}>; {n_sig}],")
             .expect("write to String is infallible");
+        self.emit_force_fields(n_sig);
         self.emit_edge_fields();
         self.emit_pca_fields();
         self.emit_monitor_fields();
@@ -444,6 +446,7 @@ impl Codegen<'_> {
         writeln!(self.out, "            sig_prev: sig,").expect("write to String is infallible");
         writeln!(self.out, "            sig_nba: [None; {n_sig}],")
             .expect("write to String is infallible");
+        self.emit_force_ctor(n_sig);
         self.emit_edge_ctor();
         self.emit_pca_ctor();
         self.emit_monitor_ctor();
