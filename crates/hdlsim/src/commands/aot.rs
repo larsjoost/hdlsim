@@ -29,6 +29,7 @@ mod factory;
 mod fmt;
 mod lhs;
 mod matching;
+mod monitor;
 mod normalize;
 mod pca;
 mod process;

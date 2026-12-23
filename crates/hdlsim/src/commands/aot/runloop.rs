@@ -24,6 +24,9 @@ impl Codegen<'_> {
         writeln!(self.out, "        let mut head: usize = 0;")
             .expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
+        if self.monitors.has_entries() && has_assigns {
+            self.emit_run_assigns("        ");
+        }
         writeln!(self.out, "        loop {{").expect("write to String is infallible");
         self.emit_run_drain(n_proc);
         writeln!(self.out, "            active.clear();").expect("write to String is infallible");
@@ -35,10 +38,11 @@ impl Codegen<'_> {
         writeln!(self.out).expect("write to String is infallible");
         self.emit_run_nba(n_sig);
         if has_assigns {
-            self.emit_run_assigns(n_sig);
+            self.emit_run_assigns("            ");
         }
         self.emit_run_edge_sens();
         self.emit_run_edge_wait(n_proc);
+        self.emit_monitor_check();
         self.emit_run_update_prev(n_sig);
         writeln!(
             self.out,
@@ -130,16 +134,11 @@ impl Codegen<'_> {
         sigs.into_iter().collect()
     }
 
-    fn emit_run_assigns(&mut self, n_sig: usize) {
-        let _ = n_sig;
-        writeln!(self.out, "            for _ in 0..100 {{")
+    fn emit_run_assigns(&mut self, pad: &str) {
+        writeln!(self.out, "{pad}for _ in 0..100 {{").expect("write to String is infallible");
+        writeln!(self.out, "{pad}    if !self.eval_assigns() {{ break; }}")
             .expect("write to String is infallible");
-        writeln!(
-            self.out,
-            "                if !self.eval_assigns() {{ break; }}"
-        )
-        .expect("write to String is infallible");
-        writeln!(self.out, "            }}").expect("write to String is infallible");
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }
 

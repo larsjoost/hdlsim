@@ -140,7 +140,7 @@ fn check_wait_until(
 
 fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     match name {
-        "display" | "write" | "error" | "fatal" | "warning" | "info" => {
+        "display" | "write" | "monitor" | "error" | "fatal" | "warning" | "info" => {
             super::fmt::check_display(flat, args)?;
         }
         "finish" | "stop" => {}
