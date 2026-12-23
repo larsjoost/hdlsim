@@ -12,7 +12,23 @@ pub(super) fn select_width(flat: &Flat, e: &Expr, msb: &Expr, lsb: &Expr) -> Opt
     if contains_runtime_select(e) {
         return None;
     }
-    let inner_width = expr_width(flat, e);
+    let inner_width = match e {
+        Expr::Idx { e: idx_e, .. } => match &**idx_e {
+            Expr::Sig(sid) if super::const_mem::is_wide_const_mem(flat, *sid) => {
+                flat.signals[*sid as usize].width.max(1)
+            }
+            _ => expr_width(flat, e),
+        },
+        Expr::Call { name, args, .. }
+            if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 =>
+        {
+            match &args[2] {
+                Expr::Lit(wv) => super::codegen::value_to_u128(wv).max(1) as usize,
+                _ => expr_width(flat, e),
+            }
+        }
+        _ => expr_width(flat, e),
+    };
     if inner_width == 0 {
         return None;
     }

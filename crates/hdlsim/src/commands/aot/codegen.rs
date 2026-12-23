@@ -51,6 +51,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         uses_dynamic_sel: std::cell::Cell::new(false),
         uses_dynamic_sel_write: std::cell::Cell::new(false),
         uses_stream: std::cell::Cell::new(false),
+        uses_wide_const_idx: std::cell::Cell::new(false),
         const_mems: super::const_mem::collect_const_mems(flat),
         wide_sigs: super::wide::collect_wide(flat),
     };
@@ -189,6 +190,9 @@ pub struct Codegen<'a> {
     pub uses_dynamic_sel_write: std::cell::Cell<bool>,
     /// Set when an exact streaming reversal needs the runtime helper.
     pub uses_stream: std::cell::Cell<bool>,
+    /// Set when a `$const_idx` base literal exceeds 128 bits and needs
+    /// the chunked-read helper.
+    pub uses_wide_const_idx: std::cell::Cell<bool>,
     /// Read-only materialized-constant memories (`__const_<name>`), emitted
     /// as plain Rust arrays initialized once at construction:
     /// (sig_id, field_name, depth, elem_width).
@@ -259,6 +263,7 @@ impl Codegen<'_> {
         self.emit_dynamic_sel_write_helper();
         self.emit_stream_helper();
         self.emit_wide_helpers();
+        self.emit_wide_const_idx_helper();
         self.emit_main();
     }
 

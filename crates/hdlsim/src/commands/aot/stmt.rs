@@ -421,6 +421,16 @@ impl Codegen<'_> {
 
     fn gen_sel(&self, e: &Expr, msb: &Expr, lsb: &Expr) -> String {
         let ty = self.ty;
+        if let Some(code) = self.gen_const_idx_sel(e, msb, lsb) {
+            return code;
+        }
+        if let Expr::Idx { e: idx_e, i } = e {
+            if let Expr::Sig(sid) = &**idx_e {
+                if let Some(code) = self.gen_wide_const_mem_sel(*sid, i, msb, lsb) {
+                    return code;
+                }
+            }
+        }
         if let Expr::Sig(sid) = e {
             if let Some(widx) = self.wide_index(*sid) {
                 if let (Some(m), Some(l)) = (self.const_eval(msb), self.const_eval(lsb)) {

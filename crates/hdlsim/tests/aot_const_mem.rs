@@ -85,6 +85,19 @@ fn hierarchical_const_array_no_width_check_failure() {
 }
 
 #[test]
+fn wide_const_element_part_selects_execute_through_aot() {
+    let interpreted = run_fixture("const_wide_elem.vhd", "aot_const_wide_elem", false);
+    let compiled = run_fixture("const_wide_elem.vhd", "aot_const_wide_elem", true);
+    assert_passing(&interpreted, "PASS wide const elem");
+    assert_passing(&compiled, "PASS wide const elem");
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
+        "wide const-memory element part-selects must execute through AOT\n{stderr}"
+    );
+}
+
+#[test]
 fn const_array_assertion_failure_matches_interpreter() {
     let interpreted = run_fixture("const_array_fail.vhd", "aot_const_mem_fail", false);
     let compiled = run_fixture("const_array_fail.vhd", "aot_const_mem_fail", true);
