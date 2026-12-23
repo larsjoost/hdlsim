@@ -355,7 +355,7 @@ impl Codegen<'_> {
             "                    if let Some(events) = self.events.remove(&t) {{"
         )
         .expect("write to String is infallible");
-        if self.has_wait_until {
+        if self.has_wait_until || self.has_transport {
             self.emit_run_events();
         } else {
             writeln!(self.out, "                        active.extend(events);")
@@ -378,6 +378,18 @@ impl Codegen<'_> {
             "                                Event::Resume(pid) => active.push(pid),"
         )
         .expect("write to String is infallible");
+        if self.has_wait_until {
+            self.emit_wait_timeout_event();
+        }
+        if self.has_transport {
+            self.emit_transport_event();
+        }
+        writeln!(self.out, "                            }}")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                        }}").expect("write to String is infallible");
+    }
+
+    fn emit_wait_timeout_event(&mut self) {
         writeln!(
             self.out,
             "                                Event::WaitTimeout {{ pid, gen }} => {{"
@@ -407,9 +419,6 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "                                }}")
             .expect("write to String is infallible");
-        writeln!(self.out, "                            }}")
-            .expect("write to String is infallible");
-        writeln!(self.out, "                        }}").expect("write to String is infallible");
     }
 
     pub fn emit_main(&mut self) {

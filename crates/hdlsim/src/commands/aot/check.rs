@@ -30,7 +30,9 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
         if has_wait_until(&proc.body) && matches!(proc.sens, hdl_ir::Sens::All) {
             return Err(format!("process {i}: wait until with sensitivity all"));
         }
-        check_stmt(flat, &proc.body).map_err(|r| format!("process {i}: {r}"))?;
+        super::delayed::check_process(flat, i, &proc.body)
+            .and_then(|()| check_stmt(flat, &proc.body))
+            .map_err(|r| format!("process {i}: {r}"))?;
     }
     Ok(())
 }
@@ -49,6 +51,12 @@ fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
             check_lhs(flat, lhs)?;
             check_expr(flat, rhs)
         }
+        Stmt::AssignDelayed {
+            lhs,
+            rhs,
+            delay,
+            transport,
+        } => super::delayed::check_stmt(flat, lhs, rhs, delay, *transport),
         Stmt::If { cond, then, els } => check_if(flat, cond, then, els.as_deref()),
         Stmt::Case {
             expr,
@@ -425,7 +433,7 @@ fn check_lhs_offset(e: &Expr) -> Result<(), String> {
 
 /// Check that an LHS expression is supported: bare signal, part-select,
 /// bit-select, or concatenation of those.
-fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
+pub(super) fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
     if let Some(r) = super::wide::check_wide_access(flat, e, true) {
         return r;
     }
