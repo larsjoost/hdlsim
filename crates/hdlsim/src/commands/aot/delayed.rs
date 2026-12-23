@@ -10,14 +10,19 @@ pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> R
     if super::expr::const_eval(delay).is_some_and(|t| t > u128::from(u64::MAX)) {
         return Err("delayed assignment delay too large".into());
     }
-    let Expr::Sig(sid) = lhs else {
-        return Err("delayed assignment lhs".into());
+    let sid = match lhs {
+        Expr::Sig(sid) => *sid,
+        Expr::Sel { e, .. } | Expr::Idx { e, .. } => match e.as_ref() {
+            Expr::Sig(sid) => *sid,
+            _ => return Err("delayed assignment lhs".into()),
+        },
+        _ => return Err("delayed assignment lhs".into()),
     };
     let signal = flat
         .signals
-        .get(*sid as usize)
+        .get(sid as usize)
         .ok_or_else(|| "delayed assignment signal id".to_string())?;
-    if signal.mem.is_some() || super::wide::is_wide(flat, *sid) {
+    if signal.mem.is_some() || super::wide::is_wide(flat, sid) {
         return Err("delayed assignment on unsupported storage".into());
     }
     super::check::check_lhs(flat, lhs)?;
@@ -28,12 +33,10 @@ pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> R
 pub(super) fn check_process(flat: &Flat, pid: usize, body: &Stmt) -> Result<(), String> {
     let mut targets = BTreeSet::new();
     walk_stmt(body, &mut |s| {
-        if let Stmt::AssignDelayed {
-            lhs: Expr::Sig(sid),
-            ..
-        } = s
-        {
-            targets.insert(*sid);
+        if let Stmt::AssignDelayed { lhs, .. } = s {
+            let mut driven = Vec::new();
+            lhs.collect_driven(&mut driven);
+            targets.extend(driven);
         }
     });
     for sid in targets {
@@ -67,6 +70,19 @@ fn multi_driver(flat: &Flat, pid: usize, sid: SigId) -> bool {
 
 pub(super) fn has_delayed(flat: &Flat) -> bool {
     flat.procs.iter().any(|proc| has_delayed_stmt(&proc.body))
+}
+
+fn has_delayed_target(flat: &Flat) -> bool {
+    flat.procs.iter().any(|proc| {
+        let mut found = false;
+        walk_stmt(&proc.body, &mut |s| {
+            if let Stmt::AssignDelayed { lhs, delay, .. } = s {
+                found |= !matches!(lhs, Expr::Sig(_))
+                    && super::expr::const_eval(delay).is_none_or(|t| t > 0);
+            }
+        });
+        found
+    })
 }
 
 fn has_delayed_stmt(body: &Stmt) -> bool {
@@ -137,6 +153,13 @@ impl Codegen<'_> {
         if self.has_delayed {
             writeln!(self.out, "    Assign(usize, {ty}),").expect("write to String is infallible");
         }
+        if has_delayed_target(self.flat) {
+            writeln!(
+                self.out,
+                "    AssignTarget(usize, {ty}, {ty}, {ty}, usize),"
+            )
+            .expect("write to String is infallible");
+        }
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }
@@ -149,6 +172,10 @@ impl Codegen<'_> {
         transport: bool,
         pad: &str,
     ) {
+        if !matches!(lhs, Expr::Sig(_)) {
+            self.emit_target_delayed(lhs, rhs, delay, pad);
+            return;
+        }
         let Expr::Sig(sid) = lhs else {
             unreachable!("delayed assignment lhs rejected by check_caps")
         };
@@ -169,6 +196,98 @@ impl Codegen<'_> {
         } else {
             rhs_code
         }
+    }
+
+    fn delayed_target_parts(&self, lhs: &Expr) -> (SigId, String, Option<String>, usize) {
+        match lhs {
+            Expr::Idx { e, i } => {
+                let Expr::Sig(sid) = e.as_ref() else {
+                    unreachable!("delayed target root rejected by check_caps")
+                };
+                (*sid, self.gen_expr(i), None, self.sig_total_width(*sid))
+            }
+            Expr::Sel { e, msb, lsb } => {
+                let Expr::Sig(sid) = e.as_ref() else {
+                    unreachable!("delayed target root rejected by check_caps")
+                };
+                (
+                    *sid,
+                    self.gen_expr(msb),
+                    Some(self.gen_expr(lsb)),
+                    self.sig_total_width(*sid),
+                )
+            }
+            _ => unreachable!("delayed target rejected by check_caps"),
+        }
+    }
+
+    fn emit_target_delayed(&mut self, lhs: &Expr, rhs: &Expr, delay: &Expr, pad: &str) {
+        let (sid, msb, lsb, width) = self.delayed_target_parts(lhs);
+        let value = self.gen_expr(rhs);
+        self.uses_dynamic_sel_write.set(true);
+        let inner = format!("{pad}    ");
+        writeln!(self.out, "{pad}{{").expect("write to String is infallible");
+        writeln!(self.out, "{inner}let delayed_value = {value};")
+            .expect("write to String is infallible");
+        match super::expr::const_eval(delay) {
+            Some(0) => {
+                self.emit_target_bounds(&msb, lsb.as_deref(), &inner);
+                self.emit_target_nba(sid, width, &inner);
+            }
+            Some(t) => {
+                self.emit_target_bounds(&msb, lsb.as_deref(), &inner);
+                self.emit_target_event(sid, width, &format!("self.time + {t}"), &inner);
+            }
+            None => self.emit_dynamic_target_tail(&msb, lsb.as_deref(), delay, sid, width, &inner),
+        }
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    fn emit_dynamic_target_tail(
+        &mut self,
+        msb: &str,
+        lsb: Option<&str>,
+        delay: &Expr,
+        sid: SigId,
+        width: usize,
+        pad: &str,
+    ) {
+        let delay_code = self.gen_expr(delay);
+        let branch = format!("{pad}    ");
+        writeln!(self.out, "{pad}let delayed_time = ({delay_code}) as u64;")
+            .expect("write to String is infallible");
+        self.emit_target_bounds(msb, lsb, pad);
+        writeln!(self.out, "{pad}if delayed_time == 0 {{").expect("write to String is infallible");
+        self.emit_target_nba(sid, width, &branch);
+        writeln!(self.out, "{pad}}} else {{").expect("write to String is infallible");
+        self.emit_target_event(sid, width, "self.time + delayed_time", &branch);
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    fn emit_target_bounds(&mut self, msb: &str, lsb: Option<&str>, pad: &str) {
+        let lsb = lsb.unwrap_or("delayed_msb");
+        writeln!(self.out, "{pad}let delayed_msb = {msb};").expect("write to String is infallible");
+        writeln!(self.out, "{pad}let delayed_lsb = {lsb};").expect("write to String is infallible");
+    }
+
+    fn emit_target_nba(&mut self, sid: SigId, width: usize, pad: &str) {
+        let inner = format!("{pad}    ");
+        writeln!(
+            self.out,
+            "{pad}if let Some(new_val) = self.hdl_sel_write(self.sig_nba[{sid}].unwrap_or(self.sig[{sid}]), delayed_value, delayed_msb, delayed_lsb, {width}) {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "{inner}self.sig_nba[{sid}] = Some(new_val);")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    fn emit_target_event(&mut self, sid: SigId, width: usize, wake: &str, pad: &str) {
+        writeln!(
+            self.out,
+            "{pad}self.events.entry({wake}).or_default().push(Event::AssignTarget({sid}, delayed_msb, delayed_lsb, delayed_value, {width}));"
+        )
+        .expect("write to String is infallible");
     }
 
     fn emit_constant_delayed(
@@ -270,14 +389,43 @@ impl Codegen<'_> {
         self.emit_edge_capture_dynamic_if("value", "                                    ");
         writeln!(
             self.out,
-            "                                    self.sig_prev[sid] = self.sig[sid];"
+            "                                    self.sig[sid] = value;"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                                }}")
+            .expect("write to String is infallible");
+        self.emit_delayed_target_event();
+    }
+
+    fn emit_delayed_target_event(&mut self) {
+        if !has_delayed_target(self.flat) {
+            return;
+        }
+        self.uses_dynamic_sel_write.set(true);
+        writeln!(
+            self.out,
+            "                                Event::AssignTarget(sid, msb, lsb, value, width) => {{"
         )
         .expect("write to String is infallible");
         writeln!(
             self.out,
-            "                                    self.sig[sid] = value;"
+            "                                    if let Some(new_val) = self.hdl_sel_write(self.sig[sid], value, msb, lsb, width) {{"
         )
         .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                                        if self.sig[sid] != new_val {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                                            self.sig[sid] = new_val;"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "                                        }}")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                                    }}")
+            .expect("write to String is infallible");
         writeln!(self.out, "                                }}")
             .expect("write to String is infallible");
     }
