@@ -30,6 +30,7 @@ mod fmt;
 mod lhs;
 mod matching;
 mod memfile;
+mod memfile_data;
 mod memfile_known;
 mod monitor;
 mod normalize;
