@@ -23,6 +23,8 @@ impl Codegen<'_> {
                 delay,
                 transport,
             } => self.emit_delayed_assign(lhs, rhs, delay, *transport, &pad),
+            Stmt::ProcContAssign { lhs, rhs } => self.emit_assign(lhs, rhs, false, &pad),
+            Stmt::Deassign { .. } => {}
             Stmt::If { cond, then, els } => self.emit_if(cond, then, els.as_deref(), indent, &pad),
             Stmt::Case {
                 expr,
