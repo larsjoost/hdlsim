@@ -11,6 +11,7 @@ impl Codegen<'_> {
     pub fn emit_processes(&mut self) {
         let mut repeat_idx = 0;
         for (pid, proc) in self.flat.procs.iter().enumerate() {
+            self.current_scope = proc.scope.clone();
             if has_suspension(&proc.body) {
                 self.emit_stateful(pid, proc, &mut repeat_idx);
             } else {

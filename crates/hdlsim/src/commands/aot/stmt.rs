@@ -184,6 +184,8 @@ impl Codegen<'_> {
             "display" => self.emit_display(args, false, true, pad),
             "write" => self.emit_display(args, false, false, pad),
             "monitor" => self.emit_monitor(pad),
+            "writememh" => self.emit_writemem(args, false, pad),
+            "writememb" => self.emit_writemem(args, true, pad),
             "error" => self.emit_display(args, true, true, pad),
             "fatal" => {
                 self.emit_display(args, true, true, pad);
