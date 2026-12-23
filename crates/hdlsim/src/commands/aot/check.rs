@@ -284,8 +284,11 @@ fn check_unexpr(flat: &Flat, op: UnOp, e: &Expr) -> Result<(), String> {
 }
 
 fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
-    if matches!(op, BinOp::EqM | BinOp::NeM) {
-        return super::matching::check_bin(flat, l, r);
+    if matches!(
+        op,
+        BinOp::EqM | BinOp::NeM | BinOp::LtM | BinOp::LeM | BinOp::GtM | BinOp::GeM
+    ) {
+        return super::matching::check_bin(flat, op, l, r);
     }
     if op == BinOp::Sar && super::expr::expr_width(flat, l) > 128 {
         return Err("wide arithmetic shift".into());

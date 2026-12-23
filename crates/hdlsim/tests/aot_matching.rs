@@ -1,4 +1,4 @@
-//! AOT matching-equality semantics and explicit fallback coverage.
+//! AOT matching-operator semantics and explicit fallback coverage.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -28,6 +28,30 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS match stateless",
         "2 assertion(s) evaluated",
     ),
+    (
+        "match_rel.vhd",
+        "aot_match_rel",
+        "PASS match rel",
+        "1 assertion(s) evaluated",
+    ),
+    (
+        "match_rel_supported.vhd",
+        "aot_match_rel_supported",
+        "PASS match rel supported",
+        "7 assertion(s) evaluated",
+    ),
+    (
+        "match_rel_signed.vhd",
+        "aot_match_rel_signed",
+        "PASS match rel signed",
+        "5 assertion(s) evaluated",
+    ),
+    (
+        "match_rel_stateless.vhd",
+        "aot_match_rel_stateless",
+        "PASS match rel stateless",
+        "2 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -50,10 +74,22 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "matching equality metavalue choice",
     ),
     (
-        "match_rel.vhd",
-        "aot_match_rel",
-        "PASS match rel",
-        "binop 'GtM'",
+        "match_rel_runtime_fallback.vhd",
+        "aot_match_rel_runtime_fallback",
+        "PASS match rel runtime fallback",
+        "matching relational runtime choice",
+    ),
+    (
+        "match_rel_meta_fallback.vhd",
+        "aot_match_rel_meta_fallback",
+        "PASS match rel meta fallback",
+        "matching relational metavalue choice",
+    ),
+    (
+        "match_rel_wide_fallback.vhd",
+        "aot_match_rel_wide_fallback",
+        "PASS match rel wide fallback",
+        "wide matching relational",
     ),
 ];
 
@@ -108,7 +144,7 @@ fn check_aot_case(file: &str, top: &str, expected: &str, assertions: &str) {
 }
 
 #[test]
-fn literal_matching_equality_executes_through_aot() {
+fn literal_matching_operators_execute_through_aot() {
     for &(file, top, expected, assertions) in AOT_CASES {
         check_aot_case(file, top, expected, assertions);
     }
