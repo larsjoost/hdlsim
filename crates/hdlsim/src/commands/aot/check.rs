@@ -7,6 +7,8 @@ use hdl_ir::{Expr, Stmt};
 
 /// Check whether a design is within the AOT prototype's subset.
 pub fn check_caps(flat: &Flat) -> Result<(), String> {
+    let edge_sigs = super::edge::collect_signals(flat);
+    super::edge::check_writes(flat, &edge_sigs)?;
     for (i, sig) in flat.signals.iter().enumerate() {
         let w = super::wide::expr_sig_width(flat, i as hdl_ir::SigId);
         if w > 128 {
@@ -325,6 +327,7 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Un { op, e } => check_unexpr(flat, *op, e),
         Expr::Bin { op, l, r } => check_bin_expr(flat, *op, l, r),
         Expr::Signed(e) | Expr::ToInt(e) | Expr::Resize { e, .. } => check_expr(flat, e),
+        Expr::Rising(e) | Expr::Falling(e) | Expr::Prev(e) => super::edge::check_operand(flat, e),
         Expr::Cond { c, t, e } => {
             check_expr(flat, c)?;
             check_expr(flat, t)?;

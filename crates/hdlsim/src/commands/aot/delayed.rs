@@ -267,6 +267,7 @@ impl Codegen<'_> {
             "                                Event::Assign(sid, value) => {{"
         )
         .expect("write to String is infallible");
+        self.emit_edge_capture_dynamic_if("value", "                                    ");
         writeln!(
             self.out,
             "                                    self.sig_prev[sid] = self.sig[sid];"

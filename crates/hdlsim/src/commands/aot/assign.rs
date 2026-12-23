@@ -163,6 +163,7 @@ impl Codegen<'_> {
     fn emit_cont_update(&mut self, sid: u32, new_val_code: &str) {
         writeln!(self.out, "        if self.sig[{sid}] != {new_val_code} {{")
             .expect("write to String is infallible");
+        self.emit_edge_capture(sid, "            ");
         writeln!(
             self.out,
             "            self.sig_prev[{sid}] = self.sig[{sid}];"

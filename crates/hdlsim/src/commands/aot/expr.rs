@@ -82,7 +82,8 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
     match e {
         Expr::Sig(sid) => super::wide::expr_sig_width(flat, *sid),
         Expr::Lit(v) => v.width(),
-        Expr::Signed(e) => expr_width(flat, e),
+        Expr::Signed(e) | Expr::Prev(e) => expr_width(flat, e),
+        Expr::Rising(_) | Expr::Falling(_) => 1,
         Expr::Un { e, .. } => expr_width(flat, e),
         Expr::Bin { op, l, r } => {
             let wl = expr_width(flat, l);
