@@ -18,8 +18,11 @@ impl Codegen<'_> {
             }
             Stmt::Assign { lhs, rhs, nba } => self.emit_assign(lhs, rhs, *nba, &pad),
             Stmt::AssignDelayed {
-                lhs, rhs, delay, ..
-            } => self.emit_delayed_assign(lhs, rhs, delay, &pad),
+                lhs,
+                rhs,
+                delay,
+                transport,
+            } => self.emit_delayed_assign(lhs, rhs, delay, *transport, &pad),
             Stmt::If { cond, then, els } => self.emit_if(cond, then, els.as_deref(), indent, &pad),
             Stmt::Case {
                 expr,
