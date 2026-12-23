@@ -15,8 +15,9 @@ pub(super) fn build<'a>(
     wait_iff: bool,
 ) -> Codegen<'a> {
     let pca = super::pca::Pca::new(flat);
-    let (edge_sigs, clock) =
-        edge_history_and_clock(flat, wait_iff || has_delayed || pca.has_dynamic());
+    let monitors = super::monitor::Monitors::new(flat);
+    let force_event = wait_iff || has_delayed || pca.has_dynamic() || monitors.has_entries();
+    let (edge_sigs, clock) = edge_history_and_clock(flat, force_event);
     Codegen {
         flat,
         out: String::new(),
@@ -30,6 +31,7 @@ pub(super) fn build<'a>(
         wait_conds: Vec::new(),
         clock,
         pca,
+        monitors,
         loop_labels: Vec::new(),
         loop_counter: 0,
         uses_divrem: std::cell::Cell::new(false),

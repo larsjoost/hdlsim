@@ -43,6 +43,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         wait_iff,
     );
     cg.gen(top_name);
+    cg.monitors.finish()?;
     Ok(cg.out)
 }
 
@@ -145,6 +146,7 @@ pub struct Codegen<'a> {
     /// event-driven pump loop.
     pub clock: Option<ClockInfo>,
     pub pca: super::pca::Pca<'a>,
+    pub monitors: super::monitor::Monitors<'a>,
     /// Stack of (outer_label, body_label) for nested For loops.
     /// Used to emit correct break/continue targets.
     pub loop_labels: Vec<(String, String)>,
@@ -378,6 +380,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         self.emit_edge_fields();
         self.emit_pca_fields();
+        self.emit_monitor_fields();
         self.emit_event_field();
         writeln!(self.out, "    pc: [usize; {n_proc}],").expect("write to String is infallible");
         writeln!(
@@ -440,6 +443,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         self.emit_edge_ctor();
         self.emit_pca_ctor();
+        self.emit_monitor_ctor();
         writeln!(self.out, "            events: BTreeMap::new(),")
             .expect("write to String is infallible");
         writeln!(self.out, "            pc: [0; {n_proc}],")

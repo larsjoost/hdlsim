@@ -183,6 +183,7 @@ impl Codegen<'_> {
             "report" => self.emit_report(args, pad),
             "display" => self.emit_display(args, false, true, pad),
             "write" => self.emit_display(args, false, false, pad),
+            "monitor" => self.emit_monitor(pad),
             "error" => self.emit_display(args, true, true, pad),
             "fatal" => {
                 self.emit_display(args, true, true, pad);
