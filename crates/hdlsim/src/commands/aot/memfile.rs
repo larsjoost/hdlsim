@@ -60,6 +60,7 @@ impl<'a> WriteSpec<'a> {
 fn known_range_args(args: &[Expr]) -> bool {
     args.iter().skip(2).all(|arg| match arg {
         Expr::Lit(value) => !value.real && value.is_known(),
+        Expr::Sig(_) => true,
         _ => false,
     })
 }
