@@ -2,7 +2,7 @@
 
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
-use hdl_ir::{Expr, SigId, Stmt};
+use hdl_ir::{Expr, Sens, SigId, Stmt};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -18,16 +18,62 @@ pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> R
         },
         _ => return Err("delayed assignment lhs".into()),
     };
-    let signal = flat
-        .signals
+    flat.signals
         .get(sid as usize)
         .ok_or_else(|| "delayed assignment signal id".to_string())?;
-    if signal.mem.is_some() || super::wide::is_wide(flat, sid) {
+    if super::wide::is_wide(flat, sid) {
         return Err("delayed assignment on unsupported storage".into());
     }
+    check_memory_target(flat, lhs, sid)?;
     super::check::check_lhs(flat, lhs)?;
     super::check::check_expr(flat, rhs)?;
     super::check::check_expr(flat, delay)
+}
+
+fn check_memory_target(flat: &Flat, lhs: &Expr, sid: SigId) -> Result<(), String> {
+    if flat.signals[sid as usize].mem.is_some()
+        && (memory_element_bounds(flat, lhs, sid).is_none() || memory_sensitive(flat, sid))
+    {
+        return Err("delayed assignment on unsupported storage".into());
+    }
+    Ok(())
+}
+
+fn memory_element_bounds(flat: &Flat, lhs: &Expr, sid: SigId) -> Option<(u128, u128)> {
+    if !super::const_mem::is_rw_mem(flat, sid) {
+        return None;
+    }
+    let Expr::Idx { i, .. } = lhs else {
+        return None;
+    };
+    let index = super::expr::const_eval(i)?;
+    let signal = flat.signals.get(sid as usize)?;
+    let depth = signal.mem?;
+    if index >= depth as u128 {
+        return None;
+    }
+    let elem_width = signal.width.max(1) as u128;
+    let offset = (depth as u128 - 1 - index) * elem_width;
+    Some((offset + elem_width - 1, offset))
+}
+
+fn memory_sensitive(flat: &Flat, sid: SigId) -> bool {
+    flat.procs.iter().any(|proc| {
+        let declared = match &proc.sens {
+            Sens::All => true,
+            Sens::List(edges) => edges.iter().any(|edge| edge.sig == sid),
+        };
+        if declared {
+            return true;
+        }
+        let mut found = false;
+        walk_stmt(&proc.body, &mut |s| {
+            if let Stmt::Wait { sens, .. } | Stmt::WaitUntil { sens, .. } = s {
+                found |= sens.iter().any(|edge| edge.sig == sid);
+            }
+        });
+        found
+    })
 }
 
 pub(super) fn check_process(flat: &Flat, pid: usize, body: &Stmt) -> Result<(), String> {
@@ -204,6 +250,15 @@ impl Codegen<'_> {
                 let Expr::Sig(sid) = e.as_ref() else {
                     unreachable!("delayed target root rejected by check_caps")
                 };
+                if let Some((msb, lsb)) = memory_element_bounds(self.flat, lhs, *sid) {
+                    let ty = self.ty;
+                    return (
+                        *sid,
+                        format!("{msb}{ty}"),
+                        Some(format!("{lsb}{ty}")),
+                        self.sig_total_width(*sid),
+                    );
+                }
                 (*sid, self.gen_expr(i), None, self.sig_total_width(*sid))
             }
             Expr::Sel { e, msb, lsb } => {
