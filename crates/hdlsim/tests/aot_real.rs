@@ -1,4 +1,4 @@
-//! AOT real-signal fallback regression coverage.
+//! AOT real-signal support regression coverage.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -10,6 +10,8 @@ const CASES: &[(&str, &str, &str)] = &[
         "aot_real_signal_vhdl",
         "PASS real signal vhdl",
     ),
+    ("real_arith.v", "aot_real_arith_v", "PASS real arith v"),
+    ("real_arith.vhd", "aot_real_arith", "PASS real arith"),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
@@ -36,7 +38,7 @@ fn text(output: &Output) -> (String, String) {
 }
 
 #[test]
-fn real_signals_use_interpreter_fallback() {
+fn real_signals_compile_and_run_with_aot() {
     for &(file, top, expected) in CASES {
         let interpreted = run_fixture(file, top, false);
         let compiled = run_fixture(file, top, true);
@@ -45,18 +47,17 @@ fn real_signals_use_interpreter_fallback() {
         assert!(
             interpreted.status.success()
                 && interpreted_out.contains(expected)
-                && !interpreted_out.contains("FAIL")
-                && !interpreted_err.contains("falling back to interpreter"),
+                && !interpreted_out.contains("FAIL"),
             "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
         );
         assert!(
             compiled.status.success()
                 && compiled_out.contains(expected)
                 && !compiled_out.contains("FAIL")
-                && compiled_err.contains("real signal 'r'")
-                && compiled_err.contains("falling back to interpreter")
-                && !compiled_err.contains("AOT run"),
-            "fixture {file} must fall back explicitly\n{compiled_out}{compiled_err}"
+                && compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter")
+                && !compiled_err.contains("AOT not supported"),
+            "fixture {file} must compile and run with AOT\n{compiled_out}{compiled_err}"
         );
     }
 }

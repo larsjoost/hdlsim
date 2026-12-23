@@ -7,7 +7,6 @@ use hdl_ir::{Expr, Stmt};
 
 /// Check whether a design is within the AOT prototype's subset.
 pub fn check_caps(flat: &Flat) -> Result<(), String> {
-    super::real::check(flat)?;
     super::memfile_known::check_flat(flat)?;
     let edge_sigs = super::edge::collect_signals(flat);
     super::edge::check_writes(flat, &edge_sigs)?;
@@ -278,6 +277,13 @@ fn check_unop(op: UnOp) -> Result<(), String> {
 }
 
 fn check_unexpr(flat: &Flat, op: UnOp, e: &Expr) -> Result<(), String> {
+    // Real operands: only Neg/Pos/Abs are valid.
+    if super::real::expr_is_real(flat, e) {
+        if !super::real::is_real_unop(op) {
+            return Err(format!("unop '{op:?}' on real operand"));
+        }
+        return check_expr(flat, e);
+    }
     check_unop(op)?;
     check_expr(flat, e)?;
     if op == UnOp::Abs {
@@ -305,6 +311,18 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
     if op == BinOp::Sar && super::expr::expr_width(flat, l) > 128 {
         return Err("wide arithmetic shift".into());
     }
+    // Real operands: only arithmetic, comparison, and power are valid.
+    // Bitwise/shift/rotate ops on reals are undefined (matches interpreter).
+    let l_real = super::real::expr_is_real(flat, l);
+    let r_real = super::real::expr_is_real(flat, r);
+    if l_real || r_real {
+        if !super::real::is_real_arith(op) && !super::real::is_real_compare(op) {
+            return Err(format!("binop '{op:?}' on real operand"));
+        }
+        check_expr(flat, l)?;
+        check_expr(flat, r)?;
+        return Ok(());
+    }
     check_binop(op)?;
     if expr_signed(flat, l) || expr_signed(flat, r) {
         check_signed_binop(op)?;
@@ -321,7 +339,7 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         return r;
     }
     match e {
-        Expr::Lit(_) | Expr::Sig(_) => Ok(()),
+        Expr::Lit(_) | Expr::Sig(_) | Expr::Real(_) => Ok(()),
         Expr::SigAttr { sig, attr } => super::attrs::vector_length(flat, *sig, attr).map(|_| ()),
         Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => Ok(()),
         Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {

@@ -15,12 +15,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "abs operand not provably signed",
     ),
     (
-        "abs_real.vhd",
-        "abs_real",
-        "PASS abs real fallback",
-        "real signal",
-    ),
-    (
         "abs_constant.vhd",
         "abs_constant",
         "PASS abs constant fallback",
@@ -118,6 +112,28 @@ fn wide_signed_abs_matches_interpreter_through_aot() {
     assert!(
         compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
         "wide signed abs must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn real_abs_matches_interpreter_through_aot() {
+    let interpreted = run_fixture("abs_real.vhd", "abs_real", false);
+    let compiled = run_fixture("abs_real.vhd", "abs_real", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains("PASS abs real")
+            && !interpreted_out.contains("FAIL"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains("PASS abs real")
+            && !compiled_out.contains("FAIL")
+            && compiled_err.contains("AOT run")
+            && !compiled_err.contains("falling back to interpreter"),
+        "real abs must execute through AOT\n{compiled_out}{compiled_err}"
     );
 }
 

@@ -42,6 +42,7 @@ pub(super) fn build<'a>(
         uses_dynamic_sel_write: std::cell::Cell::new(false),
         uses_stream: std::cell::Cell::new(false),
         uses_wide_const_idx: std::cell::Cell::new(false),
+        uses_real: std::cell::Cell::new(false),
         const_mems: super::const_mem::collect_const_mems(flat),
         wide_sigs: super::wide::collect_wide(flat),
     }
