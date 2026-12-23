@@ -30,30 +30,8 @@ impl Codegen<'_> {
                 step,
                 body,
             } => self.emit_for(init, cond, step, body, indent, &pad),
-            Stmt::Break { depth } => {
-                let target = if *depth as usize <= self.loop_labels.len() {
-                    let idx = self.loop_labels.len() - *depth as usize;
-                    self.loop_labels[idx].0.clone()
-                } else {
-                    // No enclosing loop — emit a comment (shouldn't happen
-                    // since check rejects break outside loops).
-                    writeln!(self.out, "{pad}// break outside loop")
-                        .expect("write to String is infallible");
-                    return;
-                };
-                writeln!(self.out, "{pad}break {target};").expect("write to String is infallible");
-            }
-            Stmt::Continue { depth } => {
-                let target = if *depth as usize <= self.loop_labels.len() {
-                    let idx = self.loop_labels.len() - *depth as usize;
-                    self.loop_labels[idx].1.clone()
-                } else {
-                    writeln!(self.out, "{pad}// continue outside loop")
-                        .expect("write to String is infallible");
-                    return;
-                };
-                writeln!(self.out, "{pad}break {target};").expect("write to String is infallible");
-            }
+            Stmt::Break { depth } => self.emit_loop_control(*depth, false, &pad),
+            Stmt::Continue { depth } => self.emit_loop_control(*depth, true, &pad),
             Stmt::SysCall { name, args, .. } => self.emit_syscall(name, args, &pad),
             _ => {
                 writeln!(self.out, "{pad}// unsupported").expect("write to String is infallible");

@@ -13,6 +13,23 @@ pub(super) struct ForParts<'a> {
 }
 
 impl Codegen<'_> {
+    pub(super) fn emit_loop_control(&mut self, depth: u32, continuing: bool, pad: &str) {
+        let target = if depth as usize <= self.loop_labels.len() {
+            let idx = self.loop_labels.len() - depth as usize;
+            if continuing {
+                self.loop_labels[idx].1.clone()
+            } else {
+                self.loop_labels[idx].0.clone()
+            }
+        } else {
+            let keyword = if continuing { "continue" } else { "break" };
+            writeln!(self.out, "{pad}// {keyword} outside loop")
+                .expect("write to String is infallible");
+            return;
+        };
+        writeln!(self.out, "{pad}break {target};").expect("write to String is infallible");
+    }
+
     pub(super) fn emit_suspend_branch(
         &mut self,
         pid: usize,
