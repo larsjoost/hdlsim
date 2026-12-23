@@ -76,20 +76,92 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS delayed dynamic wait until",
         "0 assertion(s) evaluated",
     ),
+    (
+        "lhs_bit.vhd",
+        "aot_transport_lhs_bit",
+        "PASS transport lhs bit",
+        "1 assertion(s) evaluated",
+    ),
+    (
+        "dynamic_bit.vhd",
+        "aot_delayed_dynamic_bit",
+        "PASS delayed dynamic bit",
+        "1 assertion(s) evaluated",
+    ),
+    (
+        "dynamic_slice.vhd",
+        "aot_delayed_dynamic_slice",
+        "PASS delayed dynamic slice",
+        "1 assertion(s) evaluated",
+    ),
+    (
+        "dynamic_zero.vhd",
+        "aot_delayed_dynamic_zero",
+        "PASS delayed dynamic zero",
+        "1 assertion(s) evaluated",
+    ),
+    (
+        "zero_merge.vhd",
+        "aot_delayed_zero_merge",
+        "PASS delayed zero merge",
+        "3 assertion(s) evaluated",
+    ),
+    (
+        "future_merge.vhd",
+        "aot_delayed_future_merge",
+        "PASS delayed future merge",
+        "3 assertion(s) evaluated",
+    ),
+    (
+        "repeat_target.vhd",
+        "aot_delayed_repeat_target",
+        "PASS delayed repeat target",
+        "2 assertion(s) evaluated",
+    ),
+    (
+        "clamp.vhd",
+        "aot_delayed_clamp",
+        "PASS delayed clamp",
+        "3 assertion(s) evaluated",
+    ),
+    (
+        "target_stateless.vhd",
+        "aot_delayed_target_stateless",
+        "PASS delayed target stateless",
+        "2 assertion(s) evaluated",
+    ),
+    (
+        "same_time_reversal.vhd",
+        "aot_delayed_same_time_reversal",
+        "PASS delayed same time reversal",
+        "2 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
-    (
-        "lhs_fallback.vhd",
-        "aot_transport_lhs_fallback",
-        "PASS transport lhs fallback",
-        "delayed assignment lhs",
-    ),
     (
         "multi_fallback.vhd",
         "aot_transport_multi_fallback",
         "PASS transport multi fallback",
         "delayed assignment on multi-driven signal",
+    ),
+    (
+        "multi_target_fallback.vhd",
+        "aot_delayed_multi_target_fallback",
+        "PASS delayed multi target fallback",
+        "delayed assignment on multi-driven signal",
+    ),
+    (
+        "mem_fallback.vhd",
+        "aot_delayed_mem_fallback",
+        "PASS delayed mem fallback",
+        "delayed assignment on unsupported storage",
+    ),
+    (
+        "wide_fallback.vhd",
+        "aot_delayed_wide_fallback",
+        "PASS delayed wide fallback",
+        "delayed assignment on unsupported storage",
     ),
 ];
 
