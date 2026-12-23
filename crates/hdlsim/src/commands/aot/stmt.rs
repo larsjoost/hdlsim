@@ -59,7 +59,7 @@ impl Codegen<'_> {
                 if nba {
                     writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({masked_rhs});")
                         .expect("write to String is infallible");
-                } else {
+                } else if !self.emit_edge_blocking_write(*sid, &masked_rhs, pad) {
                     writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
                         .expect("write to String is infallible");
                     writeln!(self.out, "{pad}self.sig[{sid}] = {masked_rhs};")
@@ -356,6 +356,9 @@ impl Codegen<'_> {
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
             Expr::Signed(e) => self.gen_expr(e),
+            Expr::Rising(e) => self.gen_edge(e, true),
+            Expr::Falling(e) => self.gen_edge(e, false),
+            Expr::Prev(e) => self.gen_prev(e),
             Expr::ToInt(e) => {
                 let signed = super::check::expr_signed(self.flat, e);
                 self.gen_resize(e, 32, signed)

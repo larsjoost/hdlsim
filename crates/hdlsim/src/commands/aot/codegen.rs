@@ -5,7 +5,7 @@ use super::assign::compute_schedule;
 use super::check::check_caps;
 use super::clockdetect::{detect_clock, ClockInfo};
 use hdl_ir::elab::Flat;
-use hdl_ir::{Edge, Expr, Stmt};
+use hdl_ir::{Edge, Expr, SigId, Stmt};
 use std::fmt::Write as _;
 
 /// Generate a self-contained Rust binary simulating the design.
@@ -33,7 +33,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         .any(|proc| super::check::has_wait_until(&proc.body));
     let has_delayed = super::delayed::has_delayed(flat);
     let wait_iff = flat.procs.iter().any(|proc| has_wait_iff_stmt(&proc.body));
-    let clock = detect_clock_checked(flat, wait_iff || has_delayed);
+    let (edge_sigs, clock) = edge_history_and_clock(flat, wait_iff || has_delayed);
     let mut cg = Codegen {
         flat,
         out: String::new(),
@@ -42,6 +42,7 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
         max_wait_edges,
         has_wait_until,
         has_delayed,
+        edge_sigs,
         has_wait_iff: wait_iff,
         wait_conds: Vec::new(),
         clock,
@@ -59,6 +60,12 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
     };
     cg.gen(top_name);
     Ok(cg.out)
+}
+
+fn edge_history_and_clock(flat: &Flat, force_event_loop: bool) -> (Vec<SigId>, Option<ClockInfo>) {
+    let edge_sigs = super::edge::collect_signals(flat);
+    let clock = detect_clock_checked(flat, force_event_loop || !edge_sigs.is_empty());
+    (edge_sigs, clock)
 }
 
 /// Detect the design clock, returning None when any wait or edge
@@ -166,6 +173,7 @@ pub struct Codegen<'a> {
     /// Whether any process contains a WaitUntil suspension.
     pub has_wait_until: bool,
     pub has_delayed: bool,
+    pub edge_sigs: Vec<SigId>,
     /// Whether any dynamic wait has an edge qualifier.
     pub has_wait_iff: bool,
     /// Expressions referenced by qualified dynamic wait edges.
@@ -405,6 +413,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "    sig_nba: [Option<{ty}>; {n_sig}],")
             .expect("write to String is infallible");
+        self.emit_edge_fields();
         self.emit_event_field();
         writeln!(self.out, "    pc: [usize; {n_proc}],").expect("write to String is infallible");
         writeln!(
@@ -465,6 +474,7 @@ impl Codegen<'_> {
         writeln!(self.out, "            sig_prev: sig,").expect("write to String is infallible");
         writeln!(self.out, "            sig_nba: [None; {n_sig}],")
             .expect("write to String is infallible");
+        self.emit_edge_ctor();
         writeln!(self.out, "            events: BTreeMap::new(),")
             .expect("write to String is infallible");
         writeln!(self.out, "            pc: [0; {n_proc}],")

@@ -107,6 +107,7 @@ impl Codegen<'_> {
                 "            if let Some(v) = self.sig_nba[{sid}].take() {{"
             )
             .expect("write to String is infallible");
+            self.emit_edge_capture_if(*sid, "v", "                ");
             writeln!(
                 self.out,
                 "                self.sig_prev[{sid}] = self.sig[{sid}];"
@@ -138,16 +139,6 @@ impl Codegen<'_> {
             "                if !self.eval_assigns() {{ break; }}"
         )
         .expect("write to String is infallible");
-        // Update prev only for edge-sensitive signals (same set as
-        // emit_run_update_prev).
-        let edge_sigs = self.collect_edge_signals();
-        for sid in &edge_sigs {
-            writeln!(
-                self.out,
-                "                self.sig_prev[{sid}] = self.sig[{sid}];"
-            )
-            .expect("write to String is infallible");
-        }
         writeln!(self.out, "            }}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }

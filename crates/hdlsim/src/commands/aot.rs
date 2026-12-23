@@ -23,6 +23,7 @@ mod const_pow;
 mod control;
 mod delayed;
 mod display;
+mod edge;
 mod expr;
 mod fmt;
 mod lhs;
