@@ -235,6 +235,13 @@ impl Simulator {
             _ if bare == FUNC_REAL_IMAGE && !args.is_empty() => {
                 self.eval_real_image(&args[0], locals)
             }
+            // `time'image(x)` / physical'type'image(x): renders the
+            // base-unit value with a unit suffix via the shared `fmt_time`
+            // formatter, unlike the raw integer the plain `ToString` path
+            // prints (see `attr_image_expr` in the VHDL lowerer).
+            _ if bare == FUNC_PHYS_IMAGE && !args.is_empty() => {
+                self.eval_phys_image(&args[0], locals)
+            }
             "unsigned" | "signed" => self.eval_expr(&args[0], locals),
             // std.standard `now` — current simulation time in fs.
             _ if bare == FUNC_NOW => Value::from_u64(64, self.time),
@@ -291,6 +298,17 @@ impl Simulator {
         let v = self.eval_expr(arg, locals);
         match v.to_f64() {
             Some(f) => pack_str_value(&super::image::format_real_image(f)),
+            None => pack_str_value("x"),
+        }
+    }
+
+    /// `$phys_image(x)` (`time'image` and other physical types): renders
+    /// the base-unit value with a human-readable unit suffix via the
+    /// shared `hdl_ir::fmt_time` formatter (`1.25ns`, not `1250000`).
+    fn eval_phys_image(&self, arg: &Expr, locals: Option<&Vec<Value>>) -> Value {
+        let v = self.eval_expr(arg, locals);
+        match v.to_u64() {
+            Some(fs) => pack_str_value(&hdl_ir::fmt_time(fs)),
             None => pack_str_value("x"),
         }
     }

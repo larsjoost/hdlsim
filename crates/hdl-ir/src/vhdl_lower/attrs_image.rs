@@ -58,6 +58,24 @@ impl<'a> Lower<'a> {
                 shapes: Vec::new(),
             };
         }
+        // Physical types (`time`, `delay_length`, user `units` declarations)
+        // render the base-unit value with a human-readable unit suffix via
+        // the shared `fmt_time` formatter — `time'image(now)` is "1.25ns",
+        // not the raw femtosecond integer the plain `ToString` path prints.
+        // Route by `TypeInfo::Physical` so user-declared physical types take
+        // the same path as the built-in `time`.
+        if prefix.eq_ignore_ascii_case("time")
+            || matches!(
+                self.types.get(&prefix.to_ascii_lowercase()),
+                Some(TypeInfo::Physical)
+            )
+        {
+            return Expr::Call {
+                name: crate::internal_names::FUNC_PHYS_IMAGE.into(),
+                args: vec![e],
+                shapes: Vec::new(),
+            };
+        }
         if prefix.eq_ignore_ascii_case("boolean") {
             return self.image_boolean(e);
         }
