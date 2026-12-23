@@ -25,6 +25,7 @@ mod delayed;
 mod display;
 mod edge;
 mod expr;
+mod factory;
 mod fmt;
 mod lhs;
 mod matching;
