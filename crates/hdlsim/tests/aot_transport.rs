@@ -46,15 +46,39 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS delayed transport earlier",
         "2 assertion(s) evaluated",
     ),
+    (
+        "dynamic_basic.vhd",
+        "aot_delayed_dynamic_basic",
+        "PASS delayed dynamic basic",
+        "1 assertion(s) evaluated",
+    ),
+    (
+        "dynamic_transport.vhd",
+        "aot_delayed_dynamic_transport",
+        "PASS delayed dynamic transport",
+        "3 assertion(s) evaluated",
+    ),
+    (
+        "dynamic_inertial.vhd",
+        "aot_delayed_dynamic_inertial",
+        "PASS delayed dynamic inertial",
+        "2 assertion(s) evaluated",
+    ),
+    (
+        "dynamic_stateless.vhd",
+        "aot_delayed_dynamic_stateless",
+        "PASS delayed dynamic stateless",
+        "1 assertion(s) evaluated",
+    ),
+    (
+        "dynamic_wait_until.vhd",
+        "aot_delayed_dynamic_wait_until",
+        "PASS delayed dynamic wait until",
+        "0 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
-    (
-        "dynamic_fallback.vhd",
-        "aot_transport_dynamic_fallback",
-        "PASS transport dynamic fallback",
-        "dynamic delayed assignment",
-    ),
     (
         "lhs_fallback.vhd",
         "aot_transport_lhs_fallback",
@@ -120,7 +144,7 @@ fn check_aot_case(file: &str, top: &str, expected: &str, assertions: &str) {
 }
 
 #[test]
-fn constant_delayed_assignments_execute_through_aot() {
+fn delayed_assignments_execute_through_aot() {
     for &(file, top, expected, assertions) in AOT_CASES {
         check_aot_case(file, top, expected, assertions);
     }
