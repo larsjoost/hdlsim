@@ -1,0 +1,107 @@
+//! AOT literal user-function folding and explicit-fallback coverage.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const PASS_CASES: &[(&str, &str)] = &[
+    ("basic.v", "PASS const func basic"),
+    ("cont.v", "PASS const func cont"),
+    ("overflow.v", "PASS const func overflow"),
+];
+
+const FALLBACK_CASES: &[(&str, &str)] = &[
+    ("local_fallback.v", "PASS const func local fallback"),
+    ("control_fallback.v", "PASS const func control fallback"),
+    ("dynamic_fallback.v", "PASS const func dynamic fallback"),
+    ("width_fallback.v", "PASS const func width fallback"),
+    (
+        "nested_body_fallback.v",
+        "PASS const func nested body fallback",
+    ),
+];
+
+fn run_fixture(file: &str, aot: bool) -> Output {
+    let stem = file
+        .strip_suffix(".v")
+        .expect("fixture has a Verilog extension");
+    let top = format!("aot_const_func_{stem}");
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_const_func")
+        .join(file);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+    command.arg("--no-cache").arg("--no-color").arg("run");
+    if aot {
+        command.arg("--aot");
+    }
+    command
+        .args(["--top", &top, "--max-wall", "30s"])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs")
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn transcript(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.starts_with("hdlsim:"))
+        .map(str::to_string)
+        .collect()
+}
+
+fn assert_success(output: &Output, expected: &str) {
+    let text = text(output);
+    assert!(
+        output.status.success() && text.contains(expected) && !text.contains("FAIL"),
+        "fixture failed\n{text}"
+    );
+}
+
+fn assert_aot(output: &Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
+        "fixture must execute through AOT\n{stderr}"
+    );
+}
+
+fn assert_fallback(output: &Output, diagnostic: &str) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(diagnostic)
+            && stderr.contains("falling back to interpreter")
+            && !stderr.contains("AOT run"),
+        "fixture must fall back explicitly\n{stderr}"
+    );
+}
+
+#[test]
+fn proven_literal_calls_execute_through_aot() {
+    for &(file, expected) in PASS_CASES {
+        let interpreted = run_fixture(file, false);
+        let compiled = run_fixture(file, true);
+        assert_success(&interpreted, expected);
+        assert_success(&compiled, expected);
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+        assert_aot(&compiled);
+    }
+}
+
+#[test]
+fn unproven_function_calls_use_interpreter_fallback() {
+    for &(file, expected) in FALLBACK_CASES {
+        let interpreted = run_fixture(file, false);
+        let compiled = run_fixture(file, true);
+        assert_success(&interpreted, expected);
+        assert_success(&compiled, expected);
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+        assert_fallback(&compiled, "unsupported expr");
+    }
+}
