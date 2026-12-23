@@ -224,12 +224,7 @@ impl Codegen<'_> {
     }
 
     /// If this is a comparison with real operands, return the u64 code.
-    pub(super) fn try_gen_bin_real_compare(
-        &self,
-        op: BinOp,
-        l: &Expr,
-        r: &Expr,
-    ) -> Option<String> {
+    pub(super) fn try_gen_bin_real_compare(&self, op: BinOp, l: &Expr, r: &Expr) -> Option<String> {
         ((expr_is_real(self.flat, l) || expr_is_real(self.flat, r)) && is_real_compare(op))
             .then(|| self.gen_bin_real_compare(op, l, r))
     }
@@ -244,12 +239,8 @@ impl Codegen<'_> {
             Expr::Sig(sid) if sig_is_real(self.flat, *sid) => {
                 format!("f64::from_bits(self.sig[{sid}])")
             }
-            Expr::Bin { op, l, r } if expr_is_real(self.flat, e) => {
-                self.gen_bin_real(*op, l, r)
-            }
-            Expr::Un { op, e: inner } if expr_is_real(self.flat, e) => {
-                self.gen_un_real(*op, inner)
-            }
+            Expr::Bin { op, l, r } if expr_is_real(self.flat, e) => self.gen_bin_real(*op, l, r),
+            Expr::Un { op, e: inner } if expr_is_real(self.flat, e) => self.gen_un_real(*op, inner),
             Expr::Cond { c, t, e: els } if expr_is_real(self.flat, e) => {
                 let c_code = self.gen_expr(c);
                 let t_code = self.gen_operand_f64(t);
