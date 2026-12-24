@@ -64,15 +64,23 @@ fn current_time_calls_execute_through_aot() {
 }
 
 #[test]
-fn realtime_call_uses_interpreter_fallback() {
+fn realtime_call_executes_through_aot() {
+    let interpreted = run_fixture("now_realtime.v", "now_realtime", false);
     let compiled = run_fixture("now_realtime.v", "now_realtime", true);
-    let (stdout, stderr) = text(&compiled);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
     assert!(
-        compiled.status.success() && stdout.contains("PASS realtime fallback"),
-        "fallback fixture failed\n{stdout}{stderr}"
+        interpreted.status.success()
+            && interpreted_out.contains("PASS realtime")
+            && !interpreted_out.contains("FAIL"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
     );
     assert!(
-        stderr.contains("real signal") && stderr.contains("falling back to interpreter"),
-        "realtime must fall back\n{stderr}"
+        compiled.status.success()
+            && compiled_out.contains("PASS realtime")
+            && !compiled_out.contains("FAIL")
+            && compiled_err.contains("AOT run")
+            && !compiled_err.contains("falling back to interpreter"),
+        "realtime must execute through AOT\n{compiled_out}{compiled_err}"
     );
 }

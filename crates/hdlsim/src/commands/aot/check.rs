@@ -7,7 +7,6 @@ use hdl_ir::{Expr, Stmt};
 
 /// Check whether a design is within the AOT prototype's subset.
 pub fn check_caps(flat: &Flat) -> Result<(), String> {
-    super::real::check(flat)?;
     super::force::check_flat(flat)?;
     super::memfile_known::check_flat(flat)?;
     let edge_sigs = super::edge::collect_signals(flat);
@@ -315,14 +314,16 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
 }
 
 pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
-    if let Some(r) = super::wide::check_wide_access(flat, e, false) {
+    if let Some(r) = super::real::check_real_expr(flat, e)
+        .or_else(|| super::wide::check_wide_access(flat, e, false))
+    {
         return r;
     }
     if let Some(r) = super::const_mem::check_const_idx_sel(flat, e) {
         return r;
     }
     match e {
-        Expr::Lit(_) | Expr::Sig(_) => Ok(()),
+        Expr::Lit(_) | Expr::Sig(_) | Expr::Real(_) => Ok(()),
         Expr::SigAttr { sig, attr } => super::attrs::vector_length(flat, *sig, attr).map(|_| ()),
         Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => Ok(()),
         Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {

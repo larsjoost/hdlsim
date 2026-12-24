@@ -36,7 +36,7 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str, &str)] = &[
         "real_fallback.vhd",
         "aot_tostring_real_fallback",
         "PASS tostring real fallback",
-        "real signal",
+        "unsupported expr",
         "[note] real=2.500000e+00",
     ),
 ];

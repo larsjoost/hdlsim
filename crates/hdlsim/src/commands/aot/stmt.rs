@@ -341,6 +341,9 @@ impl Codegen<'_> {
 
     pub fn gen_expr(&self, e: &Expr) -> String {
         let ty = self.ty;
+        if let Some(code) = self.try_gen_expr_real(e) {
+            return code;
+        }
         // Compound expressions are wrapped in parens so every interpolation
         // site (gen_bin operands, assign RHS, concat parts, …) is safe:
         // without this, `~(a & b)` emitted `(!a & b)` — the operator bound
@@ -546,6 +549,9 @@ impl Codegen<'_> {
     }
 
     fn gen_bin(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        if let Some(code) = self.try_gen_bin_real_compare(op, l, r) {
+            return code;
+        }
         if matches!(op, BinOp::EqM | BinOp::NeM) {
             return self.gen_matching_eq(op, l, r);
         }

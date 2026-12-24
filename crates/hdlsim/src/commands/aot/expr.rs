@@ -54,7 +54,7 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
 }
 
 pub(super) fn is_current_time_call(name: &str, args: &[Expr]) -> bool {
-    args.is_empty() && (name == FUNC_NOW || name == "time")
+    args.is_empty() && (name == FUNC_NOW || name == "time" || name == "realtime")
 }
 
 /// Decode a string literal (ASCII bytes packed MSB-first) to a String.
@@ -79,6 +79,9 @@ pub(super) fn lit_string(e: &Expr) -> Option<String> {
 }
 
 pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
+    if let Some(w) = super::real::expr_width_override(flat, e) {
+        return w;
+    }
     match e {
         Expr::Sig(sid) => super::wide::expr_sig_width(flat, *sid),
         Expr::Lit(v) => v.width(),

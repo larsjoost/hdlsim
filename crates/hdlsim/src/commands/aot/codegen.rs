@@ -171,6 +171,8 @@ pub struct Codegen<'a> {
     /// Set when a `$const_idx` base literal exceeds 128 bits and needs
     /// the chunked-read helper.
     pub uses_wide_const_idx: std::cell::Cell<bool>,
+    /// Set when any real-typed expression needs the FTZ helper.
+    pub uses_real: std::cell::Cell<bool>,
     pub uses_sva: bool,
     /// Read-only materialized-constant memories (`__const_<name>`), emitted
     /// as plain Rust arrays initialized once at construction:
@@ -236,6 +238,7 @@ impl Codegen<'_> {
             self.emit_run_loop();
         }
         self.emit_math_helpers();
+        self.emit_real_helpers();
         self.emit_display_helpers();
         self.emit_string_helper();
         self.emit_dynamic_sel_helper();
@@ -267,6 +270,23 @@ impl Codegen<'_> {
             self.emit_div_helper(name, arg_ty, body);
         }
         self.emit_signed_mod_helper();
+        writeln!(self.out, "}}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+    }
+
+    /// Emit the flush-to-zero (FTZ) helper for real arithmetic.
+    /// GHDL-compatible: subnormal results in (0, 2^-1023) flush to zero.
+    fn emit_real_helpers(&mut self) {
+        if !self.uses_real.get() {
+            return;
+        }
+        writeln!(self.out, "#[inline(always)]").expect("write to String is infallible");
+        writeln!(self.out, "fn hdl_ftz(r: f64) -> f64 {{").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "    if r != 0.0 && r.abs() < 2.0_f64.powi(-1023) {{ 0.0_f64.copysign(r) }} else {{ r }}"
+        )
+        .expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }

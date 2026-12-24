@@ -6,9 +6,6 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
     ("iff_wait.v", "iff_wait", "PASS iff wait"),
     ("iff_wide.v", "iff_wide", "PASS iff wide"),
     ("iff_div.v", "iff_div", "PASS iff div"),
-];
-
-const FALLBACK_CASES: &[(&str, &str, &str)] = &[
     (
         "iff_unsupported.v",
         "iff_unsupported",
@@ -69,26 +66,6 @@ fn qualified_edges_execute_through_aot() {
             compiled_err.contains("AOT run")
                 && !compiled_err.contains("falling back to interpreter"),
             "fixture {file} must execute through AOT\n{compiled_err}"
-        );
-    }
-}
-
-#[test]
-fn unsupported_edge_qualifier_uses_interpreter_fallback() {
-    for &(file, top, expected) in FALLBACK_CASES {
-        let compiled = run_fixture(file, top, true);
-        let (stdout, stderr) = text(&compiled);
-        assert!(
-            compiled.status.success() && stdout.contains(expected),
-            "fallback fixture {file} failed\n{stdout}{stderr}"
-        );
-        assert!(
-            stderr.contains("unsupported expr") && stderr.contains("falling back to interpreter"),
-            "unsupported qualifier must fall back\n{stderr}"
-        );
-        assert!(
-            !stderr.contains("AOT run"),
-            "unsupported qualifier ran AOT\n{stderr}"
         );
     }
 }
