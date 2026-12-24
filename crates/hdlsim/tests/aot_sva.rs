@@ -110,5 +110,3 @@ fn failing_sva_forms_continue_and_match_interpreter() {
         assert_aot(&compiled);
     }
 }
-
-

@@ -331,7 +331,6 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
             super::const_mem::check_const_idx_base_width(args)?;
             check_expr(flat, &args[1])
         }
-        Expr::Call { name, args, .. } => super::funcall::check_call(flat, name, args),
         Expr::Un { op, e } => check_unexpr(flat, *op, e),
         Expr::Bin { op, l, r } => check_bin_expr(flat, *op, l, r),
         Expr::Signed(e) | Expr::ToInt(e) | Expr::Resize { e, .. } => check_expr(flat, e),
@@ -364,7 +363,7 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
             check_expr(flat, e)?;
             super::stream::check_exact(flat, e, *slice)
         }
-        _ => super::tostring::check(flat, e),
+        _ => super::funcall::check_fallback(flat, e),
     }
 }
 

@@ -16,7 +16,10 @@ const PASS_CASES: &[(&str, &str)] = &[
     ("case_local.v", "PASS const func case local"),
     ("dynamic_fallback.v", "PASS const func dynamic fallback"),
     ("width_fallback.v", "PASS const func width fallback"),
-    ("local_width_fallback.v", "PASS const func local width fallback"),
+    (
+        "local_width_fallback.v",
+        "PASS const func local width fallback",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str)] = &[

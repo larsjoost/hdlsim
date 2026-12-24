@@ -14,7 +14,8 @@
 use super::codegen::Codegen;
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::ir::{ArgMode, FormalClass};
-use hdl_ir::{Expr, Stmt};
+use hdl_ir::value::BinOp;
+use hdl_ir::{Expr, SigId, Stmt};
 use std::fmt::Write as _;
 
 /// A function is AOT-runtime-compatible when its signature needs no
@@ -46,9 +47,7 @@ fn supported_signature(f: &FlatFunc) -> bool {
 fn supported_body(stmt: &Stmt, f: &FlatFunc) -> bool {
     let mut written = vec![false; f.slots.len()];
     written[0] = true;
-    for slot in 1..=f.arity {
-        written[slot] = true;
-    }
+    written[1..=f.arity].fill(true);
     body_ok(stmt, f, &mut written)
 }
 
@@ -84,7 +83,11 @@ fn body_ok(stmt: &Stmt, f: &FlatFunc, written: &mut [bool]) -> bool {
             }
             true
         }
-        Stmt::Assign { lhs, rhs, nba: false } => {
+        Stmt::Assign {
+            lhs,
+            rhs,
+            nba: false,
+        } => {
             let Expr::Sig(slot) = lhs else {
                 return false;
             };
@@ -153,6 +156,11 @@ pub(super) fn check_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), S
     Ok(())
 }
 
+/// Width of a supported function call result, for `expr_width`.
+pub(super) fn call_width(flat: &Flat, name: &str, args: &[Expr]) -> Option<usize> {
+    find_function(flat, name, args.len()).map(|idx| flat.functions[idx].ret_width.max(1))
+}
+
 /// Emit all supported function definitions as `impl Sim` methods.
 pub(super) fn emit_functions(cg: &mut Codegen) {
     let indices: Vec<usize> = cg
@@ -173,16 +181,15 @@ fn emit_function(cg: &mut Codegen, idx: usize) {
     let ty = cg.ty;
     let names = slot_names(f);
     writeln!(cg.out, "impl Sim {{").expect("write to String is infallible");
-    writeln!(cg.out, "    #[allow(unused_assignments)]")
-        .expect("write to String is infallible");
+    writeln!(cg.out, "    #[allow(unused_assignments)]").expect("write to String is infallible");
     write!(cg.out, "    fn func{idx}(&self").expect("write to String is infallible");
     for i in 0..f.arity {
         write!(cg.out, ", arg{i}: {ty}").expect("write to String is infallible");
     }
     writeln!(cg.out, ") -> {ty} {{").expect("write to String is infallible");
-    for slot in 0..f.slots.len() {
+    for (slot, name) in names.iter().enumerate() {
         if slot == 0 || slot > f.arity {
-            writeln!(cg.out, "        let mut {}: {ty} = 0;", names[slot])
+            writeln!(cg.out, "        let mut {name}: {ty} = 0;")
                 .expect("write to String is infallible");
         }
     }
@@ -233,4 +240,153 @@ pub(super) fn gen_call(cg: &Codegen, idx: usize, args: &[Expr]) -> String {
     }
     call.push(')');
     call
+}
+
+/// In function-body context, resolve `Expr::Sig(slot)` to a local
+/// variable name. Returns `None` outside function-body codegen.
+pub(super) fn gen_slot_ref(cg: &Codegen, sid: SigId) -> Option<String> {
+    let names = cg.func_slot_names.as_ref()?;
+    let idx = sid as usize;
+    Some(
+        names
+            .get(idx)
+            .cloned()
+            .unwrap_or_else(|| format!("0{}", cg.ty)),
+    )
+}
+
+/// In function-body context, emit an assignment to a slot local.
+/// Returns `None` outside function-body codegen or for non-slot LHS.
+pub(super) fn emit_slot_assign(cg: &mut Codegen, sid: SigId, rhs_code: &str, pad: &str) -> bool {
+    let Some(names) = cg.func_slot_names.clone() else {
+        return false;
+    };
+    let idx = sid as usize;
+    if idx >= names.len() {
+        return false;
+    }
+    writeln!(cg.out, "{pad}{} = {rhs_code};", names[idx]).expect("write to String is infallible");
+    true
+}
+
+/// In function-body context, emit a `return` statement.
+/// Returns `None` outside function-body codegen.
+pub(super) fn emit_func_return(cg: &mut Codegen, e: &Expr, pad: &str) -> bool {
+    if cg.func_slot_names.is_none() {
+        return false;
+    }
+    let code = cg.gen_expr(e);
+    let ret = cg.func_slot_names.as_ref().expect("checked above")[0].clone();
+    writeln!(cg.out, "{pad}{ret} = {code};").expect("write to String is infallible");
+    writeln!(cg.out, "{pad}return {ret};").expect("write to String is infallible");
+    true
+}
+
+/// Expression width in function-body context: `Expr::Sig(slot)` reads the
+/// width from the function's slot table rather than `flat.signals`.
+pub(super) fn func_expr_width(e: &Expr, widths: &[usize]) -> usize {
+    match e {
+        Expr::Lit(v) => v.width(),
+        Expr::Sig(slot) => widths.get(*slot as usize).copied().unwrap_or(1).max(1),
+        Expr::Signed(e) | Expr::Prev(e) => func_expr_width(e, widths),
+        Expr::Rising(_) | Expr::Falling(_) => 1,
+        Expr::Un { e, .. } => func_expr_width(e, widths),
+        Expr::Bin { op, l, r } => {
+            let wl = func_expr_width(l, widths);
+            let wr = func_expr_width(r, widths);
+            if matches!(
+                op,
+                BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
+            ) {
+                wl.max(1)
+            } else if *op == BinOp::Mul {
+                wl.saturating_add(wr).saturating_add(1).max(1)
+            } else {
+                wl.max(wr).max(1)
+            }
+        }
+        Expr::Cond { t, e, .. } => func_expr_width(t, widths).max(func_expr_width(e, widths)),
+        Expr::ToInt(_) => 32,
+        Expr::Resize { width, .. } => *width,
+        Expr::Concat(parts) => parts.iter().map(|p| func_expr_width(p, widths)).sum(),
+        Expr::Sel { e, .. } | Expr::Idx { e, .. } | Expr::Stream { e, .. } => {
+            func_expr_width(e, widths).max(1)
+        }
+        _ => 64,
+    }
+}
+
+/// Expression signedness in function-body context: slot references are
+/// locals and treated as unsigned in the AOT function subset.
+fn func_expr_signed(e: &Expr) -> bool {
+    match e {
+        Expr::Signed(_) => true,
+        Expr::Sig(_) => false,
+        Expr::Un { e, .. } => func_expr_signed(e),
+        Expr::Bin { op, l, r } => {
+            if matches!(
+                op,
+                BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
+            ) {
+                func_expr_signed(l)
+            } else {
+                func_expr_signed(l) && func_expr_signed(r)
+            }
+        }
+        Expr::Resize { signed, e, .. } => *signed || func_expr_signed(e),
+        Expr::Stream { e, .. } => func_expr_signed(e),
+        _ => false,
+    }
+}
+
+impl Codegen<'_> {
+    /// Compute the bit width of an expression for masking purposes.
+    /// In function-body context, `Expr::Sig(slot)` widths come from the
+    /// function's slot widths rather than `flat.signals`.
+    pub fn expr_width(&self, e: &Expr) -> usize {
+        if let Some(widths) = &self.func_slot_widths {
+            return func_expr_width(e, widths);
+        }
+        super::expr::expr_width(self.flat, e)
+    }
+
+    /// Signedness of an expression. In function-body context, slot
+    /// references are locals (treated as unsigned in the AOT subset)
+    /// rather than global signals.
+    pub fn expr_signed(&self, e: &Expr) -> bool {
+        if self.func_slot_widths.is_some() {
+            return func_expr_signed(e);
+        }
+        super::check::expr_signed(self.flat, e)
+    }
+
+    /// Generate a signal reference, handling function-body slot context.
+    pub fn gen_sig_ref(&self, sid: SigId) -> String {
+        let ty = self.ty;
+        if let Some(code) = gen_slot_ref(self, sid) {
+            return code;
+        }
+        if super::wide::is_wide(self.flat, sid) {
+            return format!("0{ty}");
+        }
+        format!("self.sig[{sid}]")
+    }
+
+    /// Generate a user function call, or `0{ty}` when unsupported.
+    pub fn gen_user_call(&self, name: &str, args: &[Expr]) -> String {
+        match find_function(self.flat, name, args.len()) {
+            Some(idx) => gen_call(self, idx, args),
+            None => format!("0{}", self.ty),
+        }
+    }
+}
+
+/// Fallback check for expressions not matching any explicit `check_expr`
+/// arm: user function calls go through `check_call`, everything else
+/// through the `ToString` check.
+pub(super) fn check_fallback(flat: &Flat, e: &Expr) -> Result<(), String> {
+    if let Expr::Call { name, args, .. } = e {
+        return check_call(flat, name, args);
+    }
+    super::tostring::check(flat, e)
 }

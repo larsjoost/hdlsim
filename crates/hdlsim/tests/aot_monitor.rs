@@ -74,19 +74,17 @@ const AOT_CASES: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-const FALLBACK_CASES: &[(&str, &str, &[&str], &str)] = &[
-    (
-        "format_fallback.v",
-        "aot_monitor_format_fallback",
-        &[
-            "bad=0.000000",
-            "bad=0.000000",
-            "bad=1.000000",
-            "PASS monitor format fallback",
-        ],
-        "display format '%f'",
-    ),
-];
+const FALLBACK_CASES: &[(&str, &str, &[&str], &str)] = &[(
+    "format_fallback.v",
+    "aot_monitor_format_fallback",
+    &[
+        "bad=0.000000",
+        "bad=0.000000",
+        "bad=1.000000",
+        "PASS monitor format fallback",
+    ],
+    "display format '%f'",
+)];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
