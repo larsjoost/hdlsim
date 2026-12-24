@@ -7,13 +7,30 @@ const PASS_CASES: &[(&str, &str)] = &[
     ("basic.v", "PASS const func basic"),
     ("cont.v", "PASS const func cont"),
     ("overflow.v", "PASS const func overflow"),
+    ("local.v", "PASS const func local"),
+    ("local_reassign.v", "PASS const func local reassign"),
 ];
 
 const FALLBACK_CASES: &[(&str, &str)] = &[
-    ("local_fallback.v", "PASS const func local fallback"),
     ("control_fallback.v", "PASS const func control fallback"),
     ("dynamic_fallback.v", "PASS const func dynamic fallback"),
     ("width_fallback.v", "PASS const func width fallback"),
+    (
+        "local_width_fallback.v",
+        "PASS const func local width fallback",
+    ),
+    (
+        "local_uninit_fallback.v",
+        "PASS const func local uninit fallback",
+    ),
+    (
+        "local_partial_fallback.v",
+        "PASS const func local partial fallback",
+    ),
+    (
+        "local_real_fallback.v",
+        "PASS const func local real fallback",
+    ),
     (
         "nested_body_fallback.v",
         "PASS const func nested body fallback",

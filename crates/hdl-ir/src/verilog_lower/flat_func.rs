@@ -9,21 +9,27 @@ use crate::value::Value;
 use super::ce_impl;
 
 /// Evaluate a flat function only when its frame and body need no runtime
-/// dispatch, local storage, shape binding, real values, or width fitting.
+/// dispatch, dynamic local storage, shape binding, real values, or width fitting.
 pub fn const_eval_flat_function(f: &FlatFunc, argv: &[Value]) -> Option<Value> {
     if !supported_signature(f, argv) {
         return None;
     }
     let mut slots = vec![Value::x(f.ret_width)];
     slots.extend(argv.iter().cloned());
-    eval_stmt(&f.body, &mut slots, f.ret_width)?;
+    slots.extend(
+        f.slots
+            .iter()
+            .skip(f.arity + 1)
+            .map(|width| Value::x(*width)),
+    );
+    eval_stmt(&f.body, &mut slots, &f.slots)?;
     let result = slots.first()?;
     exact_known(result, f.ret_width).then(|| result.clone())
 }
 
 fn supported_signature(f: &FlatFunc, argv: &[Value]) -> bool {
     f.ret_width > 0
-        && f.slots.len() == f.arity + 1
+        && f.slots.len() > f.arity
         && f.slots.first() == Some(&f.ret_width)
         && argv.len() == f.arity
         && f.ret_ty.is_empty()
@@ -48,48 +54,45 @@ fn exact_known(value: &Value, width: usize) -> bool {
     value.is_known() && !value.real && value.width() == width
 }
 
-fn eval_stmt(stmt: &Stmt, slots: &mut Vec<Value>, ret_width: usize) -> Option<bool> {
+fn eval_stmt(stmt: &Stmt, slots: &mut Vec<Value>, widths: &[usize]) -> Option<bool> {
     match stmt {
         Stmt::Null => Some(false),
-        Stmt::Spanned { inner, .. } => eval_stmt(inner, slots, ret_width),
-        Stmt::Block(stmts) => eval_block(stmts, slots, ret_width),
+        Stmt::Spanned { inner, .. } => eval_stmt(inner, slots, widths),
+        Stmt::Block(stmts) => eval_block(stmts, slots, widths),
         Stmt::Assign {
-            lhs,
+            lhs: Expr::Sig(slot),
             rhs,
             nba: false,
-        } if is_return_slot(lhs) => {
-            assign_return(rhs, slots, ret_width)?;
+        } => {
+            assign_slot(rhs, slots, widths, *slot as usize)?;
             Some(false)
         }
         Stmt::Return(expr) => {
-            assign_return(expr, slots, ret_width)?;
+            assign_slot(expr, slots, widths, 0)?;
             Some(true)
         }
         _ => None,
     }
 }
 
-fn eval_block(stmts: &[Stmt], slots: &mut Vec<Value>, ret_width: usize) -> Option<bool> {
+fn eval_block(stmts: &[Stmt], slots: &mut Vec<Value>, widths: &[usize]) -> Option<bool> {
     for stmt in stmts {
-        if eval_stmt(stmt, slots, ret_width)? {
+        if eval_stmt(stmt, slots, widths)? {
             return Some(true);
         }
     }
     Some(false)
 }
 
-fn is_return_slot(expr: &Expr) -> bool {
-    matches!(expr, Expr::Sig(slot) if *slot == 0)
-}
-
-fn assign_return(expr: &Expr, slots: &mut Vec<Value>, ret_width: usize) -> Option<()> {
+fn assign_slot(expr: &Expr, slots: &mut Vec<Value>, widths: &[usize], slot: usize) -> Option<()> {
+    let width = *widths.get(slot)?;
     let env = HashMap::new();
     let funcs = HashMap::new();
     let extras = HashMap::new();
     let value = ce_impl(expr, &env, &funcs, &extras, Some(slots))?;
-    if !exact_known(&value, ret_width) {
+    if !exact_known(&value, width) {
         return None;
     }
-    *slots.first_mut()? = value;
+    *slots.get_mut(slot)? = value;
     Some(())
 }
