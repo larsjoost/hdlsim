@@ -2,8 +2,8 @@
 //!
 //! User-defined functions whose bodies stay within a simple subset (slot
 //! assignments, proven bit/part-select writes, if/else, plain case, blocks,
-//! returns) are emitted as Rust methods on `Sim` and called directly from
-//! generated code, instead of falling back to the interpreter.
+//! returns, and leaf calls) are emitted as Rust methods on `Sim` and called
+//! directly from generated code, instead of falling back to the interpreter.
 //!
 //! Slot layout in a `FlatFunc` body: slot 0 is the return value, slots
 //! 1..=arity are the input arguments, slots arity+1.. are locals. When
@@ -15,16 +15,20 @@ use super::codegen::Codegen;
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::ir::{ArgMode, FormalClass};
 use hdl_ir::value::BinOp;
-use hdl_ir::{Expr, SigId, Stmt};
+use hdl_ir::{Expr, ShapeBind, SigId, Stmt};
 use std::fmt::Write as _;
 
 pub(super) mod write;
 
 /// A function is AOT-runtime-compatible when its signature needs no
-/// runtime dispatch (same restrictions as const-eval) and its body uses
-/// only statements and expressions the AOT codegen can emit.
-pub(super) fn supported_function(f: &FlatFunc) -> bool {
-    supported_signature(f) && supported_body(&f.body, f)
+/// runtime dispatch and its body uses only supported statements, expressions,
+/// and calls to leaf functions whose own bodies contain no calls.
+pub(super) fn supported_function(flat: &Flat, f: &FlatFunc) -> bool {
+    supported_signature(f) && supported_body(Some(flat), &f.body, f)
+}
+
+fn supported_leaf_function(f: &FlatFunc) -> bool {
+    supported_signature(f) && supported_body(None, &f.body, f)
 }
 
 fn supported_signature(f: &FlatFunc) -> bool {
@@ -46,39 +50,45 @@ fn supported_signature(f: &FlatFunc) -> bool {
         && f.slots.iter().all(|&w| w > 0 && w <= 64)
 }
 
-fn supported_body(stmt: &Stmt, f: &FlatFunc) -> bool {
+fn supported_body(flat: Option<&Flat>, stmt: &Stmt, f: &FlatFunc) -> bool {
     let mut written = vec![false; f.slots.len()];
     written[1..=f.arity].fill(true);
-    body_ok(stmt, f, &mut written)
+    body_ok(flat, stmt, f, &mut written)
 }
 
 /// Check a function body statement, tracking which slots have been
 /// definitely written. Reads of unwritten local slots are rejected (the
 /// interpreter would produce X; AOT is 2-state and would produce 0).
-fn body_ok(stmt: &Stmt, f: &FlatFunc, written: &mut [bool]) -> bool {
+fn body_ok(flat: Option<&Flat>, stmt: &Stmt, f: &FlatFunc, written: &mut [bool]) -> bool {
     match stmt {
         Stmt::Null => true,
-        Stmt::Spanned { inner, .. } => body_ok(inner, f, written),
-        Stmt::Block(stmts) => stmts.iter().all(|s| body_ok(s, f, written)),
-        Stmt::If { cond, then, els } => if_ok(cond, then, els.as_deref(), f, written),
+        Stmt::Spanned { inner, .. } => body_ok(flat, inner, f, written),
+        Stmt::Block(stmts) => stmts.iter().all(|s| body_ok(flat, s, f, written)),
+        Stmt::If { cond, then, els } => if_ok(flat, cond, then, els.as_deref(), f, written),
         Stmt::Case {
             expr,
             items,
             default,
             matching,
-        } => case_ok(expr, items, default.as_deref(), *matching, f, written),
+        } => case_ok(flat, expr, items, default.as_deref(), *matching, f, written),
         Stmt::Assign {
             lhs,
             rhs,
             nba: false,
-        } => assign_ok(lhs, rhs, f, written),
-        Stmt::Return(e) => expr_ok(e, f, written),
+        } => assign_ok(flat, lhs, rhs, f, written),
+        Stmt::Return(e) => expr_ok(flat, e, f, written),
         _ => false,
     }
 }
 
-fn assign_ok(lhs: &Expr, rhs: &Expr, f: &FlatFunc, written: &mut [bool]) -> bool {
-    if !expr_ok(rhs, f, written) {
+fn assign_ok(
+    flat: Option<&Flat>,
+    lhs: &Expr,
+    rhs: &Expr,
+    f: &FlatFunc,
+    written: &mut [bool],
+) -> bool {
+    if !expr_ok(flat, rhs, f, written) {
         return false;
     }
     match lhs {
@@ -96,17 +106,24 @@ fn assign_ok(lhs: &Expr, rhs: &Expr, f: &FlatFunc, written: &mut [bool]) -> bool
     }
 }
 
-fn if_ok(cond: &Expr, then: &Stmt, els: Option<&Stmt>, f: &FlatFunc, written: &mut [bool]) -> bool {
-    if !expr_ok(cond, f, written) {
+fn if_ok(
+    flat: Option<&Flat>,
+    cond: &Expr,
+    then: &Stmt,
+    els: Option<&Stmt>,
+    f: &FlatFunc,
+    written: &mut [bool],
+) -> bool {
+    if !expr_ok(flat, cond, f, written) {
         return false;
     }
     let mut then_written = written.to_vec();
-    if !body_ok(then, f, &mut then_written) {
+    if !body_ok(flat, then, f, &mut then_written) {
         return false;
     }
     if let Some(e) = els {
         let mut els_written = written.to_vec();
-        if !body_ok(e, f, &mut els_written) {
+        if !body_ok(flat, e, f, &mut els_written) {
             return false;
         }
         for (w, (t, el)) in written
@@ -120,6 +137,7 @@ fn if_ok(cond: &Expr, then: &Stmt, els: Option<&Stmt>, f: &FlatFunc, written: &m
 }
 
 fn case_ok(
+    flat: Option<&Flat>,
     expr: &Expr,
     items: &[(Vec<Expr>, Stmt)],
     default: Option<&Stmt>,
@@ -127,14 +145,14 @@ fn case_ok(
     f: &FlatFunc,
     written: &mut [bool],
 ) -> bool {
-    if matching || !expr_ok(expr, f, written) {
+    if matching || !expr_ok(flat, expr, f, written) {
         return false;
     }
-    let width = func_expr_width(expr, &f.slots);
+    let width = func_expr_width(expr, &f.slots, flat);
     if width == 0 || width > 64 || !case_choices_ok(items, width) {
         return false;
     }
-    case_bodies_ok(items, default, f, written)
+    case_bodies_ok(flat, items, default, f, written)
 }
 
 fn case_choices_ok(items: &[(Vec<Expr>, Stmt)], width: usize) -> bool {
@@ -150,6 +168,7 @@ fn case_choices_ok(items: &[(Vec<Expr>, Stmt)], width: usize) -> bool {
 }
 
 fn case_bodies_ok(
+    flat: Option<&Flat>,
     items: &[(Vec<Expr>, Stmt)],
     default: Option<&Stmt>,
     f: &FlatFunc,
@@ -161,12 +180,12 @@ fn case_bodies_ok(
         written.to_vec()
     };
     for (_, body) in items {
-        if !merge_case_branch(body, f, written, &mut merged) {
+        if !merge_case_branch(flat, body, f, written, &mut merged) {
             return false;
         }
     }
     if let Some(body) = default {
-        if !merge_case_branch(body, f, written, &mut merged) {
+        if !merge_case_branch(flat, body, f, written, &mut merged) {
             return false;
         }
     }
@@ -174,9 +193,15 @@ fn case_bodies_ok(
     true
 }
 
-fn merge_case_branch(body: &Stmt, f: &FlatFunc, written: &[bool], merged: &mut [bool]) -> bool {
+fn merge_case_branch(
+    flat: Option<&Flat>,
+    body: &Stmt,
+    f: &FlatFunc,
+    written: &[bool],
+    merged: &mut [bool],
+) -> bool {
     let mut branch = written.to_vec();
-    if !body_ok(body, f, &mut branch) {
+    if !body_ok(flat, body, f, &mut branch) {
         return false;
     }
     for (merged, branch) in merged.iter_mut().zip(branch.iter()) {
@@ -185,26 +210,58 @@ fn merge_case_branch(body: &Stmt, f: &FlatFunc, written: &[bool], merged: &mut [
     true
 }
 
-/// Check that an expression only reads slots that have been written.
-fn expr_ok(expr: &Expr, f: &FlatFunc, written: &[bool]) -> bool {
+/// Check that an expression only reads written slots and proven leaf calls.
+fn expr_ok(flat: Option<&Flat>, expr: &Expr, f: &FlatFunc, written: &[bool]) -> bool {
     match expr {
         Expr::Lit(value) => !value.real,
         Expr::Sig(slot) => {
             let idx = *slot as usize;
             idx < f.slots.len() && written[idx]
         }
-        Expr::Un { e, .. } => expr_ok(e, f, written),
-        Expr::Bin { l, r, .. } => expr_ok(l, f, written) && expr_ok(r, f, written),
+        Expr::Un { e, .. } => expr_ok(flat, e, f, written),
+        Expr::Bin { l, r, .. } => expr_ok(flat, l, f, written) && expr_ok(flat, r, f, written),
         Expr::Cond { c, t, e } => {
-            expr_ok(c, f, written) && expr_ok(t, f, written) && expr_ok(e, f, written)
+            expr_ok(flat, c, f, written)
+                && expr_ok(flat, t, f, written)
+                && expr_ok(flat, e, f, written)
         }
-        Expr::Signed(e) | Expr::Resize { e, .. } => expr_ok(e, f, written),
-        Expr::Concat(parts) => parts.iter().all(|p| expr_ok(p, f, written)),
+        Expr::Signed(e) | Expr::Resize { e, .. } => expr_ok(flat, e, f, written),
+        Expr::Concat(parts) => parts.iter().all(|p| expr_ok(flat, p, f, written)),
         Expr::Sel { e, msb, lsb } => {
-            expr_ok(e, f, written) && expr_ok(msb, f, written) && expr_ok(lsb, f, written)
+            expr_ok(flat, e, f, written)
+                && expr_ok(flat, msb, f, written)
+                && expr_ok(flat, lsb, f, written)
         }
+        Expr::Call { name, args, shapes } => call_ok(flat, f, name, args, shapes, written),
         _ => false,
     }
+}
+
+fn call_ok(
+    flat: Option<&Flat>,
+    caller: &FlatFunc,
+    name: &str,
+    args: &[Expr],
+    shapes: &[ShapeBind],
+    written: &[bool],
+) -> bool {
+    let Some(flat) = flat else {
+        return false;
+    };
+    if !shapes.is_empty() {
+        return false;
+    }
+    let Some(callee) = find_leaf_function(flat, name, args.len()) else {
+        return false;
+    };
+    let f = &flat.functions[callee];
+    args.iter().enumerate().all(|(index, arg)| {
+        let Some(formal_width) = f.slots.get(index + 1).copied() else {
+            return false;
+        };
+        let arg_width = func_expr_width(arg, &caller.slots, Some(flat));
+        arg_width > 0 && arg_width <= formal_width && expr_ok(Some(flat), arg, caller, written)
+    })
 }
 
 /// Find the index of a supported function by name and arity.
@@ -213,7 +270,20 @@ pub(super) fn find_function(flat: &Flat, name: &str, arity: usize) -> Option<usi
         .functions
         .iter()
         .enumerate()
-        .filter(|(_, f)| f.name == name && f.arity == arity && supported_function(f));
+        .filter(|(_, f)| f.name == name && f.arity == arity && supported_function(flat, f));
+    let (idx, _) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(idx)
+}
+
+fn find_leaf_function(flat: &Flat, name: &str, arity: usize) -> Option<usize> {
+    let mut matches = flat
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.name == name && f.arity == arity && supported_leaf_function(f));
     let (idx, _) = matches.next()?;
     if matches.next().is_some() {
         return None;
@@ -250,7 +320,7 @@ pub(super) fn emit_functions(cg: &mut Codegen) {
         .functions
         .iter()
         .enumerate()
-        .filter(|(_, f)| supported_function(f))
+        .filter(|(_, f)| supported_function(cg.flat, f))
         .map(|(i, _)| i)
         .collect();
     for idx in indices {
@@ -366,16 +436,16 @@ pub(super) fn emit_func_return(cg: &mut Codegen, e: &Expr, pad: &str) -> bool {
 
 /// Expression width in function-body context: `Expr::Sig(slot)` reads the
 /// width from the function's slot table rather than `flat.signals`.
-pub(super) fn func_expr_width(e: &Expr, widths: &[usize]) -> usize {
+pub(super) fn func_expr_width(e: &Expr, widths: &[usize], flat: Option<&Flat>) -> usize {
     match e {
         Expr::Lit(v) => v.width(),
         Expr::Sig(slot) => widths.get(*slot as usize).copied().unwrap_or(1).max(1),
-        Expr::Signed(e) | Expr::Prev(e) => func_expr_width(e, widths),
+        Expr::Signed(e) | Expr::Prev(e) => func_expr_width(e, widths, flat),
         Expr::Rising(_) | Expr::Falling(_) => 1,
-        Expr::Un { e, .. } => func_expr_width(e, widths),
+        Expr::Un { e, .. } => func_expr_width(e, widths, flat),
         Expr::Bin { op, l, r } => {
-            let wl = func_expr_width(l, widths);
-            let wr = func_expr_width(r, widths);
+            let wl = func_expr_width(l, widths, flat);
+            let wr = func_expr_width(r, widths, flat);
             if matches!(
                 op,
                 BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
@@ -387,13 +457,21 @@ pub(super) fn func_expr_width(e: &Expr, widths: &[usize]) -> usize {
                 wl.max(wr).max(1)
             }
         }
-        Expr::Cond { t, e, .. } => func_expr_width(t, widths).max(func_expr_width(e, widths)),
+        Expr::Cond { t, e, .. } => {
+            func_expr_width(t, widths, flat).max(func_expr_width(e, widths, flat))
+        }
         Expr::ToInt(_) => 32,
         Expr::Resize { width, .. } => *width,
-        Expr::Concat(parts) => parts.iter().map(|p| func_expr_width(p, widths)).sum(),
+        Expr::Concat(parts) => parts.iter().map(|p| func_expr_width(p, widths, flat)).sum(),
         Expr::Sel { e, .. } | Expr::Idx { e, .. } | Expr::Stream { e, .. } => {
-            func_expr_width(e, widths).max(1)
+            func_expr_width(e, widths, flat).max(1)
         }
+        Expr::Call { name, args, .. } => flat
+            .and_then(|flat| {
+                find_leaf_function(flat, name, args.len())
+                    .map(|idx| flat.functions[idx].ret_width.max(1))
+            })
+            .unwrap_or(64),
         _ => 64,
     }
 }
@@ -427,7 +505,7 @@ impl Codegen<'_> {
     /// function's slot widths rather than `flat.signals`.
     pub fn expr_width(&self, e: &Expr) -> usize {
         if let Some(widths) = &self.func_slot_widths {
-            return func_expr_width(e, widths);
+            return func_expr_width(e, widths, Some(self.flat));
         }
         super::expr::expr_width(self.flat, e)
     }
@@ -456,7 +534,12 @@ impl Codegen<'_> {
 
     /// Generate a user function call, or `0{ty}` when unsupported.
     pub fn gen_user_call(&self, name: &str, args: &[Expr]) -> String {
-        match find_function(self.flat, name, args.len()) {
+        let callee = if self.func_slot_names.is_some() {
+            find_leaf_function(self.flat, name, args.len())
+        } else {
+            find_function(self.flat, name, args.len())
+        };
+        match callee {
             Some(idx) => gen_call(self, idx, args),
             None => format!("0{}", self.ty),
         }
