@@ -108,7 +108,7 @@ impl Codegen<'_> {
         nba: bool,
         pad: &str,
     ) {
-        if super::funcall::slot_sel(self, e, msb, lsb, rhs_code, nba, pad) {
+        if super::funcall::write::slot_sel(self, e, msb, lsb, rhs_code, nba, pad) {
             return;
         }
         let ty = self.ty;
@@ -190,7 +190,7 @@ impl Codegen<'_> {
     }
 
     pub fn emit_assign_idx(&mut self, e: &Expr, i: &Expr, rhs_code: &str, nba: bool, pad: &str) {
-        if super::funcall::slot_idx(self, e, i, rhs_code, nba, pad) {
+        if super::funcall::write::slot_idx(self, e, i, rhs_code, nba, pad) {
             return;
         }
         if let Expr::Sig(sid) = e {

@@ -1,9 +1,8 @@
 //! Runtime function call support for AOT codegen.
 //!
 //! User-defined functions whose bodies stay within a simple subset (slot
-//! assignments, literal part-select writes, if/else, plain case, blocks,
-//! returns) are emitted as Rust
-//! methods on `Sim` and called directly from
+//! assignments, proven bit/part-select writes, if/else, plain case, blocks,
+//! returns) are emitted as Rust methods on `Sim` and called directly from
 //! generated code, instead of falling back to the interpreter.
 //!
 //! Slot layout in a `FlatFunc` body: slot 0 is the return value, slots
@@ -18,6 +17,8 @@ use hdl_ir::ir::{ArgMode, FormalClass};
 use hdl_ir::value::BinOp;
 use hdl_ir::{Expr, SigId, Stmt};
 use std::fmt::Write as _;
+
+pub(super) mod write;
 
 /// A function is AOT-runtime-compatible when its signature needs no
 /// runtime dispatch (same restrictions as const-eval) and its body uses
@@ -89,52 +90,10 @@ fn assign_ok(lhs: &Expr, rhs: &Expr, f: &FlatFunc, written: &mut [bool]) -> bool
             written[slot] = true;
             true
         }
-        Expr::Sel { e, msb, lsb } => partial_sel_ok(e, msb, lsb, f, written),
-        Expr::Idx { e, i } => partial_idx_ok(e, i, f, written),
+        Expr::Sel { e, msb, lsb } => write::partial_sel_ok(e, msb, lsb, f, written),
+        Expr::Idx { e, i } => write::partial_idx_ok(e, i, f, written),
         _ => false,
     }
-}
-
-fn partial_sel_ok(e: &Expr, msb: &Expr, lsb: &Expr, f: &FlatFunc, written: &[bool]) -> bool {
-    let Some(slot) = partial_slot(e, f, written) else {
-        return false;
-    };
-    let (Some(msb), Some(lsb)) = (literal_bound(msb), literal_bound(lsb)) else {
-        return false;
-    };
-    let Some(width) = msb
-        .checked_sub(lsb)
-        .and_then(|distance| distance.checked_add(1))
-    else {
-        return false;
-    };
-    lsb.checked_add(width)
-        .is_some_and(|end| end <= f.slots[slot] as u128)
-}
-
-fn partial_idx_ok(e: &Expr, index: &Expr, f: &FlatFunc, written: &[bool]) -> bool {
-    let Some(slot) = partial_slot(e, f, written) else {
-        return false;
-    };
-    literal_bound(index).is_some_and(|index| index < f.slots[slot] as u128)
-}
-
-fn partial_slot(e: &Expr, f: &FlatFunc, written: &[bool]) -> Option<usize> {
-    let Expr::Sig(slot) = e else {
-        return None;
-    };
-    let slot = *slot as usize;
-    (slot < f.slots.len() && written[slot]).then_some(slot)
-}
-
-fn literal_bound(expr: &Expr) -> Option<u128> {
-    let Expr::Lit(value) = expr else {
-        return None;
-    };
-    if !value.is_known() || value.real || value.width() > 64 {
-        return None;
-    }
-    value.to_u64().map(u128::from)
 }
 
 fn if_ok(cond: &Expr, then: &Stmt, els: Option<&Stmt>, f: &FlatFunc, written: &mut [bool]) -> bool {
@@ -389,86 +348,6 @@ pub(super) fn emit_slot_assign(cg: &mut Codegen, sid: SigId, rhs_code: &str, pad
         return false;
     }
     writeln!(cg.out, "{pad}{} = {rhs_code};", names[idx]).expect("write to String is infallible");
-    true
-}
-
-pub(super) fn slot_sel(
-    cg: &mut Codegen,
-    e: &Expr,
-    msb: &Expr,
-    lsb: &Expr,
-    rhs_code: &str,
-    nba: bool,
-    pad: &str,
-) -> bool {
-    let Expr::Sig(slot) = e else {
-        return false;
-    };
-    let (Some(msb), Some(lsb)) = (literal_bound(msb), literal_bound(lsb)) else {
-        return false;
-    };
-    let Some(width) = msb
-        .checked_sub(lsb)
-        .and_then(|distance| distance.checked_add(1))
-    else {
-        return false;
-    };
-    emit_slot_write(cg, *slot, lsb, width, rhs_code, nba, pad)
-}
-
-pub(super) fn slot_idx(
-    cg: &mut Codegen,
-    e: &Expr,
-    index: &Expr,
-    rhs_code: &str,
-    nba: bool,
-    pad: &str,
-) -> bool {
-    let Expr::Sig(slot) = e else {
-        return false;
-    };
-    let Some(index) = literal_bound(index) else {
-        return false;
-    };
-    emit_slot_write(cg, *slot, index, 1, rhs_code, nba, pad)
-}
-
-fn emit_slot_write(
-    cg: &mut Codegen,
-    slot: SigId,
-    offset: u128,
-    width: u128,
-    rhs_code: &str,
-    nba: bool,
-    pad: &str,
-) -> bool {
-    if nba {
-        return false;
-    }
-    let Some(names) = cg.func_slot_names.clone() else {
-        return false;
-    };
-    let Some(widths) = cg.func_slot_widths.clone() else {
-        return false;
-    };
-    let index = slot as usize;
-    let (Some(name), Some(slot_width)) = (names.get(index), widths.get(index)) else {
-        return false;
-    };
-    if offset
-        .checked_add(width)
-        .is_none_or(|end| end > *slot_width as u128)
-    {
-        return false;
-    }
-    let ty = cg.ty;
-    let mask = (1u128 << width) - 1;
-    let shifted_mask = mask << offset;
-    writeln!(
-        cg.out,
-        "{pad}{name} = ({name} & !{shifted_mask}{ty}) | (({rhs_code} & {mask}{ty}) << {offset});"
-    )
-    .expect("write to String is infallible");
     true
 }
 
