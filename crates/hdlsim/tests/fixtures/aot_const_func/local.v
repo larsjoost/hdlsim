@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module aot_const_func_local_fallback;
+module aot_const_func_local;
     function automatic [3:0] local_mix(input reg [3:0] a, input reg [3:0] b);
         reg [3:0] tmp;
         begin
@@ -9,7 +9,7 @@ module aot_const_func_local_fallback;
     endfunction
     initial begin
         $display("local=%h", local_mix(4'h6, 4'h3));
-        $display("PASS const func local fallback");
+        $display("PASS const func local");
         $finish;
     end
 endmodule
