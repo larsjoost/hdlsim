@@ -1,8 +1,9 @@
 //! Validation and emission for selective writes to runtime function slots.
 //!
-//! Literal bit/select bounds must be known and in range. Dynamic writes are
-//! limited to direct, initialized slots whose complete masked index range and
-//! selection width fit the target, so emission needs no runtime bounds branch.
+//! Literal bit/select bounds must be known and in range. Dynamic bit indices
+//! may be direct slots or slot/literal add/sub expressions. Every accepted
+//! masked result range and selection width fits the target, so emission needs
+//! no runtime bounds branch.
 
 use super::super::codegen::Codegen;
 use hdl_ir::elab::FlatFunc;
@@ -82,7 +83,9 @@ pub(in super::super) fn slot_sel(
         SelWrite::Literal { offset, width } => {
             emit_slot_write(cg, *slot, offset, width, rhs_code, nba, pad)
         }
-        SelWrite::Dynamic(write) => emit_dynamic_slot_write(cg, *slot, write, rhs_code, nba, pad),
+        SelWrite::Dynamic(write) => {
+            emit_dynamic_slot_write(cg, *slot, lsb, write, rhs_code, nba, pad)
+        }
     }
 }
 
@@ -116,7 +119,7 @@ pub(in super::super) fn slot_idx(
         base_mask,
         width: 1,
     };
-    emit_dynamic_slot_write(cg, *slot, write, rhs_code, nba, pad)
+    emit_dynamic_slot_write(cg, *slot, index, write, rhs_code, nba, pad)
 }
 
 fn sel_write(msb: &Expr, lsb: &Expr, widths: &[usize], target_width: usize) -> Option<SelWrite> {
@@ -193,11 +196,24 @@ fn dynamic_index_fit(
     target_width: usize,
     select_width: u128,
 ) -> Option<(usize, u128)> {
-    let Expr::Sig(slot) = index else {
-        return None;
+    let slot = match index {
+        Expr::Sig(slot) => slot,
+        Expr::Bin {
+            op: BinOp::Add | BinOp::Sub,
+            l,
+            r,
+        } => {
+            let _ = literal_bound(r)?;
+            let Expr::Sig(slot) = l.as_ref() else {
+                return None;
+            };
+            slot
+        }
+        _ => return None,
     };
     let index_slot = *slot as usize;
-    let index_width = *widths.get(index_slot)?;
+    let _ = widths.get(index_slot)?;
+    let index_width = super::func_expr_width(index, widths);
     if index_width == 0 || select_width == 0 {
         return None;
     }
@@ -252,15 +268,14 @@ fn emit_slot_write(
 fn emit_dynamic_slot_write(
     cg: &mut Codegen,
     slot: SigId,
+    index: &Expr,
     write: DynamicWrite,
     rhs_code: &str,
     nba: bool,
     pad: &str,
 ) -> bool {
     let DynamicWrite {
-        index_slot,
-        base_mask,
-        width,
+        base_mask, width, ..
     } = write;
     if nba {
         return false;
@@ -272,9 +287,7 @@ fn emit_dynamic_slot_write(
     let Some(name) = names.get(target) else {
         return false;
     };
-    let Some(index_name) = names.get(index_slot) else {
-        return false;
-    };
+    let index_code = cg.gen_expr(index);
     let Ok(width_shift) = u32::try_from(width) else {
         return false;
     };
@@ -284,7 +297,7 @@ fn emit_dynamic_slot_write(
     let ty = cg.ty;
     writeln!(
         cg.out,
-        "{pad}let idx: {ty} = ({index_name} & {base_mask}{ty});"
+        "{pad}let idx: {ty} = ({index_code} & {base_mask}{ty});"
     )
     .expect("write to String is infallible");
     writeln!(
