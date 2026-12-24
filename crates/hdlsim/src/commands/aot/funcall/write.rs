@@ -1,7 +1,7 @@
 //! Validation and emission for selective writes to runtime function slots.
 //!
-//! Literal bit/select bounds must be known and in range. Dynamic bit indices
-//! may be direct slots or slot/literal add/sub expressions. Every accepted
+//! Literal bit/select bounds must be known and in range. Dynamic indices may
+//! be direct slots or slot/literal add/sub expressions. Every accepted
 //! masked result range and selection width fits the target, so emission needs
 //! no runtime bounds branch.
 
@@ -10,6 +10,29 @@ use hdl_ir::elab::FlatFunc;
 use hdl_ir::value::BinOp;
 use hdl_ir::{Expr, SigId};
 use std::fmt::Write as _;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IndexOp {
+    Direct,
+    Add,
+    Sub,
+}
+
+struct IndexKey {
+    slot: SigId,
+    op: IndexOp,
+    literal: u128,
+    literal_width: usize,
+}
+
+impl IndexKey {
+    fn same_expression(&self, other: &Self) -> bool {
+        self.slot == other.slot
+            && self.op == other.op
+            && self.literal == other.literal
+            && self.literal_width == other.literal_width
+    }
+}
 
 struct DynamicWrite {
     index_slot: usize,
@@ -151,10 +174,9 @@ fn indexed_sel_width<'a>(msb: &Expr, lsb: &'a Expr) -> Option<(&'a Expr, u128)> 
     else {
         return None;
     };
-    let (Expr::Sig(base), Expr::Sig(msb_base)) = (lsb, l.as_ref()) else {
-        return None;
-    };
-    if base != msb_base {
+    let base = index_key(lsb)?;
+    let msb_base = index_key(l.as_ref())?;
+    if !base.same_expression(&msb_base) {
         return None;
     }
     let Expr::Bin {
@@ -181,13 +203,46 @@ fn partial_slot(e: &Expr, f: &FlatFunc, written: &[bool]) -> Option<usize> {
 }
 
 fn literal_bound(expr: &Expr) -> Option<u128> {
+    literal_key(expr).map(|(value, _)| value)
+}
+
+fn literal_key(expr: &Expr) -> Option<(u128, usize)> {
     let Expr::Lit(value) = expr else {
         return None;
     };
     if !value.is_known() || value.real || value.width() > 64 {
         return None;
     }
-    value.to_u64().map(u128::from)
+    Some((u128::from(value.to_u64()?), value.width()))
+}
+
+fn index_key(expr: &Expr) -> Option<IndexKey> {
+    match expr {
+        Expr::Sig(slot) => Some(IndexKey {
+            slot: *slot,
+            op: IndexOp::Direct,
+            literal: 0,
+            literal_width: 0,
+        }),
+        Expr::Bin { op, l, r } => {
+            let op = match op {
+                BinOp::Add => IndexOp::Add,
+                BinOp::Sub => IndexOp::Sub,
+                _ => return None,
+            };
+            let Expr::Sig(slot) = l.as_ref() else {
+                return None;
+            };
+            let (literal, literal_width) = literal_key(r)?;
+            Some(IndexKey {
+                slot: *slot,
+                op,
+                literal,
+                literal_width,
+            })
+        }
+        _ => None,
+    }
 }
 
 fn dynamic_index_fit(
@@ -196,22 +251,8 @@ fn dynamic_index_fit(
     target_width: usize,
     select_width: u128,
 ) -> Option<(usize, u128)> {
-    let slot = match index {
-        Expr::Sig(slot) => slot,
-        Expr::Bin {
-            op: BinOp::Add | BinOp::Sub,
-            l,
-            r,
-        } => {
-            let _ = literal_bound(r)?;
-            let Expr::Sig(slot) = l.as_ref() else {
-                return None;
-            };
-            slot
-        }
-        _ => return None,
-    };
-    let index_slot = *slot as usize;
+    let key = index_key(index)?;
+    let index_slot = key.slot as usize;
     let _ = widths.get(index_slot)?;
     let index_width = super::func_expr_width(index, widths);
     if index_width == 0 || select_width == 0 {
