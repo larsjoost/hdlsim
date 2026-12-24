@@ -14,6 +14,8 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "PASS pca stateless dynamic",
     ),
     ("continuous.v", "aot_pca_continuous", "PASS pca continuous"),
+    ("call.v", "aot_pca_call", "PASS pca call"),
+    ("call_chain.v", "aot_pca_call_chain", "PASS pca call chain"),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -54,10 +56,22 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "procedural continuous assignment RHS",
     ),
     (
-        "call_fallback.v",
-        "aot_pca_call_fallback",
-        "PASS pca call fallback",
+        "call_arg_fallback.v",
+        "aot_pca_call_arg_fallback",
+        "PASS pca call argument fallback",
         "procedural continuous assignment RHS",
+    ),
+    (
+        "call_recursion_fallback.v",
+        "aot_pca_call_recursion_fallback",
+        "PASS pca call recursion fallback",
+        "procedural continuous assignment RHS",
+    ),
+    (
+        "call_width_fallback.v",
+        "aot_pca_call_width_fallback",
+        "PASS pca call width fallback",
+        "unsupported expr: function 'identity' arg 0 width",
     ),
 ];
 
