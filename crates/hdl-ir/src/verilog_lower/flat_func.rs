@@ -60,6 +60,12 @@ fn eval_stmt(stmt: &Stmt, slots: &mut Vec<Value>, widths: &[usize]) -> Option<bo
         Stmt::Spanned { inner, .. } => eval_stmt(inner, slots, widths),
         Stmt::Block(stmts) => eval_block(stmts, slots, widths),
         Stmt::If { cond, then, els } => eval_if(cond, then, els.as_deref(), slots, widths),
+        Stmt::Case {
+            expr,
+            items,
+            default,
+            matching,
+        } => eval_case(expr, items, default.as_deref(), *matching, slots, widths),
         Stmt::Assign {
             lhs: Expr::Sig(slot),
             rhs,
@@ -101,7 +107,41 @@ fn eval_if(
     }
 }
 
+fn eval_case(
+    expr: &Expr,
+    items: &[(Vec<Expr>, Stmt)],
+    default: Option<&Stmt>,
+    matching: bool,
+    slots: &mut Vec<Value>,
+    widths: &[usize],
+) -> Option<bool> {
+    if matching {
+        return None;
+    }
+    let selector = eval_small(expr, slots)?;
+    let mut selected = None;
+    for (choices, body) in items {
+        for choice in choices {
+            let value = eval_small(choice, slots)?;
+            if value.width() != selector.width() {
+                return None;
+            }
+            if selected.is_none() && value == selector {
+                selected = Some(body);
+            }
+        }
+    }
+    match selected.or(default) {
+        Some(stmt) => eval_stmt(stmt, slots, widths),
+        None => Some(false),
+    }
+}
+
 fn eval_condition(expr: &Expr, slots: &mut Vec<Value>) -> Option<bool> {
+    Some(eval_small(expr, slots)?.to_u64()? != 0)
+}
+
+fn eval_small(expr: &Expr, slots: &mut Vec<Value>) -> Option<Value> {
     let env = HashMap::new();
     let funcs = HashMap::new();
     let extras = HashMap::new();
@@ -109,7 +149,7 @@ fn eval_condition(expr: &Expr, slots: &mut Vec<Value>) -> Option<bool> {
     if !value.is_known() || value.real || value.width() == 0 || value.width() > 64 {
         return None;
     }
-    Some(value.to_u64()? != 0)
+    Some(value)
 }
 
 fn assign_slot(expr: &Expr, slots: &mut Vec<Value>, widths: &[usize], slot: usize) -> Option<()> {
