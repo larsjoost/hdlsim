@@ -9,9 +9,15 @@
 //!
 //! Measured on the 10M-cycle counter benchmark: 0.93s vs 6.4s interpreted
 //! (6.9x speedup on simulation time).
+//!
+//! Generated source and compiled binaries are cached content-addressed under
+//! `<cache-dir>/aot/` (see `cache.rs`); an unchanged design skips rustc.
+//! `--no-cache` restores the temp-dir path that deletes everything after
+//! the run.
 
 mod assign;
 mod attrs;
+mod cache;
 mod casefold;
 mod check;
 mod clockdetect;
@@ -50,6 +56,7 @@ mod wide;
 
 use hdl_ir::elab::Flat;
 use std::io::Write as IoWrite;
+use std::path::Path;
 use std::process::Command;
 
 pub use codegen::generate;
@@ -65,6 +72,39 @@ pub fn run_aot(flat: &Flat, top_name: &str, _max_time_fs: u64) -> anyhow::Result
             return Ok(None);
         }
     };
+    match cache::AotCache::from_run_options() {
+        Some(cache) => run_cached(&cache, &code, top_name).map(Some),
+        None => run_uncached(&code).map(Some),
+    }
+}
+
+/// Cache path: hit → run the stored binary; miss → compile, store both
+/// source and binary, run. The temp dir is always removed afterwards.
+fn run_cached(cache: &cache::AotCache, code: &str, top_name: &str) -> anyhow::Result<i32> {
+    let key = cache::cache_key(code, top_name);
+    if let Some(bin) = cache.lookup(&key) {
+        eprintln!("hdlsim: AOT cache hit → {}", bin.display());
+        return run_binary(&bin);
+    }
+    let dir = std::env::temp_dir().join(format!("hdlsim_aot_{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let src = dir.join("sim.rs");
+    let bin = dir.join("sim");
+    std::fs::File::create(&src)?.write_all(code.as_bytes())?;
+    eprintln!(
+        "hdlsim: AOT codegen {} bytes → {}",
+        code.len(),
+        src.display()
+    );
+    compile(&src, &bin)?;
+    cache.store(&key, code, &bin);
+    let result = run_binary(&bin);
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// No-cache path (`--no-cache`): temp dir, deleted after the run.
+fn run_uncached(code: &str) -> anyhow::Result<i32> {
     let dir = std::env::temp_dir().join(format!("hdlsim_aot_{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let src = dir.join("sim.rs");
@@ -77,10 +117,11 @@ pub fn run_aot(flat: &Flat, top_name: &str, _max_time_fs: u64) -> anyhow::Result
     );
     let code = compile_and_run(&src, &bin)?;
     let _ = std::fs::remove_dir_all(&dir);
-    Ok(Some(code))
+    Ok(code)
 }
 
-fn compile_and_run(src: &std::path::Path, bin: &std::path::Path) -> anyhow::Result<i32> {
+/// Invoke rustc on `src`, writing the binary to `bin`.
+fn compile(src: &Path, bin: &Path) -> anyhow::Result<()> {
     let compile_start = std::time::Instant::now();
     let output = Command::new("rustc")
         .args(["-O", "-C", "target-cpu=native", "--edition", "2021"])
@@ -98,8 +139,18 @@ fn compile_and_run(src: &std::path::Path, bin: &std::path::Path) -> anyhow::Resu
         compile_start.elapsed().as_secs_f64(),
         bin.display()
     );
+    Ok(())
+}
+
+/// Execute a compiled simulation binary; returns its exit code.
+fn run_binary(bin: &Path) -> anyhow::Result<i32> {
     let run_start = std::time::Instant::now();
     let status = Command::new(bin).status()?;
     eprintln!("hdlsim: AOT run {:.3}s", run_start.elapsed().as_secs_f64());
     Ok(status.code().unwrap_or(1))
+}
+
+fn compile_and_run(src: &Path, bin: &Path) -> anyhow::Result<i32> {
+    compile(src, bin)?;
+    run_binary(bin)
 }
