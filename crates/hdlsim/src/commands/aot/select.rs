@@ -45,6 +45,28 @@ pub(super) fn select_width(flat: &Flat, e: &Expr, msb: &Expr, lsb: &Expr) -> Opt
     (width > 0 && width <= inner_width && width <= 128).then_some(width)
 }
 
+/// Validate select bounds for the AOT capability check. Dynamic selects
+/// (non-constant msb or lsb) are handled at runtime by hdl_sel/hdl_sel_write
+/// with clamping, so only constant selects need bounds validation here —
+/// the static codegen path does not clamp.
+pub(super) fn check_sel_bounds(
+    flat: &Flat,
+    e: &Expr,
+    msb: &Expr,
+    lsb: &Expr,
+) -> Result<(), String> {
+    if let (Some(m), Some(l)) = (const_eval(msb), const_eval(lsb)) {
+        if m < l {
+            return Err("reversed select range".into());
+        }
+        let inner_width = expr_width(flat, e);
+        if inner_width > 0 && (m - l + 1) > inner_width as u128 {
+            return Err("constant select out of bounds".into());
+        }
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Linear {
     constant: i128,
