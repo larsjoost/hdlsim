@@ -1,4 +1,5 @@
-//! Bottom-up folding of proven literal user-function calls during AOT normalization.
+//! Bottom-up folding of proven literal user-function calls during AOT
+//! normalization, including calls inside function bodies.
 
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::verilog_lower::const_eval_flat_function;
@@ -11,6 +12,13 @@ pub(super) fn normalize_flat(flat: &mut Flat) -> bool {
     }
     for proc in &mut flat.procs {
         changed |= fold_stmt(&mut proc.body, &flat.functions);
+    }
+    for index in 0..flat.functions.len() {
+        let mut body = flat.functions[index].body.as_ref().clone();
+        if fold_stmt(&mut body, &flat.functions) {
+            flat.functions[index].body = std::sync::Arc::new(body);
+            changed = true;
+        }
     }
     changed
 }
