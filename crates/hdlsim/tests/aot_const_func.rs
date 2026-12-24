@@ -9,12 +9,32 @@ const PASS_CASES: &[(&str, &str)] = &[
     ("overflow.v", "PASS const func overflow"),
     ("local.v", "PASS const func local"),
     ("local_reassign.v", "PASS const func local reassign"),
+    ("local_partial.v", "PASS const func local partial"),
     ("control.v", "PASS const func control"),
     ("control_local.v", "PASS const func control local"),
     ("control_no_else.v", "PASS const func control no else"),
+    (
+        "control_selected_partial.v",
+        "PASS const func control selected partial",
+    ),
     ("case.v", "PASS const func case"),
     ("case_local.v", "PASS const func case local"),
     ("case_runtime.v", "PASS const func case runtime"),
+    (
+        "case_selected_partial.v",
+        "PASS const func case selected partial",
+    ),
+    ("partial_runtime.v", "PASS const func partial runtime"),
+    (
+        "partial_return_initialized.v",
+        "PASS const func partial return initialized",
+    ),
+    (
+        "partial_ascending_bit.v",
+        "PASS const func partial ascending bit",
+    ),
+    ("partial_width64.v", "PASS const func partial width64"),
+    ("partial_rhs_width.v", "PASS const func partial rhs width"),
     ("dynamic_fallback.v", "PASS const func dynamic fallback"),
     ("width_fallback.v", "PASS const func width fallback"),
     (
@@ -31,10 +51,6 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
     (
         "control_wide_fallback.v",
         "PASS const func control wide fallback",
-    ),
-    (
-        "control_selected_partial_fallback.v",
-        "PASS const func control selected partial fallback",
     ),
     (
         "case_unknown_fallback.v",
@@ -58,16 +74,8 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func case matching fallback",
     ),
     (
-        "case_selected_partial_fallback.v",
-        "PASS const func case selected partial fallback",
-    ),
-    (
         "local_uninit_fallback.v",
         "PASS const func local uninit fallback",
-    ),
-    (
-        "local_partial_fallback.v",
-        "PASS const func local partial fallback",
     ),
     (
         "local_real_fallback.v",
@@ -76,6 +84,34 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
     (
         "nested_body_fallback.v",
         "PASS const func nested body fallback",
+    ),
+    (
+        "partial_uninit_runtime_fallback.v",
+        "PASS const func partial uninit runtime fallback",
+    ),
+    (
+        "partial_if_uninit_fallback.v",
+        "PASS const func partial if uninit fallback",
+    ),
+    (
+        "partial_return_uninit_fallback.v",
+        "PASS const func partial return uninit fallback",
+    ),
+    (
+        "partial_dynamic_runtime_fallback.v",
+        "PASS const func partial dynamic runtime fallback",
+    ),
+    (
+        "partial_dynamic_sel_runtime_fallback.v",
+        "PASS const func partial dynamic sel runtime fallback",
+    ),
+    (
+        "partial_bounds_runtime_fallback.v",
+        "PASS const func partial bounds runtime fallback",
+    ),
+    (
+        "partial_reversed_fallback.v",
+        "PASS const func partial reversed fallback",
     ),
 ];
 

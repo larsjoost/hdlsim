@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module aot_const_func_control_selected_partial_fallback;
+module aot_const_func_control_selected_partial;
     function automatic [3:0] selected(input reg value);
         reg [3:0] tmp;
         begin
@@ -13,7 +13,7 @@ module aot_const_func_control_selected_partial_fallback;
     endfunction
     initial begin
         $display("selected=%h", selected(1'b0));
-        $display("PASS const func control selected partial fallback");
+        $display("PASS const func control selected partial");
         $finish;
     end
 endmodule
