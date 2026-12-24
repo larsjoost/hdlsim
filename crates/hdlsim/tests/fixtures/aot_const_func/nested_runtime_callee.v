@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module aot_const_func_nested_runtime_callee_fallback;
+module aot_const_func_nested_runtime_callee;
     function automatic [3:0] partial;
         reg [3:0] tmp;
         begin
@@ -13,7 +13,7 @@ module aot_const_func_nested_runtime_callee_fallback;
     endfunction
     initial begin
         $display("nested_runtime_callee=%h", outer());
-        $display("PASS const func nested runtime callee fallback");
+        $display("PASS const func nested runtime callee");
         $finish;
     end
 endmodule

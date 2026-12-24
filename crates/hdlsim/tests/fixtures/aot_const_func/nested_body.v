@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module aot_const_func_nested_body_fallback;
+module aot_const_func_nested_body;
     function automatic [3:0] id4(input reg [3:0] value);
         id4 = value;
     endfunction
@@ -8,7 +8,7 @@ module aot_const_func_nested_body_fallback;
     endfunction
     initial begin
         $display("nested_body=%h", add_id(4'h1, 4'h2));
-        $display("PASS const func nested body fallback");
+        $display("PASS const func nested body");
         $finish;
     end
 endmodule
