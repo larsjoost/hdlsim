@@ -350,9 +350,7 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
             check_expr(flat, e)?;
             check_expr(flat, msb)?;
             check_expr(flat, lsb)?;
-            super::select::select_width(flat, e, msb, lsb)
-                .map(|_| ())
-                .ok_or_else(|| "non-constant select width".into())
+            super::select::check_sel_bounds(flat, e, msb, lsb)
         }
         Expr::Idx { e, i } => check_expr(flat, e).and_then(|_| check_expr(flat, i)),
         Expr::Replicate { count, e } => {

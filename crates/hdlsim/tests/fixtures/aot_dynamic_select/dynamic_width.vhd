@@ -19,6 +19,7 @@ begin
         wait for 1 ns;
         nib := data(i downto j);
         assert nib(3 downto 0) = x"C" report "FAIL variable width slice" severity failure;
+        report "PASS dynamic width";
         finish;
     end process;
 end architecture;

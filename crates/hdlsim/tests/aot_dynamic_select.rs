@@ -58,19 +58,29 @@ fn constant_width_dynamic_selects_match_interpreter() {
 }
 
 #[test]
-fn variable_width_select_uses_interpreter_fallback() {
+fn variable_width_select_matches_interpreter() {
+    let interpreted = run_fixture("dynamic_width.vhd", "dynamic_width", false);
     let compiled = run_fixture("dynamic_width.vhd", "dynamic_width", true);
-    let stdout = String::from_utf8_lossy(&compiled.stdout);
-    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    let interpreted_stdout = String::from_utf8_lossy(&interpreted.stdout);
+    let interpreted_stderr = String::from_utf8_lossy(&interpreted.stderr);
+    let compiled_stdout = String::from_utf8_lossy(&compiled.stdout);
+    let compiled_stderr = String::from_utf8_lossy(&compiled.stderr);
     assert!(
-        compiled.status.success()
-            && stdout.contains("1 assertion(s) evaluated")
-            && !stdout.contains("FAIL"),
-        "fallback fixture failed\n{stdout}{stderr}"
+        interpreted.status.success()
+            && interpreted_stdout.contains("1 assertion(s) evaluated")
+            && !interpreted_stdout.contains("FAIL"),
+        "interpreter fixture failed\n{interpreted_stdout}{interpreted_stderr}"
     );
     assert!(
-        stderr.contains("non-constant select width")
-            && stderr.contains("falling back to interpreter"),
-        "variable-width select must fall back\n{stderr}"
+        compiled.status.success()
+            && compiled_stdout.contains("PASS dynamic width")
+            && !compiled_stdout.contains("FAIL")
+            && !compiled_stderr.contains("assertion failed"),
+        "AOT fixture failed\n{compiled_stdout}{compiled_stderr}"
+    );
+    assert!(
+        compiled_stderr.contains("AOT run")
+            && !compiled_stderr.contains("falling back to interpreter"),
+        "variable-width select must execute through AOT\n{compiled_stderr}"
     );
 }
