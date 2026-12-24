@@ -181,6 +181,13 @@ pub struct Codegen<'a> {
     /// Wide signals (>128 bits, non-const-mem) stored as chunked
     /// `Vec<u64>` in `self.wide`. The wide index is the position here.
     pub wide_sigs: Vec<super::wide::WideSignal>,
+    /// When generating a function body, maps slot IDs to Rust variable
+    /// names so `Expr::Sig(slot)` reads/writes locals rather than
+    /// `self.sig[...]`. `None` during process/assign codegen.
+    pub func_slot_names: Option<Vec<String>>,
+    /// When generating a function body, the bit width of each slot.
+    /// Parallel to `func_slot_names`.
+    pub func_slot_widths: Option<Vec<usize>>,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.
@@ -229,6 +236,7 @@ impl Codegen<'_> {
     pub fn gen(&mut self, top_name: &str) {
         self.emit_header(top_name);
         self.emit_struct();
+        super::funcall::emit_functions(self);
         self.emit_processes();
         let schedule = self.assign_schedule.clone();
         self.emit_assigns(&schedule);

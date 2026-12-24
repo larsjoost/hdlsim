@@ -67,6 +67,11 @@ const AOT_CASES: &[(&str, &str, &[&str])] = &[
         "aot_monitor_expr",
         &["sum=1", "sum=1", "sum=3", "sum=5", "PASS monitor expr"],
     ),
+    (
+        "call_fallback.v",
+        "aot_monitor_call_fallback",
+        &["bad=0", "bad=0", "bad=1", "PASS monitor call fallback"],
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &[&str], &str)] = &[
@@ -80,12 +85,6 @@ const FALLBACK_CASES: &[(&str, &str, &[&str], &str)] = &[
             "PASS monitor format fallback",
         ],
         "display format '%f'",
-    ),
-    (
-        "call_fallback.v",
-        "aot_monitor_call_fallback",
-        &["bad=0", "bad=0", "bad=1", "PASS monitor call fallback"],
-        "unsupported expr",
     ),
 ];
 

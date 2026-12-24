@@ -41,6 +41,15 @@ impl Codegen<'_> {
             Stmt::Break { depth } => self.emit_loop_control(*depth, false, &pad),
             Stmt::Continue { depth } => self.emit_loop_control(*depth, true, &pad),
             Stmt::SysCall { name, args, .. } => self.emit_syscall(name, args, &pad),
+            Stmt::Return(e) => {
+                if let Some(names) = &self.func_slot_names {
+                    let code = self.gen_expr(e);
+                    writeln!(self.out, "{pad}{} = {code};", names[0])
+                        .expect("write to String is infallible");
+                    writeln!(self.out, "{pad}return {};", names[0])
+                        .expect("write to String is infallible");
+                }
+            }
             _ => {
                 writeln!(self.out, "{pad}// unsupported").expect("write to String is infallible");
             }
@@ -51,6 +60,14 @@ impl Codegen<'_> {
         let rhs_code = self.gen_expr(rhs);
         match lhs {
             Expr::Sig(sid) => {
+                if let Some(names) = &self.func_slot_names {
+                    let idx = *sid as usize;
+                    if idx < names.len() {
+                        writeln!(self.out, "{pad}{} = {rhs_code};", names[idx])
+                            .expect("write to String is infallible");
+                        return;
+                    }
+                }
                 let width = self.sig_total_width(*sid);
                 let masked_rhs = if width < 128 {
                     let mask = (1u128 << width) - 1;
@@ -335,8 +352,23 @@ impl Codegen<'_> {
     }
 
     /// Compute the bit width of an expression for masking purposes.
+    /// In function-body context, `Expr::Sig(slot)` widths come from the
+    /// function's slot widths rather than `flat.signals`.
     pub fn expr_width(&self, e: &Expr) -> usize {
+        if let Some(widths) = &self.func_slot_widths {
+            return func_expr_width(e, widths);
+        }
         super::expr::expr_width(self.flat, e)
+    }
+
+    /// Signedness of an expression. In function-body context, slot
+    /// references are locals (treated as unsigned in the AOT subset)
+    /// rather than global signals.
+    pub fn expr_signed(&self, e: &Expr) -> bool {
+        if self.func_slot_widths.is_some() {
+            return func_expr_signed(e);
+        }
+        super::check::expr_signed(self.flat, e)
     }
 
     pub fn gen_expr(&self, e: &Expr) -> String {
@@ -351,6 +383,13 @@ impl Codegen<'_> {
         let code = match e {
             Expr::Lit(v) => return format!("{}{ty}", super::codegen::value_to_u128(v)),
             Expr::Sig(sid) => {
+                if let Some(names) = &self.func_slot_names {
+                    let idx = *sid as usize;
+                    if idx < names.len() {
+                        return names[idx].clone();
+                    }
+                    return format!("0{ty}");
+                }
                 if super::wide::is_wide(self.flat, *sid) {
                     return format!("0{ty}");
                 }
@@ -365,6 +404,12 @@ impl Codegen<'_> {
             {
                 return self.gen_const_idx(args);
             }
+            Expr::Call { name, args, .. } => {
+                if let Some(idx) = super::funcall::find_function(self.flat, name, args.len()) {
+                    return super::funcall::gen_call(self, idx, args);
+                }
+                return format!("0{ty}");
+            }
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
             Expr::Signed(e) => self.gen_expr(e),
@@ -373,7 +418,7 @@ impl Codegen<'_> {
             Expr::Falling(e) => self.gen_edge(e, false),
             Expr::Prev(e) => self.gen_prev(e),
             Expr::ToInt(e) => {
-                let signed = super::check::expr_signed(self.flat, e);
+                let signed = self.expr_signed(e);
                 self.gen_resize(e, 32, signed)
             }
             Expr::Resize { e, width, signed } => self.gen_resize(e, *width, *signed),
@@ -573,8 +618,8 @@ impl Codegen<'_> {
         if op == BinOp::Pow {
             return self.gen_bin_pow(l, r);
         }
-        let l_signed = super::check::expr_signed(self.flat, l);
-        let r_signed = super::check::expr_signed(self.flat, r);
+        let l_signed = self.expr_signed(l);
+        let r_signed = self.expr_signed(r);
         if l_signed || r_signed {
             return self.gen_bin_signed(op, l, r, l_signed, r_signed);
         }
@@ -598,5 +643,64 @@ impl Codegen<'_> {
             | BinOp::LogOr => self.gen_bin_compare(op, l, r),
             _ => unreachable!("binop rejected by check_binop: {op:?}"),
         }
+    }
+}
+
+/// Expression width in function-body context: `Expr::Sig(slot)` reads the
+/// width from the function's slot table rather than `flat.signals`.
+fn func_expr_width(e: &Expr, widths: &[usize]) -> usize {
+    match e {
+        Expr::Lit(v) => v.width(),
+        Expr::Sig(slot) => widths.get(*slot as usize).copied().unwrap_or(1).max(1),
+        Expr::Signed(e) | Expr::Prev(e) => func_expr_width(e, widths),
+        Expr::Rising(_) | Expr::Falling(_) => 1,
+        Expr::Un { e, .. } => func_expr_width(e, widths),
+        Expr::Bin { op, l, r } => {
+            let wl = func_expr_width(l, widths);
+            let wr = func_expr_width(r, widths);
+            if matches!(
+                op,
+                BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
+            ) {
+                wl.max(1)
+            } else if *op == BinOp::Mul {
+                wl.saturating_add(wr).saturating_add(1).max(1)
+            } else {
+                wl.max(wr).max(1)
+            }
+        }
+        Expr::Cond { t, e, .. } => {
+            func_expr_width(t, widths).max(func_expr_width(e, widths))
+        }
+        Expr::ToInt(_) => 32,
+        Expr::Resize { width, .. } => *width,
+        Expr::Concat(parts) => parts.iter().map(|p| func_expr_width(p, widths)).sum(),
+        Expr::Sel { e, .. } | Expr::Idx { e, .. } | Expr::Stream { e, .. } => {
+            func_expr_width(e, widths).max(1)
+        }
+        _ => 64,
+    }
+}
+
+/// Expression signedness in function-body context: slot references are
+/// locals and treated as unsigned in the AOT function subset.
+fn func_expr_signed(e: &Expr) -> bool {
+    match e {
+        Expr::Signed(_) => true,
+        Expr::Sig(_) => false,
+        Expr::Un { e, .. } => func_expr_signed(e),
+        Expr::Bin { op, l, r } => {
+            if matches!(
+                op,
+                BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
+            ) {
+                func_expr_signed(l)
+            } else {
+                func_expr_signed(l) && func_expr_signed(r)
+            }
+        }
+        Expr::Resize { signed, e, .. } => *signed || func_expr_signed(e),
+        Expr::Stream { e, .. } => func_expr_signed(e),
+        _ => false,
     }
 }
