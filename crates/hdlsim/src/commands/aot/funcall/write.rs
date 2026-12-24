@@ -254,7 +254,7 @@ fn dynamic_index_fit(
     let key = index_key(index)?;
     let index_slot = key.slot as usize;
     let _ = widths.get(index_slot)?;
-    let index_width = super::func_expr_width(index, widths);
+    let index_width = super::func_expr_width(index, widths, None);
     if index_width == 0 || select_width == 0 {
         return None;
     }
