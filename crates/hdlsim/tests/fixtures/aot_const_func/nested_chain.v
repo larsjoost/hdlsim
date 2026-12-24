@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module aot_const_func_nested_chain_fallback;
+module aot_const_func_nested_chain;
     function automatic [3:0] id4(input reg [3:0] value);
         id4 = value;
     endfunction
@@ -11,7 +11,7 @@ module aot_const_func_nested_chain_fallback;
     endfunction
     initial begin
         $display("nested_chain=%h", outer(4'h3));
-        $display("PASS const func nested chain fallback");
+        $display("PASS const func nested chain");
         $finish;
     end
 endmodule

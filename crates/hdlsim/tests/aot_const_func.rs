@@ -17,6 +17,11 @@ const PASS_CASES: &[(&str, &str)] = &[
         "PASS const func nested runtime callee",
     ),
     ("nested_case.v", "PASS const func nested case"),
+    ("nested_chain.v", "PASS const func nested chain"),
+    (
+        "nested_forward_leaf.v",
+        "PASS const func nested forward leaf",
+    ),
     ("local.v", "PASS const func local"),
     ("local_reassign.v", "PASS const func local reassign"),
     ("local_partial.v", "PASS const func local partial"),
@@ -144,8 +149,8 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func local real fallback",
     ),
     (
-        "nested_chain_fallback.v",
-        "PASS const func nested chain fallback",
+        "nested_recursion_fallback.v",
+        "PASS const func nested recursion fallback",
     ),
     (
         "nested_unsupported_callee_fallback.v",
