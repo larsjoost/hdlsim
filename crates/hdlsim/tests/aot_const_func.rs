@@ -38,6 +38,22 @@ const PASS_CASES: &[(&str, &str)] = &[
         "PASS const func partial dynamic signed",
     ),
     (
+        "partial_dynamic_expr.v",
+        "PASS const func partial dynamic expr",
+    ),
+    (
+        "partial_dynamic_sub.v",
+        "PASS const func partial dynamic sub",
+    ),
+    (
+        "partial_dynamic_expr_local.v",
+        "PASS const func partial dynamic expr local",
+    ),
+    (
+        "partial_dynamic_expr_width64.v",
+        "PASS const func partial dynamic expr width64",
+    ),
+    (
         "partial_dynamic_sel_runtime.v",
         "PASS const func partial dynamic sel runtime",
     ),
@@ -122,8 +138,20 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func partial return uninit fallback",
     ),
     (
-        "partial_dynamic_expr_fallback.v",
-        "PASS const func partial dynamic expr fallback",
+        "partial_dynamic_expr_wide_fallback.v",
+        "PASS const func partial dynamic expr wide fallback",
+    ),
+    (
+        "partial_dynamic_expr_left_fallback.v",
+        "PASS const func partial dynamic expr left fallback",
+    ),
+    (
+        "partial_dynamic_expr_op_fallback.v",
+        "PASS const func partial dynamic expr op fallback",
+    ),
+    (
+        "partial_dynamic_expr_uninit_fallback.v",
+        "PASS const func partial dynamic expr uninit fallback",
     ),
     (
         "partial_dynamic_uninit_fallback.v",
