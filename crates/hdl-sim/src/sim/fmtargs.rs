@@ -79,7 +79,7 @@ impl Simulator {
                     }
                 }
             }
-            'f' | 'e' | 'g' => {
+            'e'..='g' => {
                 if *argi < args.len() {
                     let e = &args[*argi];
                     let v = self.eval_expr(e, None);
