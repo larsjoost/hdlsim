@@ -14,6 +14,7 @@ const PASS_CASES: &[(&str, &str)] = &[
     ("control_no_else.v", "PASS const func control no else"),
     ("case.v", "PASS const func case"),
     ("case_local.v", "PASS const func case local"),
+    ("case_runtime.v", "PASS const func case runtime"),
     ("dynamic_fallback.v", "PASS const func dynamic fallback"),
     ("width_fallback.v", "PASS const func width fallback"),
     (
@@ -43,6 +44,14 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
     (
         "case_choice_width_fallback.v",
         "PASS const func case choice width fallback",
+    ),
+    (
+        "case_uninit_runtime_fallback.v",
+        "PASS const func case uninit runtime fallback",
+    ),
+    (
+        "case_choice_width_runtime_fallback.v",
+        "PASS const func case choice width runtime fallback",
     ),
     (
         "case_matching_fallback.v",

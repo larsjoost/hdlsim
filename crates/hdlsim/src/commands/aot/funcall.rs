@@ -1,8 +1,8 @@
 //! Runtime function call support for AOT codegen.
 //!
 //! User-defined functions whose bodies stay within a simple subset (slot
-//! assignments, if/else, blocks, returns — the same shape const-eval
-//! accepts) are emitted as Rust methods on `Sim` and called directly from
+//! assignments, if/else, plain case, blocks, returns) are emitted as Rust
+//! methods on `Sim` and called directly from
 //! generated code, instead of falling back to the interpreter.
 //!
 //! Slot layout in a `FlatFunc` body: slot 0 is the return value, slots
@@ -59,30 +59,13 @@ fn body_ok(stmt: &Stmt, f: &FlatFunc, written: &mut [bool]) -> bool {
         Stmt::Null => true,
         Stmt::Spanned { inner, .. } => body_ok(inner, f, written),
         Stmt::Block(stmts) => stmts.iter().all(|s| body_ok(s, f, written)),
-        Stmt::If { cond, then, els } => {
-            if !expr_ok(cond, f, written) {
-                return false;
-            }
-            let mut then_written = written.to_vec();
-            if !body_ok(then, f, &mut then_written) {
-                return false;
-            }
-            if let Some(e) = els {
-                let mut els_written = written.to_vec();
-                if !body_ok(e, f, &mut els_written) {
-                    return false;
-                }
-                for (w, (t, el)) in written
-                    .iter_mut()
-                    .zip(then_written.iter().zip(els_written.iter()))
-                {
-                    *w = *t && *el;
-                }
-            } else {
-                written.clone_from_slice(&then_written);
-            }
-            true
-        }
+        Stmt::If { cond, then, els } => if_ok(cond, then, els.as_deref(), f, written),
+        Stmt::Case {
+            expr,
+            items,
+            default,
+            matching,
+        } => case_ok(expr, items, default.as_deref(), *matching, f, written),
         Stmt::Assign {
             lhs,
             rhs,
@@ -101,6 +84,97 @@ fn body_ok(stmt: &Stmt, f: &FlatFunc, written: &mut [bool]) -> bool {
         Stmt::Return(e) => expr_ok(e, f, written),
         _ => false,
     }
+}
+
+fn if_ok(cond: &Expr, then: &Stmt, els: Option<&Stmt>, f: &FlatFunc, written: &mut [bool]) -> bool {
+    if !expr_ok(cond, f, written) {
+        return false;
+    }
+    let mut then_written = written.to_vec();
+    if !body_ok(then, f, &mut then_written) {
+        return false;
+    }
+    if let Some(e) = els {
+        let mut els_written = written.to_vec();
+        if !body_ok(e, f, &mut els_written) {
+            return false;
+        }
+        for (w, (t, el)) in written
+            .iter_mut()
+            .zip(then_written.iter().zip(els_written.iter()))
+        {
+            *w = *t && *el;
+        }
+    } else {
+        written.clone_from_slice(&then_written);
+    }
+    true
+}
+
+fn case_ok(
+    expr: &Expr,
+    items: &[(Vec<Expr>, Stmt)],
+    default: Option<&Stmt>,
+    matching: bool,
+    f: &FlatFunc,
+    written: &mut [bool],
+) -> bool {
+    if matching || !expr_ok(expr, f, written) {
+        return false;
+    }
+    let width = func_expr_width(expr, &f.slots);
+    if width == 0 || width > 64 || !case_choices_ok(items, width) {
+        return false;
+    }
+    case_bodies_ok(items, default, f, written)
+}
+
+fn case_choices_ok(items: &[(Vec<Expr>, Stmt)], width: usize) -> bool {
+    items.iter().all(|(choices, _)| {
+        !choices.is_empty()
+            && choices.iter().all(|choice| {
+                let Expr::Lit(value) = choice else {
+                    return false;
+                };
+                value.is_known() && !value.real && value.width() == width
+            })
+    })
+}
+
+fn case_bodies_ok(
+    items: &[(Vec<Expr>, Stmt)],
+    default: Option<&Stmt>,
+    f: &FlatFunc,
+    written: &mut [bool],
+) -> bool {
+    let mut merged = if default.is_some() {
+        vec![true; written.len()]
+    } else {
+        written.to_vec()
+    };
+    for (_, body) in items {
+        if !merge_case_branch(body, f, written, &mut merged) {
+            return false;
+        }
+    }
+    if let Some(body) = default {
+        if !merge_case_branch(body, f, written, &mut merged) {
+            return false;
+        }
+    }
+    written.clone_from_slice(&merged);
+    true
+}
+
+fn merge_case_branch(body: &Stmt, f: &FlatFunc, written: &[bool], merged: &mut [bool]) -> bool {
+    let mut branch = written.to_vec();
+    if !body_ok(body, f, &mut branch) {
+        return false;
+    }
+    for (merged, branch) in merged.iter_mut().zip(branch.iter()) {
+        *merged &= *branch;
+    }
+    true
 }
 
 /// Check that an expression only reads slots that have been written.
