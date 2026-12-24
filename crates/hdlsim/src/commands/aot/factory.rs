@@ -52,6 +52,8 @@ pub(super) fn build<'a>(
         uses_sva: false,
         const_mems: super::const_mem::collect_const_mems(flat),
         wide_sigs: super::wide::collect_wide(flat),
+        func_slot_names: None,
+        func_slot_widths: None,
     }
 }
 

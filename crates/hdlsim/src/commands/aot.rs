@@ -28,6 +28,7 @@ mod expr;
 mod factory;
 mod fmt;
 mod force;
+mod funcall;
 mod functions;
 mod lhs;
 mod matching;

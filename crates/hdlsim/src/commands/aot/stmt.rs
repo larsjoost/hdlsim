@@ -41,6 +41,9 @@ impl Codegen<'_> {
             Stmt::Break { depth } => self.emit_loop_control(*depth, false, &pad),
             Stmt::Continue { depth } => self.emit_loop_control(*depth, true, &pad),
             Stmt::SysCall { name, args, .. } => self.emit_syscall(name, args, &pad),
+            Stmt::Return(e) => {
+                super::funcall::emit_func_return(self, e, &pad);
+            }
             _ => {
                 writeln!(self.out, "{pad}// unsupported").expect("write to String is infallible");
             }
@@ -51,6 +54,9 @@ impl Codegen<'_> {
         let rhs_code = self.gen_expr(rhs);
         match lhs {
             Expr::Sig(sid) => {
+                if super::funcall::emit_slot_assign(self, *sid, &rhs_code, pad) {
+                    return;
+                }
                 let width = self.sig_total_width(*sid);
                 let masked_rhs = if width < 128 {
                     let mask = (1u128 << width) - 1;
@@ -334,11 +340,6 @@ impl Codegen<'_> {
         super::expr::const_eval(e)
     }
 
-    /// Compute the bit width of an expression for masking purposes.
-    pub fn expr_width(&self, e: &Expr) -> usize {
-        super::expr::expr_width(self.flat, e)
-    }
-
     pub fn gen_expr(&self, e: &Expr) -> String {
         let ty = self.ty;
         if let Some(code) = self.try_gen_expr_real(e) {
@@ -350,12 +351,7 @@ impl Codegen<'_> {
         // only to the first token of the inner expression.
         let code = match e {
             Expr::Lit(v) => return format!("{}{ty}", super::codegen::value_to_u128(v)),
-            Expr::Sig(sid) => {
-                if super::wide::is_wide(self.flat, *sid) {
-                    return format!("0{ty}");
-                }
-                return format!("self.sig[{sid}]");
-            }
+            Expr::Sig(sid) => return self.gen_sig_ref(*sid),
             Expr::SigAttr { sig, attr } => return self.gen_sig_attr(*sig, attr),
             Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => {
                 return format!("self.time as {ty}");
@@ -365,6 +361,7 @@ impl Codegen<'_> {
             {
                 return self.gen_const_idx(args);
             }
+            Expr::Call { name, args, .. } => return self.gen_user_call(name, args),
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
             Expr::Signed(e) => self.gen_expr(e),
@@ -373,7 +370,7 @@ impl Codegen<'_> {
             Expr::Falling(e) => self.gen_edge(e, false),
             Expr::Prev(e) => self.gen_prev(e),
             Expr::ToInt(e) => {
-                let signed = super::check::expr_signed(self.flat, e);
+                let signed = self.expr_signed(e);
                 self.gen_resize(e, 32, signed)
             }
             Expr::Resize { e, width, signed } => self.gen_resize(e, *width, *signed),
@@ -573,8 +570,8 @@ impl Codegen<'_> {
         if op == BinOp::Pow {
             return self.gen_bin_pow(l, r);
         }
-        let l_signed = super::check::expr_signed(self.flat, l);
-        let r_signed = super::check::expr_signed(self.flat, r);
+        let l_signed = self.expr_signed(l);
+        let r_signed = self.expr_signed(r);
         if l_signed || r_signed {
             return self.gen_bin_signed(op, l, r, l_signed, r_signed);
         }

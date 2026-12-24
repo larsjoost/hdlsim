@@ -361,7 +361,7 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
             check_expr(flat, e)?;
             super::stream::check_exact(flat, e, *slice)
         }
-        _ => super::tostring::check(flat, e),
+        _ => super::funcall::check_fallback(flat, e),
     }
 }
 

@@ -8,6 +8,7 @@ const PASS_CASES: &[(&str, &str, usize)] = &[
     ("concurrent.v", "PASS sva concurrent", 2),
     ("next.v", "PASS sva next", 2),
     ("cycle.v", "PASS sva cycle", 2),
+    ("call_fallback.v", "PASS sva call fallback", 1),
 ];
 
 const FAIL_CASES: &[(&str, &str, usize)] = &[
@@ -108,20 +109,4 @@ fn failing_sva_forms_continue_and_match_interpreter() {
         assert_eq!(recorded, failures, "{file}");
         assert_aot(&compiled);
     }
-}
-
-#[test]
-fn unsupported_sva_expressions_use_interpreter_fallback() {
-    let interpreted = run_fixture("call_fallback.v", false);
-    let compiled = run_fixture("call_fallback.v", true);
-    assert_success(&interpreted, "PASS sva call fallback");
-    assert_success(&compiled, "PASS sva call fallback");
-    assert_eq!(transcript(&interpreted), transcript(&compiled));
-    let stderr = String::from_utf8_lossy(&compiled.stderr);
-    assert!(
-        stderr.contains("unsupported expr")
-            && stderr.contains("falling back to interpreter")
-            && !stderr.contains("AOT run"),
-        "unsupported SVA expressions must fall back explicitly\n{stderr}"
-    );
 }

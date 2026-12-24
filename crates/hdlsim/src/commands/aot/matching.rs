@@ -139,7 +139,7 @@ impl Codegen<'_> {
         };
         let width = self.expr_width(l).max(1).max(choice.width()).max(1);
         let (value, care) = literal_mask(choice, width);
-        let signed = super::check::expr_signed(self.flat, l);
+        let signed = self.expr_signed(l);
         let left = self.gen_resize(l, width, signed);
         let xor = format!("(({left}) ^ {value}{ty})");
         let masked = format!("(({xor}) & {care}{ty})");
@@ -153,8 +153,8 @@ impl Codegen<'_> {
             unreachable!("matching relational choice rejected by check_caps")
         };
         let width = self.expr_width(l).max(1).max(choice.width()).max(1);
-        let left_signed = super::check::expr_signed(self.flat, l);
-        let right_signed = super::check::expr_signed(self.flat, r);
+        let left_signed = self.expr_signed(l);
+        let right_signed = self.expr_signed(r);
         let left = self.gen_resize(l, width, left_signed);
         let right = self.gen_resize(r, width, right_signed);
         let cmp = match op {

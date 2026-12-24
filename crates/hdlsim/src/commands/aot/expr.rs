@@ -118,6 +118,8 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
         Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             super::const_mem::const_idx_width(args)
         }
+        Expr::Call { name, args, .. } => super::funcall::call_width(flat, name, args)
+            .unwrap_or_else(|| super::tostring::expr_width(flat, e).unwrap_or(64)),
         _ => super::tostring::expr_width(flat, e).unwrap_or(64),
     }
 }
@@ -424,12 +426,7 @@ impl Codegen<'_> {
             let code = self.gen_expr(e);
             let own_width = self.expr_width(e);
             if own_width < width {
-                self.signed_operand(
-                    &code,
-                    own_width,
-                    super::check::expr_signed(self.flat, e),
-                    width,
-                )
+                self.signed_operand(&code, own_width, self.expr_signed(e), width)
             } else {
                 code
             }
