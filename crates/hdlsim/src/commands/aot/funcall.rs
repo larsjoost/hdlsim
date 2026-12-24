@@ -2,8 +2,8 @@
 //!
 //! User-defined functions whose bodies stay within a simple subset (slot
 //! assignments, proven bit/part-select writes, if/else, plain case, blocks,
-//! returns, and leaf calls) are emitted as Rust methods on `Sim` and called
-//! directly from generated code, instead of falling back to the interpreter.
+//! returns, and proven nested calls) are emitted as Rust methods on `Sim`
+//! and called directly from generated code, instead of falling back to the interpreter.
 //!
 //! Slot layout in a `FlatFunc` body: slot 0 is the return value, slots
 //! 1..=arity are the input arguments, slots arity+1.. are locals. When
@@ -22,9 +22,12 @@ pub(super) mod write;
 
 /// A function is AOT-runtime-compatible when its signature needs no
 /// runtime dispatch and its body uses only supported statements, expressions,
-/// and calls to leaf functions whose own bodies contain no calls.
-pub(super) fn supported_function(flat: &Flat, f: &FlatFunc) -> bool {
-    supported_signature(f) && supported_body(Some(flat), &f.body, f)
+/// and calls to earlier functions or later leaf functions.
+pub(super) fn supported_function(flat: &Flat, index: usize) -> bool {
+    let Some(f) = flat.functions.get(index) else {
+        return false;
+    };
+    supported_signature(f) && supported_body(Some((flat, index)), &f.body, f)
 }
 
 fn supported_leaf_function(f: &FlatFunc) -> bool {
@@ -50,7 +53,7 @@ fn supported_signature(f: &FlatFunc) -> bool {
         && f.slots.iter().all(|&w| w > 0 && w <= 64)
 }
 
-fn supported_body(flat: Option<&Flat>, stmt: &Stmt, f: &FlatFunc) -> bool {
+fn supported_body(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &FlatFunc) -> bool {
     let mut written = vec![false; f.slots.len()];
     written[1..=f.arity].fill(true);
     body_ok(flat, stmt, f, &mut written)
@@ -59,7 +62,7 @@ fn supported_body(flat: Option<&Flat>, stmt: &Stmt, f: &FlatFunc) -> bool {
 /// Check a function body statement, tracking which slots have been
 /// definitely written. Reads of unwritten local slots are rejected (the
 /// interpreter would produce X; AOT is 2-state and would produce 0).
-fn body_ok(flat: Option<&Flat>, stmt: &Stmt, f: &FlatFunc, written: &mut [bool]) -> bool {
+fn body_ok(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &FlatFunc, written: &mut [bool]) -> bool {
     match stmt {
         Stmt::Null => true,
         Stmt::Spanned { inner, .. } => body_ok(flat, inner, f, written),
@@ -82,7 +85,7 @@ fn body_ok(flat: Option<&Flat>, stmt: &Stmt, f: &FlatFunc, written: &mut [bool])
 }
 
 fn assign_ok(
-    flat: Option<&Flat>,
+    flat: Option<(&Flat, usize)>,
     lhs: &Expr,
     rhs: &Expr,
     f: &FlatFunc,
@@ -107,7 +110,7 @@ fn assign_ok(
 }
 
 fn if_ok(
-    flat: Option<&Flat>,
+    flat: Option<(&Flat, usize)>,
     cond: &Expr,
     then: &Stmt,
     els: Option<&Stmt>,
@@ -137,7 +140,7 @@ fn if_ok(
 }
 
 fn case_ok(
-    flat: Option<&Flat>,
+    flat: Option<(&Flat, usize)>,
     expr: &Expr,
     items: &[(Vec<Expr>, Stmt)],
     default: Option<&Stmt>,
@@ -168,7 +171,7 @@ fn case_choices_ok(items: &[(Vec<Expr>, Stmt)], width: usize) -> bool {
 }
 
 fn case_bodies_ok(
-    flat: Option<&Flat>,
+    flat: Option<(&Flat, usize)>,
     items: &[(Vec<Expr>, Stmt)],
     default: Option<&Stmt>,
     f: &FlatFunc,
@@ -194,7 +197,7 @@ fn case_bodies_ok(
 }
 
 fn merge_case_branch(
-    flat: Option<&Flat>,
+    flat: Option<(&Flat, usize)>,
     body: &Stmt,
     f: &FlatFunc,
     written: &[bool],
@@ -211,7 +214,7 @@ fn merge_case_branch(
 }
 
 /// Check that an expression only reads written slots and proven leaf calls.
-fn expr_ok(flat: Option<&Flat>, expr: &Expr, f: &FlatFunc, written: &[bool]) -> bool {
+fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[bool]) -> bool {
     match expr {
         Expr::Lit(value) => !value.real,
         Expr::Sig(slot) => {
@@ -238,20 +241,20 @@ fn expr_ok(flat: Option<&Flat>, expr: &Expr, f: &FlatFunc, written: &[bool]) -> 
 }
 
 fn call_ok(
-    flat: Option<&Flat>,
+    flat: Option<(&Flat, usize)>,
     caller: &FlatFunc,
     name: &str,
     args: &[Expr],
     shapes: &[ShapeBind],
     written: &[bool],
 ) -> bool {
-    let Some(flat) = flat else {
+    let Some((flat, caller_index)) = flat else {
         return false;
     };
     if !shapes.is_empty() {
         return false;
     }
-    let Some(callee) = find_leaf_function(flat, name, args.len()) else {
+    let Some(callee) = find_callee(flat, name, args.len(), caller_index) else {
         return false;
     };
     let f = &flat.functions[callee];
@@ -259,18 +262,18 @@ fn call_ok(
         let Some(formal_width) = f.slots.get(index + 1).copied() else {
             return false;
         };
-        let arg_width = func_expr_width(arg, &caller.slots, Some(flat));
-        arg_width > 0 && arg_width <= formal_width && expr_ok(Some(flat), arg, caller, written)
+        let context = Some((flat, caller_index));
+        let arg_width = func_expr_width(arg, &caller.slots, context);
+        arg_width > 0 && arg_width <= formal_width && expr_ok(context, arg, caller, written)
     })
 }
 
 /// Find the index of a supported function by name and arity.
 pub(super) fn find_function(flat: &Flat, name: &str, arity: usize) -> Option<usize> {
-    let mut matches = flat
-        .functions
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.name == name && f.arity == arity && supported_function(flat, f));
+    let mut matches =
+        flat.functions.iter().enumerate().filter(|(idx, f)| {
+            f.name == name && f.arity == arity && supported_function(flat, *idx)
+        });
     let (idx, _) = matches.next()?;
     if matches.next().is_some() {
         return None;
@@ -278,17 +281,23 @@ pub(super) fn find_function(flat: &Flat, name: &str, arity: usize) -> Option<usi
     Some(idx)
 }
 
-fn find_leaf_function(flat: &Flat, name: &str, arity: usize) -> Option<usize> {
-    let mut matches = flat
-        .functions
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| f.name == name && f.arity == arity && supported_leaf_function(f));
+fn find_callee(flat: &Flat, name: &str, arity: usize, caller: usize) -> Option<usize> {
+    let mut matches = flat.functions.iter().enumerate().filter(|(idx, f)| {
+        f.name == name && f.arity == arity && callee_supported(flat, *idx, f, caller)
+    });
     let (idx, _) = matches.next()?;
     if matches.next().is_some() {
         return None;
     }
     Some(idx)
+}
+
+fn callee_supported(flat: &Flat, index: usize, f: &FlatFunc, caller: usize) -> bool {
+    if index < caller {
+        supported_function(flat, index)
+    } else {
+        supported_leaf_function(f)
+    }
 }
 
 /// Check whether a call site is within the AOT runtime subset.
@@ -320,7 +329,7 @@ pub(super) fn emit_functions(cg: &mut Codegen) {
         .functions
         .iter()
         .enumerate()
-        .filter(|(_, f)| supported_function(cg.flat, f))
+        .filter(|(idx, _)| supported_function(cg.flat, *idx))
         .map(|(i, _)| i)
         .collect();
     for idx in indices {
@@ -347,9 +356,11 @@ fn emit_function(cg: &mut Codegen, idx: usize) {
     }
     cg.func_slot_names = Some(names.clone());
     cg.func_slot_widths = Some(f.slots.clone());
+    cg.func_call_index = Some(idx);
     cg.emit_stmt(&f.body, 2);
     cg.func_slot_names = None;
     cg.func_slot_widths = None;
+    cg.func_call_index = None;
     writeln!(cg.out, "        {}", names[0]).expect("write to String is infallible");
     writeln!(cg.out, "    }}").expect("write to String is infallible");
     writeln!(cg.out, "}}").expect("write to String is infallible");
@@ -436,7 +447,7 @@ pub(super) fn emit_func_return(cg: &mut Codegen, e: &Expr, pad: &str) -> bool {
 
 /// Expression width in function-body context: `Expr::Sig(slot)` reads the
 /// width from the function's slot table rather than `flat.signals`.
-pub(super) fn func_expr_width(e: &Expr, widths: &[usize], flat: Option<&Flat>) -> usize {
+pub(super) fn func_expr_width(e: &Expr, widths: &[usize], flat: Option<(&Flat, usize)>) -> usize {
     match e {
         Expr::Lit(v) => v.width(),
         Expr::Sig(slot) => widths.get(*slot as usize).copied().unwrap_or(1).max(1),
@@ -467,8 +478,8 @@ pub(super) fn func_expr_width(e: &Expr, widths: &[usize], flat: Option<&Flat>) -
             func_expr_width(e, widths, flat).max(1)
         }
         Expr::Call { name, args, .. } => flat
-            .and_then(|flat| {
-                find_leaf_function(flat, name, args.len())
+            .and_then(|(flat, caller)| {
+                find_callee(flat, name, args.len(), caller)
                     .map(|idx| flat.functions[idx].ret_width.max(1))
             })
             .unwrap_or(64),
@@ -505,7 +516,8 @@ impl Codegen<'_> {
     /// function's slot widths rather than `flat.signals`.
     pub fn expr_width(&self, e: &Expr) -> usize {
         if let Some(widths) = &self.func_slot_widths {
-            return func_expr_width(e, widths, Some(self.flat));
+            let context = self.func_call_index.map(|caller| (self.flat, caller));
+            return func_expr_width(e, widths, context);
         }
         super::expr::expr_width(self.flat, e)
     }
@@ -534,8 +546,8 @@ impl Codegen<'_> {
 
     /// Generate a user function call, or `0{ty}` when unsupported.
     pub fn gen_user_call(&self, name: &str, args: &[Expr]) -> String {
-        let callee = if self.func_slot_names.is_some() {
-            find_leaf_function(self.flat, name, args.len())
+        let callee = if let Some(caller) = self.func_call_index {
+            find_callee(self.flat, name, args.len(), caller)
         } else {
             find_function(self.flat, name, args.len())
         };

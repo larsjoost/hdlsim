@@ -188,6 +188,9 @@ pub struct Codegen<'a> {
     /// When generating a function body, the bit width of each slot.
     /// Parallel to `func_slot_names`.
     pub func_slot_widths: Option<Vec<usize>>,
+    /// Index of the function whose body is being generated, used to resolve
+    /// nested calls to earlier functions or later leaves.
+    pub func_call_index: Option<usize>,
 }
 
 /// A segment of a stateful process: inline statements + how it suspends.

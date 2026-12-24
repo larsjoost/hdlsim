@@ -54,6 +54,7 @@ pub(super) fn build<'a>(
         wide_sigs: super::wide::collect_wide(flat),
         func_slot_names: None,
         func_slot_widths: None,
+        func_call_index: None,
     }
 }
 
