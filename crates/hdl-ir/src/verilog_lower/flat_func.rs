@@ -59,6 +59,7 @@ fn eval_stmt(stmt: &Stmt, slots: &mut Vec<Value>, widths: &[usize]) -> Option<bo
         Stmt::Null => Some(false),
         Stmt::Spanned { inner, .. } => eval_stmt(inner, slots, widths),
         Stmt::Block(stmts) => eval_block(stmts, slots, widths),
+        Stmt::If { cond, then, els } => eval_if(cond, then, els.as_deref(), slots, widths),
         Stmt::Assign {
             lhs: Expr::Sig(slot),
             rhs,
@@ -82,6 +83,33 @@ fn eval_block(stmts: &[Stmt], slots: &mut Vec<Value>, widths: &[usize]) -> Optio
         }
     }
     Some(false)
+}
+
+fn eval_if(
+    cond: &Expr,
+    then: &Stmt,
+    els: Option<&Stmt>,
+    slots: &mut Vec<Value>,
+    widths: &[usize],
+) -> Option<bool> {
+    if eval_condition(cond, slots)? {
+        return eval_stmt(then, slots, widths);
+    }
+    match els {
+        Some(stmt) => eval_stmt(stmt, slots, widths),
+        None => Some(false),
+    }
+}
+
+fn eval_condition(expr: &Expr, slots: &mut Vec<Value>) -> Option<bool> {
+    let env = HashMap::new();
+    let funcs = HashMap::new();
+    let extras = HashMap::new();
+    let value = ce_impl(expr, &env, &funcs, &extras, Some(slots))?;
+    if !value.is_known() || value.real || value.width() == 0 || value.width() > 64 {
+        return None;
+    }
+    Some(value.to_u64()? != 0)
 }
 
 fn assign_slot(expr: &Expr, slots: &mut Vec<Value>, widths: &[usize], slot: usize) -> Option<()> {
