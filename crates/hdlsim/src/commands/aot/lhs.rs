@@ -76,6 +76,29 @@ impl Codegen<'_> {
         }
     }
 
+    fn emit_wide_sel_const(
+        &mut self,
+        sid: u32,
+        msb: &Expr,
+        lsb: &Expr,
+        rhs_code: &str,
+        pad: &str,
+    ) -> bool {
+        let Some(widx) = self.wide_index(sid) else {
+            return false;
+        };
+        let (Some(m), Some(l)) = (self.const_eval(msb), self.const_eval(lsb)) else {
+            return false;
+        };
+        let width = m - l + 1;
+        writeln!(
+            self.out,
+            "{pad}self.wide_write({widx}, {l}, {width}, {rhs_code});"
+        )
+        .expect("write to String is infallible");
+        true
+    }
+
     pub fn emit_assign_sel(
         &mut self,
         e: &Expr,
@@ -85,18 +108,13 @@ impl Codegen<'_> {
         nba: bool,
         pad: &str,
     ) {
+        if super::funcall::slot_sel(self, e, msb, lsb, rhs_code, nba, pad) {
+            return;
+        }
         let ty = self.ty;
         if let Expr::Sig(sid) = e {
-            if let Some(widx) = self.wide_index(*sid) {
-                if let (Some(m), Some(l)) = (self.const_eval(msb), self.const_eval(lsb)) {
-                    let width = m - l + 1;
-                    writeln!(
-                        self.out,
-                        "{pad}self.wide_write({widx}, {l}, {width}, {rhs_code});"
-                    )
-                    .expect("write to String is infallible");
-                    return;
-                }
+            if self.emit_wide_sel_const(*sid, msb, lsb, rhs_code, pad) {
+                return;
             }
             if self.const_eval(msb).is_none() || self.const_eval(lsb).is_none() {
                 self.emit_assign_sel_dynamic(*sid, msb, lsb, rhs_code, nba, pad);
@@ -172,6 +190,9 @@ impl Codegen<'_> {
     }
 
     pub fn emit_assign_idx(&mut self, e: &Expr, i: &Expr, rhs_code: &str, nba: bool, pad: &str) {
+        if super::funcall::slot_idx(self, e, i, rhs_code, nba, pad) {
+            return;
+        }
         if let Expr::Sig(sid) = e {
             if let Some(widx) = self.wide_index(*sid) {
                 if let Some(idx) = self.const_eval(i) {
