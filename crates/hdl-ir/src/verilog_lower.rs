@@ -21,6 +21,7 @@ mod decl;
 mod expr;
 mod expr_ext;
 mod expr_name;
+mod flat_func;
 mod funcs;
 mod gate;
 mod generate;
@@ -47,6 +48,7 @@ use scope_state::{lowerer_from_scope, register_pkg_aliases, write_back_scope, Ve
 pub(crate) use ce_func::{ce_stmt, CeFlow};
 pub(crate) use const_eval::{ce_impl, CE_DEPTH, CE_MAX_DEPTH};
 pub use const_eval::{const_eval, const_eval_f, const_eval_f_with_pkgs};
+pub use flat_func::const_eval_flat_function;
 pub use literals::parse_int_literal;
 pub(crate) use literals::parse_real_literal;
 pub use stream::stream_reverse;
