@@ -140,11 +140,15 @@ fn exact_expr(flat: &Flat, e: &Expr) -> bool {
         Expr::Lit(value) => value.is_known() && !value.real,
         Expr::Real(_)
         | Expr::Hier(_)
-        | Expr::Call { .. }
         | Expr::Rising(_)
         | Expr::Falling(_)
         | Expr::Prev(_)
         | Expr::ToString { .. } => false,
+        Expr::Call { name, args, shapes } => {
+            shapes.is_empty()
+                && super::funcall::find_function(flat, name, args.len()).is_some()
+                && args.iter().all(|arg| exact_expr(flat, arg))
+        }
         Expr::Sig(sid) => non_real_signal(flat, *sid),
         Expr::SigAttr { sig, .. } => non_real_signal(flat, *sig),
         Expr::Un { e, .. }
