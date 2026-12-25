@@ -147,6 +147,13 @@ pub struct FlatFunc {
     pub hidden: Vec<FormalShape>,
     /// Locals whose constraint reads formals (`string(1 to size)`): the recorded bit-width expressions, re-folded per call by the kernel and by const-eval (see [`FuncIr::dyn_locals`], which this carries).
     pub dyn_locals: Vec<(SigId, Expr)>,
+    /// Declared `SigKind` per local, parallel to `FuncIr::locals` (whose
+    /// entries ride the frame from slot `arity + 1`, hidden shape slots
+    /// included at the front). Frame values carry no type metadata at
+    /// runtime (the interpreter tags decoded reals on the `Value`), so the
+    /// AOT backend uses this compile-time table to type local reads.
+    #[serde(default)]
+    pub local_kinds: Vec<SigKind>,
     /// Uplevel references in the body: (shadow slot id, enclosing flat id), carried from [`FuncIr::uplevel`]. The kernel seeds the shadow cells from the flat objects at call time and forwards writes back.
     #[serde(default)]
     pub uplevel: Vec<(SigId, SigId)>,

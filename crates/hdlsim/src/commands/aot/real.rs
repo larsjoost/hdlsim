@@ -26,6 +26,7 @@ pub(super) fn sig_is_real(flat: &Flat, sid: hdl_ir::SigId) -> bool {
 pub(super) fn expr_is_real(flat: &Flat, e: &Expr) -> bool {
     match e {
         Expr::Real(_) => true,
+        Expr::Lit(v) => v.real,
         Expr::Sig(sid) => sig_is_real(flat, *sid),
         Expr::Signed(e) | Expr::Stream { e, .. } => expr_is_real(flat, e),
         Expr::Sel { e, msb, lsb } => sel_is_real(flat, e, msb, lsb),
@@ -57,6 +58,12 @@ pub(super) fn expr_is_real(flat: &Flat, e: &Expr) -> bool {
         Expr::Cond { c, t, e } => {
             expr_is_real(flat, c) || expr_is_real(flat, t) || expr_is_real(flat, e)
         }
+        // A call is real-typed when its function returns `real`. Only
+        // AOT-supported functions resolve here; an unsupported one never
+        // reaches codegen (the check stage rejects the call first).
+        Expr::Call { name, args, .. } => super::funcall::find_function(flat, name, args.len())
+            .and_then(|idx| flat.functions.get(idx))
+            .is_some_and(|f| f.ret_ty == "real"),
         _ => false,
     }
 }
@@ -218,14 +225,23 @@ pub(super) fn check_real_expr(flat: &Flat, e: &Expr) -> Option<Result<(), String
 }
 
 impl Codegen<'_> {
+    /// Whether `e` is real-typed, in function-body context or out.
+    /// Function bodies classify over the function's own slot typing (see
+    /// `funcall::expr_is_real`); everything else over `flat.signals`.
+    pub(super) fn expr_is_real(&self, e: &Expr) -> bool {
+        super::funcall::expr_is_real(self, e)
+    }
+
     /// If `e` is real-typed, return the u64 bit-pattern code; else `None`.
     pub(super) fn try_gen_expr_real(&self, e: &Expr) -> Option<String> {
-        expr_is_real(self.flat, e).then(|| format!("({}).to_bits()", self.gen_operand_f64(e)))
+        let ty = self.ty;
+        self.expr_is_real(e)
+            .then(|| format!("({}).to_bits() as {ty}", self.gen_operand_f64(e)))
     }
 
     /// If this is a comparison with real operands, return the u64 code.
     pub(super) fn try_gen_bin_real_compare(&self, op: BinOp, l: &Expr, r: &Expr) -> Option<String> {
-        ((expr_is_real(self.flat, l) || expr_is_real(self.flat, r)) && is_real_compare(op))
+        ((self.expr_is_real(l) || self.expr_is_real(r)) && is_real_compare(op))
             .then(|| self.gen_bin_real_compare(op, l, r))
     }
 
@@ -236,19 +252,38 @@ impl Codegen<'_> {
     pub(super) fn gen_operand_f64(&self, e: &Expr) -> String {
         match e {
             Expr::Real(x) => format!("{}_f64", x),
-            Expr::Sig(sid) if sig_is_real(self.flat, *sid) => {
-                format!("f64::from_bits(self.sig[{sid}])")
+            // A folded real literal carries the IEEE-754 pattern in its
+            // bit value (`Value::real`), not a decimal form.
+            Expr::Lit(v) if v.real => {
+                format!(
+                    "f64::from_bits({:#x}_u64)",
+                    super::codegen::value_to_u128(v) as u64
+                )
             }
-            Expr::Bin { op, l, r } if expr_is_real(self.flat, e) => self.gen_bin_real(*op, l, r),
-            Expr::Un { op, e: inner } if expr_is_real(self.flat, e) => self.gen_un_real(*op, inner),
-            Expr::Cond { c, t, e: els } if expr_is_real(self.flat, e) => {
+            // In a function body the reference is a frame slot local; the
+            // classifier decides whether its bits decode as f64.
+            Expr::Sig(sid) if self.expr_is_real(e) => {
+                let code = self.gen_sig_ref(*sid);
+                format!("f64::from_bits(({code}) as u64)")
+            }
+            Expr::Call { name, args, .. } if self.expr_is_real(e) => {
+                // The callee method returns the raw ret-slot bits (the
+                // real return codegen stores `to_bits()`); decode here
+                // instead of re-entering gen_expr, which would cycle back
+                // through the real intercept on this same call.
+                let bits = self.gen_user_call(name, args);
+                format!("f64::from_bits(({bits}) as u64)")
+            }
+            Expr::Bin { op, l, r } if self.expr_is_real(e) => self.gen_bin_real(*op, l, r),
+            Expr::Un { op, e: inner } if self.expr_is_real(e) => self.gen_un_real(*op, inner),
+            Expr::Cond { c, t, e: els } if self.expr_is_real(e) => {
                 let c_code = self.gen_expr(c);
                 let t_code = self.gen_operand_f64(t);
                 let e_code = self.gen_operand_f64(els);
                 format!("if ({c_code}) != 0 {{ {t_code} }} else {{ {e_code} }}")
             }
             Expr::Signed(inner) | Expr::Stream { e: inner, .. } => self.gen_operand_f64(inner),
-            Expr::Resize { e: inner, .. } if expr_is_real(self.flat, inner) => {
+            Expr::Resize { e: inner, .. } if self.expr_is_real(inner) => {
                 self.gen_operand_f64(inner)
             }
             _ => {
