@@ -38,6 +38,7 @@ const PASS_CASES: &[(&str, &str)] = &[
     ("control_wide.v", "PASS const func control wide"),
     ("wide_arg.v", "PASS const func wide arg"),
     ("wide_arg_128.v", "PASS const func wide arg 128"),
+    ("wide_local.v", "PASS const func wide local"),
     (
         "control_selected_partial.v",
         "PASS const func control selected partial",
@@ -143,8 +144,24 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func wide return fallback",
     ),
     (
-        "wide_local_fallback.v",
-        "PASS const func wide local fallback",
+        "wide_local_reduce_fallback.v",
+        "PASS const func wide local reduce fallback",
+    ),
+    (
+        "wide_local_overflow_fallback.v",
+        "PASS const func wide local overflow fallback",
+    ),
+    (
+        "wide_local_uninit_fallback.v",
+        "PASS const func wide local uninit fallback",
+    ),
+    (
+        "wide_local_partial_fallback.v",
+        "PASS const func wide local partial fallback",
+    ),
+    (
+        "wide_local_compare_fallback.v",
+        "PASS const func wide local compare fallback",
     ),
     (
         "wide_partial_fallback.v",
