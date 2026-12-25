@@ -23,6 +23,7 @@ pub(super) fn flat_func_from(f: &FuncIr, slots: Vec<usize>, body: Arc<Stmt>) -> 
         classes: f.classes.clone(),
         hidden: f.hidden.clone(),
         dyn_locals: f.dyn_locals.clone(),
+        local_kinds: f.locals.iter().map(|l| l.kind).collect(),
         uplevel: f.uplevel.clone(),
         body,
     }

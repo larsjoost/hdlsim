@@ -25,6 +25,13 @@ const PASS_CASES: &[(&str, &str)] = &[
     ("local.v", "PASS const func local"),
     ("local_reassign.v", "PASS const func local reassign"),
     ("local_partial.v", "PASS const func local partial"),
+    // A real local in a function body: the frame slot holds the IEEE-754
+    // bit pattern (the `local_kinds` typing the AOT shares with real
+    // signals), so the value crosses the function boundary identically.
+    (
+        "local_real_fallback.v",
+        "PASS const func local real fallback",
+    ),
     ("control.v", "PASS const func control"),
     ("control_local.v", "PASS const func control local"),
     ("control_no_else.v", "PASS const func control no else"),
@@ -196,10 +203,6 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
     (
         "local_uninit_fallback.v",
         "PASS const func local uninit fallback",
-    ),
-    (
-        "local_real_fallback.v",
-        "PASS const func local real fallback",
     ),
     (
         "nested_recursion_fallback.v",
