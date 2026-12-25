@@ -52,3 +52,60 @@ fn wide_proc_var_part_selects_execute_through_aot() {
         "wide proc var part-selects must execute through AOT\n{stderr}"
     );
 }
+
+#[test]
+fn wide_cont_assign_part_and_bit_selects_execute_through_aot() {
+    let interpreted = run_fixture("wide_cont_assign.vhd", "aot_wide_cont_assign", false);
+    let compiled = run_fixture("wide_cont_assign.vhd", "aot_wide_cont_assign", true);
+    assert_passing(&interpreted, "PASS wide cont assign");
+    assert_passing(&compiled, "PASS wide cont assign");
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
+        "wide cont assign part/bit-selects must execute through AOT\n{stderr}"
+    );
+}
+
+#[test]
+fn wide_cont_assign_cross_chunk_selects_execute_through_aot() {
+    let interpreted = run_fixture(
+        "wide_cont_assign_concat.vhd",
+        "aot_wide_cont_assign_concat",
+        false,
+    );
+    let compiled = run_fixture(
+        "wide_cont_assign_concat.vhd",
+        "aot_wide_cont_assign_concat",
+        true,
+    );
+    assert_passing(&interpreted, "PASS wide cont assign concat");
+    assert_passing(&compiled, "PASS wide cont assign concat");
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
+        "wide cont assign cross-chunk selects must execute through AOT\n{stderr}"
+    );
+}
+
+#[test]
+fn wide_cont_assign_whole_signal_falls_back() {
+    let interpreted = run_fixture(
+        "wide_cont_assign_fallback.vhd",
+        "aot_wide_cont_assign_fallback",
+        false,
+    );
+    let compiled = run_fixture(
+        "wide_cont_assign_fallback.vhd",
+        "aot_wide_cont_assign_fallback",
+        true,
+    );
+    assert_passing(&interpreted, "PASS wide cont assign fallback");
+    assert_passing(&compiled, "PASS wide cont assign fallback");
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        stderr.contains("whole-signal write on wide signal")
+            && stderr.contains("falling back to interpreter")
+            && !stderr.contains("AOT run"),
+        "whole-signal wide cont assign must use the interpreter\n{stderr}"
+    );
+}

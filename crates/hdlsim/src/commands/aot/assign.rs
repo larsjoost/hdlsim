@@ -142,6 +142,12 @@ impl Codegen<'_> {
     /// Emit a continuous assign with change detection for any LHS type.
     /// Generates: compute new value, compare with current, update if changed.
     fn emit_cont_assign(&mut self, lhs: &Expr, rhs_code: &str) {
+        if let Some(sid) = lhs_sig_id(lhs) {
+            if self.wide_index(sid).is_some() {
+                self.emit_cont_assign_wide(lhs, rhs_code);
+                return;
+            }
+        }
         match lhs {
             Expr::Sig(sid) => {
                 let width = self.sig_total_width(*sid);
@@ -158,6 +164,80 @@ impl Codegen<'_> {
             Expr::Concat(parts) => self.emit_cont_assign_concat(parts, rhs_code),
             _ => {}
         }
+    }
+
+    /// Emit a continuous assign targeting a wide (chunked) signal.
+    /// Wide signals live in `self.wide[widx]` as `Vec<u64>` chunks, so
+    /// change detection reads the affected bits via `wide_read` and
+    /// updates via `wide_write` instead of the flat `self.sig[sid]` slot.
+    fn emit_cont_assign_wide(&mut self, lhs: &Expr, rhs_code: &str) {
+        match lhs {
+            Expr::Sel { e, msb, lsb } => self.emit_cont_assign_wide_sel(e, msb, lsb, rhs_code),
+            Expr::Idx { e, i } => self.emit_cont_assign_wide_idx(e, i, rhs_code),
+            Expr::Concat(parts) => self.emit_cont_assign_concat(parts, rhs_code),
+            _ => {
+                writeln!(self.out, "        // unsupported wide signal write")
+                    .expect("write to String is infallible");
+            }
+        }
+    }
+
+    /// Continuous assign to a constant part-select of a wide signal:
+    /// compare the affected bits via `wide_read`, write via `wide_write`.
+    fn emit_cont_assign_wide_sel(&mut self, e: &Expr, msb: &Expr, lsb: &Expr, rhs_code: &str) {
+        let ty = self.ty;
+        let Expr::Sig(sid) = e else {
+            return;
+        };
+        let Some(widx) = self.wide_index(*sid) else {
+            return;
+        };
+        let (Some(m), Some(l)) = (self.const_eval(msb), self.const_eval(lsb)) else {
+            return;
+        };
+        let width = m - l + 1;
+        if width >= 128 {
+            return;
+        }
+        let mask = (1u128 << width) - 1;
+        writeln!(
+            self.out,
+            "        if self.wide_read({widx}, {l}, {width}) != (({rhs_code}) & {mask}{ty}) {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            self.wide_write({widx}, {l}, {width}, {rhs_code});"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "            changed = true;").expect("write to String is infallible");
+        writeln!(self.out, "        }}").expect("write to String is infallible");
+    }
+
+    /// Continuous assign to a constant bit-select of a wide signal.
+    fn emit_cont_assign_wide_idx(&mut self, e: &Expr, i: &Expr, rhs_code: &str) {
+        let ty = self.ty;
+        let Expr::Sig(sid) = e else {
+            return;
+        };
+        let Some(widx) = self.wide_index(*sid) else {
+            return;
+        };
+        let Some(idx) = self.const_eval(i) else {
+            return;
+        };
+        writeln!(
+            self.out,
+            "        if self.wide_read({widx}, {idx}, 1) != (({rhs_code}) & 1{ty}) {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            self.wide_write({widx}, {idx}, 1, {rhs_code});"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "            changed = true;").expect("write to String is infallible");
+        writeln!(self.out, "        }}").expect("write to String is infallible");
     }
 
     /// Emit the common "compare and update if changed" block.
