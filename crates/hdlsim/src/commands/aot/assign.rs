@@ -162,8 +162,16 @@ impl Codegen<'_> {
 
     /// Emit the common "compare and update if changed" block.
     fn emit_cont_update(&mut self, sid: u32, new_val_code: &str) {
-        writeln!(self.out, "        if self.sig[{sid}] != {new_val_code} {{")
+        if self.force_sigs.contains(&sid) {
+            writeln!(
+                self.out,
+                "        if self.forced[{sid}].is_none() && self.sig[{sid}] != {new_val_code} {{"
+            )
             .expect("write to String is infallible");
+        } else {
+            writeln!(self.out, "        if self.sig[{sid}] != {new_val_code} {{")
+                .expect("write to String is infallible");
+        }
         self.emit_edge_capture(sid, "            ");
         writeln!(
             self.out,

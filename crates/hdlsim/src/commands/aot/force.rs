@@ -25,11 +25,6 @@ pub(super) fn collect_targets(flat: &Flat) -> Vec<SigId> {
 
 pub(super) fn check_flat(flat: &Flat) -> Result<(), String> {
     let targets = collect_targets(flat);
-    for assign in &flat.assigns {
-        if lhs_has_target(&assign.lhs, &targets) {
-            return Err("force/release continuous driver".into());
-        }
-    }
     for proc in &flat.procs {
         let mut result = Ok(());
         walk_stmt(&proc.body, &mut |stmt| {

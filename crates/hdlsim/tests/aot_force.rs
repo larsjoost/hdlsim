@@ -8,14 +8,10 @@ const PASS_CASES: &[(&str, &str)] = &[
     ("nba.v", "PASS force nba"),
     ("clock.v", "PASS force clock"),
     ("cross.v", "PASS force cross"),
+    ("continuous_fallback.v", "PASS force continuous fallback"),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str)] = &[
-    (
-        "continuous_fallback.v",
-        "PASS force continuous fallback",
-        "force/release continuous driver",
-    ),
     (
         "partial_fallback.v",
         "PASS force partial fallback",
