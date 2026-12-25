@@ -37,6 +37,7 @@ mod force;
 mod funcall;
 mod functions;
 mod lhs;
+mod locate;
 mod matching;
 mod memfile;
 mod memfile_data;
@@ -65,8 +66,13 @@ pub use codegen::generate;
 /// Returns the simulation exit code, or None to signal interpreter fallback;
 /// the fallback reason is emitted through the `log` facade (warn level) so the
 /// binary's logger prints it with its origin module path.
-pub fn run_aot(flat: &Flat, top_name: &str, _max_time_fs: u64) -> anyhow::Result<Option<i32>> {
-    let code = match generate(flat, top_name) {
+pub fn run_aot(
+    flat: &Flat,
+    top_name: &str,
+    _max_time_fs: u64,
+    db: &hdl_syntax::source::SourceDb,
+) -> anyhow::Result<Option<i32>> {
+    let code = match generate(flat, top_name, db) {
         Ok(c) => c,
         Err(reason) => {
             log::warn!("hdlsim: AOT not supported: {reason}");

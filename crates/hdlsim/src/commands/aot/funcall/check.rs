@@ -448,17 +448,31 @@ fn callee_supported(flat: &Flat, index: usize, f: &FlatFunc, caller: usize) -> b
     }
 }
 
+/// The designator as the source wrote it, for diagnostics: call names carry
+/// the lowerer's scope + `#<retty>` suffix (`pkg/tb\u{1f}looped#real`), and a
+/// fallback message should say `looped`, not the mangled form.
+pub(super) fn display_name(name: &str) -> &str {
+    let base = name.rsplit('\u{1f}').next().unwrap_or(name);
+    base.split('#').next().unwrap_or(base)
+}
+
 /// Check whether a call site is within the AOT runtime subset.
 pub(super) fn check_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     let Some(idx) = find_function(flat, name, args.len()) else {
-        return Err(format!("unsupported expr: function '{name}'"));
+        return Err(format!(
+            "unsupported expr: function '{}'",
+            display_name(name)
+        ));
     };
     let f = &flat.functions[idx];
     for (i, arg) in args.iter().enumerate() {
         let formal_width = f.slots[i + 1];
         let arg_width = super::super::expr::expr_width(flat, arg);
         if arg_width == 0 || arg_width > formal_width || formal_width > 128 {
-            return Err(format!("unsupported expr: function '{name}' arg {i} width"));
+            return Err(format!(
+                "unsupported expr: function '{}' arg {i} width",
+                display_name(name)
+            ));
         }
         // A real formal takes a real actual and vice versa: widths alone
         // cannot tell an f64 bit pattern from a 64-bit integer, and a
@@ -466,11 +480,15 @@ pub(super) fn check_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), S
         let formal_real = f.formal_types.get(i).map(|t| t == "real").unwrap_or(false);
         let actual_real = super::super::real::expr_is_real(flat, arg);
         if formal_real != actual_real {
-            return Err(format!("unsupported expr: function '{name}' arg {i} type"));
+            return Err(format!(
+                "unsupported expr: function '{}' arg {i} type",
+                display_name(name)
+            ));
         }
         if formal_width > 64 && !super::wide::call_arg_ok(flat, arg) {
             return Err(format!(
-                "unsupported expr: function '{name}' arg {i} expression"
+                "unsupported expr: function '{}' arg {i} expression",
+                display_name(name)
             ));
         }
         super::super::check::check_expr(flat, arg)?;

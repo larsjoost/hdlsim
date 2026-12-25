@@ -343,7 +343,7 @@ impl<'a> Lower<'a> {
             .first()
             .is_some_and(|k| k.kind() == SyntaxKind::Punct && self.text(k) == "(")
         {
-            if let Some(out) = self.lower_agg_target_assign(&kids) {
+            if let Some(out) = self.lower_agg_target_assign(&kids, s.span()) {
                 return Some(out);
             }
         }
@@ -363,9 +363,10 @@ impl<'a> Lower<'a> {
             let (stmts, rhs_sigs) = self.delayed_assign_stmts(&kids[lhs_pos], &lhs, &elems)?;
             return Some(self.delayed_proc(stmts, &rhs_sigs, idx, s));
         }
+        let at = Some(crate::debug::span_loc(s.span(), self.db));
         if has_cond {
             let rhs = self.cond_waveform_rhs(&kids[lhs_pos], &lhs, &elems)?;
-            return Some(ConcOut::Assign(AssignIr { lhs, rhs }));
+            return Some(ConcOut::Assign(AssignIr { lhs, rhs, at }));
         }
         // Plain waveform: the last element at t=0 wins (`unaffected`
         // elements add no transaction and are dropped).
@@ -374,7 +375,7 @@ impl<'a> Lower<'a> {
             .filter(|e| !self.is_unaffected_val(&e.val))
             .collect();
         let rhs = self.lower_rhs(&kids[lhs_pos], &elems.last()?.val, &self.consts.clone());
-        Some(ConcOut::Assign(AssignIr { lhs, rhs }))
+        Some(ConcOut::Assign(AssignIr { lhs, rhs, at }))
     }
 
     /// Aggregate assignment target `(t0, t1, ...) <= v;`: one element
@@ -410,7 +411,7 @@ impl<'a> Lower<'a> {
     /// slot `j` is `rhs_w - 1 - offset` (element 0 of ascending and element
     /// N-1 of descending both sit at the MSB). `None` unless every target
     /// width folds and the widths add up exactly.
-    fn lower_agg_target_assign(&mut self, kids: &[SyntaxNode]) -> Option<ConcOut> {
+    fn lower_agg_target_assign(&mut self, kids: &[SyntaxNode], s_span: Span) -> Option<ConcOut> {
         let (targets, le_pos) = self.agg_target_names(kids)?;
         let elems = self.waveform_elems(kids, le_pos + 1);
         if elems.is_empty() {
@@ -446,6 +447,7 @@ impl<'a> Lower<'a> {
                     e: Box::new(rhs.clone()),
                     i: Box::new(Expr::Lit(Value::from_u64(32, bit as u64))),
                 },
+                at: Some(crate::debug::span_loc(s_span, self.db)),
             });
             offset += tw;
         }

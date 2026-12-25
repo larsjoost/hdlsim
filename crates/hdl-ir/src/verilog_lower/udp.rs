@@ -362,7 +362,7 @@ impl<'a> Lower<'a> {
             };
         }
         let lhs = terms[0].clone();
-        self.push_cont_assign(module, lhs, acc, delay);
+        self.push_cont_assign(module, lhs, acc, delay, None);
     }
 
     /// Sequential UDP: an internal state bit (init from the UDP's `initial`),
@@ -380,6 +380,7 @@ impl<'a> Lower<'a> {
         module.assigns.push(AssignIr {
             lhs: terms[0].clone(),
             rhs: state.clone(),
+            at: None,
         });
         let inputs = &terms[1..];
         let mut body = Stmt::Null;

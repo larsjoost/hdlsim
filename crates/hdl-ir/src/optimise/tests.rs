@@ -70,10 +70,12 @@ fn sample_flat() -> Flat {
             FlatAssign {
                 lhs: Expr::Sig(1),
                 rhs: Expr::Sig(0),
+                at: None,
             },
             FlatAssign {
                 lhs: Expr::Sig(3),
                 rhs: Expr::Sig(2),
+                at: None,
             },
         ],
         functions: Vec::new(),

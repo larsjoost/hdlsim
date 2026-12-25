@@ -581,20 +581,20 @@ mod tests {
 
     #[test]
     fn assign_clusters_with_driving_instance() {
-        // `assign q = c;` inside u0: LHS is a top-level wire, RHS u0.c —
-        // the assign must join u0's cluster, not the top's.
+        // `assign q = c;` inside u0: LHS is the top-level wire `q` (id 3),
+        // RHS u0.c — the assign must join u0's cluster, not the top's.
         let mut f = flat2();
-        f.signals.push(sig("q0")); // id 3, top-level
+        f.signals.push(sig("q0"));
         f.assigns.push(FlatAssign {
             lhs: Expr::Sig(3),
             rhs: Expr::Sig(1),
+            at: None,
         });
         let plan = partition(&f, 2).expect("partitionable");
         // The assign is owned by the same partition as u0's proc (pid 1).
         let p_proc = plan.parts.iter().position(|p| p.owns_proc[1]).unwrap();
         assert!(plan.parts[p_proc].owns_assign[0]);
-        // q0 is owned by u0's partition and is boundary (read nowhere else,
-        // but owned != top... readers empty -> not boundary).
+        // q0 is owned by u0's partition; its readers are empty → not boundary.
         assert!(plan.parts[p_proc].owns_sig[3]);
     }
 }

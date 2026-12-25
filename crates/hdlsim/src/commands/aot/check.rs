@@ -6,7 +6,7 @@ use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::{Expr, Stmt};
 
 /// Check whether a design is within the AOT prototype's subset.
-pub fn check_caps(flat: &Flat) -> Result<(), String> {
+pub fn check_caps(flat: &Flat, db: &hdl_syntax::source::SourceDb) -> Result<(), String> {
     super::force::check_flat(flat)?;
     super::memfile_known::check_flat(flat)?;
     let edge_sigs = super::edge::collect_signals(flat);
@@ -20,7 +20,7 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
     // Continuous assigns: bare-signal or part-select LHS supported.
     for a in &flat.assigns {
         check_lhs(flat, &a.lhs)?;
-        check_expr(flat, &a.rhs)?;
+        check_expr(flat, &a.rhs).map_err(|r| super::locate::at_suffix(&a.at, r))?;
     }
     // Note: std-package functions (rising_edge, to_integer, …) are inlined
     // by the lowerer into dedicated Expr nodes, so flat.functions is often
@@ -35,11 +35,11 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
         }
         super::delayed::check_process(flat, i, &proc.body)
             .and_then(|()| check_stmt(flat, &proc.body))
-            .map_err(|r| format!("process {i}: {r}"))?;
+            .map_err(|r| super::locate::annotate_process(flat, db, i, &proc.body, r))?;
     }
     Ok(())
 }
-fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
+pub(super) fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
     match s {
         Stmt::Spanned { inner, .. } => check_stmt(flat, inner),
         Stmt::Block(ss) => {

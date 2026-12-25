@@ -341,6 +341,7 @@ impl<'a> Lower<'a> {
             module.assigns.push(crate::ir::AssignIr {
                 lhs: crate::ir::Expr::Sig(id),
                 rhs: crate::ir::Expr::Lit(crate::value::Value::from_bits(vec![b; width.max(1)])),
+                at: None,
             });
         }
     }

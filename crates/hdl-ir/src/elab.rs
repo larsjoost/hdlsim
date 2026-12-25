@@ -112,6 +112,11 @@ pub struct FlatProc {
 pub struct FlatAssign {
     pub lhs: Expr,
     pub rhs: Expr,
+    /// Source location of the concurrent assignment (`file:line:col`),
+    /// rendered at lowering time — the AOT capability check reports it as
+    /// where an unsupported expression sits. `None` for synthesized assigns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 /// A function body with its local slot space (`args` then `locals`).
@@ -442,6 +447,7 @@ mod tests {
             ..Default::default()
         };
         child.assigns.push(AssignIr {
+            at: None,
             lhs: Expr::Sig(0),
             rhs: Expr::Lit(Value::from_u64(8, 42)),
         });
@@ -493,6 +499,7 @@ mod tests {
             time_precision_fs: 1_000_000,
         };
         other.assigns.push(AssignIr {
+            at: None,
             lhs: Expr::Sig(0),
             rhs: Expr::Lit(Value::from_u64(8, 7)),
         });

@@ -141,7 +141,8 @@ impl<'a> Lower<'a> {
                 (Some(l), Some(r)) => {
                     let lhs = self.lower_expr(l, env);
                     let rhs = self.lower_expr(r, env);
-                    self.push_cont_assign(module, lhs, rhs, delay);
+                    let at = Some(crate::debug::span_loc(item.span(), self.db));
+                    self.push_cont_assign(module, lhs, rhs, delay, at);
                 }
                 _ => self.err(item.span(), "malformed assign"),
             }
@@ -173,6 +174,7 @@ impl<'a> Lower<'a> {
         lhs: Expr,
         rhs: Expr,
         delay_fs: u64,
+        at: Option<String>,
     ) {
         let net_delay = match &lhs {
             Expr::Sig(id) => self.netres.delays.get(id).copied().unwrap_or(0),
@@ -180,7 +182,7 @@ impl<'a> Lower<'a> {
         };
         let total = delay_fs + net_delay;
         if total == 0 {
-            module.assigns.push(AssignIr { lhs, rhs });
+            module.assigns.push(AssignIr { lhs, rhs, at });
             return;
         }
         let body = Stmt::Delay {

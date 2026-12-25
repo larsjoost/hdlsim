@@ -170,6 +170,7 @@ impl<'a> Lower<'a> {
                 module.assigns.push(crate::ir::AssignIr {
                     lhs: crate::ir::Expr::Sig(id),
                     rhs: expr,
+                    at: Some(crate::debug::span_loc(e.span(), self.db)),
                 });
                 return;
             }
