@@ -6,7 +6,7 @@ use super::run_query::{list_processes_exit, list_signals_exit};
 use super::transcript::Transcript;
 use super::{parse_time, parse_with, Command, CommonArgs, CommonOpts};
 use clap::Parser;
-use hdl_ir::Design;
+use hdl_ir::{elab::Flat, Design};
 use hdl_sim::Simulator;
 use std::path::{Path, PathBuf};
 
@@ -188,7 +188,7 @@ impl Command for Run {
             None => return Ok(1),
         };
         if a.aot {
-            if let Some(code) = try_run_aot(&flat, &a, max_time_fs)? {
+            if let Some(code) = try_run_aot(&flat, &a, max_time_fs, mgr.db())? {
                 return Ok(code);
             }
         }
@@ -243,12 +243,12 @@ fn list_early_exit(sim: &Simulator, a: &RunArgs) -> Option<i32> {
 
 /// Attempt AOT; `Ok(None)` = unsupported, fall back to interpreter.
 fn try_run_aot(
-    flat: &hdl_ir::elab::Flat,
+    flat: &Flat,
     a: &RunArgs,
     max_time_fs: u64,
+    db: &hdl_syntax::source::SourceDb,
 ) -> anyhow::Result<Option<i32>> {
-    let top = a.top.clone().unwrap_or_default();
-    super::aot::run_aot(flat, &top, max_time_fs)
+    super::aot::run_aot(flat, a.top.as_deref().unwrap_or_default(), max_time_fs, db)
 }
 
 /// `--max-time` / `--max-wall` parsed to femtoseconds / seconds.

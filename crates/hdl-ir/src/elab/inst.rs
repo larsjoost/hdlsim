@@ -341,12 +341,14 @@ impl Flat {
             Dir::In => self.assigns.push(FlatAssign {
                 lhs: elem,
                 rhs: actual.clone(),
+                at: None,
             }),
             Dir::Out | Dir::Inout => {
                 if !matches!(actual, Expr::Lit(_) | Expr::Real(_)) {
                     self.assigns.push(FlatAssign {
                         lhs: actual.clone(),
                         rhs: elem,
+                        at: None,
                     });
                 }
             }
@@ -377,12 +379,14 @@ impl Flat {
                     Dir::In => self.assigns.push(FlatAssign {
                         lhs: Expr::Sig(imp),
                         rhs: expr,
+                        at: None,
                     }),
                     Dir::Out | Dir::Inout => {
                         if !matches!(expr, Expr::Lit(_) | Expr::Real(_)) {
                             self.assigns.push(FlatAssign {
                                 lhs: expr,
                                 rhs: Expr::Sig(imp),
+                                at: None,
                             });
                         }
                     }
@@ -515,6 +519,7 @@ impl Flat {
             self.assigns.push(FlatAssign {
                 lhs: remap_expr(&a.lhs, map),
                 rhs: remap_expr(&a.rhs, map),
+                at: a.at.clone(),
             });
         }
     }

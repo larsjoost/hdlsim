@@ -97,6 +97,7 @@ fn pure_call_assign_is_indexed() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("f", vec![Expr::Sig(1)]),
+        at: None,
     };
     let mut sim = sim_with(vec![f], vec![a]);
     sim.ensure_assign_index();
@@ -111,6 +112,7 @@ fn impure_call_assign_stays_eager() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("g", vec![]),
+        at: None,
     };
     let mut sim = sim_with(vec![g], vec![a]);
     sim.ensure_assign_index();
@@ -142,6 +144,7 @@ fn reporting_function_is_classifiable() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("f", vec![Expr::Sig(1)]),
+        at: None,
     };
     let mut sim = sim_with(vec![f], vec![a]);
     sim.ensure_assign_index();
@@ -167,6 +170,7 @@ fn assert_with_impure_message_call_stays_eager() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("f", vec![]),
+        at: None,
     };
     let mut sim = sim_with(vec![g, f], vec![a]);
     sim.ensure_assign_index();
@@ -181,6 +185,7 @@ fn transitive_impurity_stays_eager() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("h", vec![]),
+        at: None,
     };
     let mut sim = sim_with(vec![g, h], vec![a]);
     sim.ensure_assign_index();
@@ -200,6 +205,7 @@ fn kernel_builtin_call_keeps_function_pure() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("g", vec![Expr::Sig(1)]),
+        at: None,
     };
     let mut sim = sim_with(vec![g], vec![a]);
     sim.ensure_assign_index();
@@ -228,6 +234,7 @@ fn kernel_builtin_deep_in_call_chain_keeps_purity() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("g", vec![Expr::Sig(1)]),
+        at: None,
     };
     let mut sim = sim_with(vec![g, h], vec![a]);
     sim.ensure_assign_index();
@@ -240,6 +247,7 @@ fn kernel_builtin_in_assign_rhs_is_indexed_on_args() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("$real_image", vec![Expr::Sig(3)]),
+        at: None,
     };
     let mut sim = sim_with(Vec::new(), vec![a]);
     sim.ensure_assign_index();
@@ -255,6 +263,7 @@ fn non_listed_kernel_builtin_stays_eager() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("g", vec![]),
+        at: None,
     };
     let mut sim = sim_with(vec![g], vec![a]);
     sim.ensure_assign_index();
@@ -272,6 +281,7 @@ fn global_reading_function_adds_dependence() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("f", vec![Expr::Sig(1)]),
+        at: None,
     };
     let mut sim = sim_with(vec![f], vec![a]);
     sim.ensure_assign_index();
@@ -294,6 +304,7 @@ fn signal_writing_function_is_impure() {
     let a = FlatAssign {
         lhs: Expr::Sig(7),
         rhs: call("f", vec![Expr::Sig(1)]),
+        at: None,
     };
     let mut sim = sim_with(vec![f], vec![a]);
     sim.ensure_assign_index();
@@ -308,6 +319,7 @@ fn sigattr_assign_is_indexed_on_the_signal() {
             sig: 3,
             attr: "length",
         },
+        at: None,
     };
     let mut sim = sim_with(Vec::new(), vec![a]);
     sim.ensure_assign_index();

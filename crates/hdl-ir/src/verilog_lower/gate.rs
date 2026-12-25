@@ -431,7 +431,9 @@ impl<'a> Lower<'a> {
     }
 
     fn push_gate_assign(&mut self, module: &mut ModuleIr, lhs: Expr, rhs: Expr, delay: u64) {
-        self.push_cont_assign(module, lhs, rhs, delay);
+        // Gate primitives resolve to kernel call assigns synthesized from the
+        // gate's semantics, not one source-level assignment statement.
+        self.push_cont_assign(module, lhs, rhs, delay, None);
     }
 
     /// Declared width of an assign target when it is a plain signal.
@@ -526,6 +528,7 @@ impl<'a> Lower<'a> {
                 args,
                 shapes: Vec::new(),
             },
+            at: None,
         });
     }
 

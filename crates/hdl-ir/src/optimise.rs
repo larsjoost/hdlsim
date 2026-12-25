@@ -513,6 +513,7 @@ fn rebuild_assigns(
             new_assigns.push(FlatAssign {
                 lhs: remap_expr(&a.lhs, map),
                 rhs: remap_expr(&a.rhs, map),
+                at: a.at.clone(),
             });
         } else {
             let name = root_sig(&a.lhs)

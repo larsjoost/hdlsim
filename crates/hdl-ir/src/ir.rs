@@ -237,6 +237,12 @@ pub enum SigKind {
 pub struct AssignIr {
     pub lhs: Expr,
     pub rhs: Expr,
+    /// Source location of the concurrent assignment (`file:line:col`),
+    /// rendered at lowering time — the AOT capability check reports it as
+    /// where an unsupported expression sits. `None` for synthesized assigns
+    /// (gate resolution, elaboration port wiring).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -29,6 +29,10 @@ fn fallback_notices_are_logged_with_their_origin() {
         "fallback reason must carry its log origin\n{stderr}"
     );
     assert!(
+        stderr.contains("function 'uninit_sel' (at ") && stderr.contains("fallback.v:14:"),
+        "fallback reason must carry the call site's file:line:col\n{stderr}"
+    );
+    assert!(
         stderr.contains(
             "WARN hdlsim::commands::aot: hdlsim: falling back to interpreter (drop --aot)"
         ),

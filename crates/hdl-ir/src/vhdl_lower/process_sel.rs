@@ -18,7 +18,11 @@ impl<'a> Lower<'a> {
         // Walk `value [after t] when (choice | ... | others) [, ...]` pairs.
         let pairs = self.selected_assign_pairs(&kids[target_pos + 1..]);
         let rhs = self.selected_chain(&sel, &pairs)?;
-        Some(AssignIr { lhs, rhs })
+        Some(AssignIr {
+            lhs,
+            rhs,
+            at: Some(crate::debug::span_loc(s.span(), self.db)),
+        })
     }
 
     /// The `value when (choice | … | others)` alternatives of a selected

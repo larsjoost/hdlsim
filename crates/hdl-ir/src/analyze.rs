@@ -386,6 +386,7 @@ mod tests {
         let mut m = sample();
         // q <- tmp, so q is driven and tmp is read.
         m.assigns.push(AssignIr {
+            at: None,
             lhs: Expr::Sig(1),
             rhs: Expr::Sig(4),
         });
@@ -432,15 +433,18 @@ mod tests {
     fn clean_module_has_no_findings() {
         let mut m = sample();
         m.assigns.push(AssignIr {
+            at: None,
             lhs: Expr::Sig(1),
             rhs: Expr::Sig(4),
         });
         // drive dead from unused_in, drive unused_in itself, read tmp in the body.
         m.assigns.push(AssignIr {
+            at: None,
             lhs: Expr::Sig(2),
             rhs: Expr::Sig(3),
         });
         m.assigns.push(AssignIr {
+            at: None,
             lhs: Expr::Sig(3),
             rhs: Expr::Lit(Value::from_u64(1, 0)),
         });
@@ -473,6 +477,7 @@ mod tests {
         mem.mem = Some(256);
         m.signals.push(mem);
         m.assigns.push(AssignIr {
+            at: None,
             lhs: Expr::Sig(1),
             rhs: Expr::Bin {
                 op: crate::value::BinOp::Add,
