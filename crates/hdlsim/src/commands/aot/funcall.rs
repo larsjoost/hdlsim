@@ -92,7 +92,7 @@ fn assign_ok(
     f: &FlatFunc,
     written: &mut [bool],
 ) -> bool {
-    if wide::has_args(f) && matches!(lhs, Expr::Sel { .. } | Expr::Idx { .. }) {
+    if wide::has_wide_slots(f) && matches!(lhs, Expr::Sel { .. } | Expr::Idx { .. }) {
         return false;
     }
     if !expr_ok(flat, rhs, f, written) {

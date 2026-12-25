@@ -1,4 +1,4 @@
-//! Width proofs for runtime functions with arguments wider than 64 bits.
+//! Width proofs for runtime function slots wider than 64 bits.
 
 use super::func_expr_width;
 use hdl_ir::elab::{Flat, FlatFunc};
@@ -12,19 +12,15 @@ pub(super) fn slots_ok(f: &FlatFunc) -> bool {
             .skip(1)
             .take(f.arity)
             .all(|&w| w > 0 && w <= 128)
-        && f.slots.iter().skip(f.arity + 1).all(|&w| w > 0 && w <= 64)
+        && f.slots.iter().skip(f.arity + 1).all(|&w| w > 0 && w <= 128)
 }
 
-pub(super) fn has_args(f: &FlatFunc) -> bool {
-    f.slots
-        .iter()
-        .skip(1)
-        .take(f.arity)
-        .any(|&width| width > 64)
+pub(super) fn has_wide_slots(f: &FlatFunc) -> bool {
+    f.slots.iter().skip(1).any(|&width| width > 64)
 }
 
 pub(super) fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc) -> bool {
-    if !has_args(f) {
+    if !has_wide_slots(f) {
         return true;
     }
     let width = func_expr_width(expr, &f.slots, flat);
