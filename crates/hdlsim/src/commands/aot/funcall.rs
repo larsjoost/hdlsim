@@ -18,6 +18,7 @@ use hdl_ir::value::BinOp;
 use hdl_ir::{Expr, ShapeBind, SigId, Stmt};
 use std::fmt::Write as _;
 
+pub(super) mod wide;
 pub(super) mod write;
 
 /// A function is AOT-runtime-compatible when its signature needs no
@@ -50,7 +51,7 @@ fn supported_signature(f: &FlatFunc) -> bool {
         && f.classes
             .iter()
             .all(|class| *class == FormalClass::Constant)
-        && f.slots.iter().all(|&w| w > 0 && w <= 64)
+        && wide::slots_ok(f)
 }
 
 fn supported_body(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &FlatFunc) -> bool {
@@ -91,6 +92,9 @@ fn assign_ok(
     f: &FlatFunc,
     written: &mut [bool],
 ) -> bool {
+    if wide::has_args(f) && matches!(lhs, Expr::Sel { .. } | Expr::Idx { .. }) {
+        return false;
+    }
     if !expr_ok(flat, rhs, f, written) {
         return false;
     }
@@ -215,6 +219,9 @@ fn merge_case_branch(
 
 /// Check that an expression only reads written slots and proven leaf calls.
 fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[bool]) -> bool {
+    if !wide::expr_ok(flat, expr, f) {
+        return false;
+    }
     match expr {
         Expr::Lit(value) => !value.real,
         Expr::Sig(slot) => {
@@ -311,6 +318,11 @@ pub(super) fn check_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), S
         let arg_width = super::expr::expr_width(flat, arg);
         if arg_width == 0 || arg_width > formal_width || formal_width > 128 {
             return Err(format!("unsupported expr: function '{name}' arg {i} width"));
+        }
+        if formal_width > 64 && !wide::call_arg_ok(flat, arg) {
+            return Err(format!(
+                "unsupported expr: function '{name}' arg {i} expression"
+            ));
         }
         super::check::check_expr(flat, arg)?;
     }
@@ -424,10 +436,17 @@ pub(super) fn emit_slot_assign(cg: &mut Codegen, sid: SigId, rhs_code: &str, pad
     let Some(names) = cg.func_slot_names.clone() else {
         return false;
     };
+    let Some(widths) = cg.func_slot_widths.clone() else {
+        return false;
+    };
     let idx = sid as usize;
     if idx >= names.len() {
         return false;
     }
+    let Some(width) = widths.get(idx) else {
+        return false;
+    };
+    let rhs_code = super::expr::mask_width(cg.ty, rhs_code.to_string(), *width);
     writeln!(cg.out, "{pad}{} = {rhs_code};", names[idx]).expect("write to String is infallible");
     true
 }
@@ -438,7 +457,14 @@ pub(super) fn emit_func_return(cg: &mut Codegen, e: &Expr, pad: &str) -> bool {
     if cg.func_slot_names.is_none() {
         return false;
     }
+    let Some(widths) = cg.func_slot_widths.clone() else {
+        return false;
+    };
+    let Some(width) = widths.first() else {
+        return false;
+    };
     let code = cg.gen_expr(e);
+    let code = super::expr::mask_width(cg.ty, code, *width);
     let ret = cg.func_slot_names.as_ref().expect("checked above")[0].clone();
     writeln!(cg.out, "{pad}{ret} = {code};").expect("write to String is infallible");
     writeln!(cg.out, "{pad}return {ret};").expect("write to String is infallible");
