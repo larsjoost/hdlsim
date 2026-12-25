@@ -62,13 +62,15 @@ use std::process::Command;
 pub use codegen::generate;
 
 /// Compile the Flat IR to a standalone Rust binary and run it.
-/// Returns the simulation exit code, or None to signal interpreter fallback.
+/// Returns the simulation exit code, or None to signal interpreter fallback;
+/// the fallback reason is emitted through the `log` facade (warn level) so the
+/// binary's logger prints it with its origin module path.
 pub fn run_aot(flat: &Flat, top_name: &str, _max_time_fs: u64) -> anyhow::Result<Option<i32>> {
     let code = match generate(flat, top_name) {
         Ok(c) => c,
         Err(reason) => {
-            eprintln!("hdlsim: AOT not supported: {reason}");
-            eprintln!("hdlsim: falling back to interpreter (drop --aot)");
+            log::warn!("hdlsim: AOT not supported: {reason}");
+            log::warn!("hdlsim: falling back to interpreter (drop --aot)");
             return Ok(None);
         }
     };

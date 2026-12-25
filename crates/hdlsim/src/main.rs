@@ -1,7 +1,9 @@
 //! Binary entry point — all logic lives in the library (`lib.rs`).
 
 /// Minimal stderr logger so the library crates can trace via the `log` facade
-/// (e.g. `hdl-wave` write failures, `hdl-sim` live watch echoes).
+/// (e.g. `hdl-wave` write failures, `hdl-sim` live watch echoes, AOT fallback
+/// notices). Each line carries the record's level and target module path so a
+/// diagnostic can be pinpointed to the code that emitted it.
 struct StderrLogger;
 
 impl log::Log for StderrLogger {
@@ -9,7 +11,7 @@ impl log::Log for StderrLogger {
         true
     }
     fn log(&self, record: &log::Record<'_>) {
-        eprintln!("{}: {}", record.level(), record.args());
+        eprintln!("{} {}: {}", record.level(), record.target(), record.args());
     }
     fn flush(&self) {}
 }
