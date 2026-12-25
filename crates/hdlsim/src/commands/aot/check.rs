@@ -19,7 +19,6 @@ pub fn check_caps(flat: &Flat) -> Result<(), String> {
     }
     // Continuous assigns: bare-signal or part-select LHS supported.
     for a in &flat.assigns {
-        super::wide::check_cont_assign(flat, &a.lhs)?;
         check_lhs(flat, &a.lhs)?;
         check_expr(flat, &a.rhs)?;
     }

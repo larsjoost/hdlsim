@@ -36,15 +36,6 @@ pub(super) fn expr_sig_width(flat: &Flat, sid: SigId) -> usize {
     }
 }
 
-/// Validate a continuous-assign LHS: wide signals are not supported
-/// in continuous assigns (the assign codegen uses flat `self.sig[sid]`).
-pub(super) fn check_cont_assign(flat: &Flat, lhs: &Expr) -> Result<(), String> {
-    if super::lhs::lhs_sig_id(lhs).is_some_and(|sid| is_wide(flat, sid)) {
-        return Err("wide signal in continuous assign".into());
-    }
-    Ok(())
-}
-
 /// Validate an assign's NBA flag: wide signals don't support
 /// non-blocking assigns (sig_nba holds a single u128).
 pub(super) fn check_nba(flat: &Flat, lhs: &Expr, nba: bool) -> Result<(), String> {
