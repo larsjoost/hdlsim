@@ -21,7 +21,8 @@ pub fn generate(flat: &Flat, top_name: &str) -> Result<String, String> {
     check_caps(flat)?;
     let schedule = compute_schedule(flat)
         .ok_or_else(|| "continuous assign cycle or unclassifiable".to_string())?;
-    let max_width = super::expr::max_design_width(flat);
+    let max_width =
+        super::expr::max_design_width(flat).max(super::funcall::wide::max_slot_width(flat));
     if max_width > 128 {
         return Err(format!("expression width {max_width} (>128)"));
     }

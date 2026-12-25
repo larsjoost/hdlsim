@@ -28,6 +28,9 @@ const PASS_CASES: &[(&str, &str)] = &[
     ("control.v", "PASS const func control"),
     ("control_local.v", "PASS const func control local"),
     ("control_no_else.v", "PASS const func control no else"),
+    ("control_wide.v", "PASS const func control wide"),
+    ("wide_arg.v", "PASS const func wide arg"),
+    ("wide_arg_128.v", "PASS const func wide arg 128"),
     (
         "control_selected_partial.v",
         "PASS const func control selected partial",
@@ -116,14 +119,47 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func control unknown fallback",
     ),
     (
-        "control_wide_fallback.v",
-        "PASS const func control wide fallback",
-    ),
-    (
         "case_unknown_fallback.v",
         "PASS const func case unknown fallback",
     ),
     ("case_wide_fallback.v", "PASS const func case wide fallback"),
+    (
+        "wide_arg_overflow_fallback.v",
+        "PASS const func wide arg overflow fallback",
+    ),
+    (
+        "wide_arg_expr_fallback.v",
+        "PASS const func wide arg expr fallback",
+    ),
+    (
+        "wide_return_fallback.v",
+        "PASS const func wide return fallback",
+    ),
+    (
+        "wide_local_fallback.v",
+        "PASS const func wide local fallback",
+    ),
+    (
+        "wide_partial_fallback.v",
+        "PASS const func wide partial fallback",
+    ),
+    ("wide_pow_fallback.v", "PASS const func wide pow fallback"),
+    (
+        "wide_compare_fallback.v",
+        "PASS const func wide compare fallback",
+    ),
+    (
+        "wide_reduce_fallback.v",
+        "PASS const func wide reduce fallback",
+    ),
+    (
+        "wide_shift_fallback.v",
+        "PASS const func wide shift fallback",
+    ),
+    (
+        "wide_unknown_fallback.v",
+        "PASS const func wide unknown fallback",
+    ),
     (
         "case_choice_width_fallback.v",
         "PASS const func case choice width fallback",
