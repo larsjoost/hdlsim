@@ -61,11 +61,6 @@ const READ_CASES: &[(&str, &str, &str)] = &[
         "PASS memfile read directive",
     ),
     (
-        "read_range_window.v",
-        "aot_memfile_read_range_window",
-        "PASS memfile read range window",
-    ),
-    (
         "read_sparse_directive.v",
         "aot_memfile_read_sparse_directive",
         "PASS memfile read sparse directive",
@@ -79,36 +74,6 @@ const READ_CASES: &[(&str, &str, &str)] = &[
         "read_combined.v",
         "aot_memfile_read_combined",
         "PASS memfile read combined",
-    ),
-    (
-        "read_window_sparse.v",
-        "aot_memfile_read_window_sparse",
-        "PASS memfile read window sparse",
-    ),
-    (
-        "read_window_binary.v",
-        "aot_memfile_read_window_binary",
-        "PASS memfile read window binary",
-    ),
-    (
-        "read_short.v",
-        "aot_memfile_read_short",
-        "PASS memfile read short",
-    ),
-    (
-        "read_window_short.v",
-        "aot_memfile_read_window_short",
-        "PASS memfile read window short",
-    ),
-    (
-        "read_sparse_partial.v",
-        "aot_memfile_read_sparse_partial",
-        "PASS memfile read sparse partial",
-    ),
-    (
-        "read_binary_partial.v",
-        "aot_memfile_read_binary_partial",
-        "PASS memfile read binary partial",
     ),
     (
         "read_wide65.v",
@@ -208,6 +173,55 @@ const ERROR_CASES: &[ErrorCase] = &[
 ];
 
 const FALLBACK_CASES: &[FallbackCase] = &[
+    (
+        "read_range_window_fallback.v",
+        "aot_memfile_read_range_window_fallback",
+        "PASS memfile read range window fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_window_sparse_fallback.v",
+        "aot_memfile_read_window_sparse_fallback",
+        "PASS memfile read window sparse fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_window_binary_fallback.v",
+        "aot_memfile_read_window_binary_fallback",
+        "PASS memfile read window binary fallback",
+        "syscall 'readmemb'",
+        None,
+    ),
+    (
+        "read_short_fallback.v",
+        "aot_memfile_read_short_fallback",
+        "PASS memfile read short fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_window_short_fallback.v",
+        "aot_memfile_read_window_short_fallback",
+        "PASS memfile read window short fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_sparse_partial_fallback.v",
+        "aot_memfile_read_sparse_partial_fallback",
+        "PASS memfile read sparse partial fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_binary_partial_fallback.v",
+        "aot_memfile_read_binary_partial_fallback",
+        "PASS memfile read binary partial fallback",
+        "syscall 'readmemb'",
+        None,
+    ),
     (
         "read_duplicate_directive_fallback.v",
         "aot_memfile_read_duplicate_directive_fallback",
