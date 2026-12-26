@@ -3,9 +3,10 @@
 //! A supported call is the first statement of an initial process and loads
 //! known, correctly sized radix digits into one otherwise single-driven memory.
 //! Two-argument calls cover the full memory; four-argument calls cover a
-//! literal in-bounds range. Both require unique complete window coverage,
-//! optionally located by `@` directives. Other processes, continuous
-//! assignments, functions, and sensitivities must not reference that memory.
+//! literal in-bounds range. Both require nonempty unique in-window words,
+//! optionally located by `@` directives; unwritten words keep their initial
+//! state. Other processes, continuous assignments, functions, and sensitivities
+//! must not reference that memory.
 //! The call becomes ordered literal word assignments. Unsupported calls remain
 //! for capability checking and interpreter fallback. Embedded words make file
 //! contents part of the generated source and therefore of the AOT cache key.
@@ -406,7 +407,6 @@ fn parse_window_words(
     if start > finish || finish >= depth {
         return None;
     }
-    let count = finish.checked_sub(start)?.checked_add(1)?;
     let mut address = start;
     let mut seen = BTreeSet::new();
     let mut words = Vec::new();
@@ -428,7 +428,7 @@ fn parse_window_words(
         });
         address = address.checked_add(1)?;
     }
-    if u64::try_from(words.len()).ok()? != count {
+    if words.is_empty() {
         return None;
     }
     Some(words)
