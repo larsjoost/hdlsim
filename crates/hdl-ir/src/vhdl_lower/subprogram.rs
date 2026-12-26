@@ -89,6 +89,7 @@ impl<'a> Lower<'a> {
             args: (0..nargs)
                 .map(|i| (format!("a{i}"), 32, String::new()))
                 .collect(),
+            formal_enums: Vec::new(),
             arg_real_ranges: Vec::new(),
             local_real_ranges: Vec::new(),
             defaults: Vec::new(),
@@ -122,6 +123,7 @@ impl<'a> Lower<'a> {
             defaults: Vec::new(),
             modes: Vec::new(),
             classes: Vec::new(),
+            formal_enums: Vec::new(),
             ret_width: 32,
             ret_ty: String::new(),
         };
@@ -164,6 +166,7 @@ impl<'a> Lower<'a> {
             .map(|tm| self.text(tm).to_ascii_lowercase())
             .unwrap_or_default();
         let default_v = self.iface_default(&pk, w);
+        let formal_enum = self.mark_is_enum(tmark.as_ref());
         for n in names {
             fp.param_w.insert(n.to_ascii_lowercase(), w);
             if let Some(tm) = &tmark {
@@ -176,10 +179,30 @@ impl<'a> Lower<'a> {
             fp.arg_shapes
                 .push((n.clone(), tmark.clone(), constraint.clone()));
             fp.args.push((n, w, ty.clone()));
+            if formal_enum {
+                fp.formal_enums.push(fp.args.len() - 1);
+            }
             fp.defaults.push(default_v.clone());
             fp.modes.push(mode);
             fp.classes.push(class);
         }
+    }
+
+    /// Whether the type mark resolves to an enumeration type: the literal
+    /// positions ride the frame slot as plain bits of the slot width (see
+    /// `FuncIr::formal_enums`), unlike an aggregate mark whose slot the
+    /// body may address field-wise.
+    fn mark_is_enum(&self, tmark: Option<&SyntaxNode>) -> bool {
+        let Some(tm) = tmark else {
+            return false;
+        };
+        let tn = self
+            .text(tm)
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        matches!(self.types.get(&tn), Some(TypeInfo::Enum(_)))
     }
 
     /// Lower a subprogram's declarative part: pre-register nested
@@ -360,6 +383,7 @@ impl<'a> Lower<'a> {
             defaults,
             modes,
             classes,
+            formal_enums,
             ret_width,
             ret_ty,
             ..
@@ -403,6 +427,7 @@ impl<'a> Lower<'a> {
             ret_width: ret_width.max(1),
             ret_ty,
             args,
+            formal_enums,
             arg_real_ranges,
             local_real_ranges,
             defaults,
@@ -546,6 +571,8 @@ struct FormalParams {
     /// `constant` keyword before the colon; `constant`/`variable` default
     /// by mode when unmarked
     classes: Vec<FormalClass>,
+    /// Indices into `args` of enum-typed formals (see `FuncIr::formal_enums`)
+    formal_enums: Vec<usize>,
     /// return width, resolved after the formal loop
     ret_width: usize,
     /// return type mark (lowercased), empty when the subprogram has none

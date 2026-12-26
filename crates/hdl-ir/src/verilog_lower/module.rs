@@ -537,6 +537,7 @@ impl<'a> Lower<'a> {
                     ret_width: m.ret_width,
                     ret_ty: String::new(),
                     args: m.args.clone(),
+                    formal_enums: Vec::new(),
                     arg_real_ranges: Vec::new(),
                     local_real_ranges: Vec::new(),
                     defaults: m.defaults.clone(),

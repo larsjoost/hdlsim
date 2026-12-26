@@ -47,6 +47,18 @@ const PASS_CASES: &[(&str, &str)] = &[
         "PASS const func control selected partial",
     ),
     ("case.v", "PASS const func case"),
+    // A case-choice literal narrower than the case expression is now
+    // accepted on value fit (the old rule required equal widths), so the
+    // former choice-width fallback fixtures demonstrate AOT acceptance;
+    // the value-overflow side stays a fallback (FALLBACK_CASES).
+    (
+        "case_choice_width_fallback.v",
+        "PASS const func case choice width fallback",
+    ),
+    (
+        "case_choice_width_runtime_fallback.v",
+        "PASS const func case choice width runtime fallback",
+    ),
     ("case_local.v", "PASS const func case local"),
     ("case_runtime.v", "PASS const func case runtime"),
     (
@@ -220,16 +232,14 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func wide unknown fallback",
     ),
     (
-        "case_choice_width_fallback.v",
-        "PASS const func case choice width fallback",
+        // A choice literal whose VALUE overflows the case expression
+        // width never value-fits — the boundary the value-fit rule keeps.
+        "case_choice_value_overflow_fallback.v",
+        "PASS const func case choice value overflow fallback",
     ),
     (
         "case_uninit_runtime_fallback.v",
         "PASS const func case uninit runtime fallback",
-    ),
-    (
-        "case_choice_width_runtime_fallback.v",
-        "PASS const func case choice width runtime fallback",
     ),
     (
         "case_matching_fallback.v",

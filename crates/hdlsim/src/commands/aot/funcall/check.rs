@@ -32,7 +32,9 @@ pub(in super::super) fn supported_function(flat: &Flat, index: usize) -> bool {
     let Some(f) = flat.functions.get(index) else {
         return false;
     };
-    supported_signature(f) && supported_body(Some((flat, index)), &f.body, f)
+    let sig = supported_signature(f);
+    let body = supported_body(Some((flat, index)), &f.body, f);
+    sig && body
 }
 
 fn supported_leaf_function(f: &FlatFunc) -> bool {
@@ -73,10 +75,15 @@ fn slots_typed_ok(f: &FlatFunc) -> bool {
     {
         return false;
     }
-    f.formal_types
-        .iter()
-        .enumerate()
-        .all(|(i, t)| formal_type_ok(t, f.slots.get(i + 1).copied().unwrap_or(0)))
+    f.formal_types.iter().enumerate().all(|(i, t)| {
+        let width = f.slots.get(i + 1).copied().unwrap_or(0);
+        if f.formal_enums.contains(&i) {
+            // An enum formal rides its slot as plain literal-position
+            // bits — the same storage as the integer-family scalars.
+            return width > 0;
+        }
+        formal_type_ok(t, width)
+    })
 }
 
 /// Integer-family scalar type marks: width comes from the slot, storage
@@ -133,9 +140,52 @@ fn body_ok(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &FlatFunc, written: &mu
             rhs,
             nba: false,
         } => assign_ok(flat, lhs, rhs, f, written),
+        // A bounded for-loop: the init and step statements re-enter the
+        // same tracking (the loop variable is a plain local slot), the
+        // condition reads only written slots. Break/next stay outside the
+        // subset (the `_` arm rejects them).
+        Stmt::For {
+            init,
+            cond,
+            step,
+            body,
+        } => {
+            body_ok(flat, init, f, written)
+                && expr_ok(flat, cond, f, written)
+                && body_ok(flat, step, f, written)
+                && body_ok(flat, body, f, written)
+        }
         Stmt::Return(e) => expr_ok(flat, e, f, written),
+        // A function-body `assert` (lowered to SysCall("assert")):
+        // [cond, message?, severity?], mirroring the interpreter's
+        // `latch_fn_report` and `emit_assert`. Severity failure aborts
+        // with a bare `return;` in the generated code — that form cannot
+        // exist inside a `-> ty` function method, so failure-severity
+        // (and non-constant severity) asserts stay out of the subset.
+        Stmt::SysCall { name, args, .. } if name == "assert" => assert_ok(flat, args, f, written),
         _ => false,
     }
+}
+
+/// Check a function-body assert: condition and optional message
+/// generable, optional severity a constant other than `failure` (the
+/// default severity is `error`, which prints and continues in both
+/// backends).
+fn assert_ok(flat: Option<(&Flat, usize)>, args: &[Expr], f: &FlatFunc, written: &[bool]) -> bool {
+    let Some(cond) = args.first() else {
+        return false;
+    };
+    expr_ok(flat, cond, f, written)
+        && args
+            .get(1)
+            .map(|msg| expr_ok(flat, msg, f, written))
+            .unwrap_or(true)
+        && match args.get(2) {
+            None => true,
+            Some(sev) => super::super::expr::lit_string(sev)
+                .map(|s| !s.eq_ignore_ascii_case("failure"))
+                .unwrap_or(false),
+        }
 }
 
 fn assign_ok(
@@ -222,7 +272,17 @@ fn case_choices_ok(items: &[(Vec<Expr>, Stmt)], width: usize) -> bool {
                 let Expr::Lit(value) = choice else {
                     return false;
                 };
-                value.is_known() && !value.real && value.width() == width
+                value.is_known()
+                    && !value.real
+                    && value.width() <= 64
+                    // The interpreter's case match resizes both sides to
+                    // the max width and compares, so a choice matches iff
+                    // its value equals the selector's — width equality is
+                    // not required. Enum choices lower as 32-bit position
+                    // literals against narrower slots.
+                    && value
+                        .to_u64()
+                        .is_some_and(|val| width >= 64 || val < (1u64 << width))
             })
     })
 }
@@ -298,7 +358,17 @@ fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[b
                 && expr_ok(flat, msb, f, written)
                 && expr_ok(flat, lsb, f, written)
         }
-        Expr::Call { name, args, shapes } => call_ok(flat, f, name, args, shapes, written),
+        Expr::Call { name, args, shapes } => {
+            // The builtin `ieee.math_real` transcendentals (`$mathreal::`
+            // rewrite — a bodied user overload shadows the rewrite, so the
+            // node is always the builtin): no shapes, no frame writes,
+            // operands decode at codegen like the interpreter's
+            // `operand_f64_flagged`.
+            if super::super::real::mathreal_op(name, args.len()).is_some() {
+                return shapes.is_empty() && args.iter().all(|a| expr_ok(flat, a, f, written));
+            }
+            call_ok(flat, f, name, args, shapes, written)
+        }
         _ => false,
     }
 }
@@ -314,13 +384,21 @@ fn call_ok(
     let Some((flat, caller_index)) = flat else {
         return false;
     };
-    if !shapes.is_empty() {
-        return false;
-    }
     let Some(callee) = find_callee(flat, name, args.len(), caller_index) else {
         return false;
     };
     let f = &flat.functions[callee];
+    // A shape bind is observable only through the callee's hidden dim
+    // slots (`'length`/`'range` reads through the formal, seeded from the
+    // bind at call time) — a scalar formal has none, so its bind is inert
+    // IR the AOT never emits. A bind on a shape-observing formal stays
+    // unsupported: the dim slots are outside the AOT slot model.
+    if shapes
+        .iter()
+        .any(|b| f.hidden.iter().any(|h| h.formal == b.formal))
+    {
+        return false;
+    }
     args.iter().enumerate().all(|(index, arg)| {
         let Some(formal_width) = f.slots.get(index + 1).copied() else {
             return false;
@@ -355,6 +433,7 @@ fn same_function(a: &FlatFunc, b: &FlatFunc) -> bool {
         && a.ret_width == b.ret_width
         && a.ret_ty == b.ret_ty
         && a.formal_types == b.formal_types
+        && a.formal_enums == b.formal_enums
         && a.slots == b.slots
         && a.defaults == b.defaults
         && a.modes == b.modes
@@ -471,7 +550,13 @@ pub(super) fn check_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), S
     for (i, arg) in args.iter().enumerate() {
         let formal_width = f.slots[i + 1];
         let arg_width = super::super::expr::expr_width(flat, arg);
-        if arg_width == 0 || arg_width > formal_width || formal_width > 128 {
+        // A known literal whose value fits the formal's mask needs no
+        // width fit: masking is then a no-op, matching the interpreter's
+        // value-based binding (enum literals lower as 32-bit position
+        // constants against narrower enum formals).
+        let value_fits = matches!(arg, Expr::Lit(v) if v.is_known() && v.width() <= 64
+            && v.to_u64().is_some_and(|val| formal_width >= 64 || val < (1u64 << formal_width)));
+        if arg_width == 0 || (arg_width > formal_width && !value_fits) || formal_width > 128 {
             return Err(format!(
                 "unsupported expr: function '{}' arg {i} width",
                 display_name(name)

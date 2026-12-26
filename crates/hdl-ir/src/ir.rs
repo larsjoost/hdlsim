@@ -379,6 +379,14 @@ pub struct FuncIr {
     /// `unsigned`, `std_ulogic_vector`, all w1) are told apart only by this,
     /// and picking wrong one makes the delegating bodies recurse forever.
     pub args: Vec<(String, usize, String)>,
+    /// Indices (into `args`) of formals whose type mark is an enumeration.
+    /// An enum formal's frame slot is plain bits of the slot width (the
+    /// literal positions), so the AOT function subset can treat it like an
+    /// integer-family scalar — but `formal_types` alone cannot tell an
+    /// enum mark from an aggregate mark (a record), whose slot the body
+    /// may splice field-wise. Empty when no formal is enum-typed.
+    #[serde(default)]
+    pub formal_enums: Vec<usize>,
     /// Per-formal mode, parallel to `args`. Functions are always `In`;
     /// Verilog tasks record no directions today and stay `In`.
     pub modes: Vec<ArgMode>,

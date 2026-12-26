@@ -51,6 +51,7 @@ impl<'a> Lower<'a> {
             modes: vec![ArgMode::In; args.len()],
             classes: vec![FormalClass::Constant; args.len()],
             args,
+            formal_enums: Vec::new(),
             arg_real_ranges: Vec::new(),
             local_real_ranges: Vec::new(),
             defaults: Vec::new(),

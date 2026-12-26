@@ -35,6 +35,7 @@ fn func(name: &str, arity: usize, body: Stmt) -> FlatFunc {
         arity,
         slots: vec![32; arity],
         formal_types: vec![String::new(); arity],
+        formal_enums: Vec::new(),
         arg_real_ranges: vec![Vec::new(); arity],
         local_real_ranges: Vec::new(),
         local_kinds: Vec::new(),

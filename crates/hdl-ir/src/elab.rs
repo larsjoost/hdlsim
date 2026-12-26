@@ -134,6 +134,8 @@ pub struct FlatFunc {
     pub slots: Vec<usize>,
     /// Lowercase declared type name per formal (`""` = unknown). Same-width unconstrained overloads (`signed` vs `unsigned` vs `std_ulogic_vector`, all w1) are distinguished by this at dispatch — widths alone cannot separate them, and a wrong pick lets the delegating overload bodies recurse to the depth guard.
     pub formal_types: Vec<String>,
+    /// Indices (into `formal_types`) of enum-typed formals, carried from `FuncIr::formal_enums`: an enum formal's slot is plain literal-position bits, which the AOT function subset needs to distinguish from an aggregate (record) formal.
+    pub formal_enums: Vec<usize>,
     /// Per-formal real-field bit ranges for record formals whose fields include IEEE-754 reals (parallel to the formals, empty elsewhere), carried from `FuncIr::arg_real_ranges`: frame slots have no type registry, so the simulator decodes those slices as IEEE-754.
     pub arg_real_ranges: Vec<Vec<(u32, u32)>>,
     /// Real-field bit ranges of record-typed local variables: (slot id, ranges), carried from `FuncIr::local_real_ranges` — a field write splices raw bits into the slot, so the runtime decodes those slices as IEEE-754 on read.

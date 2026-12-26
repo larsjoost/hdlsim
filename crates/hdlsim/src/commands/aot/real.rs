@@ -224,6 +224,43 @@ pub(super) fn check_real_expr(flat: &Flat, e: &Expr) -> Option<Result<(), String
     }
 }
 
+/// The `$mathreal::` ops the AOT emits natively, mirroring
+/// `hdl_ir::math_real_call`'s table: (op, Rust f64 method). `arctan` is
+/// arity-polymorphic — the one-arg form is the quadrant-fixed
+/// `atan2(y, 1.0)`.
+const MATHREAL_OPS: &[(&str, &str)] = &[
+    ("sqrt", "sqrt"),
+    ("log", "ln"),
+    ("log2", "log2"),
+    ("log10", "log10"),
+    ("exp", "exp"),
+    ("sin", "sin"),
+    ("cos", "cos"),
+    ("tan", "tan"),
+    ("arcsin", "asin"),
+    ("arccos", "acos"),
+    ("arctanh", "atanh"),
+    ("floor", "floor"),
+    ("ceil", "ceil"),
+    ("round", "round"),
+    ("trunc", "trunc"),
+];
+
+/// Resolve a `$mathreal::` call name to its Rust f64 method, or `None`
+/// when the op/arity is outside the builtin table (the check stage
+/// rejects those, so codegen never sees one).
+pub(super) fn mathreal_op(name: &str, nargs: usize) -> Option<&'static str> {
+    let op = name.strip_prefix(hdl_ir::internal_names::NS_MATHREAL)?;
+    if op == "arctan" {
+        return (1..=2).contains(&nargs).then_some("atan2");
+    }
+    MATHREAL_OPS
+        .iter()
+        .find(|(o, _)| *o == op)
+        .filter(|_| nargs == 1)
+        .map(|(_, method)| *method)
+}
+
 impl Codegen<'_> {
     /// Whether `e` is real-typed, in function-body context or out.
     /// Function bodies classify over the function's own slot typing (see
@@ -267,10 +304,14 @@ impl Codegen<'_> {
                 format!("f64::from_bits(({code}) as u64)")
             }
             Expr::Call { name, args, .. } if self.expr_is_real(e) => {
-                // The callee method returns the raw ret-slot bits (the
-                // real return codegen stores `to_bits()`); decode here
+                // The builtin transcendentals emit the native f64 op; a
+                // user call returns the raw ret-slot bits (the real
+                // return codegen stores `to_bits()`), decoded here
                 // instead of re-entering gen_expr, which would cycle back
                 // through the real intercept on this same call.
+                if let Some(method) = mathreal_op(name, args.len()) {
+                    return self.gen_mathreal(method, args);
+                }
                 let bits = self.gen_user_call(name, args);
                 format!("f64::from_bits(({bits}) as u64)")
             }
@@ -292,6 +333,22 @@ impl Codegen<'_> {
                 self.gen_int_to_f64(&code, width)
             }
         }
+    }
+
+    /// Emit a `$mathreal::` call as the native f64 op. Operands decode
+    /// through `gen_operand_f64` — the interpreter's `operand_f64_flagged`
+    /// parity — and the result stays unflushed: `math_real_call` does not
+    /// FTZ, so neither does this. Out-of-domain results (sqrt of a
+    /// negative) surface as NaN where the interpreter folds to X — the
+    /// 2-state model's edge semantics.
+    pub(super) fn gen_mathreal(&self, method: &str, args: &[Expr]) -> String {
+        let mut vals = args.iter().map(|a| self.gen_operand_f64(a));
+        let first = vals.next().unwrap_or_else(|| "0.0_f64".to_string());
+        if method == "atan2" && args.len() == 2 {
+            let second = vals.next().unwrap_or_else(|| "1.0_f64".to_string());
+            return format!("({first}).atan2({second})");
+        }
+        format!("({first}).{method}()")
     }
 
     /// Convert an integer expression to f64, decoding as signed at the
