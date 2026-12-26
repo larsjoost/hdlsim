@@ -44,6 +44,9 @@ pub fn normalize(flat: &Flat) -> Option<Flat> {
     if super::functions::normalize_flat(&mut out) {
         changed = true;
     }
+    if super::memfile_read::normalize_flat(&mut out, &drivers) {
+        changed = true;
+    }
     changed.then_some(out)
 }
 
