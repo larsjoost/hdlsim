@@ -3,12 +3,44 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+const PASS_CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "length.vhd",
+        "aot_attr_length",
+        "PASS runtime attr length",
+        "2 assertion(s) evaluated",
+    ),
+    (
+        "bounds.vhd",
+        "aot_attr_bounds",
+        "PASS runtime attr bounds",
+        "4 assertion(s) evaluated",
+    ),
+];
+
+const FALLBACK_CASES: &[(&str, &str, &str, &str, &str)] = &[
+    (
+        "direction_fallback.vhd",
+        "aot_attr_direction_fallback",
+        "PASS runtime attr direction fallback",
+        "1 assertion(s) evaluated",
+        "signal attribute 'left'",
+    ),
+    (
+        "nonzero_fallback.vhd",
+        "aot_attr_nonzero_fallback",
+        "PASS runtime attr nonzero fallback",
+        "1 assertion(s) evaluated",
+        "signal bound attribute on unproven vector",
+    ),
+];
+
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_signal_attrs")
         .join(file);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
-    command.arg("--no-cache").arg("run");
+    command.arg("--no-cache").arg("--no-color").arg("run");
     if aot {
         command.arg("--aot");
     }
@@ -27,6 +59,17 @@ fn text(output: &Output) -> String {
     )
 }
 
+fn transcript(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.starts_with("hdlsim:"))
+        .map(|line| {
+            line.find("[note]")
+                .map_or_else(|| line.to_string(), |index| line[index..].to_string())
+        })
+        .collect()
+}
+
 fn assert_passing(output: &Output, expected: &str) {
     let text = text(output);
     assert!(
@@ -36,31 +79,38 @@ fn assert_passing(output: &Output, expected: &str) {
 }
 
 #[test]
-fn runtime_vector_lengths_execute_through_aot() {
-    let interpreted = run_fixture("length.vhd", "aot_attr_length", false);
-    let compiled = run_fixture("length.vhd", "aot_attr_length", true);
-    assert_passing(&interpreted, "PASS runtime attr length");
-    assert_passing(&compiled, "PASS runtime attr length");
-    assert!(text(&interpreted).contains("2 assertion(s) evaluated"));
-    let stderr = String::from_utf8_lossy(&compiled.stderr);
-    assert!(
-        stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
-        "runtime vector lengths must execute through AOT\n{stderr}"
-    );
+fn runtime_vector_attributes_execute_through_aot() {
+    for &(file, top, expected, assertions) in PASS_CASES {
+        let interpreted = run_fixture(file, top, false);
+        let compiled = run_fixture(file, top, true);
+        assert_passing(&interpreted, expected);
+        assert_passing(&compiled, expected);
+        assert!(text(&interpreted).contains(assertions), "{file}");
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+        let stderr = String::from_utf8_lossy(&compiled.stderr);
+        assert!(
+            stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
+            "runtime vector attributes must execute through AOT\n{stderr}"
+        );
+    }
 }
 
 #[test]
 fn unsupported_runtime_attributes_use_interpreter_fallback() {
-    let interpreted = run_fixture("bound_fallback.vhd", "aot_attr_bound_fallback", false);
-    let compiled = run_fixture("bound_fallback.vhd", "aot_attr_bound_fallback", true);
-    assert_passing(&interpreted, "PASS runtime attr bound fallback");
-    assert_passing(&compiled, "PASS runtime attr bound fallback");
-    assert!(text(&interpreted).contains("1 assertion(s) evaluated"));
-    let stderr = String::from_utf8_lossy(&compiled.stderr);
-    assert!(
-        stderr.contains("signal attribute 'high'")
-            && stderr.contains("falling back to interpreter")
-            && !stderr.contains("AOT run"),
-        "unsupported runtime attributes must fall back explicitly\n{stderr}"
-    );
+    for &(file, top, expected, assertions, diagnostic) in FALLBACK_CASES {
+        let interpreted = run_fixture(file, top, false);
+        let compiled = run_fixture(file, top, true);
+        assert_passing(&interpreted, expected);
+        assert_passing(&compiled, expected);
+        assert!(text(&interpreted).contains(assertions), "{file}");
+        assert!(text(&compiled).contains(assertions), "{file}");
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+        let stderr = String::from_utf8_lossy(&compiled.stderr);
+        assert!(
+            stderr.contains(diagnostic)
+                && stderr.contains("falling back to interpreter")
+                && !stderr.contains("AOT run"),
+            "unsupported runtime attributes must fall back explicitly\n{stderr}"
+        );
+    }
 }
