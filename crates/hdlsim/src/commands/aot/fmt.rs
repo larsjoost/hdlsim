@@ -86,7 +86,7 @@ fn format_spec(spec: char) -> Result<FormatPart, String> {
         'c' => FormatArg::Char,
         's' => FormatArg::String,
         't' => FormatArg::Time,
-        'f' | 'e' | 'g' => FormatArg::Float(spec),
+        'e'..='g' => FormatArg::Float(spec),
         'm' | 'v' => {
             return Err(format!("display format '%{spec}'"));
         }
