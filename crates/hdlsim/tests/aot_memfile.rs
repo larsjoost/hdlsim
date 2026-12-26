@@ -27,6 +27,9 @@ const INPUT_FILES: &[(&str, &str)] = &[
     ("window_oob.txt", "@0 11 @1 22 @2 33 "),
     ("window_short.txt", "@1 34 "),
     ("window_extra.txt", "22 33 44 "),
+    ("sparse_partial.txt", "@2 34 "),
+    ("binary_partial.txt", "00010010 "),
+    ("empty_read.txt", ""),
     ("duplicate.txt", "@0 12 @0 34 "),
     ("oob.txt", "@2 12 "),
     ("bad_directive.txt", "@x 12 34 "),
@@ -86,6 +89,26 @@ const READ_CASES: &[(&str, &str, &str)] = &[
         "read_window_binary.v",
         "aot_memfile_read_window_binary",
         "PASS memfile read window binary",
+    ),
+    (
+        "read_short.v",
+        "aot_memfile_read_short",
+        "PASS memfile read short",
+    ),
+    (
+        "read_window_short.v",
+        "aot_memfile_read_window_short",
+        "PASS memfile read window short",
+    ),
+    (
+        "read_sparse_partial.v",
+        "aot_memfile_read_sparse_partial",
+        "PASS memfile read sparse partial",
+    ),
+    (
+        "read_binary_partial.v",
+        "aot_memfile_read_binary_partial",
+        "PASS memfile read binary partial",
     ),
     (
         "read_wide65.v",
@@ -214,13 +237,6 @@ const FALLBACK_CASES: &[FallbackCase] = &[
         None,
     ),
     (
-        "read_window_short_fallback.v",
-        "aot_memfile_read_window_short_fallback",
-        "PASS memfile read window short fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
         "read_window_bad_directive_fallback.v",
         "aot_memfile_read_window_bad_directive_fallback",
         "PASS memfile read window bad directive fallback",
@@ -270,9 +286,9 @@ const FALLBACK_CASES: &[FallbackCase] = &[
         None,
     ),
     (
-        "read_short_fallback.v",
-        "aot_memfile_read_short_fallback",
-        "PASS memfile read short fallback",
+        "read_empty_fallback.v",
+        "aot_memfile_read_empty_fallback",
+        "PASS memfile read empty fallback",
         "syscall 'readmemh'",
         None,
     ),
