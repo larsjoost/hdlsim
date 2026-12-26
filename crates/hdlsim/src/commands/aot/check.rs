@@ -287,8 +287,8 @@ fn check_unexpr(flat: &Flat, op: UnOp, e: &Expr) -> Result<(), String> {
         if width == 0 {
             return Err("wide abs".into());
         }
-        if !expr_signed(flat, e) {
-            return Err("abs operand not provably signed".into());
+        if super::expr::const_eval(e).is_some() {
+            return Err("inexact constant abs".into());
         }
     }
     Ok(())

@@ -3,16 +3,10 @@ use std::process::{Command, Output};
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
     (
-        "abs_unsigned.vhd",
-        "abs_unsigned",
-        "PASS abs unsigned fallback",
-        "abs operand not provably signed",
-    ),
-    (
-        "abs_wide_unsigned.vhd",
-        "abs_wide_unsigned",
-        "PASS abs wide unsigned fallback",
-        "abs operand not provably signed",
+        "abs_constant_unsigned.vhd",
+        "abs_constant_unsigned",
+        "PASS abs constant unsigned fallback",
+        "inexact constant abs",
     ),
     (
         "abs_constant.vhd",
@@ -135,6 +129,42 @@ fn real_abs_matches_interpreter_through_aot() {
             && !compiled_err.contains("falling back to interpreter"),
         "real abs must execute through AOT\n{compiled_out}{compiled_err}"
     );
+}
+
+#[test]
+fn unsigned_abs_matches_interpreter_through_aot() {
+    for (file, top, expected) in [
+        ("abs_unsigned.vhd", "abs_unsigned", "PASS abs unsigned"),
+        (
+            "abs_wide_unsigned.vhd",
+            "abs_wide_unsigned",
+            "PASS abs wide unsigned",
+        ),
+    ] {
+        let interpreted = run_fixture(file, top, false);
+        let compiled = run_fixture(file, top, true);
+        let (interpreted_out, interpreted_err) = text(&interpreted);
+        let (compiled_out, compiled_err) = text(&compiled);
+        assert!(
+            interpreted.status.success()
+                && interpreted_out.contains(expected)
+                && !interpreted_out.contains("FAIL")
+                && !interpreted_err.contains("FAIL"),
+            "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
+        );
+        assert!(
+            compiled.status.success()
+                && compiled_out.contains(expected)
+                && !compiled_out.contains("FAIL")
+                && !compiled_err.contains("assertion failed"),
+            "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
+        );
+        assert!(
+            compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "unsigned abs must execute through AOT\n{compiled_err}"
+        );
+    }
 }
 
 #[test]
