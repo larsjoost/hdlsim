@@ -16,6 +16,7 @@ enum IndexOp {
     Direct,
     Add,
     Sub,
+    LiteralSub,
 }
 
 struct IndexKey {
@@ -232,12 +233,11 @@ fn index_key(expr: &Expr) -> Option<IndexKey> {
                     }
                     _ => return None,
                 },
-                BinOp::Sub => {
-                    let Expr::Sig(slot) = l.as_ref() else {
-                        return None;
-                    };
-                    (IndexOp::Sub, *slot, r.as_ref())
-                }
+                BinOp::Sub => match (l.as_ref(), r.as_ref()) {
+                    (Expr::Sig(slot), literal) => (IndexOp::Sub, *slot, literal),
+                    (literal, Expr::Sig(slot)) => (IndexOp::LiteralSub, *slot, literal),
+                    _ => return None,
+                },
                 _ => return None,
             };
             let (literal, literal_width) = literal_key(literal_expr)?;
