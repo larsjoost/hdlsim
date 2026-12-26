@@ -15,6 +15,38 @@ type FallbackCase = (
     Option<Image>,
 );
 
+const INPUT_FILES: &[(&str, &str)] = &[
+    ("read.txt", "12 34 "),
+    ("read_binary.txt", "00010010 00110100 "),
+    ("directive.txt", "@0\n12 34 "),
+    ("unknown_read.txt", "xx 34 "),
+    ("sign.txt", "+1 34 "),
+    ("short.txt", "12 "),
+    ("second.txt", "56 78 "),
+    ("wide65.txt", "1_0000_0000_0000_0001 "),
+    ("wide128.txt", "8000_0000_0000_0000_0000_0000_0000_0001 "),
+    ("fit.txt", "20 "),
+];
+
+const READ_CASES: &[(&str, &str, &str)] = &[
+    ("read.v", "aot_memfile_read", "PASS memfile read"),
+    (
+        "read_binary.v",
+        "aot_memfile_read_binary",
+        "PASS memfile read binary",
+    ),
+    (
+        "read_wide65.v",
+        "aot_memfile_read_wide65",
+        "PASS memfile read wide65",
+    ),
+    (
+        "read_wide128.v",
+        "aot_memfile_read_wide128",
+        "PASS memfile read wide128",
+    ),
+];
+
 const IMAGE_CASES: &[ImageCase] = &[
     (
         "write.v",
@@ -102,9 +134,72 @@ const ERROR_CASES: &[ErrorCase] = &[
 
 const FALLBACK_CASES: &[FallbackCase] = &[
     (
-        "read_fallback.v",
-        "aot_memfile_read_fallback",
-        "PASS memfile read fallback",
+        "read_range_fallback.v",
+        "aot_memfile_read_range_fallback",
+        "PASS memfile read range fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_directive_fallback.v",
+        "aot_memfile_read_directive_fallback",
+        "PASS memfile read directive fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_unknown_fallback.v",
+        "aot_memfile_read_unknown_fallback",
+        "PASS memfile read unknown fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_sign_fallback.v",
+        "aot_memfile_read_sign_fallback",
+        "PASS memfile read sign fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_short_fallback.v",
+        "aot_memfile_read_short_fallback",
+        "PASS memfile read short fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_multidriver_fallback.v",
+        "aot_memfile_read_multidriver_fallback",
+        "PASS memfile read multidriver fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_observer_fallback.v",
+        "aot_memfile_read_observer_fallback",
+        "PASS memfile read observer fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_continuous_fallback.v",
+        "aot_memfile_read_continuous_fallback",
+        "PASS memfile read continuous fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_repeated_fallback.v",
+        "aot_memfile_read_repeated_fallback",
+        "PASS memfile read repeated fallback",
+        "syscall 'readmemh'",
+        None,
+    ),
+    (
+        "read_fit_fallback.v",
+        "aot_memfile_read_fit_fallback",
+        "PASS memfile read fit fallback",
         "syscall 'readmemh'",
         None,
     ),
@@ -213,7 +308,7 @@ struct Run {
     dir: PathBuf,
 }
 
-fn run_fixture(file: &str, top: &str, aot: bool) -> Run {
+fn scratch_dir() -> PathBuf {
     let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
         "hdlsim_aot_memfile_{}_{}",
@@ -221,7 +316,14 @@ fn run_fixture(file: &str, top: &str, aot: bool) -> Run {
         unique
     ));
     std::fs::create_dir_all(&dir).expect("creates memory-file scratch dir");
-    std::fs::write(dir.join("read.txt"), "12 34 ").expect("writes readmem input");
+    dir
+}
+
+fn run_fixture(file: &str, top: &str, aot: bool) -> Run {
+    let dir = scratch_dir();
+    for &(name, contents) in INPUT_FILES {
+        std::fs::write(dir.join(name), contents).expect("writes memory-file input");
+    }
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_memfile")
         .join(file);
@@ -240,6 +342,23 @@ fn run_fixture(file: &str, top: &str, aot: bool) -> Run {
         .output()
         .expect("hdlsim runs");
     Run { output, dir }
+}
+
+fn run_cached_fixture(file: &str, top: &str, dir: &std::path::Path) -> Output {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_memfile")
+        .join(file);
+    Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+        .arg("--no-color")
+        .arg("--cache-dir")
+        .arg(dir.join("cache"))
+        .arg("run")
+        .arg("--aot")
+        .current_dir(dir)
+        .args(["--top", top, "--max-wall", "30s"])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs")
 }
 
 fn text(output: &Output) -> String {
@@ -263,15 +382,23 @@ fn image(run: &Run, name: &str) -> Vec<u8> {
 }
 
 fn assert_success(run: &Run, expected: &str) {
-    let text = text(&run.output);
+    assert_output_success(&run.output, expected);
+}
+
+fn assert_output_success(output: &Output, expected: &str) {
+    let text = text(output);
     assert!(
-        run.output.status.success() && text.contains(expected) && !text.contains("FAIL"),
+        output.status.success() && text.contains(expected) && !text.contains("FAIL"),
         "fixture failed\n{text}"
     );
 }
 
 fn assert_aot(run: &Run) {
-    let stderr = String::from_utf8_lossy(&run.output.stderr);
+    assert_aot_output(&run.output);
+}
+
+fn assert_aot_output(output: &Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
         "fixture must execute through AOT\n{stderr}"
@@ -350,4 +477,55 @@ fn unsupported_memory_file_forms_use_interpreter_fallback() {
             assert_eq!(image(&compiled, name), expected.as_bytes(), "{file}:{name}");
         }
     }
+}
+
+#[test]
+fn known_memory_reads_match_interpreter_through_aot() {
+    for &(file, top, pass) in READ_CASES {
+        let interpreted = run_fixture(file, top, false);
+        let compiled = run_fixture(file, top, true);
+        assert_success(&interpreted, pass);
+        assert_success(&compiled, pass);
+        assert_eq!(
+            transcript(&interpreted.output),
+            transcript(&compiled.output)
+        );
+        assert_aot(&compiled);
+    }
+}
+
+#[test]
+fn readmem_cache_tracks_input_contents() {
+    let file = "read_cache.v";
+    let top = "aot_memfile_read_cache";
+    let pass = "PASS memfile read cache";
+    let interpreted = run_fixture(file, top, false);
+    assert_success(&interpreted, pass);
+    let dir = scratch_dir();
+    std::fs::write(dir.join("read.txt"), "12 34 ").expect("writes initial readmem input");
+    let first = run_cached_fixture(file, top, &dir);
+    assert_output_success(&first, pass);
+    assert_aot_output(&first);
+    assert_eq!(transcript(&interpreted.output), transcript(&first));
+
+    std::fs::write(dir.join("read.txt"), "56 78 ").expect("writes changed readmem input");
+    let second = run_cached_fixture(file, top, &dir);
+    assert_output_success(&second, pass);
+    assert_aot_output(&second);
+    assert!(String::from_utf8_lossy(&second.stdout).contains("read_cache=56 78"));
+    let second_err = String::from_utf8_lossy(&second.stderr);
+    assert!(
+        second_err.contains("AOT codegen") && !second_err.contains("AOT cache hit"),
+        "changed input must regenerate the binary\n{second_err}"
+    );
+
+    let third = run_cached_fixture(file, top, &dir);
+    assert_output_success(&third, pass);
+    assert_aot_output(&third);
+    assert!(String::from_utf8_lossy(&third.stdout).contains("read_cache=56 78"));
+    let third_err = String::from_utf8_lossy(&third.stderr);
+    assert!(
+        third_err.contains("AOT cache hit"),
+        "unchanged input must reuse the binary\n{third_err}"
+    );
 }

@@ -42,6 +42,7 @@ mod matching;
 mod memfile;
 mod memfile_data;
 mod memfile_known;
+mod memfile_read;
 mod monitor;
 mod normalize;
 mod pca;

@@ -357,7 +357,7 @@ fn unknown_data() -> String {
     "memory file task unknown data".into()
 }
 
-fn walk_stmt<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
+pub(super) fn walk_stmt<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
     f(stmt);
     match stmt {
         Stmt::Spanned { inner, .. } => walk_stmt(inner, f),
