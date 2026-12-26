@@ -36,6 +36,11 @@ pub struct RunOptions {
     pub progress_sec: Option<f64>,
     pub no_cache: bool,
     pub cache_dir: Option<PathBuf>,
+    /// `--aot-check-only`: with `--aot`, stop after the AOT capability
+    /// check — print the verdict and exit, never generating a binary or
+    /// falling back to the interpreter simulation. The capability WARN
+    /// (with its cause) is the deliverable.
+    pub aot_check_only: bool,
     /// `--dump-maps`: wrap `hdlsim ir` output with lower-side diagnosis
     /// maps (per-module signal dims, per-entity signal maps, per-file
     /// object dims, cache provenance).
@@ -284,6 +289,10 @@ fn parse_cache_flag(a: &str, args: &[String], i: &mut usize, ro: &mut RunOptions
         }
         "--dump-consts" => {
             ro.dump_consts = true;
+            *i += 1;
+        }
+        "--aot-check-only" => {
+            ro.aot_check_only = true;
             *i += 1;
         }
         _ => return false,

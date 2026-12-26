@@ -14,6 +14,7 @@
 
 use super::super::real::{is_real_arith, is_real_compare, is_real_unop};
 use hdl_ir::elab::{Flat, FlatFunc};
+use hdl_ir::value::BinOp;
 use hdl_ir::{Expr, SigKind};
 
 /// Whether a function's slot holds an IEEE-754 real: slot 0 is the return
@@ -37,16 +38,52 @@ pub(super) fn slot_is_real(f: &FlatFunc, slot: usize) -> bool {
         .is_some_and(|k| *k == SigKind::Real)
 }
 
+/// Real-field bit ranges of an aggregate (record/array) slot: the formals
+/// carry them in `arg_real_ranges` (parallel, one inner entry per formal),
+/// the locals in `local_real_ranges` ((slot, ranges) pairs). The return
+/// slot has no recorded ranges — a record return travels whole and the
+/// call site's signal typing decodes its fields.
+fn slot_real_ranges(f: &FlatFunc, slot: usize) -> &[(u32, u32)] {
+    if slot > 0 && slot <= f.arity {
+        return f
+            .arg_real_ranges
+            .get(slot - 1)
+            .map(|rr| rr.as_slice())
+            .unwrap_or(&[]);
+    }
+    if slot > f.arity {
+        if let Some((_, ranges)) = f
+            .local_real_ranges
+            .iter()
+            .find(|(id, _)| *id as usize == slot)
+        {
+            return ranges.as_slice();
+        }
+    }
+    &[]
+}
+
+/// Whether a whole-slot or field select read of an aggregate slot lands
+/// on a recorded real field. `msb`/`lsb` must be constant and match a
+/// recorded (lo, hi) pair exactly — the only field shape the real
+/// codegen decodes.
+fn sel_is_real_field(f: &FlatFunc, slot: usize, msb: u32, lsb: u32) -> bool {
+    slot_real_ranges(f, slot)
+        .iter()
+        .any(|&(lo, hi)| lo == lsb && hi == msb)
+}
+
 /// Whether a function's return value is real-typed, resolving a call the
 /// way the body codegen will (`find_callee`: earlier functions or proven
 /// later leaves). `$mathreal` calls classify later, together with their
 /// codegen — classifying them here first would emit a `0` literal at the
 /// call site.
-fn call_is_real(ctx: Option<(&Flat, usize)>, name: &str, nargs: usize) -> bool {
+fn call_is_real(ctx: Option<(&Flat, usize)>, f: &FlatFunc, name: &str, args: &[Expr]) -> bool {
     let Some((flat, caller)) = ctx else {
         return false;
     };
-    super::lookup::find_callee(flat, name, nargs, caller)
+    let arg_real = |arg: &Expr| expr_is_real(ctx, f, arg);
+    super::lookup::find_callee(flat, name, args, &arg_real, caller)
         .and_then(|idx| flat.functions.get(idx))
         .is_some_and(|f| f.ret_ty == "real")
 }
@@ -59,6 +96,7 @@ pub(super) fn expr_is_real(ctx: Option<(&Flat, usize)>, f: &FlatFunc, e: &Expr) 
         Expr::Real(_) => true,
         Expr::Lit(v) => v.real,
         Expr::Sig(slot) => slot_is_real(f, *slot as usize),
+        Expr::Sel { e, msb, lsb } => expr_sel_is_real(f, e, msb, lsb),
         Expr::Signed(inner) | Expr::Stream { e: inner, .. } => expr_is_real(ctx, f, inner),
         Expr::Resize { e: inner, .. } => expr_is_real(ctx, f, inner),
         Expr::Bin { op, l, r } => {
@@ -74,10 +112,53 @@ pub(super) fn expr_is_real(ctx: Option<(&Flat, usize)>, f: &FlatFunc, e: &Expr) 
             // the rewrite (a bodied user overload shadows it), so a table
             // hit is always real. User calls resolve below.
             super::super::real::mathreal_op(name, args.len()).is_some()
-                || call_is_real(ctx, name, args.len())
+                || call_is_real(ctx, f, name, args)
         }
         _ => false,
     }
+}
+
+/// Slot of a base expression when it is a direct function-slot reference.
+fn slot_of(e: &Expr) -> usize {
+    match e {
+        Expr::Sig(slot) => *slot as usize,
+        _ => usize::MAX,
+    }
+}
+
+fn expr_const(e: &Expr) -> Option<u32> {
+    match e {
+        Expr::Lit(v) => v.to_u64().map(|x| x as u32),
+        Expr::Bin { op, l, r } => {
+            let (a, b) = (expr_const(l)?, expr_const(r)?);
+            match op {
+                BinOp::Add => a.checked_add(b),
+                BinOp::Sub => a.checked_sub(b),
+                BinOp::Mul => a.checked_mul(b),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Realness of a select whose base is a function slot: a whole-real
+/// slot select must lie inside the single 64-bit pattern range; an
+/// aggregate slot select must match a recorded real field exactly.
+/// Field reads of non-real (or unrecorded) ranges are bit extracts
+/// and classify integer.
+fn expr_sel_is_real(f: &FlatFunc, base: &Expr, msb: &Expr, lsb: &Expr) -> bool {
+    let slot = slot_of(base);
+    if slot == usize::MAX {
+        return false;
+    }
+    let (Some(m), Some(l)) = (expr_const(msb), expr_const(lsb)) else {
+        return false;
+    };
+    if slot_is_real(f, slot) {
+        return m >= l && m < 64 && (m - l + 1) == 64;
+    }
+    sel_is_real_field(f, slot, m, l)
 }
 
 /// Width of a real-typed function-body expression: 64 for the f64 bit

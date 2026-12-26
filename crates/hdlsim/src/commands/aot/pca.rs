@@ -145,8 +145,9 @@ fn exact_expr(flat: &Flat, e: &Expr) -> bool {
         | Expr::Prev(_)
         | Expr::ToString { .. } => false,
         Expr::Call { name, args, shapes } => {
+            let arg_real = |arg: &Expr| super::real::expr_is_real(flat, arg);
             shapes.is_empty()
-                && super::funcall::find_function(flat, name, args.len()).is_some()
+                && super::funcall::find_function(flat, name, args, &arg_real).is_some()
                 && args.iter().all(|arg| exact_expr(flat, arg))
         }
         Expr::Sig(sid) => non_real_signal(flat, *sid),

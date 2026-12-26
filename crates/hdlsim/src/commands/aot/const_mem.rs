@@ -438,27 +438,33 @@ impl Codegen<'_> {
     /// reads return X); AOT is 2-state so clamp to 0.
     pub(super) fn gen_idx(&self, e: &Expr, i: &Expr) -> String {
         let ty = self.ty;
-        if let Some(code) = self.gen_const_idx_sel(e, i, i) {
-            return code;
-        }
-        if let Expr::Sig(sid) = e {
-            if is_wide_const_mem(self.flat, *sid) {
-                return format!("0{ty}");
+        // Signal-storage paths key on flat.signals; a function-body slot
+        // id is a frame local, not a signal — skip them there (same
+        // guard as gen_sel; frame bit reads fall through to the
+        // expression-level shift below).
+        if self.func_slot_widths.is_none() {
+            if let Some(code) = self.gen_const_idx_sel(e, i, i) {
+                return code;
             }
-            if let Some(widx) = self.wide_index(*sid) {
-                if let Some(idx) = self.const_eval(i) {
-                    return format!("self.wide_read({widx}, {idx}, 1)");
+            if let Expr::Sig(sid) = e {
+                if is_wide_const_mem(self.flat, *sid) {
+                    return format!("0{ty}");
                 }
-            }
-            if let Some(field) = self.const_mem_field(*sid) {
-                let depth = self.flat.signals[*sid as usize].mem.unwrap_or(0);
-                let idx = self.gen_expr(i);
-                return format!(
-                    "(if ({idx}) < {depth}{ty} {{ self.{field}[({idx}) as usize] }} else {{ 0{ty} }})"
-                );
-            }
-            if is_rw_mem(self.flat, *sid) {
-                return self.gen_rw_mem_idx(*sid, i);
+                if let Some(widx) = self.wide_index(*sid) {
+                    if let Some(idx) = self.const_eval(i) {
+                        return format!("self.wide_read({widx}, {idx}, 1)");
+                    }
+                }
+                if let Some(field) = self.const_mem_field(*sid) {
+                    let depth = self.flat.signals[*sid as usize].mem.unwrap_or(0);
+                    let idx = self.gen_expr(i);
+                    return format!(
+                        "(if ({idx}) < {depth}{ty} {{ self.{field}[({idx}) as usize] }} else {{ 0{ty} }})"
+                    );
+                }
+                if is_rw_mem(self.flat, *sid) {
+                    return self.gen_rw_mem_idx(*sid, i);
+                }
             }
         }
         let inner = self.gen_expr(e);

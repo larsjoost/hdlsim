@@ -4,13 +4,17 @@
 //! table entries (`aot_real_func/tb\u{1f}scale#real`); a call may drop the
 //! `#<retty>` return-type specialization suffix, and the table carries
 //! both spec-stub and body views of the same function. Resolution is
-//! two-tier (exact arity, then defaulted formals) and requires a
-//! unique candidate per pass — genuine same-arity overloads stay
+//! two-tier (exact arity, then defaulted formals), filtered by the
+//! actuals' type profile — the interpreter's overload dispatch picks the
+//! candidate whose formal types match the actual types, so a real actual
+//! must not select the integer-formal same-arity overload — and requires
+//! a unique candidate per pass. Genuine same-profile overloads stay
 //! ambiguous and fall back to the interpreter.
 
 use hdl_ir::elab::{Flat, FlatFunc};
+use hdl_ir::Expr;
 
-use super::check::{supported_function, supported_leaf_function};
+use super::check::supported_function;
 
 /// The function-table match for a call name. The lowerer emits call names
 /// in the same unit-scoped form as the table entry they resolve to
@@ -27,8 +31,20 @@ use super::check::{supported_function, supported_leaf_function};
 /// the same designator and parameter/return profile (LRM 1076 §4.3), so
 /// an equal profile is the same subprogram. Distinct profiles stay
 /// ambiguous → interpreter.
+/// The designator a call can use for this entry: the unit-scoped name's
+/// last segment, `#`-stripped and case-folded. Call sites reference
+/// functions by bare designator, and the same subprogram reaches the
+/// table under different spellings — the declaring unit writes
+/// `CORDIC_GAIN`, while a per-package visibility view registers
+/// `cordic_gain#real` — so both the lookup filter and the duplicate
+/// reduction must see through the decoration to the resolved name.
+fn base_designator(name: &str) -> &str {
+    let last = name.rsplit('\u{1f}').next().unwrap_or(name);
+    last.split('#').next().unwrap_or(last)
+}
+
 fn same_function(a: &FlatFunc, b: &FlatFunc) -> bool {
-    a.name == b.name
+    base_designator(&a.name).eq_ignore_ascii_case(base_designator(&b.name))
         && a.arity == b.arity
         && a.ret_width == b.ret_width
         && a.ret_ty == b.ret_ty
@@ -61,72 +77,174 @@ fn defaults_fit(f: &FlatFunc, nargs: usize) -> bool {
             .is_some_and(|tail| tail.iter().all(|d| d.is_some()))
 }
 
+/// Whether the candidate's formal type profile accepts the actuals: a
+/// `real` formal needs a real-typed actual and vice versa. This is the
+/// AOT's slice of the interpreter's overload dispatch (`func_fits`
+/// compares the actual's type against the formal's); width fit is
+/// validated afterwards by the call-site arg checks.
+fn profile_fits(f: &FlatFunc, args: &[Expr], arg_real: &dyn Fn(&Expr) -> bool) -> bool {
+    args.iter().enumerate().all(|(i, arg)| {
+        let formal_real = f.formal_types.get(i).map(|t| t == "real").unwrap_or(false);
+        formal_real == arg_real(arg)
+    })
+}
+
 /// Two-tier name lookup mirroring the interpreter's resolution order:
 /// exact-arity matches first, then calls whose omitted trailing formals
 /// all carry interface defaults. Each name pass (full designator, then
-/// the `#`-stripped base) applies `eligible` — the caller's support gate
-/// (full support for process-level lookups, callee support in bodies).
+/// the `#`-stripped base) applies the type-profile filter and `eligible`
+/// — the caller's support gate (full support for process-level lookups,
+/// callee support in bodies).
 fn tiered_find(
     flat: &Flat,
     name: &str,
-    nargs: usize,
+    args: &[Expr],
+    arg_real: &dyn Fn(&Expr) -> bool,
     eligible: impl Fn(&Flat, usize, &FlatFunc) -> bool,
 ) -> Option<usize> {
+    let nargs = args.len();
     let full = name.to_ascii_lowercase();
     let base = full.split('#').next().unwrap_or(&full).to_string();
-    let names: [String; 2] = [full.clone(), base];
-    for lower in names {
-        let is_full = lower == full;
-        let matches: Vec<usize> = flat
-            .functions
-            .iter()
-            .enumerate()
-            .filter(|(idx, f)| {
-                let fname = if is_full {
-                    f.name.as_str()
-                } else {
-                    f.name.split('#').next().unwrap_or(&f.name)
-                };
-                fname.to_ascii_lowercase() == lower && eligible(flat, *idx, f)
-            })
-            .map(|(idx, _)| idx)
-            .collect();
-        let exact: Vec<usize> = matches
-            .iter()
-            .copied()
-            .filter(|&idx| flat.functions[idx].arity == nargs)
-            .collect();
-        if !exact.is_empty() {
-            return unique_function(exact, flat);
+    // Both sides normalize to the bare designator: a table entry is
+    // unit-scoped (`pkg/tb\u{1f}name#retty`), and a call name can carry
+    // the same scope (`arch\u{1f}name#retty`) when the callee is
+    // architecture-local — comparing either side un-stripped can never
+    // match across units.
+    let entry_base = |f: &FlatFunc| -> String { base_designator(&f.name).to_ascii_lowercase() };
+    let call_base = base.rsplit('\u{1f}').next().unwrap_or(&base).to_string();
+    let name_matches: Vec<usize> = flat
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.name.to_ascii_lowercase() == full || entry_base(f) == call_base)
+        .map(|(idx, _)| idx)
+        .collect();
+    // Only candidates that could serve this call in either tier: exact
+    // arity, or omitted trailing formals with defaults. The support gate
+    // (`eligible`) runs per candidate and records reject causes —
+    // running it on impossible arities would pollute the cause collector
+    // with rejects from functions the call could never resolve to.
+    let viable: Vec<usize> = name_matches
+        .iter()
+        .copied()
+        .filter(|&idx| {
+            let f = &flat.functions[idx];
+            f.arity == nargs || defaults_fit(f, nargs)
+        })
+        .collect();
+    // Candidate scans run with cause capture: a rejected candidate
+    // notes its own deep cause even though the call may resolve to a
+    // different, supported overload. If NO candidate survives (the call
+    // fails because its only viable callees are unsupported), the first
+    // captured note is the true deepest cause and is replayed.
+    let mut rejected_note = None;
+    let matches: Vec<usize> = viable
+        .into_iter()
+        .filter(|&idx| profile_fits(&flat.functions[idx], args, arg_real))
+        .filter(|&idx| {
+            let (ok, captured) =
+                super::reject::capture(|| eligible(flat, idx, &flat.functions[idx]));
+            if !ok {
+                if rejected_note.is_none() {
+                    rejected_note = captured;
+                }
+                return false;
+            }
+            true
+        })
+        .collect();
+    let resolved = resolve_tiers(flat, nargs, matches);
+    if resolved.is_none() {
+        if let Some(captured) = rejected_note {
+            super::reject::replay(captured);
         }
-        let defaulted: Vec<usize> = matches
-            .into_iter()
-            .filter(|&idx| defaults_fit(&flat.functions[idx], nargs))
-            .collect();
-        if !defaulted.is_empty() {
-            return unique_function(defaulted, flat);
-        }
+    }
+    resolved
+}
+
+/// Collapse the surviving candidates to one function: the exact-arity
+/// tier first, then the defaults-tolerant tier; each tier must reduce to
+/// a single function (duplicates collapse, distinct signatures are
+/// ambiguous).
+fn resolve_tiers(flat: &Flat, nargs: usize, matches: Vec<usize>) -> Option<usize> {
+    let exact: Vec<usize> = matches
+        .iter()
+        .copied()
+        .filter(|&idx| flat.functions[idx].arity == nargs)
+        .collect();
+    if !exact.is_empty() {
+        return unique_function(exact, flat);
+    }
+    let defaulted: Vec<usize> = matches
+        .into_iter()
+        .filter(|&idx| defaults_fit(&flat.functions[idx], nargs))
+        .collect();
+    if !defaulted.is_empty() {
+        return unique_function(defaulted, flat);
     }
     None
 }
 
-pub(in super::super) fn find_function(flat: &Flat, name: &str, arity: usize) -> Option<usize> {
-    tiered_find(flat, name, arity, |flat, idx, _| {
+#[allow(clippy::too_many_arguments)]
+pub(in super::super) fn find_function(
+    flat: &Flat,
+    name: &str,
+    args: &[Expr],
+    arg_real: &dyn Fn(&Expr) -> bool,
+) -> Option<usize> {
+    tiered_find(flat, name, args, arg_real, |flat, idx, _| {
         supported_function(flat, idx)
     })
 }
 
-pub(super) fn find_callee(flat: &Flat, name: &str, arity: usize, caller: usize) -> Option<usize> {
-    tiered_find(flat, name, arity, |flat, idx, f| {
-        callee_supported(flat, idx, f, caller)
+/// Resolution-only lookup: the two-tier name/profile resolution with a
+/// pass-through support gate. Used by passes that must know WHICH
+/// function a call resolves to without running (or memoizing) the
+/// capability check — e.g. the dynamic-width enforcement walk, whose
+/// verdict applies to a `Flat` the check will never see.
+pub(in super::super) fn resolve_call(
+    flat: &Flat,
+    name: &str,
+    args: &[Expr],
+    arg_real: &dyn Fn(&Expr) -> bool,
+) -> Option<usize> {
+    tiered_find(flat, name, args, arg_real, |_, _, _| true)
+}
+
+/// Frame-aware variant of [`resolve_call`] (a self-call resolves to the
+/// caller; no support walk runs).
+pub(super) fn resolve_callee(
+    flat: &Flat,
+    name: &str,
+    args: &[Expr],
+    arg_real: &dyn Fn(&Expr) -> bool,
+    caller: usize,
+) -> Option<usize> {
+    let _ = caller;
+    tiered_find(flat, name, args, arg_real, |_, _, _| true)
+}
+
+pub(super) fn find_callee(
+    flat: &Flat,
+    name: &str,
+    args: &[Expr],
+    arg_real: &dyn Fn(&Expr) -> bool,
+    caller: usize,
+) -> Option<usize> {
+    tiered_find(flat, name, args, arg_real, |flat, idx, _f| {
+        callee_supported(flat, idx, caller)
     })
 }
 
-fn callee_supported(flat: &Flat, index: usize, f: &FlatFunc, caller: usize) -> bool {
+fn callee_supported(flat: &Flat, index: usize, caller: usize) -> bool {
     if index < caller {
         supported_function(flat, index)
     } else {
-        supported_leaf_function(f)
+        // A forward call resolves through the same full check: the body
+        // walk's context is the callee's own frame, so earlier calls
+        // verify fully and later ones bottom out on the memo's
+        // in-progress marker (a recursion cycle is outside the subset).
+        index != caller && supported_function(flat, index)
     }
 }
 

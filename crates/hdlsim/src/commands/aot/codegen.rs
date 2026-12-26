@@ -4,6 +4,7 @@
 use super::assign::compute_schedule;
 use super::check::check_caps;
 use super::clockdetect::ClockInfo;
+use super::wait_edges::{compute_max_wait_edges, has_wait_iff_stmt};
 use hdl_ir::elab::Flat;
 use hdl_ir::{Edge, Expr, SigId, Stmt};
 use hdl_syntax::source::SourceDb;
@@ -19,7 +20,24 @@ pub fn generate(flat: &Flat, top_name: &str, db: &SourceDb) -> Result<String, St
         }
         None => flat,
     };
+    // Dynamic-width function locals resolve first: when every foldable
+    // width folds against declared defaults and every call site binds
+    // the referenced formals default-or-equal, the folded widths bake
+    // into `slots` on an owned rewrite the check and codegen then see;
+    // otherwise the original `Flat` (dynamic locals intact) proceeds
+    // and the functions fall back as out-of-subset.
+    let dyn_resolved;
+    let flat = match super::funcall::dynlocal::resolve_dyn_locals(flat) {
+        Some(f) => {
+            dyn_resolved = f;
+            &dyn_resolved
+        }
+        None => flat,
+    };
     check_caps(flat, db)?;
+    // The cause recorder and capability memo are valid for one immutable
+    // Flat: reset per pass (tests may run several passes on one thread).
+    super::funcall::reject::reset();
     let schedule = compute_schedule(flat)
         .ok_or_else(|| "continuous assign cycle or unclassifiable".to_string())?;
     let max_width =
@@ -51,80 +69,6 @@ pub fn generate(flat: &Flat, top_name: &str, db: &SourceDb) -> Result<String, St
 
 /// Compute the maximum number of edges in any single Wait statement
 /// across all processes. Used to size the fixed wait-edge array.
-fn compute_max_wait_edges(flat: &Flat) -> usize {
-    let mut max_edges = 1;
-    for proc in &flat.procs {
-        max_wait_edges_stmt(&proc.body, &mut max_edges);
-    }
-    max_edges
-}
-
-fn max_wait_edges_stmt(s: &Stmt, max_edges: &mut usize) {
-    match s {
-        Stmt::Spanned { inner, .. } => max_wait_edges_stmt(inner, max_edges),
-        Stmt::Block(ss) => {
-            for s in ss {
-                max_wait_edges_stmt(s, max_edges);
-            }
-        }
-        Stmt::If { then, els, .. } => {
-            max_wait_edges_stmt(then, max_edges);
-            if let Some(e) = els {
-                max_wait_edges_stmt(e, max_edges);
-            }
-        }
-        Stmt::Case { items, default, .. } => {
-            for (_, body) in items {
-                max_wait_edges_stmt(body, max_edges);
-            }
-            if let Some(d) = default {
-                max_wait_edges_stmt(d, max_edges);
-            }
-        }
-        Stmt::For {
-            init, step, body, ..
-        } => {
-            max_wait_edges_stmt(init, max_edges);
-            max_wait_edges_stmt(step, max_edges);
-            max_wait_edges_stmt(body, max_edges);
-        }
-        Stmt::Wait { sens, body } => {
-            *max_edges = (*max_edges).max(sens.len());
-            max_wait_edges_stmt(body, max_edges);
-        }
-        Stmt::WaitUntil { sens, .. } => {
-            *max_edges = (*max_edges).max(sens.len());
-        }
-        Stmt::Delay { stmt, .. } => max_wait_edges_stmt(stmt, max_edges),
-        Stmt::Repeat { body, .. } => max_wait_edges_stmt(body, max_edges),
-        _ => {}
-    }
-}
-
-fn has_wait_iff_stmt(s: &Stmt) -> bool {
-    match s {
-        Stmt::Spanned { inner, .. } => has_wait_iff_stmt(inner),
-        Stmt::Block(ss) => ss.iter().any(has_wait_iff_stmt),
-        Stmt::If { then, els, .. } => {
-            has_wait_iff_stmt(then) || els.as_deref().is_some_and(has_wait_iff_stmt)
-        }
-        Stmt::Case { items, default, .. } => {
-            items.iter().any(|(_, body)| has_wait_iff_stmt(body))
-                || default.as_deref().is_some_and(has_wait_iff_stmt)
-        }
-        Stmt::Delay { stmt, .. } => has_wait_iff_stmt(stmt),
-        Stmt::Wait { sens, body } => {
-            sens.iter().any(|e| e.iff.is_some()) || has_wait_iff_stmt(body)
-        }
-        Stmt::WaitUntil { sens, .. } => sens.iter().any(|e| e.iff.is_some()),
-        Stmt::Repeat { body, .. } => has_wait_iff_stmt(body),
-        Stmt::For {
-            init, step, body, ..
-        } => has_wait_iff_stmt(init) || has_wait_iff_stmt(step) || has_wait_iff_stmt(body),
-        _ => false,
-    }
-}
-
 pub struct Codegen<'a> {
     pub flat: &'a Flat,
     pub out: String,
