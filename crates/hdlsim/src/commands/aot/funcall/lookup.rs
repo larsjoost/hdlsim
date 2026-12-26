@@ -13,8 +13,47 @@
 
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::Expr;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use super::check::supported_function;
+use super::reject::{self, Captured};
+
+/// Which support gate a lookup runs — part of the memo key, since the
+/// same call shape resolves differently under a pass-through gate than
+/// under the full support walk.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Gate {
+    /// Full capability walk (`find_function`).
+    Support,
+    /// Resolution only (`resolve_call`/`resolve_callee`).
+    Pass,
+    /// Body-frame resolution with callee support (`find_callee`).
+    Frame,
+}
+
+/// Memo value: the resolution outcome and, for a failed lookup, the
+/// reject note replayed on cache hits so the WARN cause survives
+/// memoization.
+type ResolveMemo =
+    HashMap<(Gate, Option<usize>, String, usize, Vec<bool>), (Option<usize>, Option<Captured>)>;
+
+thread_local! {
+    /// Call-resolution memo: one entry per distinct (gate, caller, name,
+    /// arity, type-profile) call shape. The capability walk re-encounters
+    /// the same call shape many times — width guards re-resolve a call
+    /// node on every guard evaluation — and each uncached scan costs
+    /// O(table) with per-candidate allocations, which design-scale tables
+    /// turn into the check's dominant cost.
+    static RESOLVE_MEMO: RefCell<ResolveMemo> = RefCell::new(HashMap::new());
+}
+
+/// Clear the resolution memo. Values are table indices of one specific
+/// `Flat`, so the memo must not outlive one check run; `codegen` resets
+/// it beside the reject collector.
+pub(in super::super) fn reset_memo() {
+    RESOLVE_MEMO.with(|m| m.borrow_mut().clear());
+}
 
 /// The function-table match for a call name. The lowerer emits call names
 /// in the same unit-scoped form as the table entry they resolve to
@@ -100,8 +139,41 @@ fn tiered_find(
     name: &str,
     args: &[Expr],
     arg_real: &dyn Fn(&Expr) -> bool,
-    eligible: impl Fn(&Flat, usize, &FlatFunc) -> bool,
+    gate: Gate,
+    caller: Option<usize>,
 ) -> Option<usize> {
+    let nargs = args.len();
+    let profile: Vec<bool> = args.iter().map(arg_real).collect();
+    let full = name.to_ascii_lowercase();
+    let key = (gate, caller, full, nargs, profile);
+    if let Some((resolved, note)) = RESOLVE_MEMO.with(|m| m.borrow().get(&key).cloned()) {
+        // A cached failed lookup replays the reject note that made it
+        // fail, so the WARN cause survives memoization.
+        if let Some(captured) = note {
+            reject::replay(captured);
+        }
+        return resolved;
+    }
+    let (resolved, note) = tiered_find_uncached(flat, name, args, arg_real, gate, caller);
+    RESOLVE_MEMO.with(|m| m.borrow_mut().insert(key, (resolved, note.clone())));
+    if let Some(captured) = note {
+        reject::replay(captured);
+    }
+    resolved
+}
+
+/// The uncached scan behind [`tiered_find`]: the two name passes over the
+/// table, the arity pre-filter, the type-profile filter, and the gate —
+/// with cause capture around each candidate so an all-candidates-rejected
+/// resolution can replay the deepest reject.
+fn tiered_find_uncached(
+    flat: &Flat,
+    name: &str,
+    args: &[Expr],
+    arg_real: &dyn Fn(&Expr) -> bool,
+    gate: Gate,
+    caller: Option<usize>,
+) -> (Option<usize>, Option<Captured>) {
     let nargs = args.len();
     let full = name.to_ascii_lowercase();
     let base = full.split('#').next().unwrap_or(&full).to_string();
@@ -142,8 +214,11 @@ fn tiered_find(
         .into_iter()
         .filter(|&idx| profile_fits(&flat.functions[idx], args, arg_real))
         .filter(|&idx| {
-            let (ok, captured) =
-                super::reject::capture(|| eligible(flat, idx, &flat.functions[idx]));
+            let (ok, captured) = reject::capture(|| match gate {
+                Gate::Support => supported_function(flat, idx),
+                Gate::Pass => true,
+                Gate::Frame => callee_supported(flat, idx, caller.unwrap_or(0)),
+            });
             if !ok {
                 if rejected_note.is_none() {
                     rejected_note = captured;
@@ -154,12 +229,12 @@ fn tiered_find(
         })
         .collect();
     let resolved = resolve_tiers(flat, nargs, matches);
-    if resolved.is_none() {
-        if let Some(captured) = rejected_note {
-            super::reject::replay(captured);
-        }
-    }
-    resolved
+    let note = if resolved.is_none() {
+        rejected_note
+    } else {
+        None
+    };
+    (resolved, note)
 }
 
 /// Collapse the surviving candidates to one function: the exact-arity
@@ -192,9 +267,7 @@ pub(in super::super) fn find_function(
     args: &[Expr],
     arg_real: &dyn Fn(&Expr) -> bool,
 ) -> Option<usize> {
-    tiered_find(flat, name, args, arg_real, |flat, idx, _| {
-        supported_function(flat, idx)
-    })
+    tiered_find(flat, name, args, arg_real, Gate::Support, None)
 }
 
 /// Resolution-only lookup: the two-tier name/profile resolution with a
@@ -208,7 +281,7 @@ pub(in super::super) fn resolve_call(
     args: &[Expr],
     arg_real: &dyn Fn(&Expr) -> bool,
 ) -> Option<usize> {
-    tiered_find(flat, name, args, arg_real, |_, _, _| true)
+    tiered_find(flat, name, args, arg_real, Gate::Pass, None)
 }
 
 /// Frame-aware variant of [`resolve_call`] (a self-call resolves to the
@@ -221,7 +294,7 @@ pub(super) fn resolve_callee(
     caller: usize,
 ) -> Option<usize> {
     let _ = caller;
-    tiered_find(flat, name, args, arg_real, |_, _, _| true)
+    tiered_find(flat, name, args, arg_real, Gate::Pass, None)
 }
 
 pub(super) fn find_callee(
@@ -231,9 +304,7 @@ pub(super) fn find_callee(
     arg_real: &dyn Fn(&Expr) -> bool,
     caller: usize,
 ) -> Option<usize> {
-    tiered_find(flat, name, args, arg_real, |flat, idx, _f| {
-        callee_supported(flat, idx, caller)
-    })
+    tiered_find(flat, name, args, arg_real, Gate::Frame, Some(caller))
 }
 
 fn callee_supported(flat: &Flat, index: usize, caller: usize) -> bool {

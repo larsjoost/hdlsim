@@ -65,6 +65,7 @@ pub(super) fn note_detail(func: &str, detail: String) {
 }
 
 /// A cause note captured aside instead of recorded, with its span.
+#[derive(Clone)]
 pub(super) struct Captured {
     func: String,
     detail: String,

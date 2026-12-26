@@ -38,6 +38,7 @@ pub fn generate(flat: &Flat, top_name: &str, db: &SourceDb) -> Result<String, St
     // The cause recorder and capability memo are valid for one immutable
     // Flat: reset per pass (tests may run several passes on one thread).
     super::funcall::reject::reset();
+    super::funcall::lookup::reset_memo();
     let schedule = compute_schedule(flat)
         .ok_or_else(|| "continuous assign cycle or unclassifiable".to_string())?;
     let max_width =
