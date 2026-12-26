@@ -68,7 +68,14 @@ pub(super) fn expr_is_real(ctx: Option<(&Flat, usize)>, f: &FlatFunc, e: &Expr) 
         Expr::Cond { c, t, e } => {
             expr_is_real(ctx, f, c) || expr_is_real(ctx, f, t) || expr_is_real(ctx, f, e)
         }
-        Expr::Call { name, args, .. } => call_is_real(ctx, name, args.len()),
+        Expr::Call { name, args, .. } => {
+            // `$mathreal::` calls are the builtin ieee.math_real
+            // transcendentals — the lowerer routes only real-typed calls to
+            // the rewrite (a bodied user overload shadows it), so a table
+            // hit is always real. User calls resolve below.
+            super::super::real::mathreal_op(name, args.len()).is_some()
+                || call_is_real(ctx, name, args.len())
+        }
         _ => false,
     }
 }

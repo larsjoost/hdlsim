@@ -16,6 +16,7 @@ pub(super) fn flat_func_from(f: &FuncIr, slots: Vec<usize>, body: Arc<Stmt>) -> 
         arity: f.args.len(),
         slots,
         formal_types: f.args.iter().map(|(_, _, t)| t.clone()).collect(),
+        formal_enums: f.formal_enums.clone(),
         arg_real_ranges: f.arg_real_ranges.clone(),
         local_real_ranges: f.local_real_ranges.clone(),
         defaults: f.defaults.clone(),

@@ -266,6 +266,7 @@ impl<'a> Lower<'a> {
             ret_width: 1,
             ret_ty: String::new(),
             args: Vec::new(),
+            formal_enums: Vec::new(),
             arg_real_ranges: Vec::new(),
             local_real_ranges: Vec::new(),
             defaults: Vec::new(),
