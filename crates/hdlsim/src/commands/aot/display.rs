@@ -62,6 +62,7 @@ impl Codegen<'_> {
         match kind {
             FormatArg::Hex => self.display_grouped(e, 4, 16),
             FormatArg::Decimal => format!("(({}) as u64).to_string()", self.display_value(e)),
+            FormatArg::Float(spec) => self.display_float(e, spec),
             FormatArg::Binary => {
                 self.uses_display_helpers.set(true);
                 format!(
@@ -88,6 +89,21 @@ impl Codegen<'_> {
                 self.display_value(e),
                 self.flat.time_precision_fs
             ),
+        }
+    }
+
+    fn display_float(&self, e: &Expr, spec: char) -> String {
+        let value = self.display_value(e);
+        let float = if self.expr_is_real(e) {
+            format!("f64::from_bits(({value}) as u64)")
+        } else {
+            format!("(({value}) as u64) as f64")
+        };
+        match spec {
+            'f' => format!("format!(\"{{:.6}}\", {float})"),
+            'e' => format!("format!(\"{{:e}}\", {float})"),
+            'g' => format!("format!(\"{{}}\", {float})"),
+            _ => unreachable!("float format rejected by check_caps"),
         }
     }
 

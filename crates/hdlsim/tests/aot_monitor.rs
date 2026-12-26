@@ -72,18 +72,29 @@ const AOT_CASES: &[(&str, &str, &[&str])] = &[
         "aot_monitor_call_fallback",
         &["bad=0", "bad=0", "bad=1", "PASS monitor call fallback"],
     ),
+    (
+        "format.v",
+        "aot_monitor_format",
+        &[
+            "a=255.000000 r=0.000000 e=0e0 g=0",
+            "a=255.000000 r=0.000000 e=0e0 g=0",
+            "a=254.000000 r=1.250000 e=1.25e0 g=1.25",
+            "a=254.000000 r=1.500000 e=1.5e0 g=1.5",
+            "PASS monitor format",
+        ],
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &[&str], &str)] = &[(
-    "format_fallback.v",
-    "aot_monitor_format_fallback",
+    "strength_fallback.v",
+    "aot_monitor_strength_fallback",
     &[
-        "bad=0.000000",
-        "bad=0.000000",
-        "bad=1.000000",
-        "PASS monitor format fallback",
+        "bad=St0",
+        "bad=St0",
+        "bad=St1",
+        "PASS monitor strength fallback",
     ],
-    "display format '%f'",
+    "display format '%v'",
 )];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {

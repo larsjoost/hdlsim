@@ -39,6 +39,7 @@ pub(super) enum FormatArg {
     Char,
     String,
     Time,
+    Float(char),
 }
 
 pub(super) enum FormatPart {
@@ -85,7 +86,8 @@ fn format_spec(spec: char) -> Result<FormatPart, String> {
         'c' => FormatArg::Char,
         's' => FormatArg::String,
         't' => FormatArg::Time,
-        'f' | 'e' | 'g' | 'm' | 'v' => {
+        'e'..='g' => FormatArg::Float(spec),
+        'm' | 'v' => {
             return Err(format!("display format '%{spec}'"));
         }
         other => return Ok(FormatPart::Literal(format!("%{other}"))),
@@ -115,6 +117,45 @@ pub(super) fn dynamic_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
     (width > 0 && width % 8 == 0 && width <= 128).then_some(width)
 }
 
+fn float_arg_supported(flat: &Flat, e: &Expr) -> bool {
+    match e {
+        Expr::Real(_) => true,
+        Expr::Lit(v) => v.is_known(),
+        Expr::Sig(sid) => flat
+            .signals
+            .get(*sid as usize)
+            .and_then(|sig| sig.init.as_ref())
+            .is_some_and(Value::is_known),
+        Expr::Call { .. } => false,
+        Expr::Un { e, .. }
+        | Expr::Signed(e)
+        | Expr::Stream { e, .. }
+        | Expr::Rising(e)
+        | Expr::Falling(e)
+        | Expr::Prev(e)
+        | Expr::ToInt(e)
+        | Expr::ToString { e, .. }
+        | Expr::Resize { e, .. } => float_arg_supported(flat, e),
+        Expr::Bin { l, r, .. } => float_arg_supported(flat, l) && float_arg_supported(flat, r),
+        Expr::Cond { c, t, e } => {
+            float_arg_supported(flat, c)
+                && float_arg_supported(flat, t)
+                && float_arg_supported(flat, e)
+        }
+        Expr::Concat(parts) => parts.iter().all(|part| float_arg_supported(flat, part)),
+        Expr::Sel { e, msb, lsb } => {
+            float_arg_supported(flat, e)
+                && float_arg_supported(flat, msb)
+                && float_arg_supported(flat, lsb)
+        }
+        Expr::Idx { e, i } => float_arg_supported(flat, e) && float_arg_supported(flat, i),
+        Expr::Replicate { count, e } => {
+            float_arg_supported(flat, count) && float_arg_supported(flat, e)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn check_display(flat: &Flat, args: &[Expr]) -> Result<(), String> {
     let (parts, offset) = format_parts(args)?;
     for e in &args[offset..] {
@@ -133,6 +174,9 @@ pub(super) fn check_display(flat: &Flat, args: &[Expr]) -> Result<(), String> {
             continue;
         };
         match kind {
+            FormatArg::Float(_) if !float_arg_supported(flat, e) => {
+                return Err("display float argument".into());
+            }
             FormatArg::String if dynamic_string_width(flat, e).is_none() => {
                 return Err("display string argument".into());
             }
