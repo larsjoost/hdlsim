@@ -1,0 +1,298 @@
+//! Constant evaluation and Rust code generation for expressions:
+//! IR expression nodes → Rust code strings.
+
+use super::codegen::Codegen;
+use hdl_ir::value::{BinOp, UnOp};
+use hdl_ir::Expr;
+
+impl Codegen<'_> {
+    /// Evaluate a constant expression to a u128 value. Returns None if
+    /// the expression is not compile-time constant.
+    pub fn const_eval(&self, e: &Expr) -> Option<u128> {
+        super::expr::const_eval(e)
+    }
+
+    pub fn gen_expr(&self, e: &Expr) -> String {
+        let ty = self.ty;
+        if let Some(code) = self.try_gen_expr_real(e) {
+            return code;
+        }
+        // Compound expressions are wrapped in parens so every interpolation
+        // site (gen_bin operands, assign RHS, concat parts, …) is safe:
+        // without this, `~(a & b)` emitted `(!a & b)` — the operator bound
+        // only to the first token of the inner expression.
+        let code = match e {
+            Expr::Lit(v) => return format!("{}{ty}", super::codegen::value_to_u128(v)),
+            Expr::Sig(sid) => return self.gen_sig_ref(*sid),
+            Expr::SigAttr { sig, attr } => return self.gen_sig_attr(*sig, attr),
+            Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => {
+                return format!("self.time as {ty}");
+            }
+            Expr::Call { name, args, .. }
+                if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 =>
+            {
+                return self.gen_const_idx(args);
+            }
+            Expr::Call { name, args, .. } => return self.gen_user_call(name, args),
+            Expr::Un { op, e } => self.gen_un(*op, e),
+            Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
+            Expr::Signed(e) => self.gen_expr(e),
+            Expr::ToString { e, .. } => self.gen_tostring_char(e),
+            Expr::Rising(e) => self.gen_edge(e, true),
+            Expr::Falling(e) => self.gen_edge(e, false),
+            Expr::Prev(e) => self.gen_prev(e),
+            Expr::ToInt(e) => {
+                if self.expr_is_real(e) {
+                    // integer(r): round to the nearest integer, ties
+                    // away from zero (VHDL LRM) — the interpreter's
+                    // `eval_to_int` contract. The operand's gen_expr
+                    // is its u64 IEEE-754 pattern.
+                    format!(
+                        "((f64::from_bits(({}) as u64).round() as i64) as u64)",
+                        self.gen_operand_f64(e)
+                    )
+                } else {
+                    let signed = self.expr_signed(e);
+                    self.gen_resize(e, 32, signed)
+                }
+            }
+            Expr::Resize { e, width, signed } => self.gen_resize(e, *width, *signed),
+            Expr::Cond { c, t, e } => {
+                let cond = self.gen_expr(c);
+                let then = self.gen_expr(t);
+                let els = self.gen_expr(e);
+                format!("if {cond} != 0 {{ {then} }} else {{ {els} }}")
+            }
+            Expr::Concat(parts) => self.gen_concat(parts),
+            Expr::Sel { e, msb, lsb } => self.gen_sel(e, msb, lsb),
+            Expr::Idx { e, i } => self.gen_idx(e, i),
+            Expr::Replicate { count, e } => self.gen_replicate(count, e),
+            Expr::Stream { e, slice } => self.gen_stream(e, *slice),
+            _ => return format!("0{ty}"),
+        };
+        format!("({code})")
+    }
+
+    fn gen_concat(&self, parts: &[Expr]) -> String {
+        let ty = self.ty;
+        let mut result = String::new();
+        let widths: Vec<usize> = parts.iter().map(|p| self.expr_width(p)).collect();
+        for (i, part) in parts.iter().enumerate() {
+            let code = self.gen_expr(part);
+            let shift: usize = widths[i + 1..].iter().sum();
+            if i == 0 {
+                result = if shift == 0 {
+                    code
+                } else {
+                    format!("({code} << {shift})")
+                };
+            } else if shift == 0 {
+                result = format!("{result} | {code}");
+            } else {
+                result = format!("{result} | ({code} << {shift})");
+            }
+        }
+        if result.is_empty() {
+            format!("0{ty}")
+        } else {
+            result
+        }
+    }
+
+    pub(super) fn gen_sel(&self, e: &Expr, msb: &Expr, lsb: &Expr) -> String {
+        let ty = self.ty;
+        // Signal-storage paths key on flat.signals; a function-body slot
+        // id is a frame local, not a signal — skip them there.
+        if self.func_slot_widths.is_none() {
+            if let Some(code) = self.gen_signal_sel(e, msb, lsb) {
+                return code;
+            }
+        }
+        let inner = self.gen_expr(e);
+        match (self.const_eval(msb), self.const_eval(lsb)) {
+            (Some(m), Some(l)) => {
+                let width = m - l + 1;
+                if width >= 128 {
+                    format!("({inner} >> {l})")
+                } else {
+                    let mask = (1u128 << width) - 1;
+                    format!("(({inner} >> {l}) & {mask}{ty})")
+                }
+            }
+            _ => {
+                self.uses_dynamic_sel.set(true);
+                let inner_width = self.expr_width(e);
+                let msb = self.gen_expr(msb);
+                let lsb = self.gen_expr(lsb);
+                format!("self.hdl_sel({inner}, {msb}, {lsb}, {inner_width})")
+            }
+        }
+    }
+
+    /// The signal-storage part-select paths of `gen_sel`: constant-indexed
+    /// memory reads, wide memory word selects, and wide whole-signal
+    /// part reads — all keyed on `flat.signals`, so they apply only
+    /// outside function bodies. `None` falls through to expression-level
+    /// codegen.
+    fn gen_signal_sel(&self, e: &Expr, msb: &Expr, lsb: &Expr) -> Option<String> {
+        if let Some(code) = self.gen_const_idx_sel(e, msb, lsb) {
+            return Some(code);
+        }
+        if let Expr::Idx { e: idx_e, i } = e {
+            if let Expr::Sig(sid) = &**idx_e {
+                if let Some(code) = self.gen_wide_const_mem_sel(*sid, i, msb, lsb) {
+                    return Some(code);
+                }
+            }
+        }
+        if let Expr::Sig(sid) = e {
+            if let Some(widx) = self.wide_index(*sid) {
+                if let (Some(m), Some(l)) = (self.const_eval(msb), self.const_eval(lsb)) {
+                    let width = m - l + 1;
+                    return Some(format!("self.wide_read({widx}, {l}, {width})"));
+                }
+            }
+        }
+        None
+    }
+
+    fn gen_replicate(&self, count: &Expr, e: &Expr) -> String {
+        let ty = self.ty;
+        let inner = self.gen_expr(e);
+        let w = self.expr_width(e);
+        match self.const_eval(count) {
+            Some(n) if n > 0 && w > 0 => {
+                let n = n as usize;
+                let mut result = format!("({inner})");
+                for i in 1..n {
+                    result = format!("{result} | (({inner}) << {})", i * w);
+                }
+                result
+            }
+            _ => format!("0{ty}"),
+        }
+    }
+
+    fn gen_un(&self, op: UnOp, e: &Expr) -> String {
+        let inner = self.gen_expr(e);
+        let ty = self.ty;
+        match op {
+            UnOp::BNot => {
+                let width = self.expr_width(e);
+                if width >= 128 {
+                    format!("!{inner}")
+                } else {
+                    format!("(!{inner}) & {}{ty}", (1u128 << width) - 1)
+                }
+            }
+            UnOp::Neg => super::expr::mask_width(
+                self.ty,
+                format!("({inner}).wrapping_neg()"),
+                self.expr_width(e),
+            ),
+            UnOp::Not => format!("{ty}::from({inner} == 0)"),
+            UnOp::Pos => inner,
+            UnOp::Abs => self.gen_abs(e, &inner),
+            UnOp::RedAnd
+            | UnOp::RedNand
+            | UnOp::RedOr
+            | UnOp::RedNor
+            | UnOp::RedXor
+            | UnOp::RedXnor => self.gen_reduction(op, &inner, self.expr_width(e)),
+        }
+    }
+
+    fn gen_abs(&self, e: &Expr, inner: &str) -> String {
+        let ty = self.ty;
+        let width = self.expr_width(e).max(1);
+        if width > 64 {
+            let code = format!(
+                "{{ let value = ({inner}) as u64; (value as i64).unsigned_abs() as u128 }}"
+            );
+            return super::expr::mask_width(ty, code, width);
+        }
+        let mask = if width == 64 && ty == "u64" {
+            "u64::MAX".to_string()
+        } else {
+            format!("{}{ty}", (1u128 << width) - 1)
+        };
+        let sign = format!("{}{ty}", 1u128 << (width - 1));
+        format!(
+            "{{ let value = ({inner}) & {mask}; if value & {sign} != 0 {{ value.wrapping_neg() & {mask} }} else {{ value }} }}"
+        )
+    }
+
+    /// Reduction operators (`&sig`, `|sig`, `^sig` and inverses). The
+    /// operand is masked to its expression width first: intermediate
+    /// values can carry garbage above their nominal width.
+    fn gen_reduction(&self, op: UnOp, inner: &str, width: usize) -> String {
+        let ty = self.ty;
+        let (masked, full) = if width >= 128 {
+            (inner.to_string(), format!("{ty}::MAX"))
+        } else {
+            let mask = (1u128 << width) - 1;
+            (format!("({inner}) & {mask}{ty}"), format!("{mask}{ty}"))
+        };
+        match op {
+            UnOp::RedAnd => format!("{ty}::from({masked} == {full})"),
+            UnOp::RedNand => format!("{ty}::from({masked} != {full})"),
+            UnOp::RedOr => format!("{ty}::from({masked} != 0)"),
+            UnOp::RedNor => format!("{ty}::from({masked} == 0)"),
+            UnOp::RedXor => format!("{ty}::from(({masked}).count_ones() % 2 == 1)"),
+            UnOp::RedXnor => format!("{ty}::from(({masked}).count_ones() % 2 == 0)"),
+            _ => unreachable!("not a reduction op: {op:?}"),
+        }
+    }
+
+    fn gen_bin(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        if let Some(code) = self.try_gen_bin_real_compare(op, l, r) {
+            return code;
+        }
+        if matches!(op, BinOp::EqM | BinOp::NeM) {
+            return self.gen_matching_eq(op, l, r);
+        }
+        if matches!(op, BinOp::LtM | BinOp::LeM | BinOp::GtM | BinOp::GeM) {
+            return self.gen_matching_rel(op, l, r);
+        }
+        if matches!(op, BinOp::LogAnd | BinOp::LogOr) {
+            return self.gen_bin_compare(op, l, r);
+        }
+        if matches!(op, BinOp::Shl | BinOp::Shr) {
+            return self.gen_bin_shift(op, l, r);
+        }
+        if op == BinOp::Sar {
+            return self.gen_bin_sar(l, r);
+        }
+        if matches!(op, BinOp::Rol | BinOp::Ror) {
+            return self.gen_bin_rotate(op, l, r);
+        }
+        if op == BinOp::Pow {
+            return self.gen_bin_pow(l, r);
+        }
+        let l_signed = self.expr_signed(l);
+        let r_signed = self.expr_signed(r);
+        if l_signed || r_signed {
+            return self.gen_bin_signed(op, l, r, l_signed, r_signed);
+        }
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::Mod => {
+                self.gen_bin_arith(op, l, r)
+            }
+            BinOp::Shl | BinOp::Shr => self.gen_bin_shift(op, l, r),
+            BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BNand | BinOp::BNor | BinOp::BXnor => {
+                self.gen_bin_bitwise(op, l, r)
+            }
+            BinOp::Eq
+            | BinOp::Ne
+            | BinOp::EqStrict
+            | BinOp::NeStrict
+            | BinOp::Lt
+            | BinOp::Le
+            | BinOp::Gt
+            | BinOp::Ge
+            | BinOp::LogAnd
+            | BinOp::LogOr => self.gen_bin_compare(op, l, r),
+            _ => unreachable!("binop rejected by check_binop: {op:?}"),
+        }
+    }
+}

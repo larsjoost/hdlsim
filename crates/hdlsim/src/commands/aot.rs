@@ -31,6 +31,7 @@ mod delayed;
 mod display;
 mod edge;
 mod expr;
+mod expr_gen;
 mod factory;
 mod fmt;
 mod force;
@@ -54,12 +55,15 @@ mod stmt;
 mod stream;
 mod sva;
 mod tostring;
+mod wait_edges;
 mod wide;
 
 use hdl_ir::elab::Flat;
 use std::io::Write as IoWrite;
 use std::path::Path;
 use std::process::Command;
+
+use super::globals::run_options;
 
 pub use codegen::generate;
 
@@ -76,11 +80,31 @@ pub fn run_aot(
     let code = match generate(flat, top_name, db) {
         Ok(c) => c,
         Err(reason) => {
-            log::warn!("hdlsim: AOT not supported: {reason}");
+            // The abort site (reason) can sit frames away from the true
+            // cause; the capability check records the deepest failing
+            // function, construct, and source span (see funcall::reject).
+            match funcall::take_cause() {
+                Some(cause) => {
+                    log::warn!(
+                        "hdlsim: AOT not supported: {reason} — cause: {}",
+                        cause.render(db)
+                    )
+                }
+                None => log::warn!("hdlsim: AOT not supported: {reason}"),
+            }
             log::warn!("hdlsim: falling back to interpreter (drop --aot)");
+            if run_options().aot_check_only {
+                // The capability answer is the deliverable: no
+                // interpreter simulation follows.
+                return Ok(Some(1));
+            }
             return Ok(None);
         }
     };
+    if run_options().aot_check_only {
+        eprintln!("hdlsim: AOT check: supported");
+        return Ok(Some(0));
+    }
     match cache::AotCache::from_run_options() {
         Some(cache) => run_cached(&cache, &code, top_name).map(Some),
         None => run_uncached(&code).map(Some),

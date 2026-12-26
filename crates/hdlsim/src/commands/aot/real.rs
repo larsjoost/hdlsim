@@ -61,9 +61,12 @@ pub(super) fn expr_is_real(flat: &Flat, e: &Expr) -> bool {
         // A call is real-typed when its function returns `real`. Only
         // AOT-supported functions resolve here; an unsupported one never
         // reaches codegen (the check stage rejects the call first).
-        Expr::Call { name, args, .. } => super::funcall::find_function(flat, name, args.len())
-            .and_then(|idx| flat.functions.get(idx))
-            .is_some_and(|f| f.ret_ty == "real"),
+        Expr::Call { name, args, .. } => {
+            let arg_real = |arg: &Expr| expr_is_real(flat, arg);
+            super::funcall::find_function(flat, name, args, &arg_real)
+                .and_then(|idx| flat.functions.get(idx))
+                .is_some_and(|f| f.ret_ty == "real")
+        }
         _ => false,
     }
 }
@@ -287,6 +290,17 @@ impl Codegen<'_> {
     /// convert as signed at their own width (matching the interpreter's
     /// `operand_f64_flagged`).
     pub(super) fn gen_operand_f64(&self, e: &Expr) -> String {
+        // A real field select first: the whole node classifies real, and
+        // falling through to gen_expr would re-enter the real intercept
+        // on it (#1027 cycle). The selected 64 bits are the f64 pattern.
+        if let Expr::Sel { .. } = e {
+            if self.expr_is_real(e) {
+                if let Expr::Sel { e: base, msb, lsb } = e {
+                    let code = self.gen_sel(base, msb, lsb);
+                    return format!("f64::from_bits(({code}) as u64)");
+                }
+            }
+        }
         match e {
             Expr::Real(x) => format!("{}_f64", x),
             // A folded real literal carries the IEEE-754 pattern in its

@@ -20,14 +20,18 @@ use hdl_ir::value::BinOp;
 use hdl_ir::{Expr, SigId, Value};
 use std::fmt::Write as _;
 
+pub(super) mod body;
 pub(super) mod check;
+pub(super) mod dynlocal;
 pub(super) mod lookup;
 pub(super) mod real;
+pub(super) mod reject;
 pub(super) mod wide;
 pub(super) mod write;
 
 pub(super) use check::{call_width, check_fallback, expr_is_real, supported_function};
 pub(super) use lookup::find_function;
+pub(super) use reject::take_cause;
 
 /// Emit all supported function definitions as `impl Sim` methods.
 pub(super) fn emit_functions(cg: &mut Codegen) {
@@ -186,6 +190,41 @@ pub(super) fn emit_func_return(cg: &mut Codegen, e: &Expr, pad: &str) -> bool {
 
 /// Expression width in function-body context: `Expr::Sig(slot)` reads the
 /// width from the function's slot table rather than `flat.signals`.
+/// A known literal bound as u128, for width computations.
+fn lit_bound(expr: &Expr) -> Option<u128> {
+    let Expr::Lit(v) = expr else {
+        return None;
+    };
+    if !v.is_known() || v.width() > 64 {
+        return None;
+    }
+    Some(u128::from(v.to_u64()?))
+}
+
+/// Width of a binary expression: shifts keep the left operand's width,
+/// a multiply grows by the sum of the widths (plus one carry bit),
+/// everything else takes the wider operand.
+fn bin_width(
+    op: BinOp,
+    l: &Expr,
+    r: &Expr,
+    widths: &[usize],
+    flat: Option<(&Flat, usize)>,
+) -> usize {
+    let wl = func_expr_width(l, widths, flat);
+    let wr = func_expr_width(r, widths, flat);
+    if matches!(
+        op,
+        BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
+    ) {
+        wl.max(1)
+    } else if op == BinOp::Mul {
+        wl.saturating_add(wr).saturating_add(1).max(1)
+    } else {
+        wl.max(wr).max(1)
+    }
+}
+
 pub(super) fn func_expr_width(e: &Expr, widths: &[usize], flat: Option<(&Flat, usize)>) -> usize {
     if let Some((flat, caller)) = flat {
         if let Some(f) = flat.functions.get(caller) {
@@ -200,32 +239,41 @@ pub(super) fn func_expr_width(e: &Expr, widths: &[usize], flat: Option<(&Flat, u
         Expr::Signed(e) | Expr::Prev(e) => func_expr_width(e, widths, flat),
         Expr::Rising(_) | Expr::Falling(_) => 1,
         Expr::Un { e, .. } => func_expr_width(e, widths, flat),
-        Expr::Bin { op, l, r } => {
-            let wl = func_expr_width(l, widths, flat);
-            let wr = func_expr_width(r, widths, flat);
-            if matches!(
-                op,
-                BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
-            ) {
-                wl.max(1)
-            } else if *op == BinOp::Mul {
-                wl.saturating_add(wr).saturating_add(1).max(1)
-            } else {
-                wl.max(wr).max(1)
-            }
-        }
+        Expr::Bin { op, l, r } => bin_width(*op, l, r, widths, flat),
         Expr::Cond { t, e, .. } => {
             func_expr_width(t, widths, flat).max(func_expr_width(e, widths, flat))
         }
         Expr::ToInt(_) => 32,
         Expr::Resize { width, .. } => *width,
-        Expr::Concat(parts) => parts.iter().map(|p| func_expr_width(p, widths, flat)).sum(),
-        Expr::Sel { e, .. } | Expr::Idx { e, .. } | Expr::Stream { e, .. } => {
-            func_expr_width(e, widths, flat).max(1)
+        Expr::Replicate { count, e } => {
+            let w = func_expr_width(e, widths, flat);
+            let n = match count.as_ref() {
+                Expr::Lit(v) if v.width() <= 64 => v.to_u64(),
+                _ => return 0,
+            };
+            w.saturating_mul(n.unwrap_or(1).max(1) as usize).max(1)
         }
+        Expr::Concat(parts) => parts.iter().map(|p| func_expr_width(p, widths, flat)).sum(),
+        Expr::Sel { e, msb, lsb } => {
+            // A field select's value width is the field's, not the base
+            // slot's: the interpreter reads `slice(msb, lsb)` (len =
+            // msb-lsb+1 bits) and the codegen extracts the same range.
+            // Literal in-range bounds give the exact width; anything
+            // else stays at the base width (conservative).
+            let base = func_expr_width(e, widths, flat);
+            match (lit_bound(msb), lit_bound(lsb)) {
+                (Some(m), Some(l)) if l <= m && m < base as u128 => (m - l + 1) as usize,
+                _ => base.max(1),
+            }
+        }
+        Expr::Idx { e, .. } | Expr::Stream { e, .. } => func_expr_width(e, widths, flat).max(1),
         Expr::Call { name, args, .. } => flat
             .and_then(|(flat, caller)| {
-                lookup::find_callee(flat, name, args.len(), caller)
+                let caller_f = &flat.functions[caller];
+                let arg_real = |arg: &Expr| {
+                    super::funcall::real::expr_is_real(Some((flat, caller)), caller_f, arg)
+                };
+                lookup::find_callee(flat, name, args, &arg_real, caller)
                     .map(|idx| flat.functions[idx].ret_width.max(1))
             })
             .unwrap_or(64),
@@ -292,10 +340,11 @@ impl Codegen<'_> {
 
     /// Generate a user function call, or `0{ty}` when unsupported.
     pub fn gen_user_call(&self, name: &str, args: &[Expr]) -> String {
+        let arg_real = |arg: &Expr| self.expr_is_real(arg);
         let callee = if let Some(caller) = self.func_call_index {
-            lookup::find_callee(self.flat, name, args.len(), caller)
+            lookup::find_callee(self.flat, name, args, &arg_real, caller)
         } else {
-            find_function(self.flat, name, args.len())
+            find_function(self.flat, name, args, &arg_real)
         };
         match callee {
             Some(idx) => gen_call(self, idx, args),

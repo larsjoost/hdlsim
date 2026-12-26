@@ -16,6 +16,28 @@ const PASS_CASES: &[(&str, &str)] = &[
         "nested_runtime_callee.v",
         "PASS const func nested runtime callee",
     ),
+    // Boundary shift: the legacy proof now admits equality compares and
+    // single-bit writes on plain (non-chunked, ≤128-bit) wide slots —
+    // gen_bin_compare and the slot bit-write codegen are width-safe at
+    // those widths, and both backends agree on these fixtures' values.
+    // The chunked (>128-bit) side still falls back; the unproven-read
+    // (X-vs-0) guard is untouched — see wide_local_uninit_fallback.
+    (
+        "wide_compare_fallback.v",
+        "PASS const func wide compare fallback",
+    ),
+    (
+        "wide_local_compare_fallback.v",
+        "PASS const func wide local compare fallback",
+    ),
+    (
+        "wide_return_partial_fallback.v",
+        "PASS const func wide return partial fallback",
+    ),
+    (
+        "wide_local_partial_fallback.v",
+        "PASS const func wide local partial fallback",
+    ),
     ("nested_case.v", "PASS const func nested case"),
     ("nested_chain.v", "PASS const func nested chain"),
     (
@@ -158,6 +180,52 @@ const PASS_CASES: &[(&str, &str)] = &[
         "local_width_fallback.v",
         "PASS const func local width fallback",
     ),
+    // Boundary shift: a runtime-bounds slice write after a whole write is
+    // sound — every bit is written before any read (the whole write), the
+    // runtime write clamps through hdl_sel_write exactly like the
+    // interpreter's clamp_slice_bounds, and the implicit Verilog return
+    // reads a fully-written return slot. The unproven-read boundary these
+    // used to pin stays covered by partial_return_uninit_fallback (no
+    // whole write → interpreter x vs AOT 0 → fallback).
+    (
+        "partial_dynamic_sel_runtime_fallback.v",
+        "PASS const func partial dynamic sel runtime fallback",
+    ),
+    (
+        "partial_dynamic_sel_minus_fallback.v",
+        "PASS const func partial dynamic sel minus fallback",
+    ),
+    (
+        "partial_dynamic_sel_minus_wide_fallback.v",
+        "PASS const func partial dynamic sel minus wide fallback",
+    ),
+    (
+        "partial_dynamic_sel_expr_wide_fallback.v",
+        "PASS const func partial dynamic sel expr wide fallback",
+    ),
+    (
+        "partial_dynamic_sel_expr_left_wide_fallback.v",
+        "PASS const func partial dynamic sel expr left wide fallback",
+    ),
+    (
+        "partial_dynamic_sel_mismatch_fallback.v",
+        "PASS const func partial dynamic sel mismatch fallback",
+    ),
+    // Boundary shift: integer Add/Pow on ≤128-bit slots ride native u128 —
+    // gen_bin_pow's masked square-and-multiply and the arithmetic family
+    // mirror the interpreter's arith_pow/arith exactly at these widths
+    // (memories #1063/#1067), and both backends agree on these fixtures'
+    // values. The overflow side (>128-bit chunked slots) stays guarded by
+    // wide_arg_overflow_fallback/wide_return_overflow_fallback.
+    ("wide_pow_fallback.v", "PASS const func wide pow fallback"),
+    (
+        "wide_return_add_fallback.v",
+        "PASS const func wide return add fallback",
+    ),
+    (
+        "wide_return_pow_fallback.v",
+        "PASS const func wide return pow fallback",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str)] = &[
@@ -179,24 +247,12 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func wide return overflow fallback",
     ),
     (
-        "wide_return_add_fallback.v",
-        "PASS const func wide return add fallback",
-    ),
-    (
         "wide_return_compare_fallback.v",
         "PASS const func wide return compare fallback",
     ),
     (
-        "wide_return_partial_fallback.v",
-        "PASS const func wide return partial fallback",
-    ),
-    (
         "wide_return_display_fallback.v",
         "PASS const func wide return display fallback",
-    ),
-    (
-        "wide_return_pow_fallback.v",
-        "PASS const func wide return pow fallback",
     ),
     (
         "wide_return_shift_fallback.v",
@@ -227,21 +283,8 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func wide local uninit fallback",
     ),
     (
-        "wide_local_partial_fallback.v",
-        "PASS const func wide local partial fallback",
-    ),
-    (
-        "wide_local_compare_fallback.v",
-        "PASS const func wide local compare fallback",
-    ),
-    (
         "wide_partial_fallback.v",
         "PASS const func wide partial fallback",
-    ),
-    ("wide_pow_fallback.v", "PASS const func wide pow fallback"),
-    (
-        "wide_compare_fallback.v",
-        "PASS const func wide compare fallback",
     ),
     (
         "wide_reduce_fallback.v",
@@ -326,32 +369,8 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func partial dynamic width fallback",
     ),
     (
-        "partial_dynamic_sel_expr_wide_fallback.v",
-        "PASS const func partial dynamic sel expr wide fallback",
-    ),
-    (
-        "partial_dynamic_sel_expr_left_wide_fallback.v",
-        "PASS const func partial dynamic sel expr left wide fallback",
-    ),
-    (
-        "partial_dynamic_sel_mismatch_fallback.v",
-        "PASS const func partial dynamic sel mismatch fallback",
-    ),
-    (
         "partial_dynamic_sel_uninit_fallback.v",
         "PASS const func partial dynamic sel uninit fallback",
-    ),
-    (
-        "partial_dynamic_sel_minus_fallback.v",
-        "PASS const func partial dynamic sel minus fallback",
-    ),
-    (
-        "partial_dynamic_sel_minus_wide_fallback.v",
-        "PASS const func partial dynamic sel minus wide fallback",
-    ),
-    (
-        "partial_dynamic_sel_runtime_fallback.v",
-        "PASS const func partial dynamic sel runtime fallback",
     ),
     (
         "partial_bounds_runtime_fallback.v",

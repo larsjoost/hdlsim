@@ -21,6 +21,19 @@ const CASES: &[(&str, &str, &str, &str)] = &[
         "PASS default formal",
         "",
     ),
+    ("rec_fields.vhd", "aot_rec_fields", "PASS rec fields", ""),
+    (
+        "cross_unit_gain.vhd",
+        "aot_cross_unit_gain",
+        "PASS cross unit gain",
+        "",
+    ),
+    (
+        "dyn_local_default.vhd",
+        "aot_dyn_local_default",
+        "PASS dyn local default",
+        "",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
@@ -99,4 +112,35 @@ fn real_typed_functions_compile_and_run_with_aot() {
         let compiled_all = combined(&compiled);
         assert_fired_agreement(file, &compiled_all, fired, "AOT");
     }
+}
+
+/// The dynamic-width negative: a call binding the width-referencing
+/// formal with a non-default value must fall back to the interpreter
+/// (which re-folds the local's width per call), not miscompile against
+/// the declared-default static frame.
+#[test]
+fn dyn_local_non_default_call_falls_back_to_interpreter() {
+    let interpreted = run_fixture(
+        "dyn_local_mismatch_fallback.vhd",
+        "aot_dyn_local_mismatch",
+        false,
+    );
+    let compiled = run_fixture(
+        "dyn_local_mismatch_fallback.vhd",
+        "aot_dyn_local_mismatch",
+        true,
+    );
+    let (interpreted_out, _) = text(&interpreted);
+    let interpreted_all = combined(&interpreted);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains("PASS dyn local mismatch"),
+        "interpreter must run the mismatch design\n{interpreted_all}"
+    );
+    let (_, compiled_err) = text(&compiled);
+    assert!(
+        compiled.status.success()
+            && compiled_err.contains("AOT not supported")
+            && compiled_err.contains("edge_marks"),
+        "non-default width call must fall back naming the function\n{compiled_err}"
+    );
 }
