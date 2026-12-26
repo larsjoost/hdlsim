@@ -2,11 +2,12 @@
 //!
 //! A supported call is the first statement of an initial process and loads
 //! known, correctly sized radix digits into one otherwise single-driven memory.
-//! Two-argument calls cover the full memory; four-argument calls cover a
-//! literal in-bounds range. Both require nonempty unique in-window words,
-//! optionally located by `@` directives; unwritten words keep their initial
-//! state. Other processes, continuous assignments, functions, and sensitivities
-//! must not reference that memory.
+//! Two-argument calls and four-argument literal ranges must span the full
+//! memory and write every word exactly once, optionally using `@` directives.
+//! Partial windows and repeated addresses fall back because unwritten or
+//! intermediately written storage can differ between the interpreter and AOT.
+//! Other processes, continuous assignments, functions, and sensitivities must
+//! not reference that memory.
 //! The call becomes ordered literal word assignments. Unsupported calls remain
 //! for capability checking and interpreter fallback. Embedded words make file
 //! contents part of the generated source and therefore of the AOT cache key.
@@ -393,6 +394,9 @@ fn parse_words(
         Some(range) => range,
         None => (0, depth.checked_sub(1)?),
     };
+    if start != 0 || finish != depth.checked_sub(1)? {
+        return None;
+    }
     parse_window_words(text, depth, width, binary, start, finish)
 }
 
@@ -407,6 +411,7 @@ fn parse_window_words(
     if start > finish || finish >= depth {
         return None;
     }
+    let count = finish.checked_sub(start)?.checked_add(1)?;
     let mut address = start;
     let mut seen = BTreeSet::new();
     let mut words = Vec::new();
@@ -428,7 +433,7 @@ fn parse_window_words(
         });
         address = address.checked_add(1)?;
     }
-    if words.is_empty() {
+    if u64::try_from(words.len()).ok()? != count {
         return None;
     }
     Some(words)
