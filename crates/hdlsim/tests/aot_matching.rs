@@ -23,6 +23,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "4 assertion(s) evaluated",
     ),
     (
+        "match_narrow.vhd",
+        "aot_match_narrow",
+        "PASS match narrow",
+        "3 assertion(s) evaluated",
+    ),
+    (
         "match_stateless.vhd",
         "aot_match_stateless",
         "PASS match stateless",
@@ -60,12 +66,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_match_eq_fallback",
         "PASS match eq fallback",
         "matching equality runtime choice",
-    ),
-    (
-        "match_narrow_fallback.vhd",
-        "aot_match_narrow_fallback",
-        "PASS match narrow fallback",
-        "narrow matching equality choice",
     ),
     (
         "match_meta_fallback.vhd",

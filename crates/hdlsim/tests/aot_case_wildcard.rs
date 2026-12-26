@@ -9,6 +9,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_case_wild_stateless",
         "PASS case wild stateless",
     ),
+    (
+        "case_width.v",
+        "aot_case_width",
+        "PASS case width default\nPASS case width same\nPASS case width",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str)] = &[
@@ -18,9 +23,9 @@ const FALLBACK_CASES: &[(&str, &str, &str)] = &[
         "PASS case wild fallback",
     ),
     (
-        "case_width_fallback.v",
-        "aot_case_width_fallback",
-        "PASS case width fallback",
+        "case_width_call_fallback.v",
+        "aot_case_width_call_fallback",
+        "PASS case width call fallback",
     ),
 ];
 
