@@ -7,9 +7,10 @@
 //! (`super`) emits the accepted functions as Rust methods.
 
 use super::super::codegen::Codegen;
+use super::lookup::{display_name, find_callee, find_function};
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::ir::{ArgMode, FormalClass};
-use hdl_ir::{Expr, ShapeBind, Stmt};
+use hdl_ir::{Expr, ShapeBind, Stmt, Value};
 
 /// Whether `e` is real-typed in the current codegen context. Function
 /// bodies classify over the function's own slot typing (return type mark,
@@ -37,8 +38,20 @@ pub(in super::super) fn supported_function(flat: &Flat, index: usize) -> bool {
     sig && body
 }
 
-fn supported_leaf_function(f: &FlatFunc) -> bool {
+pub(super) fn supported_leaf_function(f: &FlatFunc) -> bool {
     supported_signature(f) && supported_body(None, &f.body, f)
+}
+
+/// An interface default the AOT can seed at call sites: a known
+/// non-real value no wider than 64 bits whose value fits the formal's
+/// slot. The interpreter resizes the stored default to the slot; the
+/// AOT emits the bits masked, which matches only when the value fits.
+fn default_ok(v: &Value, formal_width: usize) -> bool {
+    !v.real
+        && v.is_known()
+        && v.width() <= 64
+        && v.to_u64()
+            .is_some_and(|val| formal_width >= 64 || val < (1u64 << formal_width))
 }
 
 fn supported_signature(f: &FlatFunc) -> bool {
@@ -48,7 +61,10 @@ fn supported_signature(f: &FlatFunc) -> bool {
         && slots_typed_ok(f)
         && f.arg_real_ranges.iter().all(|rr| rr.is_empty())
         && local_ranges_covered(f)
-        && f.defaults.iter().all(|d| d.is_none())
+        && f.defaults.iter().enumerate().all(|(i, d)| match d {
+            None => true,
+            Some(v) => default_ok(v, f.slots.get(i + 1).copied().unwrap_or(0)),
+        })
         && f.hidden.is_empty()
         && f.dyn_locals.is_empty()
         && f.uplevel.is_empty()
@@ -410,132 +426,6 @@ fn call_ok(
             && (formal_width <= 64 || super::wide::func_call_arg_ok(context, arg, caller))
             && expr_ok(context, arg, caller, written)
     })
-}
-
-/// The function-table match for a call name. The lowerer emits call names
-/// in the same unit-scoped form as the table entry they resolve to
-/// (`aot_real_func/tb\u{1f}scale#real`); a call may drop the `#<retty>`
-/// return-type specialization suffix (and the table carries both forms —
-/// spec stub and body — for the same function). Exact match first, then
-/// the `#`-stripped base; both must be unique, which preserves genuine
-/// same-arity overloads as fallbacks (ambiguity → interpreter).
-///
-/// Duplicate table entries carry the same function lowered per design-unit
-/// view; the interpreter's width dispatch picks the first fitting
-/// candidate (`func_pick_width`). The AOT matches that when the entries
-/// agree on their full type profile — VHDL forbids two subprograms with
-/// the same designator and parameter/return profile (LRM 1076 §4.3), so
-/// an equal profile is the same subprogram. Distinct profiles stay
-/// ambiguous → interpreter.
-fn same_function(a: &FlatFunc, b: &FlatFunc) -> bool {
-    a.name == b.name
-        && a.arity == b.arity
-        && a.ret_width == b.ret_width
-        && a.ret_ty == b.ret_ty
-        && a.formal_types == b.formal_types
-        && a.formal_enums == b.formal_enums
-        && a.slots == b.slots
-        && a.defaults == b.defaults
-        && a.modes == b.modes
-        && a.classes == b.classes
-        && a.local_kinds == b.local_kinds
-}
-
-/// Reduce same-name same-arity matches to one function: identical
-/// duplicates collapse to the first, distinct signatures are ambiguous.
-fn unique_function(idxs: Vec<usize>, flat: &Flat) -> Option<usize> {
-    let first = idxs.first().copied()?;
-    idxs.iter()
-        .all(|&i| same_function(&flat.functions[first], &flat.functions[i]))
-        .then_some(first)
-}
-
-pub(in super::super) fn find_function(flat: &Flat, name: &str, arity: usize) -> Option<usize> {
-    let lower = name.to_ascii_lowercase();
-    let exact: Vec<usize> = flat
-        .functions
-        .iter()
-        .enumerate()
-        .filter(|(idx, f)| {
-            f.name.to_ascii_lowercase() == lower
-                && f.arity == arity
-                && supported_function(flat, *idx)
-        })
-        .map(|(idx, _)| idx)
-        .collect();
-    if !exact.is_empty() {
-        return unique_function(exact, flat);
-    }
-    let base = name.split('#').next().unwrap_or(name).to_ascii_lowercase();
-    let matches: Vec<usize> = flat
-        .functions
-        .iter()
-        .enumerate()
-        .filter(|(idx, f)| {
-            f.name
-                .split('#')
-                .next()
-                .unwrap_or(&f.name)
-                .to_ascii_lowercase()
-                == base
-                && f.arity == arity
-                && supported_function(flat, *idx)
-        })
-        .map(|(idx, _)| idx)
-        .collect();
-    unique_function(matches, flat)
-}
-
-pub(super) fn find_callee(flat: &Flat, name: &str, arity: usize, caller: usize) -> Option<usize> {
-    let lower = name.to_ascii_lowercase();
-    let exact: Vec<usize> = flat
-        .functions
-        .iter()
-        .enumerate()
-        .filter(|(idx, f)| {
-            f.name.to_ascii_lowercase() == lower
-                && f.arity == arity
-                && callee_supported(flat, *idx, f, caller)
-        })
-        .map(|(idx, _)| idx)
-        .collect();
-    if !exact.is_empty() {
-        return unique_function(exact, flat);
-    }
-    let base = name.split('#').next().unwrap_or(name).to_ascii_lowercase();
-    let matches: Vec<usize> = flat
-        .functions
-        .iter()
-        .enumerate()
-        .filter(|(idx, f)| {
-            f.name
-                .split('#')
-                .next()
-                .unwrap_or(&f.name)
-                .to_ascii_lowercase()
-                == base
-                && f.arity == arity
-                && callee_supported(flat, *idx, f, caller)
-        })
-        .map(|(idx, _)| idx)
-        .collect();
-    unique_function(matches, flat)
-}
-
-fn callee_supported(flat: &Flat, index: usize, f: &FlatFunc, caller: usize) -> bool {
-    if index < caller {
-        supported_function(flat, index)
-    } else {
-        supported_leaf_function(f)
-    }
-}
-
-/// The designator as the source wrote it, for diagnostics: call names carry
-/// the lowerer's scope + `#<retty>` suffix (`pkg/tb\u{1f}looped#real`), and a
-/// fallback message should say `looped`, not the mangled form.
-pub(super) fn display_name(name: &str) -> &str {
-    let base = name.rsplit('\u{1f}').next().unwrap_or(name);
-    base.split('#').next().unwrap_or(base)
 }
 
 /// Check whether a call site is within the AOT runtime subset.
