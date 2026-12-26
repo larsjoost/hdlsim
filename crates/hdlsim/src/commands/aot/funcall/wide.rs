@@ -150,7 +150,7 @@ fn site_node_ok(flat: &Flat, expr: &Expr) -> bool {
                 && !super::super::wide::is_wide(flat, *sid)
         }
         Expr::Call { name, args, .. } => {
-            super::check::find_function(flat, name, args.len()).is_some()
+            super::lookup::find_function(flat, name, args.len()).is_some()
         }
         Expr::Bin {
             op: BinOp::Shl | BinOp::Shr | BinOp::Sar,
@@ -192,7 +192,7 @@ fn call_needs_strict_proof(flat: Option<(&Flat, usize)>, name: &str, arity: usiz
     let Some((flat, caller)) = flat else {
         return true;
     };
-    super::check::find_callee(flat, name, arity, caller).is_some_and(|idx| {
+    super::lookup::find_callee(flat, name, arity, caller).is_some_and(|idx| {
         let f = &flat.functions[idx];
         f.ret_width > 64
             || f.slots
@@ -208,7 +208,7 @@ fn contains_wide_return(flat: &Flat, expr: &Expr) -> bool {
         let Expr::Call { name, args, .. } = node else {
             return false;
         };
-        super::check::find_function(flat, name, args.len())
+        super::lookup::find_function(flat, name, args.len())
             .is_some_and(|idx| flat.functions[idx].ret_width > 64)
     })
 }

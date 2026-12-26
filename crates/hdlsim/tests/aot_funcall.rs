@@ -15,6 +15,12 @@ const CASES: &[(&str, &str, &str, &str)] = &[
         "PASS loop enum mathreal",
         "negative root in guarded_root",
     ),
+    (
+        "default_formal.vhd",
+        "aot_default_formal",
+        "PASS default formal",
+        "",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {

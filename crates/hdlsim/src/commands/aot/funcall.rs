@@ -17,17 +17,17 @@
 use super::codegen::Codegen;
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::value::BinOp;
-use hdl_ir::{Expr, SigId};
+use hdl_ir::{Expr, SigId, Value};
 use std::fmt::Write as _;
 
 pub(super) mod check;
+pub(super) mod lookup;
 pub(super) mod real;
 pub(super) mod wide;
 pub(super) mod write;
 
-pub(super) use check::{
-    call_width, check_fallback, expr_is_real, find_function, supported_function,
-};
+pub(super) use check::{call_width, check_fallback, expr_is_real, supported_function};
+pub(super) use lookup::find_function;
 
 /// Emit all supported function definitions as `impl Sim` methods.
 pub(super) fn emit_functions(cg: &mut Codegen) {
@@ -95,11 +95,18 @@ fn slot_names(f: &FlatFunc) -> Vec<String> {
 pub(super) fn gen_call(cg: &Codegen, idx: usize, args: &[Expr]) -> String {
     let f = &cg.flat.functions[idx];
     let mut call = format!("self.func{idx}(");
-    for (i, arg) in args.iter().enumerate() {
+    for i in 0..f.arity {
         if i > 0 {
             call.push_str(", ");
         }
-        let code = cg.gen_expr(arg);
+        // Omitted trailing actuals seed from the formals' interface
+        // defaults (the interpreter's binding: the stored default,
+        // resized to the slot — the check gates defaults to known
+        // values that fit, so masking matches).
+        let code = match args.get(i) {
+            Some(arg) => cg.gen_expr(arg),
+            None => default_seed(f.defaults.get(i)),
+        };
         let formal_width = f.slots[i + 1];
         if formal_width < 128 {
             let mask = (1u128 << formal_width) - 1;
@@ -110,6 +117,17 @@ pub(super) fn gen_call(cg: &Codegen, idx: usize, args: &[Expr]) -> String {
     }
     call.push(')');
     call
+}
+
+/// Bits literal for an omitted actual's interface default; `0` is
+/// unreachable when the capability check passed (every omitted formal
+/// carries a known default), kept defensive for direct codegen calls.
+fn default_seed(default: Option<&Option<Value>>) -> String {
+    default
+        .and_then(|d| d.as_ref())
+        .and_then(|v| v.to_u64())
+        .map(|val| val.to_string())
+        .unwrap_or_else(|| "0".to_string())
 }
 
 /// In function-body context, resolve `Expr::Sig(slot)` to a local
@@ -207,7 +225,7 @@ pub(super) fn func_expr_width(e: &Expr, widths: &[usize], flat: Option<(&Flat, u
         }
         Expr::Call { name, args, .. } => flat
             .and_then(|(flat, caller)| {
-                check::find_callee(flat, name, args.len(), caller)
+                lookup::find_callee(flat, name, args.len(), caller)
                     .map(|idx| flat.functions[idx].ret_width.max(1))
             })
             .unwrap_or(64),
@@ -275,7 +293,7 @@ impl Codegen<'_> {
     /// Generate a user function call, or `0{ty}` when unsupported.
     pub fn gen_user_call(&self, name: &str, args: &[Expr]) -> String {
         let callee = if let Some(caller) = self.func_call_index {
-            check::find_callee(self.flat, name, args.len(), caller)
+            lookup::find_callee(self.flat, name, args.len(), caller)
         } else {
             find_function(self.flat, name, args.len())
         };

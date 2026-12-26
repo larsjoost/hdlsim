@@ -46,7 +46,7 @@ fn call_is_real(ctx: Option<(&Flat, usize)>, name: &str, nargs: usize) -> bool {
     let Some((flat, caller)) = ctx else {
         return false;
     };
-    super::check::find_callee(flat, name, nargs, caller)
+    super::lookup::find_callee(flat, name, nargs, caller)
         .and_then(|idx| flat.functions.get(idx))
         .is_some_and(|f| f.ret_ty == "real")
 }
