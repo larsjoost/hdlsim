@@ -115,7 +115,7 @@ pub(super) fn check_const_idx_sel(flat: &Flat, e: &Expr) -> Option<Result<(), St
     if bounds.is_err() {
         return Some(bounds);
     }
-    Some(super::check::check_expr(flat, &args[1]))
+    Some(super::funcall::wide::check_narrow_expr(flat, &args[1]))
 }
 
 /// Code string for the element-width bit mask of a memory word.

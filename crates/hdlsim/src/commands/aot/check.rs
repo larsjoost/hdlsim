@@ -73,7 +73,7 @@ pub(super) fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
             timeout,
         } => check_wait_until(flat, cond, sens, timeout),
         Stmt::Repeat { count, body } => {
-            check_expr(flat, count)?;
+            super::funcall::wide::check_narrow_expr(flat, count)?;
             check_stmt(flat, body)
         }
         Stmt::For {
@@ -132,7 +132,7 @@ fn check_wait_until(
         check_expr(flat, c)?;
     }
     if let Some(t) = timeout {
-        check_expr(flat, t)?;
+        super::funcall::wide::check_narrow_expr(flat, t)?;
     }
     Ok(())
 }
@@ -151,7 +151,7 @@ fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
         _ => return Err(format!("syscall '{name}'")),
     }
     for a in args {
-        check_expr(flat, a)?;
+        super::funcall::wide::check_narrow_expr(flat, a)?;
     }
     Ok(())
 }
@@ -313,6 +313,7 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
 }
 
 pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
+    super::funcall::wide::check_context(flat, e)?;
     if let Some(r) = super::real::check_real_expr(flat, e)
         .or_else(|| super::wide::check_wide_access(flat, e, false))
     {
@@ -328,7 +329,7 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             super::const_mem::check_const_idx_args(args)?;
             super::const_mem::check_const_idx_base_width(args)?;
-            check_expr(flat, &args[1])
+            super::funcall::wide::check_narrow_expr(flat, &args[1])
         }
         Expr::Un { op, e } => check_unexpr(flat, *op, e),
         Expr::Bin { op, l, r } => check_bin_expr(flat, *op, l, r),
@@ -455,8 +456,8 @@ pub(super) fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
                 && (super::expr::const_eval(msb).is_none()
                     || super::expr::const_eval(lsb).is_none())
             {
-                check_expr(flat, msb)?;
-                check_expr(flat, lsb)
+                super::funcall::wide::check_narrow_expr(flat, msb)?;
+                super::funcall::wide::check_narrow_expr(flat, lsb)
             } else {
                 check_const_expr(msb)?;
                 check_const_expr(lsb)
@@ -465,7 +466,7 @@ pub(super) fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Idx { e, i } => {
             check_lhs(flat, e)?;
             check_lhs_offset(i)?;
-            check_expr(flat, i)
+            super::funcall::wide::check_narrow_expr(flat, i)
         }
         Expr::Concat(parts) => {
             for p in parts {
@@ -529,7 +530,7 @@ fn check_case(
     if matching {
         return Err("matching case (case?)".into());
     }
-    check_expr(flat, expr)?;
+    super::funcall::wide::check_narrow_expr(flat, expr)?;
     for (conds, body) in items {
         for c in conds {
             check_const_expr(c)?;

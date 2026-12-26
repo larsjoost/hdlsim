@@ -327,7 +327,10 @@ fn call_ok(
         };
         let context = Some((flat, caller_index));
         let arg_width = super::func_expr_width(arg, &caller.slots, context);
-        arg_width > 0 && arg_width <= formal_width && expr_ok(context, arg, caller, written)
+        arg_width > 0
+            && arg_width <= formal_width
+            && (formal_width <= 64 || super::wide::func_call_arg_ok(context, arg, caller))
+            && expr_ok(context, arg, caller, written)
     })
 }
 
