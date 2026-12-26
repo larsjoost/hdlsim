@@ -1,13 +1,14 @@
 //! Conservative `$readmemh`/`$readmemb` normalization.
 //!
-//! A supported call is the first statement of an initial process, has no
-//! range arguments, and loads an exact-depth file of known, correctly sized
-//! radix digits into one otherwise single-driven memory. Other processes,
-//! continuous assignments, functions, and sensitivities must not reference
-//! that memory. The call becomes ordered literal word assignments. Unsupported
-//! calls remain for capability checking
-//! and interpreter fallback. Embedded words make file contents part of the
-//! generated source and therefore of the content-addressed AOT cache key.
+//! A supported call is the first statement of an initial process and loads
+//! known, correctly sized radix digits into one otherwise single-driven memory.
+//! Two-argument calls require exact-depth unique in-bounds words, optionally
+//! located by `@` directives. Four-argument calls require a literal in-bounds
+//! range and an exact window without directives. Other processes, continuous
+//! assignments, functions, and sensitivities must not reference that memory.
+//! The call becomes ordered literal word assignments. Unsupported calls remain
+//! for capability checking and interpreter fallback. Embedded words make file
+//! contents part of the generated source and therefore of the AOT cache key.
 
 use hdl_ir::elab::Flat;
 use hdl_ir::value::{V0, V1};
@@ -75,10 +76,15 @@ impl<'a> Proof<'a> {
         if self.has_writemem || self.flat.procs.get(pid)?.kind != ProcKind::Initial {
             return None;
         }
-        let (fname, sid, binary) = parse_call(stmt)?;
+        let CallSpec {
+            fname,
+            sid,
+            binary,
+            range,
+        } = parse_call(stmt)?;
         let (depth, width) = self.memory_shape(pid, sid)?;
         let text = std::fs::read_to_string(fname).ok()?;
-        let words = parse_words(&text, depth, width, binary)?;
+        let words = parse_words(&text, depth, width, binary, range)?;
         Some(ReadSpec { sid, width, words })
     }
 
@@ -301,10 +307,22 @@ fn collect_many(exprs: &[Expr], refs: &mut BTreeSet<SigId>) {
     }
 }
 
+struct CallSpec {
+    fname: String,
+    sid: SigId,
+    binary: bool,
+    range: Option<(u64, u64)>,
+}
+
+struct ReadWord {
+    index: usize,
+    value: u128,
+}
+
 struct ReadSpec {
     sid: SigId,
     width: usize,
-    words: Vec<u128>,
+    words: Vec<ReadWord>,
 }
 
 impl ReadSpec {
@@ -312,18 +330,17 @@ impl ReadSpec {
         Stmt::Block(
             self.words
                 .iter()
-                .enumerate()
-                .map(|(index, &word)| word_assign(self.sid, self.width, index, word))
+                .map(|word| word_assign(self.sid, self.width, word.index, word.value))
                 .collect(),
         )
     }
 }
 
-fn parse_call(stmt: &Stmt) -> Option<(String, SigId, bool)> {
+fn parse_call(stmt: &Stmt) -> Option<CallSpec> {
     let Stmt::SysCall { name, args, shapes } = stmt else {
         return None;
     };
-    if !shapes.is_empty() || args.len() != 2 {
+    if !shapes.is_empty() || !matches!(args.len(), 2 | 4) {
         return None;
     }
     let binary = match name.as_str() {
@@ -340,18 +357,107 @@ fn parse_call(stmt: &Stmt) -> Option<(String, SigId, bool)> {
     let Expr::Sig(sid) = &args[1] else {
         return None;
     };
-    Some((super::fmt::string_of(value), *sid, binary))
+    let range = match args.len() {
+        2 => None,
+        4 => Some((literal_index(&args[2])?, literal_index(&args[3])?)),
+        _ => return None,
+    };
+    Some(CallSpec {
+        fname: super::fmt::string_of(value),
+        sid: *sid,
+        binary,
+        range,
+    })
 }
 
-fn parse_words(text: &str, depth: usize, width: usize, binary: bool) -> Option<Vec<u128>> {
+fn literal_index(expr: &Expr) -> Option<u64> {
+    let Expr::Lit(value) = expr else {
+        return None;
+    };
+    if value.real || !value.is_known() {
+        return None;
+    }
+    value.to_u64()
+}
+
+fn parse_words(
+    text: &str,
+    depth: usize,
+    width: usize,
+    binary: bool,
+    range: Option<(u64, u64)>,
+) -> Option<Vec<ReadWord>> {
+    match range {
+        Some((start, finish)) => parse_range_words(text, depth, width, binary, start, finish),
+        None => parse_full_words(text, depth, width, binary),
+    }
+}
+
+fn parse_range_words(
+    text: &str,
+    depth: usize,
+    width: usize,
+    binary: bool,
+    start: u64,
+    finish: u64,
+) -> Option<Vec<ReadWord>> {
+    let depth = u64::try_from(depth).ok()?;
+    if start > finish || finish >= depth {
+        return None;
+    }
+    let count = finish.checked_sub(start)?.checked_add(1)?;
     let tokens: Vec<&str> = text.split_whitespace().collect();
-    if tokens.len() != depth {
+    if u64::try_from(tokens.len()).ok()? != count {
         return None;
     }
     tokens
         .iter()
-        .map(|token| parse_word(token, width, binary))
+        .enumerate()
+        .map(|(offset, token)| {
+            let address = start.checked_add(u64::try_from(offset).ok()?)?;
+            Some(ReadWord {
+                index: usize::try_from(address).ok()?,
+                value: parse_word(token, width, binary)?,
+            })
+        })
         .collect()
+}
+
+fn parse_full_words(text: &str, depth: usize, width: usize, binary: bool) -> Option<Vec<ReadWord>> {
+    let mut address = 0u64;
+    let mut seen = BTreeSet::new();
+    let mut words = Vec::new();
+    for token in text.split_whitespace() {
+        if let Some(digits) = token.strip_prefix('@') {
+            address = parse_address(digits, depth)?;
+            continue;
+        }
+        let index = usize::try_from(address).ok()?;
+        if index >= depth || !seen.insert(index) {
+            return None;
+        }
+        words.push(ReadWord {
+            index,
+            value: parse_word(token, width, binary)?,
+        });
+        address = address.checked_add(1)?;
+    }
+    if words.len() != depth {
+        return None;
+    }
+    Some(words)
+}
+
+fn parse_address(text: &str, depth: usize) -> Option<u64> {
+    let digits = text.replace('_', "");
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let address = u64::from_str_radix(&digits, 16).ok()?;
+    if address >= u64::try_from(depth).ok()? {
+        return None;
+    }
+    Some(address)
 }
 
 fn parse_word(token: &str, width: usize, binary: bool) -> Option<u128> {
