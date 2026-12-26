@@ -1,8 +1,8 @@
 `timescale 1ns/1ps
 module aot_const_func_partial_dynamic_sel_minus_fallback;
     reg [1:0] index = 2'd3;
-    function automatic [4:0] choose(input reg [4:0] value, input reg [1:0] index);
-        reg [4:0] tmp;
+    function automatic [2:0] choose(input reg [2:0] value, input reg [1:0] index);
+        reg [2:0] tmp;
         begin
             tmp = value;
             tmp[index -: 2] = 2'b11;
@@ -10,7 +10,7 @@ module aot_const_func_partial_dynamic_sel_minus_fallback;
         end
     endfunction
     initial begin
-        $display("partial_dynamic_sel_minus=%h", choose(5'h0, index));
+        $display("partial_dynamic_sel_minus=%h", choose(3'h0, index));
         $display("PASS const func partial dynamic sel minus fallback");
         $finish;
     end
