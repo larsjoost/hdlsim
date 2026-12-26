@@ -27,7 +27,7 @@ pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> R
     check_memory_target(flat, lhs, sid)?;
     super::check::check_lhs(flat, lhs)?;
     super::check::check_expr(flat, rhs)?;
-    super::check::check_expr(flat, delay)
+    super::funcall::wide::check_narrow_expr(flat, delay)
 }
 
 fn check_memory_target(flat: &Flat, lhs: &Expr, sid: SigId) -> Result<(), String> {
