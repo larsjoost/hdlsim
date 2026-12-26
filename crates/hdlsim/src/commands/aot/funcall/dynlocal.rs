@@ -53,6 +53,16 @@ fn fold_width(expr: &Expr, f: &FlatFunc) -> Option<i64> {
                 _ => None,
             }
         }
+        // The `max`/`min` builtins over foldable operands: both args
+        // must fold (a user callee or any other shape stays rejected).
+        // Soundness rides the same guard as the rest of the fold: any
+        // formal referenced inside is a width-referencing formal, so
+        // every call site must bind it default-or-equal before the
+        // rewrite is applied.
+        Expr::Call { name, args, .. } if (name == "max" || name == "min") && args.len() == 2 => {
+            let (a, b) = (fold_width(&args[0], f)?, fold_width(&args[1], f)?);
+            Some(if name == "max" { a.max(b) } else { a.min(b) })
+        }
         _ => None,
     }
 }
@@ -336,16 +346,31 @@ pub(in super::super) fn resolve_dyn_locals(flat: &Flat) -> Option<Flat> {
         }
         let mut widths = Vec::new();
         let mut set = BTreeSet::new();
+        // A fold failure leaves THIS function dynamic ('length-dependent
+        // widths have no default to fold through) instead of cancelling
+        // the rewrite for every foldable function: the sites guard and
+        // the rewrite are per-callee, and the capability check falls
+        // back per function (#1050).
+        let mut foldable = true;
         for (sig, expr) in &f.dyn_locals {
-            let width = fold_width(expr, f)?;
+            let Some(width) = fold_width(expr, f) else {
+                foldable = false;
+                break;
+            };
             if !(1..=128).contains(&width) {
-                return None;
+                foldable = false;
+                break;
             }
             formal_refs(expr, &mut set);
             widths.push((*sig, width as usize));
         }
-        rewrites.push((idx, widths));
-        refs.push((idx, set));
+        if foldable {
+            rewrites.push((idx, widths));
+            refs.push((idx, set));
+        }
+    }
+    if rewrites.is_empty() {
+        return None;
     }
     // Every call site in the design must bind the width-referencing
     // formals default-or-equal: process assigns, process bodies, and
