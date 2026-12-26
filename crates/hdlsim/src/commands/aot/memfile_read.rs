@@ -2,9 +2,9 @@
 //!
 //! A supported call is the first statement of an initial process and loads
 //! known, correctly sized radix digits into one otherwise single-driven memory.
-//! Two-argument calls require exact-depth unique in-bounds words, optionally
-//! located by `@` directives. Four-argument calls require a literal in-bounds
-//! range and an exact window without directives. Other processes, continuous
+//! Two-argument calls cover the full memory; four-argument calls cover a
+//! literal in-bounds range. Both require unique complete window coverage,
+//! optionally located by `@` directives. Other processes, continuous
 //! assignments, functions, and sensitivities must not reference that memory.
 //! The call becomes ordered literal word assignments. Unsupported calls remain
 //! for capability checking and interpreter fallback. Embedded words make file
@@ -387,53 +387,39 @@ fn parse_words(
     binary: bool,
     range: Option<(u64, u64)>,
 ) -> Option<Vec<ReadWord>> {
-    match range {
-        Some((start, finish)) => parse_range_words(text, depth, width, binary, start, finish),
-        None => parse_full_words(text, depth, width, binary),
-    }
+    let depth = u64::try_from(depth).ok()?;
+    let (start, finish) = match range {
+        Some(range) => range,
+        None => (0, depth.checked_sub(1)?),
+    };
+    parse_window_words(text, depth, width, binary, start, finish)
 }
 
-fn parse_range_words(
+fn parse_window_words(
     text: &str,
-    depth: usize,
+    depth: u64,
     width: usize,
     binary: bool,
     start: u64,
     finish: u64,
 ) -> Option<Vec<ReadWord>> {
-    let depth = u64::try_from(depth).ok()?;
     if start > finish || finish >= depth {
         return None;
     }
     let count = finish.checked_sub(start)?.checked_add(1)?;
-    let tokens: Vec<&str> = text.split_whitespace().collect();
-    if u64::try_from(tokens.len()).ok()? != count {
-        return None;
-    }
-    tokens
-        .iter()
-        .enumerate()
-        .map(|(offset, token)| {
-            let address = start.checked_add(u64::try_from(offset).ok()?)?;
-            Some(ReadWord {
-                index: usize::try_from(address).ok()?,
-                value: parse_word(token, width, binary)?,
-            })
-        })
-        .collect()
-}
-
-fn parse_full_words(text: &str, depth: usize, width: usize, binary: bool) -> Option<Vec<ReadWord>> {
-    let mut address = 0u64;
+    let mut address = start;
     let mut seen = BTreeSet::new();
     let mut words = Vec::new();
     for token in text.split_whitespace() {
         if let Some(digits) = token.strip_prefix('@') {
-            address = parse_address(digits, depth)?;
+            address = parse_address(digits, start, finish)?;
             continue;
         }
+        if address < start || address > finish {
+            return None;
+        }
         let index = usize::try_from(address).ok()?;
-        if index >= depth || !seen.insert(index) {
+        if !seen.insert(index) {
             return None;
         }
         words.push(ReadWord {
@@ -442,19 +428,19 @@ fn parse_full_words(text: &str, depth: usize, width: usize, binary: bool) -> Opt
         });
         address = address.checked_add(1)?;
     }
-    if words.len() != depth {
+    if u64::try_from(words.len()).ok()? != count {
         return None;
     }
     Some(words)
 }
 
-fn parse_address(text: &str, depth: usize) -> Option<u64> {
+fn parse_address(text: &str, start: u64, finish: u64) -> Option<u64> {
     let digits = text.replace('_', "");
     if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
     let address = u64::from_str_radix(&digits, 16).ok()?;
-    if address >= u64::try_from(depth).ok()? {
+    if address < start || address > finish {
         return None;
     }
     Some(address)
