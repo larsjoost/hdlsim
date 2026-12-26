@@ -14,9 +14,12 @@ module aot_const_func_wide_arg_128;
         #1;
         $display("wide_arg_128=%h", summarize(a, b));
         if (summarize(a, b) !== 4'h1) $fatal("FAIL wide arg 128 high bit");
+        $display("wide_arg_expr_128=%h", high_xor(a ^ b, b));
+        if (high_xor(a ^ b, b) !== 4'h1) $fatal("FAIL wide arg 128 expression");
         a = 128'h3;
         #1;
         if (summarize(a, b) !== 4'h0) $fatal("FAIL wide arg 128 low bits");
+        if (high_xor(a ^ b, b) !== 4'h0) $fatal("FAIL wide arg 128 low expression");
         $display("PASS const func wide arg 128");
         $finish;
     end

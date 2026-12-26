@@ -38,6 +38,9 @@ const PASS_CASES: &[(&str, &str)] = &[
     ("control_wide.v", "PASS const func control wide"),
     ("wide_arg.v", "PASS const func wide arg"),
     ("wide_arg_128.v", "PASS const func wide arg 128"),
+    ("wide_arg_expr.v", "PASS const func wide arg expr"),
+    ("wide_return.v", "PASS const func wide return"),
+    ("wide_return_expr.v", "PASS const func wide return expr"),
     ("wide_local.v", "PASS const func wide local"),
     (
         "control_selected_partial.v",
@@ -136,12 +139,44 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func wide arg overflow fallback",
     ),
     (
-        "wide_arg_expr_fallback.v",
-        "PASS const func wide arg expr fallback",
+        "wide_return_overflow_fallback.v",
+        "PASS const func wide return overflow fallback",
     ),
     (
-        "wide_return_fallback.v",
-        "PASS const func wide return fallback",
+        "wide_return_add_fallback.v",
+        "PASS const func wide return add fallback",
+    ),
+    (
+        "wide_return_compare_fallback.v",
+        "PASS const func wide return compare fallback",
+    ),
+    (
+        "wide_return_partial_fallback.v",
+        "PASS const func wide return partial fallback",
+    ),
+    (
+        "wide_return_display_fallback.v",
+        "PASS const func wide return display fallback",
+    ),
+    (
+        "wide_return_pow_fallback.v",
+        "PASS const func wide return pow fallback",
+    ),
+    (
+        "wide_return_shift_fallback.v",
+        "PASS const func wide return shift fallback",
+    ),
+    (
+        "wide_return_repeat_fallback.v",
+        "PASS const func wide return repeat fallback",
+    ),
+    (
+        "wide_return_index_fallback.v",
+        "PASS const func wide return index fallback",
+    ),
+    (
+        "wide_return_case_fallback.v",
+        "PASS const func wide return case fallback",
     ),
     (
         "wide_local_reduce_fallback.v",
