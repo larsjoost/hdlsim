@@ -85,7 +85,7 @@ fn rewrite_case_stmt(flat: &Flat, s: &Stmt) -> Option<Stmt> {
     } else {
         None
     };
-    wildcard.or_else(|| rewrite_ranges(expr, items, default))
+    wildcard.or_else(|| rewrite_ranges(flat, expr, items, default))
 }
 
 fn rewrite_wildcard(
@@ -100,6 +100,7 @@ fn rewrite_wildcard(
 }
 
 fn rewrite_ranges(
+    flat: &Flat,
     expr: &Expr,
     items: &[(Vec<Expr>, Stmt)],
     default: &Option<Box<Stmt>>,
@@ -110,7 +111,25 @@ fn rewrite_ranges(
     {
         return None;
     }
-    rewrite_case(items, default, |choice| range_condition(expr, choice))
+    rewrite_case(items, default, |choice| {
+        range_condition(expr, choice).or_else(|| plain_condition(flat, expr, choice))
+    })
+}
+
+fn plain_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
+    let Expr::Lit(value) = choice else {
+        return None;
+    };
+    if value.real || !value.is_known() {
+        return None;
+    }
+    let width = super::expr::expr_width(flat, expr)
+        .max(value.width())
+        .max(1);
+    if width > 128 {
+        return None;
+    }
+    Some(bin(BinOp::Eq, resized(expr, width), resized(choice, width)))
 }
 
 fn range_args(e: &Expr) -> Option<&[Expr]> {
