@@ -53,6 +53,12 @@ fn display_arguments_match_interpreter_through_aot() {
              missing=\n\
              PASS display formats\n",
         ),
+        (
+            "float.v",
+            "aot_display_float",
+            "fixed=1.500000 unsigned=255.000000 signed=254.000000 wide=5.000000 expr=3.000000 exp=1.5e0 general=1.5\n\
+             PASS display float\n",
+        ),
     ] {
         let interpreted = run_fixture(file, top, false);
         let compiled = run_fixture(file, top, true);
@@ -70,10 +76,16 @@ fn display_arguments_match_interpreter_through_aot() {
 fn unsupported_display_forms_use_interpreter_fallback() {
     for (file, top, expected, diagnostic) in [
         (
-            "unsupported_real.v",
-            "aot_display_unsupported",
-            "PASS display unsupported fallback",
-            "display format '%f'",
+            "float_unknown_fallback.v",
+            "aot_display_float_unknown_fallback",
+            "bad=x\nPASS display float unknown fallback",
+            "display float argument",
+        ),
+        (
+            "float_call_fallback.v",
+            "aot_display_float_call_fallback",
+            "bad=5.000000\nPASS display float call fallback",
+            "display float argument",
         ),
         (
             "unsupported_string.v",
