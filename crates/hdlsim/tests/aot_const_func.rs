@@ -87,6 +87,10 @@ const PASS_CASES: &[(&str, &str)] = &[
         "PASS const func partial dynamic expr left",
     ),
     (
+        "partial_dynamic_expr_left_sub.v",
+        "PASS const func partial dynamic expr left sub",
+    ),
+    (
         "partial_dynamic_sub.v",
         "PASS const func partial dynamic sub",
     ),
@@ -117,6 +121,10 @@ const PASS_CASES: &[(&str, &str)] = &[
     (
         "partial_dynamic_sel_expr_left.v",
         "PASS const func partial dynamic sel expr left",
+    ),
+    (
+        "partial_dynamic_sel_expr_left_sub.v",
+        "PASS const func partial dynamic sel expr left sub",
     ),
     (
         "partial_dynamic_sel_sub.v",
@@ -290,8 +298,8 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func partial dynamic expr left wide fallback",
     ),
     (
-        "partial_dynamic_expr_left_sub_fallback.v",
-        "PASS const func partial dynamic expr left sub fallback",
+        "partial_dynamic_expr_left_sub_wide_fallback.v",
+        "PASS const func partial dynamic expr left sub wide fallback",
     ),
     (
         "partial_dynamic_expr_op_fallback.v",
