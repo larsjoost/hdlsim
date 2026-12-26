@@ -1,9 +1,9 @@
 //! Validation and emission for selective writes to runtime function slots.
 //!
 //! Literal bit/select bounds must be known and in range. Dynamic indices may
-//! be direct slots or slot/literal add/sub expressions. Every accepted
-//! masked result range and selection width fits the target, so emission needs
-//! no runtime bounds branch.
+//! be direct slots or slot/literal add/sub expressions. Every accepted masked
+//! result range and selection width fits the target. Indexed minus-selects
+//! also guard underflow, matching the interpreter's null-range no-op.
 
 use super::super::codegen::Codegen;
 use hdl_ir::elab::FlatFunc;
@@ -35,10 +35,12 @@ impl IndexKey {
     }
 }
 
+#[derive(Clone, Copy)]
 struct DynamicWrite {
     index_slot: usize,
     base_mask: u128,
     width: u128,
+    minus_span: Option<u128>,
 }
 
 enum SelWrite {
@@ -108,7 +110,8 @@ pub(in super::super) fn slot_sel(
             emit_slot_write(cg, *slot, offset, width, rhs_code, nba, pad)
         }
         SelWrite::Dynamic(write) => {
-            emit_dynamic_slot_write(cg, *slot, lsb, write, rhs_code, nba, pad)
+            let index = if write.minus_span.is_some() { msb } else { lsb };
+            emit_dynamic_slot_write(cg, *slot, index, write, rhs_code, nba, pad)
         }
     }
 }
@@ -142,6 +145,7 @@ pub(in super::super) fn slot_idx(
         index_slot,
         base_mask,
         width: 1,
+        minus_span: None,
     };
     emit_dynamic_slot_write(cg, *slot, index, write, rhs_code, nba, pad)
 }
@@ -157,16 +161,21 @@ fn sel_write(msb: &Expr, lsb: &Expr, widths: &[usize], target_width: usize) -> O
         }
         return Some(SelWrite::Literal { offset: lsb, width });
     }
-    let (index, width) = indexed_sel_width(msb, lsb)?;
+    let (index, width, minus_span) = indexed_sel_width(msb, lsb)?;
     let (index_slot, base_mask) = dynamic_index_fit(index, widths, target_width, width)?;
     Some(SelWrite::Dynamic(DynamicWrite {
         index_slot,
         base_mask,
         width,
+        minus_span,
     }))
 }
 
-fn indexed_sel_width<'a>(msb: &Expr, lsb: &'a Expr) -> Option<(&'a Expr, u128)> {
+fn indexed_sel_width<'a>(msb: &'a Expr, lsb: &'a Expr) -> Option<(&'a Expr, u128, Option<u128>)> {
+    plus_sel_width(msb, lsb).or_else(|| minus_sel_width(msb, lsb))
+}
+
+fn plus_sel_width<'a>(msb: &'a Expr, lsb: &'a Expr) -> Option<(&'a Expr, u128, Option<u128>)> {
     let Expr::Bin {
         op: BinOp::Add,
         l,
@@ -180,11 +189,34 @@ fn indexed_sel_width<'a>(msb: &Expr, lsb: &'a Expr) -> Option<(&'a Expr, u128)> 
     if !base.same_expression(&msb_base) {
         return None;
     }
+    let width = span_width(r.as_ref())?;
+    Some((lsb, width, None))
+}
+
+fn minus_sel_width<'a>(msb: &'a Expr, lsb: &'a Expr) -> Option<(&'a Expr, u128, Option<u128>)> {
+    let Expr::Bin {
+        op: BinOp::Sub,
+        l,
+        r,
+    } = lsb
+    else {
+        return None;
+    };
+    let base = index_key(msb)?;
+    let lsb_base = index_key(l.as_ref())?;
+    if !base.same_expression(&lsb_base) {
+        return None;
+    }
+    let width = span_width(r.as_ref())?;
+    Some((msb, width, Some(width.checked_sub(1)?)))
+}
+
+fn span_width(expr: &Expr) -> Option<u128> {
     let Expr::Bin {
         op: BinOp::Sub,
         l: width,
         r: one,
-    } = r.as_ref()
+    } = expr
     else {
         return None;
     };
@@ -192,7 +224,7 @@ fn indexed_sel_width<'a>(msb: &Expr, lsb: &'a Expr) -> Option<(&'a Expr, u128)> 
     if width == 0 || literal_bound(one) != Some(1) {
         return None;
     }
-    Some((lsb, width))
+    Some(width)
 }
 
 fn partial_slot(e: &Expr, f: &FlatFunc, written: &[bool]) -> Option<usize> {
@@ -323,35 +355,64 @@ fn emit_dynamic_slot_write(
     pad: &str,
 ) -> bool {
     let DynamicWrite {
-        base_mask, width, ..
+        base_mask,
+        minus_span,
+        ..
     } = write;
     if nba {
         return false;
     }
-    let Some(names) = cg.func_slot_names.clone() else {
-        return false;
-    };
-    let target = slot as usize;
-    let Some(name) = names.get(target) else {
-        return false;
-    };
-    let index_code = cg.gen_expr(index);
-    let Ok(width_shift) = u32::try_from(width) else {
-        return false;
-    };
-    let Some(select_mask) = 1u128.checked_shl(width_shift).map(|mask| mask - 1) else {
+    let Some((name, index_code, select_mask)) = dynamic_write_code(cg, slot, index, write) else {
         return false;
     };
     let ty = cg.ty;
+    let rhs = if minus_span.is_some() {
+        writeln!(cg.out, "{pad}let dynamic_rhs = {rhs_code};")
+            .expect("write to String is infallible");
+        "dynamic_rhs"
+    } else {
+        rhs_code
+    };
     writeln!(
         cg.out,
         "{pad}let idx: {ty} = ({index_code} & {base_mask}{ty});"
     )
     .expect("write to String is infallible");
+    let write_pad = emit_minus_guard(cg, minus_span, pad);
     writeln!(
         cg.out,
-        "{pad}{name} = ({name} & !({select_mask}{ty} << idx)) | (({rhs_code} & {select_mask}{ty}) << idx);"
+        "{write_pad}{name} = ({name} & !({select_mask}{ty} << idx)) | (({rhs} & {select_mask}{ty}) << idx);"
     )
     .expect("write to String is infallible");
+    if minus_span.is_some() {
+        writeln!(cg.out, "{pad}}}").expect("write to String is infallible");
+    }
     true
+}
+
+fn dynamic_write_code(
+    cg: &Codegen,
+    slot: SigId,
+    index: &Expr,
+    write: DynamicWrite,
+) -> Option<(String, String, u128)> {
+    let names = cg.func_slot_names.clone()?;
+    let name = names.get(slot as usize)?.clone();
+    let index_code = cg.gen_expr(index);
+    let width_shift = u32::try_from(write.width).ok()?;
+    let select_mask = 1u128
+        .checked_shl(width_shift)
+        .and_then(|mask| mask.checked_sub(1))?;
+    Some((name, index_code, select_mask))
+}
+
+fn emit_minus_guard(cg: &mut Codegen, minus_span: Option<u128>, pad: &str) -> String {
+    let Some(span) = minus_span else {
+        return pad.to_string();
+    };
+    let ty = cg.ty;
+    writeln!(cg.out, "{pad}if idx >= {span}{ty} {{").expect("write to String is infallible");
+    let inner = format!("{pad}    ");
+    writeln!(cg.out, "{inner}let idx = idx - {span}{ty};").expect("write to String is infallible");
+    inner
 }
