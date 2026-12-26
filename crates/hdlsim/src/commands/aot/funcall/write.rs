@@ -225,17 +225,24 @@ fn index_key(expr: &Expr) -> Option<IndexKey> {
             literal_width: 0,
         }),
         Expr::Bin { op, l, r } => {
-            let op = match op {
-                BinOp::Add => IndexOp::Add,
-                BinOp::Sub => IndexOp::Sub,
+            let (op, slot, literal_expr) = match op {
+                BinOp::Add => match (l.as_ref(), r.as_ref()) {
+                    (Expr::Sig(slot), literal) | (literal, Expr::Sig(slot)) => {
+                        (IndexOp::Add, *slot, literal)
+                    }
+                    _ => return None,
+                },
+                BinOp::Sub => {
+                    let Expr::Sig(slot) = l.as_ref() else {
+                        return None;
+                    };
+                    (IndexOp::Sub, *slot, r.as_ref())
+                }
                 _ => return None,
             };
-            let Expr::Sig(slot) = l.as_ref() else {
-                return None;
-            };
-            let (literal, literal_width) = literal_key(r)?;
+            let (literal, literal_width) = literal_key(literal_expr)?;
             Some(IndexKey {
-                slot: *slot,
+                slot,
                 op,
                 literal,
                 literal_width,
