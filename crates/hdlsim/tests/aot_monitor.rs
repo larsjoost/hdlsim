@@ -83,18 +83,27 @@ const AOT_CASES: &[(&str, &str, &[&str])] = &[
             "PASS monitor format",
         ],
     ),
+    (
+        "strength.v",
+        "aot_monitor_strength",
+        &[
+            "bit=St1 a=Sta5 n=St0",
+            "bit=St1 a=Sta5 n=St0",
+            "bit=St1 a=Sta5 n=St1",
+            "PASS monitor strength",
+        ],
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &[&str], &str)] = &[(
-    "strength_fallback.v",
-    "aot_monitor_strength_fallback",
+    "strength_unknown_fallback.v",
+    "aot_monitor_strength_unknown_fallback",
     &[
-        "bad=St0",
-        "bad=St0",
-        "bad=St1",
-        "PASS monitor strength fallback",
+        "bad=StX",
+        "bad=StX",
+        "PASS monitor strength unknown fallback",
     ],
-    "display format '%v'",
+    "display strength argument",
 )];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
