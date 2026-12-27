@@ -38,10 +38,10 @@ pub fn normalize(flat: &Flat) -> Option<Flat> {
             changed = true;
         }
     }
-    if super::casefold::normalize_flat(&mut out) {
+    if super::functions::normalize_flat(&mut out) {
         changed = true;
     }
-    if super::functions::normalize_flat(&mut out) {
+    if super::casefold::normalize_flat(&mut out) {
         changed = true;
     }
     if super::memfile_read::normalize_flat(&mut out, &drivers) {
