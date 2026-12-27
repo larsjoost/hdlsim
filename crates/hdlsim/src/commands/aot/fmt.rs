@@ -146,7 +146,12 @@ fn known_call_free_arg(flat: &Flat, e: &Expr) -> bool {
             .get(*sid as usize)
             .and_then(|sig| sig.init.as_ref())
             .is_some_and(Value::is_known),
-        Expr::Call { .. } => false,
+        Expr::Call { name, args, shapes } => {
+            let arg_real = |arg: &Expr| super::real::expr_is_real(flat, arg);
+            shapes.is_empty()
+                && super::funcall::find_function(flat, name, args, &arg_real).is_some()
+                && args.iter().all(|arg| known_call_free_arg(flat, arg))
+        }
         Expr::Un { e, .. }
         | Expr::Signed(e)
         | Expr::Stream { e, .. }
