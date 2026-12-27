@@ -12,8 +12,11 @@ pub(super) fn eval_operands(
     right: super::const_abs::Operand,
 ) -> Option<super::const_abs::Operand> {
     let width = left.width.max(right.width).max(1);
+    let extend_left = left.signed && !right.signed && left.width < width;
     if width > 64
-        || ((left.signed || right.signed) && (left.width != width || right.width != width))
+        || ((left.signed || right.signed)
+            && (left.width != width || right.width != width)
+            && !extend_left)
     {
         return None;
     }
@@ -23,7 +26,7 @@ pub(super) fn eval_operands(
         (1u64 << width) - 1
     };
     let mut result = 1u64;
-    let mut base = (left.masked_value() as u64) & mask;
+    let mut base = (left.extended_value(width)? as u64) & mask;
     let mut exponent = right.masked_value() as u64;
     while exponent > 0 {
         if exponent & 1 == 1 {
