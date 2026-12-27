@@ -64,6 +64,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS match rel wide",
         "7 assertion(s) evaluated",
     ),
+    (
+        "match_known_literal_left.vhd",
+        "aot_match_known_literal_left",
+        "PASS match known literal left",
+        "4 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -71,6 +77,12 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "match_eq_fallback.vhd",
         "aot_match_eq_fallback",
         "PASS match eq fallback",
+        "matching equality runtime choice",
+    ),
+    (
+        "match_meta_literal_left_fallback.vhd",
+        "aot_match_meta_literal_left_fallback",
+        "PASS match meta literal left fallback",
         "matching equality runtime choice",
     ),
     (
@@ -116,6 +128,17 @@ fn text(output: &Output) -> (String, String) {
     )
 }
 
+fn transcript(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.starts_with("hdlsim:"))
+        .map(|line| {
+            line.find("[note]")
+                .map_or_else(|| line.to_string(), |index| line[index..].to_string())
+        })
+        .collect()
+}
+
 fn check_aot_case(file: &str, top: &str, expected: &str, assertions: &str) {
     let interpreted = run_fixture(file, top, false);
     let compiled = run_fixture(file, top, true);
@@ -137,6 +160,7 @@ fn check_aot_case(file: &str, top: &str, expected: &str, assertions: &str) {
             && !compiled_err.contains("assertion failed"),
         "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
     );
+    assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
     assert!(
         compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
         "fixture {file} must execute through AOT\n{compiled_err}"
