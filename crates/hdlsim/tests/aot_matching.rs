@@ -58,6 +58,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS match rel stateless",
         "2 assertion(s) evaluated",
     ),
+    (
+        "match_rel_wide.vhd",
+        "aot_match_rel_wide",
+        "PASS match rel wide",
+        "7 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -84,12 +90,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_match_rel_meta_fallback",
         "PASS match rel meta fallback",
         "matching relational metavalue choice",
-    ),
-    (
-        "match_rel_wide_fallback.vhd",
-        "aot_match_rel_wide_fallback",
-        "PASS match rel wide fallback",
-        "wide matching relational",
     ),
 ];
 
