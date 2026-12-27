@@ -44,6 +44,23 @@ fn assert_output(output: &Output, expected: &str) {
     );
 }
 
+fn check_aot_case(file: &str, top: &str, expected: &str) {
+    let interpreted = run_fixture(file, top, false);
+    let compiled = run_fixture(file, top, true);
+    assert_output(&interpreted, expected);
+    assert_output(&compiled, expected);
+    assert_eq!(
+        output_lines(&interpreted),
+        output_lines(&compiled),
+        "fixture {file}"
+    );
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
+        "fixture {file} must execute through AOT\n{stderr}"
+    );
+}
+
 #[test]
 fn display_arguments_match_interpreter_through_aot() {
     for (file, top, expected) in [
@@ -60,6 +77,11 @@ fn display_arguments_match_interpreter_through_aot() {
              widths=x5 x0000000000000005 x5 x000000000000000000005 dec=5\n\
              missing=\n\
              PASS display formats\n",
+        ),
+        (
+            "short_strings.v",
+            "aot_display_short_strings",
+            "short=! pair=!B literal=!\nshort=\" pair=\"C\nPASS display short strings\n",
         ),
         (
             "float.v",
@@ -80,21 +102,22 @@ fn display_arguments_match_interpreter_through_aot() {
              PASS display scope\n",
         ),
     ] {
-        let interpreted = run_fixture(file, top, false);
-        let compiled = run_fixture(file, top, true);
-        assert_output(&interpreted, expected);
-        assert_output(&compiled, expected);
-        assert_eq!(
-            output_lines(&interpreted),
-            output_lines(&compiled),
-            "fixture {file}"
-        );
-        let stderr = String::from_utf8_lossy(&compiled.stderr);
-        assert!(
-            stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
-            "fixture {file} must execute through AOT\n{stderr}"
-        );
+        check_aot_case(file, top, expected);
     }
+}
+
+fn check_fallback_case(file: &str, top: &str, expected: &str, diagnostic: &str) {
+    let interpreted = run_fixture(file, top, false);
+    let compiled = run_fixture(file, top, true);
+    assert_output(&interpreted, expected);
+    assert_output(&compiled, expected);
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        stderr.contains(diagnostic)
+            && stderr.contains("falling back to interpreter")
+            && !stderr.contains("AOT run"),
+        "fixture {file} must fall back explicitly\n{stderr}"
+    );
 }
 
 #[test]
@@ -125,9 +148,9 @@ fn unsupported_display_forms_use_interpreter_fallback() {
             "display float argument",
         ),
         (
-            "unsupported_string.v",
-            "aot_display_string_fallback",
-            "PASS display string fallback",
+            "short_unknown_fallback.v",
+            "aot_display_short_unknown_fallback",
+            "bad=\nPASS display short unknown fallback",
             "display string argument",
         ),
         (
@@ -137,16 +160,6 @@ fn unsupported_display_forms_use_interpreter_fallback() {
             "display argument width",
         ),
     ] {
-        let interpreted = run_fixture(file, top, false);
-        let compiled = run_fixture(file, top, true);
-        assert_output(&interpreted, expected);
-        assert_output(&compiled, expected);
-        let stderr = String::from_utf8_lossy(&compiled.stderr);
-        assert!(
-            stderr.contains(diagnostic)
-                && stderr.contains("falling back to interpreter")
-                && !stderr.contains("AOT run"),
-            "fixture {file} must fall back explicitly\n{stderr}"
-        );
+        check_fallback_case(file, top, expected, diagnostic);
     }
 }
