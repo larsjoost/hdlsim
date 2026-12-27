@@ -46,7 +46,7 @@ fn check_rel(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
         .max(1)
         .max(choice.width())
         .max(1);
-    if width > 64 {
+    if width > 128 {
         return Err("wide matching relational".into());
     }
     if contains_meta(flat, l) {
@@ -156,8 +156,8 @@ impl Codegen<'_> {
         let width = self.expr_width(l).max(1).max(choice.width()).max(1);
         let left_signed = self.expr_signed(l);
         let right_signed = self.expr_signed(r);
-        let left = self.gen_resize(l, width, left_signed);
-        let right = self.gen_resize(r, width, right_signed);
+        let left = format!("(({}) as u64)", self.gen_resize(l, width, left_signed));
+        let right = format!("(({}) as u64)", self.gen_resize(r, width, right_signed));
         let cmp = match op {
             BinOp::LtM => "<",
             BinOp::LeM => "<=",
