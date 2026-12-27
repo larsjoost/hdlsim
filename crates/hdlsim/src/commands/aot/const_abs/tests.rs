@@ -238,6 +238,102 @@ fn folds_signed_divrem_sign_semantics() {
     assert!(!eval(&bin(BinOp::Div, s8(6), lit(8, 3))).is_some_and(|o| o.signed));
 }
 
+/// Reference for signed constant Mul, mirroring the kernel's `signed_muldiv`
+/// Mul arm on the public `Value` primitives: result width L+R+1, each side
+/// extended per its own signedness, wrapping i128 product, low `w` bits kept.
+fn kernel_signed_mul(
+    left: &Value,
+    right: &Value,
+    left_signed: bool,
+    right_signed: bool,
+) -> Option<u64> {
+    let w = left
+        .width()
+        .saturating_add(right.width())
+        .saturating_add(1)
+        .max(1);
+    let extend = |v: &Value, signed: bool| -> Option<Value> {
+        if signed {
+            Some(Value::from_i128(w, v.to_i128_signed(v.width())?))
+        } else {
+            Some(v.resize(w))
+        }
+    };
+    let a = extend(left, left_signed)?.to_i128_signed(w)?;
+    let b = extend(right, right_signed)?.to_i128_signed(w)?;
+    Value::from_i128(w, a.wrapping_mul(b)).to_u64()
+}
+
+fn check_signed_mul(
+    left_width: usize,
+    right_width: usize,
+    a: u64,
+    b: u64,
+    left_signed: bool,
+    right_signed: bool,
+) {
+    let left = Value::from_u64(left_width, a);
+    let right = Value::from_u64(right_width, b);
+    let wrap = |e: Expr, is_signed: bool| if is_signed { signed(e) } else { e };
+    let expr = bin(
+        BinOp::Mul,
+        wrap(Expr::Lit(left.clone()), left_signed),
+        wrap(Expr::Lit(right.clone()), right_signed),
+    );
+    let folded = eval(&expr).map(|operand| operand.masked_value());
+    let context = format!(
+        "left_width={left_width} right_width={right_width} a={a} b={b} left_signed={left_signed} right_signed={right_signed}"
+    );
+    if left_width + right_width + 1 > 64 {
+        assert_eq!(
+            folded, None,
+            "wide signed mul must stay rejected: {context}"
+        );
+        return;
+    }
+    let expected = kernel_signed_mul(&left, &right, left_signed, right_signed)
+        .expect("known operands at width <= 64");
+    assert_eq!(folded, Some(u128::from(expected)), "{context}");
+}
+
+#[test]
+fn folds_signed_mul_like_interpreter() {
+    let widths = [1, 4, 8, 32];
+    let values = [0, 1, 2, 3, 7, u64::MAX];
+    for left_width in widths {
+        for right_width in widths {
+            for a in values {
+                for b in values {
+                    for (left_signed, right_signed) in [(true, true), (true, false), (false, true)]
+                    {
+                        check_signed_mul(left_width, right_width, a, b, left_signed, right_signed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn folds_signed_mul_semantics() {
+    let masked = |e: Expr| eval(&e).map(|operand| operand.masked_value());
+    assert_eq!(
+        masked(bin(BinOp::Mul, signed(lit(8, 0xfe)), signed(lit(8, 2)))),
+        Some(0x1fffc)
+    );
+    assert_eq!(
+        masked(bin(BinOp::Mul, signed(lit(4, 0xe)), lit(4, 2))),
+        Some(0x1fc)
+    );
+    assert_eq!(
+        masked(bin(BinOp::Mul, signed(lit(4, 0xe)), signed(lit(4, 0xe)))),
+        Some(4)
+    );
+    assert!(eval(&bin(BinOp::Mul, signed(lit(40, 3)), signed(lit(40, 2)))).is_none());
+    assert!(eval(&bin(BinOp::Mul, signed(lit(8, 2)), signed(lit(8, 3)))).is_some_and(|o| o.signed));
+    assert!(!eval(&bin(BinOp::Mul, signed(lit(8, 2)), lit(8, 3))).is_some_and(|o| o.signed));
+}
+
 #[test]
 fn rejects_real_and_unknown_literals() {
     assert_eq!(fold(&Expr::Lit(Value::from_f64(-2.5))), None);

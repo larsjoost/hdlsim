@@ -27,6 +27,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "PASS pow constant divrem signed vhdl",
     ),
     (
+        "pow_constant_signed_mul.v",
+        "pow_constant_signed_mul",
+        "PASS pow constant signed mul",
+    ),
+    (
         "pow_constant_nested.v",
         "pow_constant_nested",
         "PASS pow constant nested",
@@ -191,6 +196,16 @@ fn signed_divrem_constant_exponentiation_uses_interpreter_fallback() {
         "pow_constant_divrem_wide_signed_fallback.v",
         "pow_constant_divrem_wide_signed_fallback",
         "PASS pow constant divrem wide signed fallback",
+        "inexact constant pow",
+    );
+}
+
+#[test]
+fn wide_signed_mul_constant_exponentiation_uses_interpreter_fallback() {
+    check_fallback(
+        "pow_constant_wide_signed_mul_fallback.v",
+        "pow_constant_wide_signed_mul_fallback",
+        "PASS pow constant wide signed mul fallback",
         "inexact constant pow",
     );
 }
