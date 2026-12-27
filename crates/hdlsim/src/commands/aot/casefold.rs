@@ -203,7 +203,9 @@ fn wildcard_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
     }
     let selector_width = super::expr::expr_width(flat, expr).max(1);
     if selector_width > v.width() && v.has_meta() {
-        return matches!(expr, Expr::Sig(_) | Expr::Lit(_)).then(|| never_match(expr));
+        return (matches!(expr, Expr::Sig(_) | Expr::Lit(_))
+            || matches!(expr, Expr::Call { .. }) && super::fmt::known_call_free_arg(flat, expr))
+        .then(|| never_match(expr));
     }
     let width = selector_width.max(v.width());
     if width > 128 {
