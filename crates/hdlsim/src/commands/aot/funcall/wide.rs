@@ -3,7 +3,7 @@
 use super::func_expr_width;
 use super::reject;
 use hdl_ir::elab::{Flat, FlatFunc};
-use hdl_ir::value::BinOp;
+use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::Expr;
 
 pub(super) fn slots_ok(f: &FlatFunc) -> bool {
@@ -215,6 +215,21 @@ fn expr_kind_detail(expr: &Expr) -> String {
 }
 
 fn legacy_shape_ok(expr: &Expr) -> bool {
+    if matches!(
+        expr,
+        Expr::Un {
+            op: UnOp::RedAnd
+                | UnOp::RedNand
+                | UnOp::RedOr
+                | UnOp::RedNor
+                | UnOp::RedXor
+                | UnOp::RedXnor,
+            e,
+            ..
+        } if matches!(e.as_ref(), Expr::Lit(value) if value.is_known() && !value.real)
+    ) {
+        return true;
+    }
     !matches!(
         expr,
         Expr::Sel { .. }
