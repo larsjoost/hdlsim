@@ -3,12 +3,6 @@ use std::process::{Command, Output};
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
     (
-        "abs_constant_unsigned.vhd",
-        "abs_constant_unsigned",
-        "PASS abs constant unsigned fallback",
-        "inexact constant abs",
-    ),
-    (
         "abs_constant.vhd",
         "abs_constant",
         "PASS abs constant fallback",
@@ -139,6 +133,11 @@ fn unsigned_abs_matches_interpreter_through_aot() {
             "abs_wide_unsigned.vhd",
             "abs_wide_unsigned",
             "PASS abs wide unsigned",
+        ),
+        (
+            "abs_constant_unsigned.vhd",
+            "abs_constant_unsigned",
+            "PASS abs constant unsigned",
         ),
     ] {
         let interpreted = run_fixture(file, top, false);
