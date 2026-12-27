@@ -88,6 +88,9 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem) {
         return eval_divrem(op, left, right, width);
     }
+    if op == BinOp::Mul && (left.signed || right.signed) {
+        return eval_signed_mul(left, right, width);
+    }
     let extend_left = op == BinOp::Add && left.signed && !right.signed && left.width < width;
     if (left.signed || right.signed)
         && (left.width != width || right.width != width)
@@ -165,6 +168,20 @@ fn eval_divrem(op: BinOp, left: Operand, right: Operand, width: usize) -> Option
 /// `Value::to_i128_signed(width)` (the sign bit is bit `width - 1`).
 fn signed_read(value: u128, width: usize) -> i128 {
     ((value << (128 - width)) as i128) >> (128 - width)
+}
+
+/// Signed constant Mul mirrors the kernel's `signed_muldiv`: each operand
+/// extends to the L+R+1 result width per its own signedness (the width
+/// strictly exceeds both operand widths, so an unsigned side always reads
+/// non-negative) and the wrapping i128 product keeps its low `width` bits.
+fn eval_signed_mul(left: Operand, right: Operand, width: usize) -> Option<Operand> {
+    let a = signed_read(left.extended_value(width)?, width);
+    let b = signed_read(right.extended_value(width)?, width);
+    Some(Operand {
+        value: (a.wrapping_mul(b) as u128) & mask(width),
+        width,
+        signed: left.signed && right.signed,
+    })
 }
 
 fn bin_operand_value(operand: Operand, width: usize, extend: bool) -> Option<u128> {
