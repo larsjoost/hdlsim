@@ -110,12 +110,23 @@ fn folds_unsigned_divrem_exponents() {
 }
 
 #[test]
+fn folds_signed_mul_operands_at_matching_width() {
+    assert_eq!(
+        fold(
+            &bin(BinOp::Mul, signed(lit(8, 0xfe)), signed(lit(8, 2))),
+            &lit(17, 1),
+        ),
+        Some(0x1fffc)
+    );
+}
+
+#[test]
 fn rejects_inexact_wide_and_nonconstant_operands() {
     assert_eq!(fold(&lit(65, 2), &lit(65, 3)), None);
     assert_eq!(
         fold(
             &bin(BinOp::Mul, signed(lit(8, 0xfe)), signed(lit(8, 2))),
-            &lit(17, 1),
+            &lit(4, 1),
         ),
         None
     );
