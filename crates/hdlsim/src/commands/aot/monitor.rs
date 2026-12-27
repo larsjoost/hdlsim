@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 #[derive(Clone, Copy)]
 pub(super) struct Entry<'a> {
     args: &'a [Expr],
+    scope: &'a str,
 }
 
 pub(super) struct Monitors<'a> {
@@ -24,7 +25,10 @@ impl<'a> Monitors<'a> {
             walk_stmt(&proc.body, &mut |stmt| {
                 if let Stmt::SysCall { name, args, .. } = stmt {
                     if name == "monitor" {
-                        entries.push(Entry { args });
+                        entries.push(Entry {
+                            args,
+                            scope: &proc.scope,
+                        });
                     }
                 }
             });
@@ -127,7 +131,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "{pad}self.monitor_last.push(None);")
             .expect("write to String is infallible");
-        self.emit_display(entry.args, false, true, pad);
+        self.emit_display_at(entry.args, false, true, pad, entry.scope);
     }
 
     pub(super) fn emit_monitor_check(&mut self) {
@@ -172,20 +176,30 @@ impl Codegen<'_> {
             "                        self.monitor_last[mi] = Some(values);"
         )
         .expect("write to String is infallible");
+        self.emit_monitor_displays(&entries);
+        writeln!(self.out, "                    }}").expect("write to String is infallible");
+        writeln!(self.out, "                }}").expect("write to String is infallible");
+    }
+
+    fn emit_monitor_displays(&mut self, entries: &[Entry<'_>]) {
         writeln!(self.out, "                        match id {{")
             .expect("write to String is infallible");
         for (id, entry) in entries.iter().enumerate() {
             writeln!(self.out, "                            {id} => {{")
                 .expect("write to String is infallible");
-            self.emit_display(entry.args, false, true, "                                ");
+            self.emit_display_at(
+                entry.args,
+                false,
+                true,
+                "                                ",
+                "",
+            );
             writeln!(self.out, "                            }}")
                 .expect("write to String is infallible");
         }
         writeln!(self.out, "                            _ => {{}}")
             .expect("write to String is infallible");
         writeln!(self.out, "                        }}").expect("write to String is infallible");
-        writeln!(self.out, "                    }}").expect("write to String is infallible");
-        writeln!(self.out, "                }}").expect("write to String is infallible");
     }
 
     fn monitor_values(&self, args: &[Expr]) -> String {

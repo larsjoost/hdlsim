@@ -7,6 +7,18 @@ use std::fmt::Write as _;
 
 impl Codegen<'_> {
     pub(super) fn emit_display(&mut self, args: &[Expr], is_error: bool, newline: bool, pad: &str) {
+        let scope = self.current_scope.clone();
+        self.emit_display_at(args, is_error, newline, pad, &scope);
+    }
+
+    pub(super) fn emit_display_at(
+        &mut self,
+        args: &[Expr],
+        is_error: bool,
+        newline: bool,
+        pad: &str,
+        scope: &str,
+    ) {
         let macro_name = match (is_error, newline) {
             (true, true) => "eprintln",
             (true, false) => "eprint",
@@ -17,7 +29,7 @@ impl Codegen<'_> {
             Ok(parts) => parts,
             Err(reason) => unreachable!("display format rejected by check_caps: {reason}"),
         };
-        let (rust_fmt, values) = self.display_format(parts, args, offset);
+        let (rust_fmt, values) = self.display_format(parts, args, offset, scope);
         let values = if values.is_empty() {
             String::new()
         } else {
@@ -32,6 +44,7 @@ impl Codegen<'_> {
         parts: Vec<FormatPart>,
         args: &[Expr],
         offset: usize,
+        scope: &str,
     ) -> (String, Vec<String>) {
         let mut rust_fmt = String::new();
         let mut values = Vec::new();
@@ -39,6 +52,10 @@ impl Codegen<'_> {
         for part in parts {
             match part {
                 FormatPart::Literal(text) => rust_fmt.push_str(&escape_braces(&text)),
+                FormatPart::Scope => {
+                    let name = super::fmt::hierarchy_name(self.flat, scope);
+                    rust_fmt.push_str(&escape_braces(&name));
+                }
                 FormatPart::Arg(kind) => {
                     let index = argi;
                     argi += 1;

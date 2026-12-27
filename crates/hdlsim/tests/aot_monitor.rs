@@ -93,6 +93,16 @@ const AOT_CASES: &[(&str, &str, &[&str])] = &[
             "PASS monitor strength",
         ],
     ),
+    (
+        "scope.v",
+        "aot_monitor_scope",
+        &[
+            "monitor=aot_monitor_scope.uut value=0",
+            "monitor=aot_monitor_scope value=0",
+            "monitor=aot_monitor_scope value=1",
+            "PASS monitor scope",
+        ],
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &[&str], &str)] = &[(
