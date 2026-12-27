@@ -15,7 +15,7 @@ impl Operand {
 }
 
 pub(super) fn fold(e: &Expr) -> Option<u128> {
-    abs(eval(e)?).map(|operand| operand.value)
+    abs(eval(e)?, matches!(e, Expr::Lit(_))).map(|operand| operand.value)
 }
 
 pub(super) fn eval(e: &Expr) -> Option<Operand> {
@@ -50,7 +50,7 @@ fn eval_un(op: UnOp, e: &Expr) -> Option<Operand> {
             value: !operand.value & mask,
             ..operand
         }),
-        UnOp::Abs => abs(operand),
+        UnOp::Abs => abs(operand, false),
         _ => None,
     }
 }
@@ -90,14 +90,14 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     })
 }
 
-fn abs(operand: Operand) -> Option<Operand> {
+fn abs(operand: Operand, allow_unsigned: bool) -> Option<Operand> {
     let mask = mask(operand.width);
     let value = operand.value & mask;
     let sign = 1u128 << (operand.width - 1);
     if value & sign == 0 {
         return Some(Operand { value, ..operand });
     }
-    if !operand.signed {
+    if !operand.signed && !allow_unsigned {
         return None;
     }
     Some(Operand {
