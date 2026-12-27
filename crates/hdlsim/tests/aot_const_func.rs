@@ -31,6 +31,10 @@ const PASS_CASES: &[(&str, &str)] = &[
         "PASS const func wide local compare fallback",
     ),
     (
+        "wide_literal_reductions.v",
+        "PASS const func wide literal reductions",
+    ),
+    (
         "wide_return_partial_fallback.v",
         "PASS const func wide return partial fallback",
     ),
@@ -289,6 +293,14 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
     (
         "wide_reduce_fallback.v",
         "PASS const func wide reduce fallback",
+    ),
+    (
+        "wide_reduce_runtime_fallback.v",
+        "PASS const func wide reduce runtime fallback",
+    ),
+    (
+        "wide_reduce_unknown_literal_fallback.v",
+        "PASS const func wide reduce unknown literal fallback",
     ),
     (
         "wide_shift_fallback.v",
