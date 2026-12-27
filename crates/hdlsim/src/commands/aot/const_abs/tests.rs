@@ -68,6 +68,50 @@ fn rejects_ambiguous_wide_and_nonconstant_operands() {
     assert_eq!(fold(&bin(BinOp::BOr, lit(8, 1), lit(16, 2))), None);
 }
 
+fn check_divrem(op: BinOp, left_width: usize, right_width: usize, a: u64, b: u64) {
+    let left = Value::from_u64(left_width, a);
+    let right = Value::from_u64(right_width, b);
+    if right.to_u64() == Some(0) {
+        return;
+    }
+    let expected = left
+        .binop(op, &right)
+        .to_u64()
+        .expect("known operands with a nonzero divisor");
+    let expr = bin(op, Expr::Lit(left), Expr::Lit(right));
+    assert_eq!(
+        eval(&expr).map(|operand| operand.masked_value()),
+        Some(u128::from(expected)),
+        "op={op:?} left_width={left_width} right_width={right_width} a={a} b={b}"
+    );
+}
+
+#[test]
+fn folds_unsigned_divrem_like_interpreter() {
+    let widths = [1, 4, 8, 32, 64];
+    let values = [0, 1, 2, 3, 7, u64::MAX];
+    for op in [BinOp::Div, BinOp::Mod, BinOp::Rem] {
+        for left_width in widths {
+            for right_width in widths {
+                for a in values {
+                    for b in values {
+                        check_divrem(op, left_width, right_width, a, b);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rejects_signed_and_zero_divrem() {
+    for op in [BinOp::Div, BinOp::Mod, BinOp::Rem] {
+        assert!(eval(&bin(op, lit(32, 6), lit(32, 0))).is_none());
+        assert!(eval(&bin(op, signed(lit(32, 6)), lit(32, 3))).is_none());
+        assert!(eval(&bin(op, lit(32, 6), signed(lit(32, 3)))).is_none());
+    }
+}
+
 #[test]
 fn rejects_real_and_unknown_literals() {
     assert_eq!(fold(&Expr::Lit(Value::from_f64(-2.5))), None);

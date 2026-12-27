@@ -94,6 +94,22 @@ fn folds_signed_left_with_wider_unsigned_right() {
 }
 
 #[test]
+fn folds_unsigned_divrem_exponents() {
+    assert_eq!(
+        fold(&lit(4, 2), &bin(BinOp::Div, lit(4, 6), lit(4, 3))),
+        Some(4)
+    );
+    assert_eq!(
+        fold(&lit(4, 2), &bin(BinOp::Mod, lit(4, 7), lit(4, 4))),
+        Some(8)
+    );
+    assert_eq!(
+        fold(&lit(4, 2), &bin(BinOp::Rem, lit(4, 7), lit(4, 4))),
+        Some(8)
+    );
+}
+
+#[test]
 fn rejects_inexact_wide_and_nonconstant_operands() {
     assert_eq!(fold(&lit(65, 2), &lit(65, 3)), None);
     assert_eq!(
@@ -104,10 +120,6 @@ fn rejects_inexact_wide_and_nonconstant_operands() {
         None
     );
     assert_eq!(fold(&lit(32, 2), &Expr::Sig(0)), None);
-    assert_eq!(
-        fold(&lit(32, 2), &bin(BinOp::Div, lit(32, 6), lit(32, 3)),),
-        None
-    );
     assert_eq!(
         fold(&bin(BinOp::BOr, lit(8, 1), lit(16, 2)), &lit(32, 3),),
         None

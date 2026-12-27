@@ -7,6 +7,16 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
     ("pow_wide.v", "pow_wide", "PASS pow wide"),
     ("pow_constant.v", "pow_constant", "PASS pow constant"),
     (
+        "pow_constant_divrem.v",
+        "pow_constant_divrem",
+        "PASS pow constant divrem",
+    ),
+    (
+        "pow_constant_divrem.vhd",
+        "pow_constant_divrem_vhdl",
+        "PASS pow constant divrem vhdl",
+    ),
+    (
         "pow_constant_nested.v",
         "pow_constant_nested",
         "PASS pow constant nested",
@@ -60,7 +70,10 @@ fn transcript(output: &Output) -> Vec<String> {
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter(|line| !line.starts_with("hdlsim:"))
-        .map(str::to_string)
+        .map(|line| {
+            line.find("[note]")
+                .map_or_else(|| line.to_string(), |index| line[index..].to_string())
+        })
         .collect()
 }
 
@@ -152,6 +165,16 @@ fn rejected_signed_constant_forms_use_interpreter_fallback() {
         "pow_constant_signed_right_fallback.v",
         "pow_constant_signed_right_fallback",
         "PASS pow constant signed right fallback",
+        "inexact constant pow",
+    );
+}
+
+#[test]
+fn signed_divrem_constant_exponentiation_uses_interpreter_fallback() {
+    check_fallback(
+        "pow_constant_divrem_signed_fallback.v",
+        "pow_constant_divrem_signed_fallback",
+        "PASS pow constant divrem signed fallback",
         "inexact constant pow",
     );
 }
