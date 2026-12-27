@@ -9,10 +9,10 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "inexact constant abs",
     ),
     (
-        "abs_lhs.vhd",
-        "abs_lhs",
-        "PASS abs lhs fallback",
-        "inexact abs in lhs",
+        "abs_lhs_wide_fallback.vhd",
+        "abs_lhs_wide_fallback",
+        "PASS abs lhs wide fallback",
+        "wide abs in lhs",
     ),
 ];
 
@@ -166,7 +166,7 @@ fn unsigned_abs_matches_interpreter_through_aot() {
 }
 
 #[test]
-fn nested_exact_constant_abs_matches_interpreter_through_aot() {
+fn proven_abs_forms_match_interpreter_through_aot() {
     for (file, top, expected) in [
         (
             "abs_constant_nested.vhd",
@@ -177,6 +177,12 @@ fn nested_exact_constant_abs_matches_interpreter_through_aot() {
             "abs_lhs_nested.vhd",
             "abs_lhs_nested",
             "PASS abs lhs nested",
+        ),
+        ("abs_lhs.vhd", "abs_lhs", "PASS abs lhs"),
+        (
+            "abs_lhs_dynamic_sel.vhd",
+            "abs_lhs_dynamic_sel",
+            "PASS abs lhs dynamic select",
         ),
     ] {
         let interpreted = run_fixture(file, top, false);
@@ -201,7 +207,7 @@ fn nested_exact_constant_abs_matches_interpreter_through_aot() {
         assert!(
             compiled_err.contains("AOT run")
                 && !compiled_err.contains("falling back to interpreter"),
-            "exact nested abs must execute through AOT\n{compiled_err}"
+            "proven abs forms must execute through AOT\n{compiled_err}"
         );
     }
 }
