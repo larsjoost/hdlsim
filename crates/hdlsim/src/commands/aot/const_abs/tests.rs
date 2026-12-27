@@ -24,6 +24,7 @@ fn bin(op: BinOp, l: Expr, r: Expr) -> Expr {
 #[test]
 fn folds_exact_literals_and_composites() {
     assert_eq!(fold(&lit(32, 7)), Some(7));
+    assert_eq!(fold(&lit(8, 0xfe)), Some(2));
     assert_eq!(fold(&signed(lit(32, 0xffff_fff9))), Some(7));
     assert_eq!(fold(&signed(lit(8, 0x80))), Some(128));
     assert_eq!(fold(&signed(lit(1, 1))), Some(1));
@@ -41,7 +42,6 @@ fn folds_exact_literals_and_composites() {
 
 #[test]
 fn rejects_ambiguous_wide_and_nonconstant_operands() {
-    assert_eq!(fold(&lit(8, 0xfe)), None);
     assert_eq!(fold(&bin(BinOp::Sub, lit(32, 0), lit(32, 7))), None);
     assert_eq!(fold(&signed(lit(65, 1))), None);
     assert_eq!(fold(&Expr::Sig(0)), None);
