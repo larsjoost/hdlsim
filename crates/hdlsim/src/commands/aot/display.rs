@@ -63,6 +63,7 @@ impl Codegen<'_> {
             FormatArg::Hex => self.display_grouped(e, 4, 16),
             FormatArg::Decimal => format!("(({}) as u64).to_string()", self.display_value(e)),
             FormatArg::Float(spec) => self.display_float(e, spec),
+            FormatArg::Strength => self.display_strength(e),
             FormatArg::Binary => {
                 self.uses_display_helpers.set(true);
                 format!(
@@ -105,6 +106,16 @@ impl Codegen<'_> {
             'g' => format!("format!(\"{{}}\", {float})"),
             _ => unreachable!("float format rejected by check_caps"),
         }
+    }
+
+    fn display_strength(&self, e: &Expr) -> String {
+        if self.expr_width(e) == 1 {
+            let value = self.display_value(e);
+            return format!(
+                "if ({value}) as u64 & 1 != 0 {{ \"St1\".to_string() }} else {{ \"St0\".to_string() }}"
+            );
+        }
+        format!("format!(\"St{{}}\", {})", self.display_grouped(e, 4, 16))
     }
 
     fn display_grouped(&self, e: &Expr, bits: usize, base: u32) -> String {

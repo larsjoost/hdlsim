@@ -40,6 +40,7 @@ pub(super) enum FormatArg {
     String,
     Time,
     Float(char),
+    Strength,
 }
 
 pub(super) enum FormatPart {
@@ -87,7 +88,8 @@ fn format_spec(spec: char) -> Result<FormatPart, String> {
         's' => FormatArg::String,
         't' => FormatArg::Time,
         'e'..='g' => FormatArg::Float(spec),
-        'm' | 'v' => {
+        'v' => FormatArg::Strength,
+        'm' => {
             return Err(format!("display format '%{spec}'"));
         }
         other => return Ok(FormatPart::Literal(format!("%{other}"))),
@@ -117,7 +119,7 @@ pub(super) fn dynamic_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
     (width > 0 && width % 8 == 0 && width <= 128).then_some(width)
 }
 
-fn float_arg_supported(flat: &Flat, e: &Expr) -> bool {
+fn known_call_free_arg(flat: &Flat, e: &Expr) -> bool {
     match e {
         Expr::Real(_) => true,
         Expr::Lit(v) => v.is_known(),
@@ -135,22 +137,22 @@ fn float_arg_supported(flat: &Flat, e: &Expr) -> bool {
         | Expr::Prev(e)
         | Expr::ToInt(e)
         | Expr::ToString { e, .. }
-        | Expr::Resize { e, .. } => float_arg_supported(flat, e),
-        Expr::Bin { l, r, .. } => float_arg_supported(flat, l) && float_arg_supported(flat, r),
+        | Expr::Resize { e, .. } => known_call_free_arg(flat, e),
+        Expr::Bin { l, r, .. } => known_call_free_arg(flat, l) && known_call_free_arg(flat, r),
         Expr::Cond { c, t, e } => {
-            float_arg_supported(flat, c)
-                && float_arg_supported(flat, t)
-                && float_arg_supported(flat, e)
+            known_call_free_arg(flat, c)
+                && known_call_free_arg(flat, t)
+                && known_call_free_arg(flat, e)
         }
-        Expr::Concat(parts) => parts.iter().all(|part| float_arg_supported(flat, part)),
+        Expr::Concat(parts) => parts.iter().all(|part| known_call_free_arg(flat, part)),
         Expr::Sel { e, msb, lsb } => {
-            float_arg_supported(flat, e)
-                && float_arg_supported(flat, msb)
-                && float_arg_supported(flat, lsb)
+            known_call_free_arg(flat, e)
+                && known_call_free_arg(flat, msb)
+                && known_call_free_arg(flat, lsb)
         }
-        Expr::Idx { e, i } => float_arg_supported(flat, e) && float_arg_supported(flat, i),
+        Expr::Idx { e, i } => known_call_free_arg(flat, e) && known_call_free_arg(flat, i),
         Expr::Replicate { count, e } => {
-            float_arg_supported(flat, count) && float_arg_supported(flat, e)
+            known_call_free_arg(flat, count) && known_call_free_arg(flat, e)
         }
         _ => false,
     }
@@ -174,8 +176,11 @@ pub(super) fn check_display(flat: &Flat, args: &[Expr]) -> Result<(), String> {
             continue;
         };
         match kind {
-            FormatArg::Float(_) if !float_arg_supported(flat, e) => {
+            FormatArg::Float(_) if !known_call_free_arg(flat, e) => {
                 return Err("display float argument".into());
+            }
+            FormatArg::Strength if !known_call_free_arg(flat, e) => {
+                return Err("display strength argument".into());
             }
             FormatArg::String if dynamic_string_width(flat, e).is_none() => {
                 return Err("display string argument".into());
