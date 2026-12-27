@@ -42,6 +42,25 @@ fn folds_exact_literals_and_composites() {
 }
 
 #[test]
+fn folds_signed_left_addition_with_wider_unsigned_right() {
+    let plus_zero = bin(BinOp::Add, signed(lit(4, 0xf)), lit(6, 0));
+    let plus_one = bin(BinOp::Add, signed(lit(4, 0xf)), lit(6, 1));
+    assert_eq!(
+        eval(&plus_zero).map(|operand| operand.masked_value()),
+        Some(63)
+    );
+    assert_eq!(
+        eval(&plus_one).map(|operand| operand.masked_value()),
+        Some(0)
+    );
+    assert_eq!(
+        eval(&bin(BinOp::Sub, signed(lit(4, 0xf)), lit(6, 1)))
+            .map(|operand| operand.masked_value()),
+        None
+    );
+}
+
+#[test]
 fn rejects_ambiguous_wide_and_nonconstant_operands() {
     assert_eq!(fold(&bin(BinOp::Sub, lit(32, 0), lit(32, 7))), None);
     assert_eq!(fold(&signed(lit(65, 1))), None);

@@ -12,6 +12,19 @@ impl Operand {
     pub(super) fn masked_value(&self) -> u128 {
         self.value & mask(self.width)
     }
+
+    pub(super) fn extended_value(&self, width: usize) -> Option<u128> {
+        if width < self.width || width > 64 {
+            return None;
+        }
+        let value = self.masked_value();
+        let sign = 1u128 << (self.width - 1);
+        if self.signed && value & sign != 0 {
+            Some(value | (mask(width) ^ mask(self.width)))
+        } else {
+            Some(value)
+        }
+    }
 }
 
 pub(super) fn fold(e: &Expr) -> Option<u128> {
@@ -72,10 +85,14 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     if width == 0 || width > 64 {
         return None;
     }
-    if (left.signed || right.signed) && (left.width != width || right.width != width) {
+    let extend_left = op == BinOp::Add && left.signed && !right.signed && left.width < width;
+    if (left.signed || right.signed)
+        && (left.width != width || right.width != width)
+        && !extend_left
+    {
         return None;
     }
-    let left_value = left.value & mask(left.width);
+    let left_value = bin_operand_value(left, width, extend_left)?;
     let right_value = right.value & mask(right.width);
     let value = (match op {
         BinOp::Add => left_value.wrapping_add(right_value),
@@ -91,6 +108,14 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
         width,
         signed: left.signed && right.signed,
     })
+}
+
+fn bin_operand_value(operand: Operand, width: usize, extend: bool) -> Option<u128> {
+    if extend {
+        operand.extended_value(width)
+    } else {
+        Some(operand.value & mask(operand.width))
+    }
 }
 
 fn abs(operand: Operand, allow_unsigned: bool) -> Option<Operand> {
