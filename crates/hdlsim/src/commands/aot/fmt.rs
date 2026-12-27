@@ -115,7 +115,7 @@ pub(super) fn hierarchy_name(flat: &Flat, scope: &str) -> String {
     }
 }
 
-pub(super) fn dynamic_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
+fn string_width(flat: &Flat, e: &Expr) -> Option<usize> {
     let width = match e {
         Expr::Lit(v) if v.is_known() && !v.real => v.width(),
         Expr::Lit(_) => return None,
@@ -134,7 +134,17 @@ pub(super) fn dynamic_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
         })?,
         _ => super::tostring::expr_width(flat, e)?,
     };
-    (width > 0 && width % 8 == 0 && width <= 128).then_some(width)
+    (width > 0 && width <= 128).then_some(width)
+}
+
+pub(super) fn dynamic_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
+    let width = string_width(flat, e)?;
+    (width % 8 == 0).then_some(width)
+}
+
+fn display_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
+    let width = string_width(flat, e)?;
+    (width % 8 == 0 || known_call_free_arg(flat, e)).then_some(width)
 }
 
 fn known_call_free_arg(flat: &Flat, e: &Expr) -> bool {
@@ -205,7 +215,7 @@ pub(super) fn check_display(flat: &Flat, args: &[Expr]) -> Result<(), String> {
             FormatArg::Strength if !known_call_free_arg(flat, e) => {
                 return Err("display strength argument".into());
             }
-            FormatArg::String if dynamic_string_width(flat, e).is_none() => {
+            FormatArg::String if display_string_width(flat, e).is_none() => {
                 return Err("display string argument".into());
             }
             FormatArg::Time if flat.time_precision_fs == 0 => {
@@ -230,11 +240,18 @@ impl Codegen<'_> {
         .expect("write to String is infallible");
         writeln!(self.out, "        let mut bytes = Vec::new();")
             .expect("write to String is infallible");
-        writeln!(self.out, "        for index in (0..width / 8).rev() {{")
+        writeln!(
+            self.out,
+            "        for index in (0..width.div_ceil(8)).rev() {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "            let shift = index * 8;")
+            .expect("write to String is infallible");
+        writeln!(self.out, "            let bits = (width - shift).min(8);")
             .expect("write to String is infallible");
         writeln!(
             self.out,
-            "            let byte = (value >> (index * 8)) as u8;"
+            "            let byte = ((value >> shift) & ((1u128 << bits) - 1)) as u8;"
         )
         .expect("write to String is infallible");
         writeln!(self.out, "            if byte != 0 {{ bytes.push(byte); }}")
