@@ -3,8 +3,8 @@
 //! Supported cases become priority if chains before process flattening.
 //! Range operands are zero-extended or truncated to 64 bits before signed
 //! comparison, matching the kernel's `to_i128_signed(64)` conversion.
-//! Narrow metavalue choices are also left for fallback because the kernel
-//! extends them with X. Unsupported choices retain explicit fallback.
+//! Narrow metavalue choices on bare signals evaluate the selector and never
+//! match known values because the kernel extends them with X. Others retain fallback.
 
 use hdl_ir::elab::Flat;
 use hdl_ir::value::{BinOp, V0, V1, VDASH};
@@ -185,6 +185,15 @@ fn rewrite_case(
     Some(otherwise)
 }
 
+fn never_match(expr: &Expr) -> Expr {
+    let zero = Expr::Lit(Value::from_u64(1, 0));
+    Expr::Cond {
+        c: Box::new(expr.clone()),
+        t: Box::new(zero.clone()),
+        e: Box::new(zero),
+    }
+}
+
 fn wildcard_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
     let Expr::Lit(v) = choice else {
         return None;
@@ -194,7 +203,7 @@ fn wildcard_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
     }
     let selector_width = super::expr::expr_width(flat, expr).max(1);
     if selector_width > v.width() && v.has_meta() {
-        return None;
+        return matches!(expr, Expr::Sig(_) | Expr::Lit(_)).then(|| never_match(expr));
     }
     let width = selector_width.max(v.width());
     if width > 128 {

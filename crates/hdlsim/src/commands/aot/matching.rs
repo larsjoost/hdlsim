@@ -23,9 +23,6 @@ pub(super) fn check_eq(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
         return Err("matching equality metavalue choice".into());
     }
     let left_width = super::expr::expr_width(flat, l).max(1);
-    if left_width > choice.width() && choice.has_meta() {
-        return Err("narrow matching equality choice".into());
-    }
     if left_width.max(choice.width()) > 128 {
         return Err("wide matching equality".into());
     }
@@ -138,6 +135,10 @@ impl Codegen<'_> {
             unreachable!("matching equality choice rejected by check_caps")
         };
         let width = self.expr_width(l).max(1).max(choice.width()).max(1);
+        if width > choice.width() && choice.has_meta() {
+            let result = if op == BinOp::NeM { 1 } else { 0 };
+            return format!("{{ let _ = {}; {result}{ty} }}", self.gen_expr(l));
+        }
         let (value, care) = literal_mask(choice, width);
         let signed = self.expr_signed(l);
         let left = self.gen_resize(l, width, signed);
