@@ -13,7 +13,7 @@ begin
       when 1 + abs(-7) => null;
       when others => assert false report "FAIL nested constant abs" severity failure;
     end case;
-    report "PASS abs constant nested fallback";
+    report "PASS abs constant nested";
     finish;
   end process;
 end architecture;

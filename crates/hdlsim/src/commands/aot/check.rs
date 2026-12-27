@@ -390,11 +390,7 @@ pub(super) fn expr_signed(flat: &Flat, e: &Expr) -> bool {
 /// constant-foldable binary/unary of literals). Required for part-select
 /// indices and replication counts in AOT codegen.
 pub(super) fn check_const_expr(e: &Expr) -> Result<(), String> {
-    let root_abs = matches!(e, Expr::Un { op: UnOp::Abs, .. });
     let root_pow = matches!(e, Expr::Bin { op: BinOp::Pow, .. });
-    if !root_abs && !root_pow && super::const_abs::contains_abs(e) {
-        return Err("nested constant abs".into());
-    }
     if !root_pow && super::const_pow::contains(e) {
         return Err("nested constant pow".into());
     }
@@ -425,15 +421,10 @@ pub(super) fn check_const_expr(e: &Expr) -> Result<(), String> {
 }
 
 fn check_lhs_offset(e: &Expr) -> Result<(), String> {
-    if !super::const_abs::contains_abs(e) {
-        return Ok(());
+    if super::const_abs::contains_abs(e) {
+        return check_const_expr(e).map_err(|_| "inexact abs in lhs".to_string());
     }
-    if let Expr::Un { op: UnOp::Abs, e } = e {
-        if super::const_abs::fold(e).is_some() {
-            return Ok(());
-        }
-    }
-    Err("inexact abs in lhs".into())
+    Ok(())
 }
 
 /// Check that an LHS expression is supported: bare signal, part-select,

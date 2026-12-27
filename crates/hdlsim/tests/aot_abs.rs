@@ -9,21 +9,9 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "inexact constant abs",
     ),
     (
-        "abs_constant_nested.vhd",
-        "abs_constant_nested",
-        "PASS abs constant nested fallback",
-        "nested constant abs",
-    ),
-    (
         "abs_lhs.vhd",
         "abs_lhs",
         "PASS abs lhs fallback",
-        "inexact abs in lhs",
-    ),
-    (
-        "abs_lhs_nested.vhd",
-        "abs_lhs_nested",
-        "PASS abs lhs nested fallback",
         "inexact abs in lhs",
     ),
 ];
@@ -49,6 +37,17 @@ fn text(output: &Output) -> (String, String) {
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+fn transcript(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.starts_with("hdlsim:"))
+        .map(|line| {
+            line.find("[note]")
+                .map_or_else(|| line.to_string(), |index| line[index..].to_string())
+        })
+        .collect()
 }
 
 #[test]
@@ -162,6 +161,47 @@ fn unsigned_abs_matches_interpreter_through_aot() {
             compiled_err.contains("AOT run")
                 && !compiled_err.contains("falling back to interpreter"),
             "unsigned abs must execute through AOT\n{compiled_err}"
+        );
+    }
+}
+
+#[test]
+fn nested_exact_constant_abs_matches_interpreter_through_aot() {
+    for (file, top, expected) in [
+        (
+            "abs_constant_nested.vhd",
+            "abs_constant_nested",
+            "PASS abs constant nested",
+        ),
+        (
+            "abs_lhs_nested.vhd",
+            "abs_lhs_nested",
+            "PASS abs lhs nested",
+        ),
+    ] {
+        let interpreted = run_fixture(file, top, false);
+        let compiled = run_fixture(file, top, true);
+        let (interpreted_out, interpreted_err) = text(&interpreted);
+        let (compiled_out, compiled_err) = text(&compiled);
+        assert!(
+            interpreted.status.success()
+                && interpreted_out.contains(expected)
+                && !interpreted_out.contains("FAIL")
+                && !interpreted_err.contains("FAIL"),
+            "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
+        );
+        assert!(
+            compiled.status.success()
+                && compiled_out.contains(expected)
+                && !compiled_out.contains("FAIL")
+                && !compiled_err.contains("assertion failed"),
+            "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
+        );
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+        assert!(
+            compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "exact nested abs must execute through AOT\n{compiled_err}"
         );
     }
 }
