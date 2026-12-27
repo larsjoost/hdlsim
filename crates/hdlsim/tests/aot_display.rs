@@ -68,6 +68,11 @@ fn display_arguments_match_interpreter_through_aot() {
              PASS display float\n",
         ),
         (
+            "proven_calls.v",
+            "aot_display_proven_calls",
+            "calls=5.000000 6.000000 St05\nPASS display proven calls\n",
+        ),
+        (
             "scope.v",
             "aot_display_scope",
             "top=aot_display_scope value=7\n\
@@ -102,9 +107,21 @@ fn unsupported_display_forms_use_interpreter_fallback() {
             "display float argument",
         ),
         (
-            "float_call_fallback.v",
-            "aot_display_float_call_fallback",
-            "bad=5.000000\nPASS display float call fallback",
+            "unknown_call_fallback.v",
+            "aot_display_unknown_call_fallback",
+            "bad=x\nPASS display unknown call fallback",
+            "display float argument",
+        ),
+        (
+            "recursive_call_fallback.v",
+            "aot_display_recursive_call_fallback",
+            "bad=0.000000\nPASS display recursive call fallback",
+            "display float argument",
+        ),
+        (
+            "real_call_fallback.v",
+            "aot_display_real_call_fallback",
+            "bad=4609434218613702656.000000\nPASS display real call fallback",
             "display float argument",
         ),
         (
