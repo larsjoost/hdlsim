@@ -77,13 +77,25 @@ fn folds_exact_composite_operands() {
 }
 
 #[test]
+fn folds_signed_left_with_wider_unsigned_right() {
+    assert_eq!(fold(&signed(lit(4, 0xf)), &lit(6, 2)), Some(1));
+    assert_eq!(fold(&signed(lit(4, 0xf)), &lit(6, 3)), Some(63));
+    assert_eq!(fold(&signed(lit(4, 8)), &lit(6, 2)), Some(0));
+    assert_eq!(
+        fold(&bin(BinOp::Add, signed(lit(4, 0xf)), lit(6, 0)), &lit(6, 1)),
+        Some(63)
+    );
+    assert_eq!(
+        fold(&bin(BinOp::Add, signed(lit(4, 0xf)), lit(6, 1)), &lit(6, 1)),
+        Some(0)
+    );
+    assert_eq!(fold(&signed(lit(4, 2)), &signed(lit(6, 3))), None);
+    assert_eq!(fold(&lit(4, 0xf), &signed(lit(6, 2))), None);
+}
+
+#[test]
 fn rejects_inexact_wide_and_nonconstant_operands() {
     assert_eq!(fold(&lit(65, 2), &lit(65, 3)), None);
-    assert_eq!(fold(&signed(lit(4, 0xf)), &lit(6, 2)), None);
-    assert_eq!(
-        fold(&bin(BinOp::Add, signed(lit(4, 0xf)), lit(6, 0)), &lit(6, 1),),
-        None
-    );
     assert_eq!(
         fold(
             &bin(BinOp::Mul, signed(lit(8, 0xfe)), signed(lit(8, 2))),

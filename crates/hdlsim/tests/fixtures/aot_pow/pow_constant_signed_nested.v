@@ -6,7 +6,7 @@ module pow_constant_signed_nested;
         y = { (($signed(4'hf) + 6'd0) ** 6'd1) { 2'b01 } };
         expected = { 63 { 2'b01 } };
         if (y !== expected) $display("FAIL pow constant signed nested y=%h", y);
-        else $display("PASS pow constant signed nested fallback");
+        else $display("PASS pow constant signed nested");
         $finish;
     end
 endmodule

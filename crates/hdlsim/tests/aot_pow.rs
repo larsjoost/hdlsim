@@ -16,6 +16,21 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "pow_index_nested",
         "PASS pow index nested",
     ),
+    (
+        "pow_constant_signed_mixed.v",
+        "pow_constant_signed_mixed",
+        "PASS pow constant signed mixed",
+    ),
+    (
+        "pow_constant_signed_nested.v",
+        "pow_constant_signed_nested",
+        "PASS pow constant signed nested",
+    ),
+    (
+        "pow_constant_signed_extended.v",
+        "pow_constant_signed_extended",
+        "PASS pow constant signed extended",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
@@ -96,6 +111,7 @@ fn check_fallback(file: &str, top: &str, expected: &str, diagnostic: &str) {
             && !compiled_err.contains("AOT run"),
         "fixture {file} must use the interpreter\n{compiled_out}{compiled_err}"
     );
+    assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
 }
 
 #[test]
@@ -119,21 +135,23 @@ fn inexact_constant_exponentiation_uses_interpreter_fallback() {
 }
 
 #[test]
-fn signed_mixed_constant_exponentiation_uses_interpreter_fallback() {
+fn rejected_signed_constant_forms_use_interpreter_fallback() {
     check_fallback(
-        "pow_constant_signed_mixed.v",
-        "pow_constant_signed_mixed",
-        "PASS pow constant signed mixed fallback",
+        "pow_constant_signed_sub_fallback.v",
+        "pow_constant_signed_sub_fallback",
+        "PASS pow constant signed sub fallback",
+        "non-constant index/count",
+    );
+    check_fallback(
+        "pow_constant_signed_exponent_fallback.v",
+        "pow_constant_signed_exponent_fallback",
+        "PASS pow constant signed exponent fallback",
         "inexact constant pow",
     );
-}
-
-#[test]
-fn signed_nested_constant_exponentiation_uses_interpreter_fallback() {
     check_fallback(
-        "pow_constant_signed_nested.v",
-        "pow_constant_signed_nested",
-        "PASS pow constant signed nested fallback",
+        "pow_constant_signed_right_fallback.v",
+        "pow_constant_signed_right_fallback",
+        "PASS pow constant signed right fallback",
         "inexact constant pow",
     );
 }
