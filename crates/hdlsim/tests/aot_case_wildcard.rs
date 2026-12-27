@@ -19,6 +19,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_case_width_literal_call",
         "PASS case width literal call default\nPASS case width literal call match\nPASS case width literal call",
     ),
+    (
+        "case_width_call.v",
+        "aot_case_width_call",
+        "PASS case width call",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str)] = &[
@@ -28,9 +33,14 @@ const FALLBACK_CASES: &[(&str, &str, &str)] = &[
         "PASS case wild fallback",
     ),
     (
-        "case_width_call_fallback.v",
-        "aot_case_width_call_fallback",
-        "PASS case width call fallback",
+        "case_width_unknown_call_fallback.v",
+        "aot_case_width_unknown_call_fallback",
+        "PASS case width unknown call fallback default",
+    ),
+    (
+        "case_width_recursive_call_fallback.v",
+        "aot_case_width_recursive_call_fallback",
+        "PASS case width recursive call fallback default",
     ),
 ];
 
@@ -128,5 +138,6 @@ fn unsupported_wildcard_choices_use_interpreter_fallback() {
                 && !compiled_err.contains("AOT run"),
             "fixture {file} must use the interpreter\n{compiled_out}{compiled_err}"
         );
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
     }
 }

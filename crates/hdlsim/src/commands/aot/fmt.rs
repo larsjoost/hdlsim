@@ -147,7 +147,7 @@ fn display_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
     (width % 8 == 0 || known_call_free_arg(flat, e)).then_some(width)
 }
 
-fn known_call_free_arg(flat: &Flat, e: &Expr) -> bool {
+pub(super) fn known_call_free_arg(flat: &Flat, e: &Expr) -> bool {
     match e {
         Expr::Real(_) => true,
         Expr::Lit(v) => v.is_known(),
