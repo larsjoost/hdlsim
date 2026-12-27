@@ -55,8 +55,13 @@ fn check_rel(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
     Ok(())
 }
 
+fn known_literal_left(l: &Expr, r: &Expr) -> bool {
+    matches!(l, Expr::Lit(value) if !value.real && !value.has_meta()) && !matches!(r, Expr::Lit(_))
+}
+
 pub(super) fn check_bin(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
     match op {
+        BinOp::EqM | BinOp::NeM if known_literal_left(l, r) => check_eq(flat, r, l)?,
         BinOp::EqM | BinOp::NeM => check_eq(flat, l, r)?,
         BinOp::LtM | BinOp::LeM | BinOp::GtM | BinOp::GeM => check_rel(flat, l, r)?,
         _ => return Err(format!("binop '{op:?}'")),
@@ -125,6 +130,9 @@ fn contains_meta(flat: &Flat, e: &Expr) -> bool {
 
 impl Codegen<'_> {
     pub(super) fn gen_matching_eq(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        if known_literal_left(l, r) {
+            return self.gen_matching_eq(op, r, l);
+        }
         let ty = self.ty;
         if let (Expr::Lit(a), Expr::Lit(b)) = (l, r) {
             let equal = a.matches_case(b);
