@@ -16,7 +16,7 @@ begin
     data(abs(i)) <= '1';
     wait for 1 ns;
     assert data = x"04" report "FAIL abs lhs" severity failure;
-    report "PASS abs lhs fallback";
+    report "PASS abs lhs";
     finish;
   end process;
 end architecture;

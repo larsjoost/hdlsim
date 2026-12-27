@@ -420,9 +420,9 @@ pub(super) fn check_const_expr(e: &Expr) -> Result<(), String> {
     }
 }
 
-fn check_lhs_offset(e: &Expr) -> Result<(), String> {
-    if super::const_abs::contains_abs(e) {
-        return check_const_expr(e).map_err(|_| "inexact abs in lhs".to_string());
+fn check_lhs_offset(flat: &Flat, e: &Expr) -> Result<(), String> {
+    if super::const_abs::contains_abs(e) && super::expr::expr_width(flat, e) > 64 {
+        return Err("wide abs in lhs".into());
     }
     Ok(())
 }
@@ -441,8 +441,8 @@ pub(super) fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Sig(_) => Ok(()),
         Expr::Sel { e, msb, lsb } => {
             check_lhs(flat, e)?;
-            check_lhs_offset(msb)?;
-            check_lhs_offset(lsb)?;
+            check_lhs_offset(flat, msb)?;
+            check_lhs_offset(flat, lsb)?;
             if matches!(&**e, Expr::Sig(_))
                 && (super::expr::const_eval(msb).is_none()
                     || super::expr::const_eval(lsb).is_none())
@@ -456,7 +456,7 @@ pub(super) fn check_lhs(flat: &Flat, e: &Expr) -> Result<(), String> {
         }
         Expr::Idx { e, i } => {
             check_lhs(flat, e)?;
-            check_lhs_offset(i)?;
+            check_lhs_offset(flat, i)?;
             super::funcall::wide::check_narrow_expr(flat, i)
         }
         Expr::Concat(parts) => {
