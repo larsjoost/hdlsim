@@ -4,7 +4,7 @@ module pow_constant_nested;
     initial begin
         y = { (1 + (2 ** 3)) { 1'b1 } };
         if (y !== 9'h1ff) $display("FAIL pow constant nested y=%h", y);
-        else $display("PASS pow constant nested fallback");
+        else $display("PASS pow constant nested");
         $finish;
     end
 endmodule

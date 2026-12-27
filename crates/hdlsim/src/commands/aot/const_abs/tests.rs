@@ -38,6 +38,7 @@ fn folds_exact_literals_and_composites() {
         Some(7)
     );
     assert_eq!(fold(&un(UnOp::Abs, signed(lit(32, 0xffff_fff9)))), Some(7));
+    assert_eq!(fold(&bin(BinOp::Pow, lit(32, 2), lit(32, 3))), Some(8));
 }
 
 #[test]
@@ -45,7 +46,6 @@ fn rejects_ambiguous_wide_and_nonconstant_operands() {
     assert_eq!(fold(&bin(BinOp::Sub, lit(32, 0), lit(32, 7))), None);
     assert_eq!(fold(&signed(lit(65, 1))), None);
     assert_eq!(fold(&Expr::Sig(0)), None);
-    assert_eq!(fold(&bin(BinOp::Pow, lit(32, 2), lit(32, 3))), None);
     assert_eq!(fold(&bin(BinOp::BOr, lit(8, 1), lit(16, 2))), None);
 }
 

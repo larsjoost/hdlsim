@@ -73,6 +73,7 @@ fn folds_exact_composite_operands() {
     );
     assert_eq!(fold(&lit(8, 2), &lit(32, 3)), Some(8));
     assert_eq!(fold(&lit(64, 2), &lit(8, 63)), Some(0x8000_0000_0000_0000));
+    assert_eq!(fold(&pow(lit(32, 2), lit(32, 3)), &lit(32, 2)), Some(64));
 }
 
 #[test]
@@ -99,17 +100,19 @@ fn rejects_inexact_wide_and_nonconstant_operands() {
         fold(&bin(BinOp::BOr, lit(8, 1), lit(16, 2)), &lit(32, 3),),
         None
     );
-    assert_eq!(fold(&pow(lit(32, 2), lit(32, 3)), &lit(32, 2)), None);
     assert_eq!(fold(&Expr::Lit(Value::from_f64(2.0)), &lit(32, 3)), None);
     assert_eq!(fold(&Expr::Lit(Value::x(32)), &lit(32, 3)), None);
 }
 
 #[test]
-fn const_eval_only_folds_a_root_pow() {
+fn const_eval_folds_nested_pow_with_operand_width() {
     let root = pow(lit(32, 2), lit(32, 3));
     assert_eq!(super::super::expr::const_eval(&root), Some(8));
     let nested = bin(BinOp::Add, lit(32, 1), root.clone());
-    assert_eq!(super::super::expr::const_eval(&nested), None);
+    assert_eq!(super::super::expr::const_eval(&nested), Some(9));
     let unary = un(UnOp::Neg, root);
-    assert_eq!(super::super::expr::const_eval(&unary), None);
+    assert_eq!(super::super::expr::const_eval(&unary), Some(0xffff_fff8));
+    let wrapped = bin(BinOp::Add, lit(4, 15), pow(lit(4, 2), lit(4, 3)));
+    assert_eq!(super::super::expr::const_eval(&wrapped), Some(7));
+    assert!(super::super::check::check_const_expr(&wrapped).is_ok());
 }
