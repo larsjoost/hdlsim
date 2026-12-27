@@ -59,10 +59,27 @@ fn known_literal_left(l: &Expr, r: &Expr) -> bool {
     matches!(l, Expr::Lit(value) if !value.real && !value.has_meta()) && !matches!(r, Expr::Lit(_))
 }
 
+fn known_rel_literal_left(l: &Expr, r: &Expr) -> bool {
+    matches!(l, Expr::Lit(value) if !value.real && !value.has_meta()) && !matches!(r, Expr::Lit(_))
+}
+
+fn invert_rel(op: BinOp) -> BinOp {
+    match op {
+        BinOp::LtM => BinOp::GtM,
+        BinOp::LeM => BinOp::GeM,
+        BinOp::GtM => BinOp::LtM,
+        BinOp::GeM => BinOp::LeM,
+        _ => unreachable!("matching relational operator required"),
+    }
+}
+
 pub(super) fn check_bin(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
     match op {
         BinOp::EqM | BinOp::NeM if known_literal_left(l, r) => check_eq(flat, r, l)?,
         BinOp::EqM | BinOp::NeM => check_eq(flat, l, r)?,
+        BinOp::LtM | BinOp::LeM | BinOp::GtM | BinOp::GeM if known_rel_literal_left(l, r) => {
+            check_rel(flat, r, l)?;
+        }
         BinOp::LtM | BinOp::LeM | BinOp::GtM | BinOp::GeM => check_rel(flat, l, r)?,
         _ => return Err(format!("binop '{op:?}'")),
     }
@@ -157,6 +174,9 @@ impl Codegen<'_> {
     }
 
     pub(super) fn gen_matching_rel(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        if known_rel_literal_left(l, r) {
+            return self.gen_matching_rel(invert_rel(op), r, l);
+        }
         let ty = self.ty;
         let Expr::Lit(choice) = r else {
             unreachable!("matching relational choice rejected by check_caps")

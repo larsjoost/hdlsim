@@ -70,6 +70,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS match known literal left",
         "4 assertion(s) evaluated",
     ),
+    (
+        "match_known_literal_left_rel.vhd",
+        "aot_match_known_literal_left_rel",
+        "PASS match known literal left rel",
+        "5 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -102,6 +108,12 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_match_rel_meta_fallback",
         "PASS match rel meta fallback",
         "matching relational metavalue choice",
+    ),
+    (
+        "match_meta_literal_left_rel_fallback.vhd",
+        "aot_match_meta_literal_left_rel_fallback",
+        "PASS match meta literal left rel fallback",
+        "matching relational runtime choice",
     ),
 ];
 
