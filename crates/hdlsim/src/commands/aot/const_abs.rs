@@ -85,6 +85,9 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     if width == 0 || width > 64 {
         return None;
     }
+    if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem) {
+        return eval_divrem(op, left, right, width);
+    }
     let extend_left = op == BinOp::Add && left.signed && !right.signed && left.width < width;
     if (left.signed || right.signed)
         && (left.width != width || right.width != width)
@@ -94,17 +97,10 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     }
     let left_value = bin_operand_value(left, width, extend_left)?;
     let right_value = right.value & mask(right.width);
-    if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem)
-        && (left.signed || right.signed || right_value == 0)
-    {
-        return None;
-    }
     let value = (match op {
         BinOp::Add => left_value.wrapping_add(right_value),
         BinOp::Sub => left_value.wrapping_sub(right_value),
         BinOp::Mul => left_value.wrapping_mul(right_value),
-        BinOp::Div => left_value / right_value,
-        BinOp::Mod | BinOp::Rem => left_value % right_value,
         BinOp::BAnd => left_value & right_value,
         BinOp::BOr => left_value | right_value,
         BinOp::BXor => left_value ^ right_value,
@@ -115,6 +111,60 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
         width,
         signed: left.signed && right.signed,
     })
+}
+
+/// Constant Div/Mod/Rem. Unsigned operands keep the plain u64 readings;
+/// a signed side takes the kernel's signed path (hdl-sim `eval_bin_signed` /
+/// `signed_muldiv`): each operand extends to the result width per its own
+/// signedness, both read as two's-complement i128, `rem` truncates toward
+/// zero and `mod` carries the divisor's sign (LRM 7.2.5). Zero divisors
+/// stay rejected so the interpreter keeps its explicit fallback.
+fn eval_divrem(op: BinOp, left: Operand, right: Operand, width: usize) -> Option<Operand> {
+    let signed = left.signed && right.signed;
+    if !left.signed && !right.signed {
+        let left_value = left.value & mask(left.width);
+        let right_value = right.value & mask(right.width);
+        if right_value == 0 {
+            return None;
+        }
+        let value = match op {
+            BinOp::Div => left_value / right_value,
+            _ => left_value % right_value,
+        } & mask(width);
+        return Some(Operand {
+            value,
+            width,
+            signed,
+        });
+    }
+    let a = signed_read(left.extended_value(width)?, width);
+    let b = signed_read(right.extended_value(width)?, width);
+    if b == 0 {
+        return None;
+    }
+    let value = match op {
+        BinOp::Div => a.checked_div(b)?,
+        BinOp::Rem => a.checked_rem(b)?,
+        _ => {
+            let r = a.checked_rem(b)?;
+            if r != 0 && ((r < 0) != (b < 0)) {
+                r + b
+            } else {
+                r
+            }
+        }
+    };
+    Some(Operand {
+        value: (value as u128) & mask(width),
+        width,
+        signed,
+    })
+}
+
+/// Two's-complement reading of a `width`-bit pattern, mirroring the kernel's
+/// `Value::to_i128_signed(width)` (the sign bit is bit `width - 1`).
+fn signed_read(value: u128, width: usize) -> i128 {
+    ((value << (128 - width)) as i128) >> (128 - width)
 }
 
 fn bin_operand_value(operand: Operand, width: usize, extend: bool) -> Option<u128> {
