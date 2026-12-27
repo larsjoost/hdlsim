@@ -14,6 +14,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_case_width",
         "PASS case width default\nPASS case width same\nPASS case width",
     ),
+    (
+        "case_width_literal_call.v",
+        "aot_case_width_literal_call",
+        "PASS case width literal call default\nPASS case width literal call match\nPASS case width literal call",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str)] = &[
@@ -52,6 +57,21 @@ fn text(output: &Output) -> (String, String) {
     )
 }
 
+fn transcript(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| {
+            !line.starts_with("hdlsim:")
+                && !line.starts_with("when:")
+                && !line.starts_with("examine:")
+        })
+        .map(|line| {
+            line.find("[note]")
+                .map_or_else(|| line.to_string(), |index| line[index..].to_string())
+        })
+        .collect()
+}
+
 fn check_aot_case(file: &str, top: &str, expected: &str) {
     let interpreted = run_fixture(file, top, false);
     let compiled = run_fixture(file, top, true);
@@ -72,6 +92,7 @@ fn check_aot_case(file: &str, top: &str, expected: &str) {
             && !compiled_err.contains("assertion failed"),
         "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
     );
+    assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
     assert!(
         compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
         "fixture {file} must execute through AOT\n{compiled_err}"
