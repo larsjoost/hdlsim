@@ -94,10 +94,17 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     }
     let left_value = bin_operand_value(left, width, extend_left)?;
     let right_value = right.value & mask(right.width);
+    if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem)
+        && (left.signed || right.signed || right_value == 0)
+    {
+        return None;
+    }
     let value = (match op {
         BinOp::Add => left_value.wrapping_add(right_value),
         BinOp::Sub => left_value.wrapping_sub(right_value),
         BinOp::Mul => left_value.wrapping_mul(right_value),
+        BinOp::Div => left_value / right_value,
+        BinOp::Mod | BinOp::Rem => left_value % right_value,
         BinOp::BAnd => left_value & right_value,
         BinOp::BOr => left_value | right_value,
         BinOp::BXor => left_value ^ right_value,
