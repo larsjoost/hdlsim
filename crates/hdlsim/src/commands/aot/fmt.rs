@@ -46,6 +46,7 @@ pub(super) enum FormatArg {
 pub(super) enum FormatPart {
     Literal(String),
     Arg(FormatArg),
+    Scope,
 }
 
 pub(super) fn format_parts(args: &[Expr]) -> Result<(Vec<FormatPart>, usize), String> {
@@ -89,12 +90,29 @@ fn format_spec(spec: char) -> Result<FormatPart, String> {
         't' => FormatArg::Time,
         'e'..='g' => FormatArg::Float(spec),
         'v' => FormatArg::Strength,
-        'm' => {
-            return Err(format!("display format '%{spec}'"));
-        }
+        'm' => return Ok(FormatPart::Scope),
         other => return Ok(FormatPart::Literal(format!("%{other}"))),
     };
     Ok(FormatPart::Arg(arg))
+}
+
+pub(super) fn hierarchy_name(flat: &Flat, scope: &str) -> String {
+    let top = flat
+        .scopes
+        .get(flat.top_scope as usize)
+        .filter(|scope| !scope.name.is_empty())
+        .or_else(|| {
+            flat.scopes
+                .iter()
+                .find(|scope| scope.parent == Some(flat.top_scope))
+        })
+        .map(|scope| scope.name.as_str());
+    match (top, scope.is_empty()) {
+        (Some(top), true) => top.to_string(),
+        (Some(top), false) => format!("{top}.{scope}"),
+        (None, false) => scope.to_string(),
+        (None, true) => String::new(),
+    }
 }
 
 pub(super) fn dynamic_string_width(flat: &Flat, e: &Expr) -> Option<usize> {
