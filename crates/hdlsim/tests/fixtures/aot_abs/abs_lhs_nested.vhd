@@ -14,7 +14,7 @@ begin
     data(1 + abs(-2)) <= '1';
     wait for 1 ns;
     assert data = x"08" report "FAIL nested abs lhs" severity failure;
-    report "PASS abs lhs nested fallback";
+    report "PASS abs lhs nested";
     finish;
   end process;
 end architecture;

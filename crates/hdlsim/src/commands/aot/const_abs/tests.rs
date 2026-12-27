@@ -60,3 +60,20 @@ fn const_eval_uses_the_exact_folder() {
     let e = un(UnOp::Abs, signed(lit(32, 0xffff_fff9)));
     assert_eq!(super::super::expr::const_eval(&e), Some(7));
 }
+
+#[test]
+fn const_eval_accepts_exact_nested_abs() {
+    let e = bin(BinOp::Add, lit(32, 1), un(UnOp::Abs, signed(lit(8, 0xfe))));
+    assert_eq!(super::super::expr::const_eval(&e), Some(3));
+    assert!(super::super::check::check_const_expr(&e).is_ok());
+}
+
+#[test]
+fn nested_inexact_abs_remains_rejected() {
+    let e = bin(
+        BinOp::Add,
+        lit(32, 1),
+        un(UnOp::Abs, bin(BinOp::Sub, lit(8, 0), lit(8, 7))),
+    );
+    assert!(super::super::check::check_const_expr(&e).is_err());
+}
