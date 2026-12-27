@@ -27,6 +27,14 @@ fn text(output: &Output) -> String {
     )
 }
 
+fn output_lines(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.starts_with("hdlsim:"))
+        .map(str::to_string)
+        .collect()
+}
+
 fn assert_output(output: &Output, expected: &str) {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -59,11 +67,23 @@ fn display_arguments_match_interpreter_through_aot() {
             "fixed=1.500000 unsigned=255.000000 signed=254.000000 wide=5.000000 expr=3.000000 exp=1.5e0 general=1.5\n\
              PASS display float\n",
         ),
+        (
+            "scope.v",
+            "aot_display_scope",
+            "top=aot_display_scope value=7\n\
+             child=aot_display_scope.uut value=9\n\
+             PASS display scope\n",
+        ),
     ] {
         let interpreted = run_fixture(file, top, false);
         let compiled = run_fixture(file, top, true);
         assert_output(&interpreted, expected);
         assert_output(&compiled, expected);
+        assert_eq!(
+            output_lines(&interpreted),
+            output_lines(&compiled),
+            "fixture {file}"
+        );
         let stderr = String::from_utf8_lossy(&compiled.stderr);
         assert!(
             stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
