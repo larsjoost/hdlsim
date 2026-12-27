@@ -7,14 +7,14 @@ use hdl_ir::value::BinOp;
 use hdl_ir::Expr;
 
 pub(super) fn const_eval(e: &Expr) -> Option<u128> {
+    if super::const_pow::contains(e) {
+        return super::const_abs::eval(e).map(|operand| operand.masked_value());
+    }
     match e {
         Expr::Lit(v) => Some(super::codegen::value_to_u128(v)),
         Expr::Un { op, e } => {
             if *op == hdl_ir::value::UnOp::Abs {
                 return super::const_abs::fold(e);
-            }
-            if super::const_pow::contains(e) {
-                return None;
             }
             let val = const_eval(e)?;
             match op {
@@ -27,9 +27,6 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
         Expr::Bin { op, l, r } => {
             if *op == BinOp::Pow {
                 return super::const_pow::fold(l, r);
-            }
-            if super::const_pow::contains(l) || super::const_pow::contains(r) {
-                return None;
             }
             let lv = const_eval(l)?;
             let rv = const_eval(r)?;
