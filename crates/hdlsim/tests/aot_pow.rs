@@ -7,6 +7,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
     ("pow_wide.v", "pow_wide", "PASS pow wide"),
     ("pow_constant.v", "pow_constant", "PASS pow constant"),
     (
+        "pow_constant_nested.v",
+        "pow_constant_nested",
+        "PASS pow constant nested",
+    ),
+    (
         "pow_index_nested.v",
         "pow_index_nested",
         "PASS pow index nested",
@@ -36,6 +41,14 @@ fn text(output: &Output) -> (String, String) {
     )
 }
 
+fn transcript(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.starts_with("hdlsim:"))
+        .map(str::to_string)
+        .collect()
+}
+
 #[test]
 fn exponentiation_matches_interpreter_through_aot() {
     for &(file, top, expected) in AOT_CASES {
@@ -57,6 +70,7 @@ fn exponentiation_matches_interpreter_through_aot() {
                 && !compiled_err.contains("FAIL"),
             "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
         );
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
         assert!(
             compiled_err.contains("AOT run")
                 && !compiled_err.contains("falling back to interpreter"),
@@ -91,16 +105,6 @@ fn too_wide_exponentiation_uses_interpreter_fallback() {
         "pow_too_wide",
         "PASS pow too wide fallback",
         "expression width 130 (>128)",
-    );
-}
-
-#[test]
-fn nested_constant_exponentiation_uses_interpreter_fallback() {
-    check_fallback(
-        "pow_constant_nested.v",
-        "pow_constant_nested",
-        "PASS pow constant nested fallback",
-        "nested constant pow",
     );
 }
 

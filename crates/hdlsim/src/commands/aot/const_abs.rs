@@ -3,7 +3,7 @@ use hdl_ir::Expr;
 
 #[derive(Clone, Copy)]
 pub(super) struct Operand {
-    value: u128,
+    pub(super) value: u128,
     pub(super) width: usize,
     pub(super) signed: bool,
 }
@@ -58,6 +58,9 @@ fn eval_un(op: UnOp, e: &Expr) -> Option<Operand> {
 fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     let left = eval(l)?;
     let right = eval(r)?;
+    if op == BinOp::Pow {
+        return super::const_pow::eval_operands(left, right);
+    }
     if matches!(op, BinOp::BAnd | BinOp::BOr | BinOp::BXor) && left.width != right.width {
         return None;
     }

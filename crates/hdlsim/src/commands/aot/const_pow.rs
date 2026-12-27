@@ -4,6 +4,13 @@ use hdl_ir::Expr;
 pub(super) fn fold(l: &Expr, r: &Expr) -> Option<u128> {
     let left = super::const_abs::eval(l)?;
     let right = super::const_abs::eval(r)?;
+    eval_operands(left, right).map(|operand| operand.value)
+}
+
+pub(super) fn eval_operands(
+    left: super::const_abs::Operand,
+    right: super::const_abs::Operand,
+) -> Option<super::const_abs::Operand> {
     let width = left.width.max(right.width).max(1);
     if width > 64
         || ((left.signed || right.signed) && (left.width != width || right.width != width))
@@ -25,7 +32,11 @@ pub(super) fn fold(l: &Expr, r: &Expr) -> Option<u128> {
         base = base.wrapping_mul(base) & mask;
         exponent >>= 1;
     }
-    Some(u128::from(result))
+    Some(super::const_abs::Operand {
+        value: u128::from(result),
+        width,
+        signed: left.signed && right.signed,
+    })
 }
 
 pub(super) fn contains(e: &Expr) -> bool {
