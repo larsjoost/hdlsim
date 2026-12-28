@@ -53,6 +53,59 @@ fn matches_interpreter_modular_exponentiation() {
 }
 
 #[test]
+fn matches_interpreter_signed_modular_exponentiation() {
+    // Kernel reference: `eval_bin_signed` extends each side to the result
+    // width per its own signedness, then evaluates `l2.binop(Pow, r2)` —
+    // the u64 readings of those extended patterns (a negative exponent
+    // reads as its sign-extended pattern).
+    let widths = [1, 4, 8, 32];
+    let values = [0, 1, 2, 3, 7, u64::MAX];
+    for left_width in widths {
+        for right_width in widths {
+            for base in values {
+                for exponent in values {
+                    for (left_signed, right_signed) in
+                        [(true, true), (true, false), (false, true), (false, false)]
+                    {
+                        let left = Value::from_u64(left_width, base);
+                        let right = Value::from_u64(right_width, exponent);
+                        let w = left_width.max(right_width).max(1);
+                        let extend = |v: &Value, signed: bool| {
+                            if signed {
+                                Value::from_i128(w, v.to_i128_signed(v.width()).expect("known"))
+                            } else {
+                                v.resize(w)
+                            }
+                        };
+                        let l2 = extend(&left, left_signed);
+                        let r2 = extend(&right, right_signed);
+                        let expected = l2
+                            .binop(BinOp::Pow, &r2)
+                            .to_u64()
+                            .expect("known integer operands");
+                        let wrap = |e: Expr, signed: bool| {
+                            if signed {
+                                self::signed(e)
+                            } else {
+                                e
+                            }
+                        };
+                        assert_eq!(
+                            fold(
+                                &wrap(Expr::Lit(left.clone()), left_signed),
+                                &wrap(Expr::Lit(right.clone()), right_signed),
+                            ),
+                            Some(u128::from(expected)),
+                            "left_width={left_width} right_width={right_width} base={base} exponent={exponent} left_signed={left_signed} right_signed={right_signed}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn folds_exact_composite_operands() {
     assert_eq!(fold(&lit(32, 0), &lit(32, 0)), Some(1));
     assert_eq!(
@@ -77,7 +130,7 @@ fn folds_exact_composite_operands() {
 }
 
 #[test]
-fn folds_signed_left_with_wider_unsigned_right() {
+fn folds_signed_pow_operands_at_mixed_widths() {
     assert_eq!(fold(&signed(lit(4, 0xf)), &lit(6, 2)), Some(1));
     assert_eq!(fold(&signed(lit(4, 0xf)), &lit(6, 3)), Some(63));
     assert_eq!(fold(&signed(lit(4, 8)), &lit(6, 2)), Some(0));
@@ -89,8 +142,8 @@ fn folds_signed_left_with_wider_unsigned_right() {
         fold(&bin(BinOp::Add, signed(lit(4, 0xf)), lit(6, 1)), &lit(6, 1)),
         Some(0)
     );
-    assert_eq!(fold(&signed(lit(4, 2)), &signed(lit(6, 3))), None);
-    assert_eq!(fold(&lit(4, 0xf), &signed(lit(6, 2))), None);
+    assert_eq!(fold(&signed(lit(4, 2)), &signed(lit(6, 3))), Some(8));
+    assert_eq!(fold(&lit(4, 0xf), &signed(lit(6, 2))), Some(33));
 }
 
 #[test]
@@ -110,11 +163,18 @@ fn folds_unsigned_divrem_exponents() {
 }
 
 #[test]
-fn folds_signed_mul_operands_at_matching_width() {
+fn folds_signed_mul_operands() {
     assert_eq!(
         fold(
             &bin(BinOp::Mul, signed(lit(8, 0xfe)), signed(lit(8, 2))),
             &lit(17, 1),
+        ),
+        Some(0x1fffc)
+    );
+    assert_eq!(
+        fold(
+            &bin(BinOp::Mul, signed(lit(8, 0xfe)), signed(lit(8, 2))),
+            &lit(4, 1),
         ),
         Some(0x1fffc)
     );
@@ -123,13 +183,7 @@ fn folds_signed_mul_operands_at_matching_width() {
 #[test]
 fn rejects_inexact_wide_and_nonconstant_operands() {
     assert_eq!(fold(&lit(65, 2), &lit(65, 3)), None);
-    assert_eq!(
-        fold(
-            &bin(BinOp::Mul, signed(lit(8, 0xfe)), signed(lit(8, 2))),
-            &lit(4, 1),
-        ),
-        None
-    );
+    assert_eq!(fold(&signed(lit(65, 2)), &lit(4, 3)), None);
     assert_eq!(fold(&lit(32, 2), &Expr::Sig(0)), None);
     assert_eq!(
         fold(&bin(BinOp::BOr, lit(8, 1), lit(16, 2)), &lit(32, 3),),

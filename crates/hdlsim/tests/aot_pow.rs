@@ -37,6 +37,16 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "PASS pow constant signed addsub",
     ),
     (
+        "pow_constant_signed_exponent.v",
+        "pow_constant_signed_exponent",
+        "PASS pow constant signed exponent",
+    ),
+    (
+        "pow_constant_signed_right.v",
+        "pow_constant_signed_right",
+        "PASS pow constant signed right",
+    ),
+    (
         "pow_constant_nested.v",
         "pow_constant_nested",
         "PASS pow constant nested",
@@ -175,17 +185,15 @@ fn rejected_signed_constant_forms_use_interpreter_fallback() {
         "PASS pow constant signed sub fallback",
         "non-constant index/count",
     );
+}
+
+#[test]
+fn negative_signed_exponent_uses_interpreter_fallback() {
     check_fallback(
-        "pow_constant_signed_exponent_fallback.v",
-        "pow_constant_signed_exponent_fallback",
-        "PASS pow constant signed exponent fallback",
-        "inexact constant pow",
-    );
-    check_fallback(
-        "pow_constant_signed_right_fallback.v",
-        "pow_constant_signed_right_fallback",
-        "PASS pow constant signed right fallback",
-        "inexact constant pow",
+        "pow_constant_signed_neg_exponent_fallback.v",
+        "pow_constant_signed_neg_exponent_fallback",
+        "PASS pow constant signed neg exponent fallback",
+        "zero replicate count",
     );
 }
 

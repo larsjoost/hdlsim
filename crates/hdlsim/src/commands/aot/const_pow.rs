@@ -7,17 +7,20 @@ pub(super) fn fold(l: &Expr, r: &Expr) -> Option<u128> {
     eval_operands(left, right).map(|operand| operand.value)
 }
 
+/// Exact constant exponentiation over evaluated operands, mirroring the
+/// kernel's signed path (`eval_bin_signed` falls through to
+/// `Value::binop(Pow)` on the per-signedness-extended patterns): both sides
+/// extend to the result width per their own signedness and the binary
+/// exponentiation wraps at that width, so a signed negative exponent reads
+/// as its sign-extended pattern exactly like the kernel's u64 reading.
+/// Widths over 64 bits stay rejected so those forms keep their explicit
+/// interpreter fallback.
 pub(super) fn eval_operands(
     left: super::const_abs::Operand,
     right: super::const_abs::Operand,
 ) -> Option<super::const_abs::Operand> {
     let width = left.width.max(right.width).max(1);
-    let extend_left = left.signed && !right.signed && left.width < width;
-    if width > 64
-        || ((left.signed || right.signed)
-            && (left.width != width || right.width != width)
-            && !extend_left)
-    {
+    if width > 64 {
         return None;
     }
     let mask = if width == 64 {
@@ -27,7 +30,7 @@ pub(super) fn eval_operands(
     };
     let mut result = 1u64;
     let mut base = (left.extended_value(width)? as u64) & mask;
-    let mut exponent = right.masked_value() as u64;
+    let mut exponent = (right.extended_value(width)? as u64) & mask;
     while exponent > 0 {
         if exponent & 1 == 1 {
             result = result.wrapping_mul(base) & mask;
