@@ -17,7 +17,7 @@
 //!   'row_from_bits' (at aot_array_of_vectors_func.vhd:45:9) — cause:
 //!   row_from_bits: unsupported expression (expression) (at
 //!   aot_array_of_vectors_func.vhd:25:13)
-//!   WARN ... falling back to interpreter (drop --aot)
+//!   WARN ... falling back to interpreter (drop --no-aot)
 //!
 //! The variable-class signature itself is admitted — the reject lands
 //! on the element-indexed write inside the body. A signal-class array
@@ -39,8 +39,8 @@ fn run(aot: bool) -> Output {
         .join(FIXTURE);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     command.arg("--no-cache").arg("--no-color").arg("run");
-    if aot {
-        command.arg("--aot");
+    if !aot {
+        command.arg("--no-aot");
     }
     command
         .args(["--top", TOP, "--max-wall", "30s"])

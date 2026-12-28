@@ -13,7 +13,7 @@
 //!   'total_cost' (at aot_cycle_dead_backedge.vhd:54:9) — cause:
 //!   step_cost: no resolvable callee 'total_cost' (ambiguous or
 //!   missing) (at aot_cycle_dead_backedge.vhd:25:13)
-//!   WARN ... falling back to interpreter (drop --aot)
+//!   WARN ... falling back to interpreter (drop --no-aot)
 //!
 //! The callee exists and is unambiguous; the capability walk re-enters
 //! the in-progress callee check and the recursion guard misattributes
@@ -33,8 +33,8 @@ fn run(aot: bool) -> Output {
         .join(FIXTURE);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     command.arg("--no-cache").arg("--no-color").arg("run");
-    if aot {
-        command.arg("--aot");
+    if !aot {
+        command.arg("--no-aot");
     }
     command
         .args(["--top", TOP, "--max-wall", "30s"])
