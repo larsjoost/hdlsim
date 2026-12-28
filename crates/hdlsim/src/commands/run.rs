@@ -155,17 +155,11 @@ pub(super) struct RunArgs {
     /// The run still exits 1 via the FAILED summary when any test failed.
     #[arg(long)]
     pub(super) no_abort_on_failure: bool,
-    /// AOT backend: compile the design to a standalone Rust binary via
-    /// rustc, then run it. Verilator-style ahead-of-time compilation.
-    /// Currently supports a subset: 2-state, signals ≤64 bits, no
-    /// continuous assigns or functions. Falls back to the interpreter
-    /// with a diagnostic for unsupported designs.
-    ///
-    /// The generated Rust source is written to `.hdlsim-cache/aot/<key>.rs`
-    /// (or `--cache-dir`/aot/<key>.rs) for inspection and debugging; the
-    /// compiled binary sits next to it as `<key>.bin`. With `--no-cache`
-    /// both go to a temp dir (`hdlsim_aot_<pid>/sim.rs`) that is deleted
-    /// after the run. The full path is logged at INFO level when written.
+    /// AOT backend: compile to a standalone Rust binary via rustc, then
+    /// run it. Subset: 2-state, signals ≤64 bits. Falls back to the
+    /// interpreter for unsupported designs. Generated source lands in
+    /// `.hdlsim-cache/aot/<key>.rs` (temp dir with --no-cache); path is
+    /// logged at INFO level.
     #[arg(long)]
     pub(super) aot: bool,
     /// Source files.
