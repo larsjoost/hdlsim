@@ -303,6 +303,17 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
     if op == BinOp::Sar && super::expr::expr_width(flat, l) > 128 {
         return Err("wide arithmetic shift".into());
     }
+    if matches!(
+        op,
+        BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BNand | BinOp::BNor | BinOp::BXnor
+    ) && super::expr::expr_width(flat, l) != super::expr::expr_width(flat, r)
+    {
+        // The kernel's per-bit tables read a narrower operand's missing
+        // bits as X, which the two-state codegen cannot represent (it
+        // zero-extends instead); the constant folder rejects the same
+        // shapes, so mixed-width bitwise operands keep the fallback.
+        return Err("mixed-width bitwise operand extension".into());
+    }
     check_binop(op)?;
     if expr_signed(flat, l) || expr_signed(flat, r) {
         check_signed_binop(op)?;
