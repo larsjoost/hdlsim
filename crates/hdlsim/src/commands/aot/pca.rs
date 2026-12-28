@@ -16,6 +16,7 @@ pub(super) struct Entry<'a> {
 
 pub(super) struct Pca<'a> {
     entries: Vec<Entry<'a>>,
+    targets: BTreeSet<SigId>,
     cursor: Cell<usize>,
 }
 
@@ -32,14 +33,24 @@ impl<'a> Pca<'a> {
                 dynamic += 1;
             }
         }
+        let targets = entries.iter().map(|entry| entry.sid).collect();
         Self {
             entries,
+            targets,
             cursor: Cell::new(0),
         }
     }
 
     pub(super) fn has_dynamic(&self) -> bool {
         self.entries.iter().any(|entry| entry.active.is_some())
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub(super) fn has_target(&self, sid: SigId) -> bool {
+        self.targets.contains(&sid)
     }
 
     fn dynamic_len(&self) -> usize {
@@ -54,6 +65,24 @@ impl<'a> Pca<'a> {
         self.cursor.set(cursor + 1);
         self.entries.get(cursor).copied()
     }
+}
+
+pub(super) fn has_any_target(flat: &Flat, sid: SigId) -> bool {
+    let mut found = false;
+    for proc in &flat.procs {
+        walk_stmt(&proc.body, &mut |stmt| {
+            if let Stmt::ProcContAssign {
+                lhs: Expr::Sig(target),
+                ..
+            } = stmt
+            {
+                if *target == sid {
+                    found = true;
+                }
+            }
+        });
+    }
+    found
 }
 
 pub(super) fn check_assign(flat: &Flat, lhs: &Expr, rhs: &Expr) -> Result<(), String> {
@@ -98,8 +127,11 @@ fn simple_target(flat: &Flat, lhs: &Expr) -> Result<SigId, String> {
 
 fn check_exclusive(flat: &Flat, sid: SigId) -> Result<(), String> {
     let continuous = flat.assigns.iter().any(|assign| drives(&assign.lhs, sid));
-    let procedural = flat.procs.iter().any(|proc| regular_drive(&proc.body, sid));
-    if continuous || procedural {
+    if continuous {
+        return Err("procedural continuous assignment target".into());
+    }
+    let partial = flat.procs.iter().any(|proc| partial_drive(&proc.body, sid));
+    if partial {
         return Err("procedural continuous assignment target".into());
     }
     Ok(())
@@ -111,26 +143,28 @@ fn drives(lhs: &Expr, sid: SigId) -> bool {
     driven.contains(&sid)
 }
 
-fn regular_drive(stmt: &Stmt, sid: SigId) -> bool {
+fn partial_drive(stmt: &Stmt, sid: SigId) -> bool {
     match stmt {
-        Stmt::Assign { lhs, .. } | Stmt::AssignDelayed { lhs, .. } => drives(lhs, sid),
-        Stmt::Spanned { inner, .. } => regular_drive(inner, sid),
-        Stmt::Block(stmts) => stmts.iter().any(|stmt| regular_drive(stmt, sid)),
+        Stmt::Assign { lhs, .. } | Stmt::AssignDelayed { lhs, .. } => {
+            drives(lhs, sid) && !matches!(lhs, Expr::Sig(s) if *s == sid)
+        }
+        Stmt::Spanned { inner, .. } => partial_drive(inner, sid),
+        Stmt::Block(stmts) => stmts.iter().any(|stmt| partial_drive(stmt, sid)),
         Stmt::If { then, els, .. } => {
-            regular_drive(then, sid) || els.as_deref().is_some_and(|stmt| regular_drive(stmt, sid))
+            partial_drive(then, sid) || els.as_deref().is_some_and(|stmt| partial_drive(stmt, sid))
         }
         Stmt::Case { items, default, .. } => {
-            items.iter().any(|(_, body)| regular_drive(body, sid))
+            items.iter().any(|(_, body)| partial_drive(body, sid))
                 || default
                     .as_deref()
-                    .is_some_and(|stmt| regular_drive(stmt, sid))
+                    .is_some_and(|stmt| partial_drive(stmt, sid))
         }
         Stmt::Delay { stmt, .. }
         | Stmt::Wait { body: stmt, .. }
-        | Stmt::Repeat { body: stmt, .. } => regular_drive(stmt, sid),
+        | Stmt::Repeat { body: stmt, .. } => partial_drive(stmt, sid),
         Stmt::For {
             init, step, body, ..
-        } => regular_drive(init, sid) || regular_drive(step, sid) || regular_drive(body, sid),
+        } => partial_drive(init, sid) || partial_drive(step, sid) || partial_drive(body, sid),
         _ => false,
     }
 }
@@ -339,6 +373,11 @@ fn walk_stmt<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
 
 impl Codegen<'_> {
     pub(super) fn emit_pca_fields(&mut self) {
+        if self.pca.is_empty() {
+            return;
+        }
+        let n_sig = self.flat.signals.len();
+        writeln!(self.out, "    pca_on: [bool; {n_sig}],").expect("write to String is infallible");
         let count = self.pca.dynamic_len();
         if count > 0 {
             writeln!(self.out, "    pca_active: [bool; {count}],")
@@ -347,6 +386,12 @@ impl Codegen<'_> {
     }
 
     pub(super) fn emit_pca_ctor(&mut self) {
+        if self.pca.is_empty() {
+            return;
+        }
+        let n_sig = self.flat.signals.len();
+        writeln!(self.out, "            pca_on: [false; {n_sig}],")
+            .expect("write to String is infallible");
         let count = self.pca.dynamic_len();
         if count > 0 {
             writeln!(self.out, "            pca_active: [false; {count}],")
@@ -366,6 +411,8 @@ impl Codegen<'_> {
             writeln!(self.out, "{pad}self.pca_active[{index}] = true;")
                 .expect("write to String is infallible");
         }
+        writeln!(self.out, "{pad}self.pca_on[{sid}] = true;")
+            .expect("write to String is infallible");
     }
 
     pub(super) fn emit_pca_deassign(&mut self, lhs: &Expr, pad: &str) {
@@ -385,6 +432,10 @@ impl Codegen<'_> {
             .collect::<Vec<_>>();
         for index in indices {
             writeln!(self.out, "{pad}self.pca_active[{index}] = false;")
+                .expect("write to String is infallible");
+        }
+        if !self.pca.is_empty() {
+            writeln!(self.out, "{pad}self.pca_on[{sid}] = false;")
                 .expect("write to String is infallible");
         }
     }
@@ -430,5 +481,47 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "            changed = true;").expect("write to String is infallible");
         writeln!(self.out, "        }}").expect("write to String is infallible");
+    }
+
+    /// Blocking write to a procedural-continuous-assign target: the
+    /// kernel drops the write while any assign on the target is active.
+    pub(super) fn emit_pca_blocking(&mut self, sid: SigId, rhs: &str, pad: &str) {
+        writeln!(self.out, "{pad}let pca_rhs = {rhs};").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "{pad}if !self.pca_on[{sid}] && self.sig[{sid}] != pca_rhs {{"
+        )
+        .expect("write to String is infallible");
+        let inner = format!("{pad}    ");
+        self.emit_edge_capture(sid, &inner);
+        writeln!(self.out, "{inner}self.sig_prev[{sid}] = self.sig[{sid}];")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{inner}self.sig[{sid}] = pca_rhs;")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    /// NBA application to a procedural-continuous-assign target: the
+    /// pending write is dropped while any assign on the target is active.
+    pub(super) fn emit_pca_nba(&mut self, sid: SigId, pad: &str) {
+        writeln!(
+            self.out,
+            "{pad}if let Some(v) = self.sig_nba[{sid}].take() {{"
+        )
+        .expect("write to String is infallible");
+        let inner = format!("{pad}    ");
+        writeln!(self.out, "{inner}if !self.pca_on[{sid}] {{")
+            .expect("write to String is infallible");
+        let write_pad = format!("{inner}    ");
+        writeln!(self.out, "{write_pad}if self.sig[{sid}] != v {{")
+            .expect("write to String is infallible");
+        let body = format!("{write_pad}    ");
+        self.emit_edge_capture(sid, &body);
+        writeln!(self.out, "{body}self.sig_prev[{sid}] = self.sig[{sid}];")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{body}self.sig[{sid}] = v;").expect("write to String is infallible");
+        writeln!(self.out, "{write_pad}}}").expect("write to String is infallible");
+        writeln!(self.out, "{inner}}}").expect("write to String is infallible");
+        writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 }
