@@ -2,8 +2,29 @@
 //! IR expression nodes → Rust code strings.
 
 use super::codegen::Codegen;
+use hdl_ir::elab::Flat;
 use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::Expr;
+
+/// Replicate counts must be exactly emittable: the codegen folds the count
+/// at compile time, so a count its folder cannot evaluate, cannot represent
+/// at the expression width (unmasked wraps the kernel truncates), or that
+/// folds to zero (the interpreter yields X, which the AOT subset cannot
+/// represent) keeps the explicit interpreter fallback instead of emitting a
+/// wrong value.
+pub(super) fn check_replicate_count(flat: &Flat, count: &Expr, inner: &Expr) -> Result<(), String> {
+    let Some(n) = super::expr::const_eval(count) else {
+        return Err("inexact replicate count".into());
+    };
+    if n == 0 || super::expr::expr_width(flat, inner) == 0 {
+        return Err("zero replicate count".into());
+    }
+    let w = super::expr::expr_width(flat, count);
+    if w < 128 && n >= (1u128 << w) {
+        return Err("inexact replicate count".into());
+    }
+    Ok(())
+}
 
 impl Codegen<'_> {
     /// Evaluate a constant expression to a u128 value. Returns None if
