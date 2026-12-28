@@ -492,6 +492,55 @@ fn const_eval_routes_divrem_trees_through_the_exact_folder() {
 }
 
 #[test]
+fn const_eval_masks_unsigned_arithmetic_like_the_kernel() {
+    // overflowing add wraps at the expression width
+    assert_eq!(
+        super::super::expr::const_eval(&bin(BinOp::Add, lit(4, 15), lit(4, 2))),
+        Some(1)
+    );
+    // Neg and BNot mask at the operand width
+    assert_eq!(
+        super::super::expr::const_eval(&un(UnOp::Neg, lit(4, 3))),
+        Some(13)
+    );
+    assert_eq!(
+        super::super::expr::const_eval(&un(UnOp::BNot, lit(4, 0))),
+        Some(15)
+    );
+    // mixed-width bitwise: the folder rejects (kernel X-extends), so
+    // const_eval is None and consumers keep their fallback paths
+    assert_eq!(
+        super::super::expr::const_eval(&bin(BinOp::BOr, lit(4, 1), lit(8, 2))),
+        None
+    );
+    // non-arithmetic trees keep the own arms
+    assert_eq!(
+        super::super::expr::const_eval(&bin(
+            BinOp::Eq,
+            bin(BinOp::Add, lit(4, 1), lit(4, 2)),
+            lit(4, 3)
+        )),
+        Some(1)
+    );
+    // signed trees keep the own arms (None for a bare Signed)
+    assert_eq!(
+        super::super::expr::const_eval(&bin(BinOp::Sub, signed(lit(4, 0xf)), lit(6, 1))),
+        None
+    );
+    // plain non-overflowing arithmetic is unchanged
+    assert_eq!(
+        super::super::expr::const_eval(&bin(BinOp::Add, lit(4, 2), lit(4, 3))),
+        Some(5)
+    );
+    // trees widening past the folder's 64-bit cap keep the own arms
+    // (VHDL integer Mul widens 32+32 to 65 bits)
+    assert_eq!(
+        super::super::expr::const_eval(&bin(BinOp::Mul, lit(32, 3), lit(32, 2))),
+        Some(6)
+    );
+}
+
+#[test]
 fn nested_inexact_abs_remains_rejected() {
     let e = bin(
         BinOp::Add,

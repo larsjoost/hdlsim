@@ -274,5 +274,172 @@ pub(super) fn contains_divrem(e: &Expr) -> bool {
     })
 }
 
+/// True if the expression tree contains a `Signed` wrapper anywhere.
+pub(super) fn contains_signed(e: &Expr) -> bool {
+    contains_where(e, &|e| matches!(e, Expr::Signed(_)))
+}
+
+/// True if the expression tree contains an operator the exact folder
+/// evaluates (arithmetic, bitwise, pow, and the folder's unary ops).
+pub(super) fn contains_arith(e: &Expr) -> bool {
+    contains_where(e, &|e| {
+        matches!(
+            e,
+            Expr::Bin {
+                op: BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::Div
+                    | BinOp::Mod
+                    | BinOp::Rem
+                    | BinOp::Pow
+                    | BinOp::BAnd
+                    | BinOp::BOr
+                    | BinOp::BXor,
+                ..
+            }
+        ) || matches!(
+            e,
+            Expr::Un {
+                op: UnOp::Neg | UnOp::Pos | UnOp::BNot | UnOp::Abs,
+                ..
+            }
+        )
+    })
+}
+
+/// Upper bound of the exact folder's result width for a tree, mirroring the
+/// folder's own width rules (Mul widens to L+R+1, everything else takes the
+/// wider operand). Anything outside the folder's node set yields
+/// `usize::MAX` so callers conservatively keep their previous behavior.
+/// Used to keep trees wider than the folder's 64-bit cap on their previous
+/// const_eval path (e.g. VHDL integer Mul widening past 64 bits).
+pub(super) fn width_upper_bound(e: &Expr) -> usize {
+    match e {
+        Expr::Lit(v) if v.is_known() && !v.real => v.width(),
+        Expr::Un {
+            op: UnOp::Neg | UnOp::Pos | UnOp::BNot | UnOp::Abs,
+            e,
+        } => width_upper_bound(e),
+        Expr::Bin {
+            op: BinOp::Mul,
+            l,
+            r,
+        } => width_upper_bound(l)
+            .saturating_add(width_upper_bound(r))
+            .saturating_add(1),
+        Expr::Bin {
+            op:
+                BinOp::Add
+                | BinOp::Sub
+                | BinOp::Div
+                | BinOp::Mod
+                | BinOp::Rem
+                | BinOp::Pow
+                | BinOp::BAnd
+                | BinOp::BOr
+                | BinOp::BXor,
+            l,
+            r,
+        } => width_upper_bound(l).max(width_upper_bound(r)),
+        _ => usize::MAX,
+    }
+}
+
+/// True if the expression tree contains a node outside the exact folder's
+/// support (compares, shifts, selects, calls, real literals, ...). Trees
+/// with such nodes keep const_eval's own arms; pure folder-supported trees
+/// let the folder be authoritative, including its rejections (mixed-width
+/// bitwise X-extension, wide forms, zero divisors) that the two-state own
+/// arms would get wrong.
+pub(super) fn contains_nonfolder(e: &Expr) -> bool {
+    contains_where(e, &|e| {
+        !matches!(e,
+            Expr::Lit(v) if v.is_known() && !v.real
+        ) && !matches!(
+            e,
+            Expr::Un {
+                op: UnOp::Neg | UnOp::Pos | UnOp::BNot | UnOp::Abs,
+                ..
+            }
+        ) && !matches!(
+            e,
+            Expr::Bin {
+                op: BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::Div
+                    | BinOp::Mod
+                    | BinOp::Rem
+                    | BinOp::Pow
+                    | BinOp::BAnd
+                    | BinOp::BOr
+                    | BinOp::BXor,
+                ..
+            }
+        )
+    })
+}
+
+pub(super) fn const_eval(e: &Expr) -> Option<u128> {
+    // Pure unsigned arithmetic trees within the folder's 64-bit cap let the
+    // exact folder be authoritative: it masks at the expression width like
+    // the kernel, and its rejections (mixed-width bitwise X-extension, zero
+    // divisors) are cases the two-state arms below would get wrong. Wider
+    // trees (e.g. VHDL integer Mul widening past 64 bits), signed trees, and
+    // trees with non-folder nodes keep the routes and arms below.
+    if !contains_signed(e)
+        && contains_arith(e)
+        && !contains_nonfolder(e)
+        && width_upper_bound(e) <= 64
+    {
+        return eval(e).map(|operand| operand.masked_value());
+    }
+    // Trees containing pow or div/mod/rem route wholly through the exact
+    // folder: it masks at the expression width like the kernel, while the
+    // arms below read unmasked patterns (and cannot evaluate div at all).
+    if super::const_pow::contains(e) || contains_divrem(e) {
+        return eval(e).map(|operand| operand.masked_value());
+    }
+    match e {
+        Expr::Lit(v) => Some(super::codegen::value_to_u128(v)),
+        Expr::Un { op, e } => {
+            if *op == UnOp::Abs {
+                return fold(e);
+            }
+            let val = const_eval(e)?;
+            match op {
+                UnOp::BNot => Some(!val),
+                UnOp::Neg => Some(val.wrapping_neg()),
+                UnOp::Not => Some(u128::from(val == 0)),
+                _ => Some(val),
+            }
+        }
+        Expr::Bin { op, l, r } => {
+            if *op == BinOp::Pow {
+                return super::const_pow::fold(l, r);
+            }
+            let lv = const_eval(l)?;
+            let rv = const_eval(r)?;
+            match op {
+                BinOp::Add => Some(lv.wrapping_add(rv)),
+                BinOp::Sub => Some(lv.wrapping_sub(rv)),
+                BinOp::Mul => Some(lv.wrapping_mul(rv)),
+                BinOp::BAnd => Some(lv & rv),
+                BinOp::BOr => Some(lv | rv),
+                BinOp::BXor => Some(lv ^ rv),
+                BinOp::Eq | BinOp::EqStrict => Some(u128::from(lv == rv)),
+                BinOp::Ne | BinOp::NeStrict => Some(u128::from(lv != rv)),
+                BinOp::Lt => Some(u128::from(lv < rv)),
+                BinOp::Le => Some(u128::from(lv <= rv)),
+                BinOp::Gt => Some(u128::from(lv > rv)),
+                BinOp::Ge => Some(u128::from(lv >= rv)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests;
