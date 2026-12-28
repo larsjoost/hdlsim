@@ -273,3 +273,93 @@ fn long_literal_messages_execute_through_aot() {
         "long literals must execute through AOT\n{compiled_out}{compiled_err}"
     );
 }
+
+#[test]
+fn dynamic_severity_executes_through_aot() {
+    let interpreted = run_fixture(
+        "report_dynamic_severity.v",
+        "report_dynamic_severity",
+        false,
+    );
+    let compiled = run_fixture("report_dynamic_severity.v", "report_dynamic_severity", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && compiled.status.success(),
+        "dynamic severity report failed\n{interpreted_out}{interpreted_err}{compiled_out}{compiled_err}"
+    );
+    for line in ["[warning] dyn warning", "[note] dyn unknown"] {
+        assert!(interpreted_out.contains(line), "interpreter missing {line}");
+        assert!(compiled_out.contains(line), "AOT missing {line}");
+    }
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic report severity must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn report_argument_forms_execute_through_aot() {
+    let interpreted = run_fixture("report_arg_forms.v", "report_arg_forms", false);
+    let compiled = run_fixture("report_arg_forms.v", "report_arg_forms", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && compiled.status.success(),
+        "report argument forms failed\n{interpreted_out}{interpreted_err}{compiled_out}{compiled_err}"
+    );
+    // zero arguments print a bare note; extra arguments are ignored
+    assert!(compiled_out.contains("[note]\n"), "AOT missing bare note");
+    assert!(
+        compiled_out.contains("[note] extra"),
+        "AOT missing extra-args report\n{compiled_out}"
+    );
+    assert!(
+        interpreted_out.contains("extra"),
+        "interpreter missing extra"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "report argument forms must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn narrow_message_executes_through_aot() {
+    let interpreted = run_fixture("report_narrow_message.v", "report_narrow_message", false);
+    let compiled = run_fixture("report_narrow_message.v", "report_narrow_message", true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && compiled.status.success(),
+        "narrow report message failed\n{interpreted_out}{interpreted_err}{compiled_out}{compiled_err}"
+    );
+    // 20'h4_4241 stringifies to a partial top byte 0x04 then "BA"
+    for output in [&interpreted_out, &compiled_out] {
+        assert!(
+            output.contains("\u{4}BA"),
+            "missing narrow message\n{output}"
+        );
+    }
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "narrow report message must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn dynamic_failure_severity_exits_and_stops() {
+    let interpreted = run_fixture("report_dynamic_failure.v", "report_dynamic_failure", false);
+    let compiled = run_fixture("report_dynamic_failure.v", "report_dynamic_failure", true);
+    let (interpreted_out, _) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert_eq!(interpreted.status.code(), Some(1));
+    assert_eq!(compiled.status.code(), Some(1));
+    assert!(interpreted_out.contains("boom"), "{interpreted_out}");
+    assert!(compiled_out.contains("[failure] boom"), "{compiled_out}");
+    assert!(!compiled_out.contains("unreachable"), "{compiled_out}");
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "dynamic failure severity must execute through AOT\n{compiled_err}"
+    );
+}

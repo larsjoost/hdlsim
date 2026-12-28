@@ -115,7 +115,7 @@ pub(super) fn hierarchy_name(flat: &Flat, scope: &str) -> String {
     }
 }
 
-fn string_width(flat: &Flat, e: &Expr) -> Option<usize> {
+pub(super) fn string_width(flat: &Flat, e: &Expr) -> Option<usize> {
     let width = match e {
         Expr::Lit(v) if v.is_known() && !v.real => v.width(),
         Expr::Lit(_) => return None,
