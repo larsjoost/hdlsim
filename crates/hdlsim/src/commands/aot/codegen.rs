@@ -257,8 +257,8 @@ impl Codegen<'_> {
             "        eprintln!(\"error: integer division by zero at t={{}}fs — simulation stopped\", self.time);"
         )
         .expect("write to String is infallible");
-        writeln!(self.out, "        self.exit_code = 1;").expect("write to String is infallible");
-        writeln!(self.out, "        self.finished = true;").expect("write to String is infallible");
+        writeln!(self.out, "        std::process::exit(1);")
+            .expect("write to String is infallible");
         writeln!(self.out, "    }}").expect("write to String is infallible");
     }
 
