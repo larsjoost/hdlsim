@@ -248,7 +248,7 @@ impl Codegen<'_> {
 
     /// Emit the common "compare and update if changed" block.
     fn emit_cont_update(&mut self, ai: usize, sid: u32, new_val_code: &str) {
-        if self.force_sigs.contains(&sid) {
+        if self.force_sigs.contains(&sid) || self.pca.has_target(sid) {
             self.emit_cont_update_forced(ai, sid, new_val_code);
             return;
         }
@@ -262,12 +262,23 @@ impl Codegen<'_> {
         writeln!(self.out, "        }}").expect("write to String is infallible");
     }
 
-    /// Whole-signal assign to a forced net: the kernel re-evaluates the
-    /// assign when its inputs change and writes only when the computed
-    /// value changes, so a release keeps the forced value until the
-    /// computed value changes again. Track the last computed value per
-    /// assign; the forced overlay still blocks the write itself.
+    /// Whole-signal assign to a forced or procedurally-continuously-
+    /// assigned net: the kernel re-evaluates the assign when its inputs
+    /// change and writes only when the computed value changes, so a
+    /// release or deassign keeps the overlaid value until the computed
+    /// value changes again. Track the last computed value per assign;
+    /// the force and PCA overlays still block the write itself.
     fn emit_cont_update_forced(&mut self, ai: usize, sid: u32, new_val_code: &str) {
+        let mut guard = String::new();
+        if !self.force_sigs.is_empty() {
+            guard = format!("self.forced[{sid}].is_none()");
+        }
+        if !self.pca.is_empty() {
+            if !guard.is_empty() {
+                guard.push_str(" && ");
+            }
+            guard.push_str(&format!("!self.pca_on[{sid}]"));
+        }
         writeln!(self.out, "        let assign_v{ai} = {new_val_code};")
             .expect("write to String is infallible");
         writeln!(
@@ -282,7 +293,7 @@ impl Codegen<'_> {
         .expect("write to String is infallible");
         writeln!(
             self.out,
-            "            if self.forced[{sid}].is_none() && self.sig[{sid}] != assign_v{ai} {{"
+            "            if {guard} && self.sig[{sid}] != assign_v{ai} {{"
         )
         .expect("write to String is infallible");
         self.emit_cont_write(sid, &format!("assign_v{ai}"), "                ");

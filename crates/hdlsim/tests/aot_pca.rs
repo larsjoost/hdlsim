@@ -48,6 +48,21 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_pca_deassign_only",
         "PASS pca deassign only",
     ),
+    (
+        "net_overlay.v",
+        "aot_pca_net_overlay",
+        "PASS pca net overlay",
+    ),
+    (
+        "net_driver_cycle.v",
+        "aot_pca_net_driver_cycle",
+        "PASS pca net driver cycle",
+    ),
+    (
+        "net_dynamic_rhs.v",
+        "aot_pca_net_dynamic_rhs",
+        "PASS pca net dynamic rhs",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -98,6 +113,18 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_pca_call_width_fallback",
         "PASS pca call width fallback",
         "unsupported expr: function 'identity' arg 0 width",
+    ),
+    (
+        "net_partial_driver_fallback.v",
+        "aot_pca_net_partial_driver_fallback",
+        "PASS pca net partial driver fallback",
+        "procedural continuous assignment target",
+    ),
+    (
+        "net_force_fallback.v",
+        "aot_pca_net_force_fallback",
+        "PASS pca net force fallback",
+        "force/release unsupported write",
     ),
 ];
 

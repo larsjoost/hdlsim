@@ -5,6 +5,20 @@ use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
 use hdl_ir::SigId;
 
+/// Whether any whole-signal continuous assign targets a forced or
+/// procedurally-continuously-assigned signal and needs last-computed
+/// tracking so an overlay release keeps the overlaid value.
+fn needs_assign_prev(flat: &Flat, force_sigs: &[SigId], pca: &super::pca::Pca<'_>) -> bool {
+    force_sigs.iter().any(|sid| {
+        flat.assigns
+            .iter()
+            .any(|a| matches!(&a.lhs, hdl_ir::Expr::Sig(s) if s == sid))
+    }) || flat
+        .assigns
+        .iter()
+        .any(|a| matches!(&a.lhs, hdl_ir::Expr::Sig(s) if pca.has_target(*s)))
+}
+
 pub(super) fn build<'a>(
     flat: &'a Flat,
     schedule: Vec<usize>,
@@ -17,11 +31,7 @@ pub(super) fn build<'a>(
     let pca = super::pca::Pca::new(flat);
     let monitors = super::monitor::Monitors::new(flat);
     let force_sigs = super::force::collect_targets(flat);
-    let assign_prev = force_sigs.iter().any(|sid| {
-        flat.assigns
-            .iter()
-            .any(|a| matches!(&a.lhs, hdl_ir::Expr::Sig(s) if s == sid))
-    });
+    let assign_prev = needs_assign_prev(flat, &force_sigs, &pca);
     let force_event = wait_iff
         || has_delayed
         || pca.has_dynamic()
