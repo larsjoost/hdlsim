@@ -63,6 +63,15 @@ fn eval_un(op: UnOp, e: &Expr) -> Option<Operand> {
             value: !operand.value & mask,
             ..operand
         }),
+        // Logical not: 1 bit, 1 iff the operand is zero (kernel `unop`);
+        // the signed flag passes through the operand like every kernel
+        // unary op (type_flags.rs), so a signed not result sign-extends
+        // inside a signed parent.
+        UnOp::Not => Some(Operand {
+            value: u128::from(operand.masked_value() == 0),
+            width: 1,
+            signed: operand.signed,
+        }),
         UnOp::Abs => abs(operand, false),
         // Reductions produce 1 bit, folding with the operator's identity
         // like the kernel's `reduce` (AND seed 1, OR/XOR seed 0, inverted
@@ -90,7 +99,6 @@ fn eval_un(op: UnOp, e: &Expr) -> Option<Operand> {
                 signed: operand.signed,
             })
         }
-        _ => None,
     }
 }
 
@@ -379,6 +387,7 @@ fn is_folder_un(op: UnOp) -> bool {
         UnOp::Neg
             | UnOp::Pos
             | UnOp::BNot
+            | UnOp::Not
             | UnOp::Abs
             | UnOp::RedAnd
             | UnOp::RedNand
@@ -406,11 +415,11 @@ pub(super) fn contains_arith(e: &Expr) -> bool {
 /// node set yields `usize::MAX` so callers conservatively keep their
 /// previous behavior. Used to keep trees wider than the folder's 64-bit cap
 /// on their previous const_eval path (e.g. VHDL integer Mul widening past
-/// 64 bits). Compares deliberately bound to 1, not the wider operand:
-/// wide-operand compares then route into the folder and reject (the
-/// folder caps operands at 64 bits), keeping the safe fallback instead of
-/// re-opening const_eval's unmasked own-arm compare edge — 65–128-bit
-/// literal compares trade their exact own-arm fold for that fallback.
+/// 64 bits). Compares and logical not are deliberately bound to 1, not the
+/// wider operand: wide-operand forms then route into the folder and reject
+/// (the folder caps operands at 64 bits), keeping the safe fallback instead
+/// of re-opening const_eval's unmasked own-arm edge — 65–128-bit literal
+/// compares and nots trade their exact own-arm fold for that fallback.
 pub(super) fn width_upper_bound(e: &Expr) -> usize {
     match e {
         Expr::Lit(v) if v.is_known() && !v.real => v.width(),
@@ -442,28 +451,23 @@ pub(super) fn width_upper_bound(e: &Expr) -> usize {
         } => width_upper_bound(l).max(width_upper_bound(r)),
         Expr::Un {
             op:
-                UnOp::RedAnd | UnOp::RedNand | UnOp::RedOr | UnOp::RedNor | UnOp::RedXor | UnOp::RedXnor,
+                UnOp::RedAnd
+                | UnOp::RedNand
+                | UnOp::RedOr
+                | UnOp::RedNor
+                | UnOp::RedXor
+                | UnOp::RedXnor
+                | UnOp::Not,
             ..
         } => 1,
         Expr::Bin { op, l, .. } if super::const_shift::is_shift(*op) => width_upper_bound(l),
-        Expr::Bin {
-            op:
-                BinOp::Eq
-                | BinOp::Ne
-                | BinOp::EqStrict
-                | BinOp::NeStrict
-                | BinOp::Lt
-                | BinOp::Le
-                | BinOp::Gt
-                | BinOp::Ge,
-            ..
-        } => 1,
+        Expr::Bin { op, .. } if is_compare(*op) => 1,
         _ => usize::MAX,
     }
 }
 
 /// True if the expression tree contains a node outside the exact folder's
-/// support (shifts, logical not, selects, calls, real literals, ...). Trees
+/// support (selects, calls, real literals, ...). Trees
 /// with such nodes keep const_eval's own arms; pure folder-supported trees
 /// (literals, `Signed` wrappers, and the folder's unary/binary operators)
 /// let the folder be authoritative, including its rejections (mixed-width
@@ -540,5 +544,7 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
     }
 }
 
+#[cfg(test)]
+mod not_tests;
 #[cfg(test)]
 mod tests;
