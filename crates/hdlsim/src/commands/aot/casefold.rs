@@ -194,25 +194,39 @@ fn never_match(expr: &Expr) -> Expr {
     }
 }
 
-fn wildcard_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
-    let Expr::Lit(v) = choice else {
-        return None;
-    };
-    if v.real {
+/// The selector shapes a never-match condition is exact for: a known
+/// literal, a signal, or a call whose arguments are all compile-time known.
+fn known_selector(flat: &Flat, expr: &Expr) -> bool {
+    matches!(expr, Expr::Sig(_) | Expr::Lit(_))
+        || matches!(expr, Expr::Call { .. }) && super::fmt::known_call_free_arg(flat, expr)
+}
+
+/// The choice's literal value: a literal directly, or a constant expression
+/// folded the way the kernel evaluates it. Non-constant choices return None
+/// and keep the interpreter fallback — a dynamic value could carry X/Z bits
+/// the two-state model cannot represent.
+fn choice_value(flat: &Flat, choice: &Expr) -> Option<Value> {
+    if let Expr::Lit(v) = choice {
+        return Some(v.clone());
+    }
+    let value = super::const_abs::const_eval(choice)?;
+    let width = super::expr::expr_width(flat, choice);
+    if width == 0 || width > 128 {
         return None;
     }
-    let selector_width = super::expr::expr_width(flat, expr).max(1);
-    if selector_width > v.width() && v.has_meta() {
-        return (matches!(expr, Expr::Sig(_) | Expr::Lit(_))
-            || matches!(expr, Expr::Call { .. }) && super::fmt::known_call_free_arg(flat, expr))
-        .then(|| never_match(expr));
-    }
-    let width = selector_width.max(v.width());
-    if width > 128 {
-        return None;
-    }
+    Some(Value::from_bits(
+        (0..width)
+            .map(|i| if (value >> i) & 1 != 0 { V1 } else { V0 })
+            .collect(),
+    ))
+}
+
+/// Per-bit value/care vectors for the wildcard compare. The flag marks a
+/// non-'-' metavalue bit, which only matches the same selector metavalue.
+fn care_bits(v: &Value, width: usize) -> (Vec<u8>, Vec<u8>, bool) {
     let mut value = Vec::with_capacity(width);
     let mut care = Vec::with_capacity(width);
+    let mut solid_meta = false;
     for i in 0..width {
         let bit = if i < v.width() { v.bit(i) } else { V0 };
         match bit {
@@ -224,8 +238,36 @@ fn wildcard_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
                 value.push(bit);
                 care.push(V1);
             }
-            _ => return None,
+            _ => {
+                solid_meta = true;
+                value.push(V0);
+                care.push(V0);
+            }
         }
+    }
+    (value, care, solid_meta)
+}
+
+fn wildcard_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
+    let v = choice_value(flat, choice)?;
+    if v.real {
+        return None;
+    }
+    let selector_width = super::expr::expr_width(flat, expr).max(1);
+    if selector_width > v.width() && v.has_meta() {
+        return known_selector(flat, expr).then(|| never_match(expr));
+    }
+    let width = selector_width.max(v.width());
+    if width > 128 {
+        return None;
+    }
+    let (value, care, solid_meta) = care_bits(&v, width);
+    if solid_meta {
+        // A non-'-' metavalue bit only matches the same metavalue in the
+        // selector, which the two-state model never produces, so for a
+        // provably known selector the choice can never match — exactly
+        // like the kernel. Anything else keeps the fallback.
+        return known_selector(flat, expr).then(|| never_match(expr));
     }
     let xor = bin(
         BinOp::BXor,
