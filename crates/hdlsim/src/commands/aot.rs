@@ -13,7 +13,7 @@
 //! Generated source and compiled binaries are cached content-addressed under
 //! `<cache-dir>/aot/` (see `cache.rs`); an unchanged design skips rustc.
 //! `--no-cache` restores the temp-dir path that deletes everything after
-//! the run.
+//! the run. Enabled by default; `--no-aot` drops to the interpreter.
 
 mod assign;
 mod attrs;
@@ -93,7 +93,7 @@ pub fn run_aot(
                 }
                 None => log::warn!("hdlsim: AOT not supported: {reason}"),
             }
-            log::warn!("hdlsim: falling back to interpreter (drop --aot)");
+            log::warn!("hdlsim: falling back to interpreter (--no-aot to disable AOT)");
             if run_options().aot_check_only {
                 // The capability answer is the deliverable: no
                 // interpreter simulation follows.

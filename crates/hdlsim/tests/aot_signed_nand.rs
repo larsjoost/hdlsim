@@ -8,8 +8,8 @@ fn run_fixture(aot: bool) -> Output {
         .join("tests/fixtures/aot_signed_nand/signed_nand_nor.vhd");
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     command.arg("--no-cache").arg("run");
-    if aot {
-        command.arg("--aot");
+    if !aot {
+        command.arg("--no-aot");
     }
     command
         .args(["--top", "signed_nand_vhd", "--max-wall", "30s"])

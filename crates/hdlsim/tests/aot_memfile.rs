@@ -471,8 +471,8 @@ fn run_fixture(file: &str, top: &str, aot: bool) -> Run {
         .arg("--no-color")
         .arg("run")
         .current_dir(&dir);
-    if aot {
-        command.arg("--aot");
+    if !aot {
+        command.arg("--no-aot");
     }
     let output = command
         .args(["--top", top, "--max-wall", "30s"])
@@ -491,7 +491,6 @@ fn run_cached_fixture(file: &str, top: &str, dir: &std::path::Path) -> Output {
         .arg("--cache-dir")
         .arg(dir.join("cache"))
         .arg("run")
-        .arg("--aot")
         .current_dir(dir)
         .args(["--top", top, "--max-wall", "30s"])
         .arg(fixture)

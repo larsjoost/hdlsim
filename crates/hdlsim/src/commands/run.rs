@@ -155,13 +155,13 @@ pub(super) struct RunArgs {
     /// The run still exits 1 via the FAILED summary when any test failed.
     #[arg(long)]
     pub(super) no_abort_on_failure: bool,
-    /// AOT backend: compile to a standalone Rust binary via rustc, then
-    /// run it. Subset: 2-state, signals ≤64 bits. Falls back to the
-    /// interpreter for unsupported designs. Generated source lands in
-    /// `.hdlsim-cache/aot/<key>.rs` (temp dir with --no-cache); path is
-    /// logged at INFO level.
+    /// Disable the AOT backend (enabled by default): compile to a standalone
+    /// Rust binary via rustc, then run it. Subset: 2-state, signals ≤64 bits.
+    /// Falls back to the interpreter for unsupported designs. Generated source
+    /// lands in `.hdlsim-cache/aot/<key>.rs` (temp dir with --no-cache); path
+    /// is logged at INFO level.
     #[arg(long)]
-    pub(super) aot: bool,
+    pub(super) no_aot: bool,
     /// Source files.
     pub(super) files: Vec<PathBuf>,
 }
@@ -187,7 +187,7 @@ impl Command for Run {
             Some(t) => t,
             None => return Ok(1),
         };
-        if a.aot {
+        if !a.no_aot {
             if let Some(code) = try_run_aot(&flat, &a, max_time_fs, mgr.db())? {
                 return Ok(code);
             }
