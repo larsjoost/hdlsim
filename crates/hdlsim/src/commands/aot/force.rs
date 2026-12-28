@@ -42,6 +42,13 @@ pub(super) fn check_flat(flat: &Flat) -> Result<(), String> {
         });
         result?;
     }
+    for assign in &flat.assigns {
+        let mut sigs = Vec::new();
+        super::lhs::lhs_sig_ids(&assign.lhs, &mut sigs);
+        if sigs.iter().any(|sid| targets.contains(sid)) && !matches!(assign.lhs, Expr::Sig(_)) {
+            return Err("force/release partial write".into());
+        }
+    }
     Ok(())
 }
 
@@ -148,6 +155,24 @@ impl Codegen<'_> {
             return;
         }
         writeln!(self.out, "            forced: [None; {n_sig}],")
+            .expect("write to String is infallible");
+    }
+
+    pub(super) fn emit_assign_prev_field(&mut self) {
+        if !self.assign_prev {
+            return;
+        }
+        let ty = self.ty;
+        let n = self.flat.assigns.len();
+        writeln!(self.out, "    assign_prev: [{ty}; {n}],").expect("write to String is infallible");
+    }
+
+    pub(super) fn emit_assign_prev_ctor(&mut self) {
+        if !self.assign_prev {
+            return;
+        }
+        let n = self.flat.assigns.len();
+        writeln!(self.out, "            assign_prev: [0; {n}],")
             .expect("write to String is infallible");
     }
 

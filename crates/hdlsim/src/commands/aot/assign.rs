@@ -130,7 +130,7 @@ impl Codegen<'_> {
         for &ai in schedule {
             let a = &self.flat.assigns[ai];
             let rhs_code = self.gen_expr(&a.rhs);
-            self.emit_cont_assign(&a.lhs, &rhs_code);
+            self.emit_cont_assign(ai, &a.lhs, &rhs_code);
         }
         self.emit_pca_eval();
         writeln!(self.out, "        changed").expect("write to String is infallible");
@@ -141,10 +141,10 @@ impl Codegen<'_> {
 
     /// Emit a continuous assign with change detection for any LHS type.
     /// Generates: compute new value, compare with current, update if changed.
-    fn emit_cont_assign(&mut self, lhs: &Expr, rhs_code: &str) {
+    fn emit_cont_assign(&mut self, ai: usize, lhs: &Expr, rhs_code: &str) {
         if let Some(sid) = lhs_sig_id(lhs) {
             if self.wide_index(sid).is_some() {
-                self.emit_cont_assign_wide(lhs, rhs_code);
+                self.emit_cont_assign_wide(ai, lhs, rhs_code);
                 return;
             }
         }
@@ -157,11 +157,11 @@ impl Codegen<'_> {
                 } else {
                     rhs_code.to_string()
                 };
-                self.emit_cont_update(*sid, &masked_rhs);
+                self.emit_cont_update(ai, *sid, &masked_rhs);
             }
             Expr::Sel { msb, lsb, .. } => self.emit_cont_assign_sel(lhs, msb, lsb, rhs_code),
             Expr::Idx { i, .. } => self.emit_cont_assign_idx(lhs, i, rhs_code),
-            Expr::Concat(parts) => self.emit_cont_assign_concat(parts, rhs_code),
+            Expr::Concat(parts) => self.emit_cont_assign_concat(ai, parts, rhs_code),
             _ => {}
         }
     }
@@ -170,11 +170,11 @@ impl Codegen<'_> {
     /// Wide signals live in `self.wide[widx]` as `Vec<u64>` chunks, so
     /// change detection reads the affected bits via `wide_read` and
     /// updates via `wide_write` instead of the flat `self.sig[sid]` slot.
-    fn emit_cont_assign_wide(&mut self, lhs: &Expr, rhs_code: &str) {
+    fn emit_cont_assign_wide(&mut self, ai: usize, lhs: &Expr, rhs_code: &str) {
         match lhs {
             Expr::Sel { e, msb, lsb } => self.emit_cont_assign_wide_sel(e, msb, lsb, rhs_code),
             Expr::Idx { e, i } => self.emit_cont_assign_wide_idx(e, i, rhs_code),
-            Expr::Concat(parts) => self.emit_cont_assign_concat(parts, rhs_code),
+            Expr::Concat(parts) => self.emit_cont_assign_concat(ai, parts, rhs_code),
             _ => {
                 writeln!(self.out, "        // unsupported wide signal write")
                     .expect("write to String is infallible");
@@ -247,27 +247,56 @@ impl Codegen<'_> {
     }
 
     /// Emit the common "compare and update if changed" block.
-    fn emit_cont_update(&mut self, sid: u32, new_val_code: &str) {
+    fn emit_cont_update(&mut self, ai: usize, sid: u32, new_val_code: &str) {
         if self.force_sigs.contains(&sid) {
-            writeln!(
-                self.out,
-                "        if self.forced[{sid}].is_none() && self.sig[{sid}] != {new_val_code} {{"
-            )
-            .expect("write to String is infallible");
-        } else {
-            writeln!(self.out, "        if self.sig[{sid}] != {new_val_code} {{")
-                .expect("write to String is infallible");
+            self.emit_cont_update_forced(ai, sid, new_val_code);
+            return;
         }
-        self.emit_edge_capture(sid, "            ");
+        self.emit_cont_update_plain(sid, new_val_code);
+    }
+
+    fn emit_cont_update_plain(&mut self, sid: u32, new_val_code: &str) {
+        writeln!(self.out, "        if self.sig[{sid}] != {new_val_code} {{")
+            .expect("write to String is infallible");
+        self.emit_cont_write(sid, new_val_code, "            ");
+        writeln!(self.out, "        }}").expect("write to String is infallible");
+    }
+
+    /// Whole-signal assign to a forced net: the kernel re-evaluates the
+    /// assign when its inputs change and writes only when the computed
+    /// value changes, so a release keeps the forced value until the
+    /// computed value changes again. Track the last computed value per
+    /// assign; the forced overlay still blocks the write itself.
+    fn emit_cont_update_forced(&mut self, ai: usize, sid: u32, new_val_code: &str) {
+        writeln!(self.out, "        let assign_v{ai} = {new_val_code};")
+            .expect("write to String is infallible");
         writeln!(
             self.out,
-            "            self.sig_prev[{sid}] = self.sig[{sid}];"
+            "        if self.assign_prev[{ai}] != assign_v{ai} {{"
         )
         .expect("write to String is infallible");
-        writeln!(self.out, "            self.sig[{sid}] = {new_val_code};")
-            .expect("write to String is infallible");
-        writeln!(self.out, "            changed = true;").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            self.assign_prev[{ai}] = assign_v{ai};"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            if self.forced[{sid}].is_none() && self.sig[{sid}] != assign_v{ai} {{"
+        )
+        .expect("write to String is infallible");
+        self.emit_cont_write(sid, &format!("assign_v{ai}"), "                ");
+        writeln!(self.out, "            }}").expect("write to String is infallible");
         writeln!(self.out, "        }}").expect("write to String is infallible");
+    }
+
+    fn emit_cont_write(&mut self, sid: u32, value: &str, pad: &str) {
+        self.emit_edge_capture(sid, pad);
+        writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{pad}self.sig[{sid}] = {value};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "{pad}changed = true;").expect("write to String is infallible");
     }
 
     fn emit_cont_assign_sel(&mut self, lhs: &Expr, msb: &Expr, lsb: &Expr, rhs_code: &str) {
@@ -306,7 +335,7 @@ impl Codegen<'_> {
             "        let new_val: {ty} = (self.sig[{sid}] & !{shifted_mask}{ty}) | (({rhs_code} & {mask}{ty}) << {l});"
         )
         .expect("write to String is infallible");
-        self.emit_cont_update(sid, "new_val");
+        self.emit_cont_update_plain(sid, "new_val");
     }
 
     fn emit_cont_assign_sel_dynamic(&mut self, sid: u32, msb: &Expr, lsb: &Expr, rhs_code: &str) {
@@ -319,7 +348,7 @@ impl Codegen<'_> {
             "        if let Some(new_val) = self.hdl_sel_write(self.sig[{sid}], {rhs_code}, {msb_code}, {lsb_code}, {width}) {{"
         )
         .expect("write to String is infallible");
-        self.emit_cont_update(sid, "new_val");
+        self.emit_cont_update_plain(sid, "new_val");
         writeln!(self.out, "        }}").expect("write to String is infallible");
     }
 
@@ -353,7 +382,7 @@ impl Codegen<'_> {
             )
             .expect("write to String is infallible");
         }
-        self.emit_cont_update(sid, "new_val");
+        self.emit_cont_update_plain(sid, "new_val");
     }
 
     /// Continuous assign to a read-write memory element: RMW of the flat
@@ -385,7 +414,7 @@ impl Codegen<'_> {
             "        let new_val: {ty} = (self.sig[{sid}] & !{shifted_mask}{ty}) | (({rhs_code} & {mask}) << {shift});"
         )
         .expect("write to String is infallible");
-        self.emit_cont_update(sid, "new_val");
+        self.emit_cont_update_plain(sid, "new_val");
     }
 
     fn emit_cont_assign_mem_idx_dynamic(&mut self, sid: u32, i: &Expr, rhs_code: &str) {
@@ -409,11 +438,11 @@ impl Codegen<'_> {
             "            let new_val: {ty} = (self.sig[{sid}] & !(({mask}) << mshift)) | (({rhs_code} & {mask}) << mshift);"
         )
         .expect("write to String is infallible");
-        self.emit_cont_update(sid, "new_val");
+        self.emit_cont_update_plain(sid, "new_val");
         writeln!(self.out, "        }}").expect("write to String is infallible");
     }
 
-    fn emit_cont_assign_concat(&mut self, parts: &[Expr], rhs_code: &str) {
+    fn emit_cont_assign_concat(&mut self, ai: usize, parts: &[Expr], rhs_code: &str) {
         let ty = self.ty;
         let widths: Vec<usize> = parts.iter().map(|p| self.expr_width(p)).collect();
         let total: usize = widths.iter().sum();
@@ -434,7 +463,7 @@ impl Codegen<'_> {
                 format!("{}{ty}", (1u128 << w) - 1)
             };
             let masked_rhs = format!("({part_rhs} & {mask})");
-            self.emit_cont_assign(part, &masked_rhs);
+            self.emit_cont_assign(ai, part, &masked_rhs);
         }
         writeln!(self.out, "        }}").expect("write to String is infallible");
     }

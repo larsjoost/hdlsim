@@ -85,6 +85,11 @@ pub struct Codegen<'a> {
     pub has_delayed: bool,
     pub edge_sigs: Vec<SigId>,
     pub force_sigs: Vec<SigId>,
+    /// Whether a forced signal has a whole-signal continuous assign.
+    /// Such assigns track their last computed value so a release keeps
+    /// the forced value until the computed value changes again (the
+    /// kernel re-evaluates assigns on input change, not on release).
+    pub assign_prev: bool,
     /// Whether any dynamic wait has an edge qualifier.
     pub has_wait_iff: bool,
     /// Expressions referenced by qualified dynamic wait edges.
@@ -361,6 +366,7 @@ impl Codegen<'_> {
         writeln!(self.out, "    sig_nba: [Option<{ty}>; {n_sig}],")
             .expect("write to String is infallible");
         self.emit_force_fields(n_sig);
+        self.emit_assign_prev_field();
         self.emit_edge_fields();
         self.emit_pca_fields();
         self.emit_monitor_fields();
@@ -425,6 +431,7 @@ impl Codegen<'_> {
         writeln!(self.out, "            sig_nba: [None; {n_sig}],")
             .expect("write to String is infallible");
         self.emit_force_ctor(n_sig);
+        self.emit_assign_prev_ctor();
         self.emit_edge_ctor();
         self.emit_pca_ctor();
         self.emit_monitor_ctor();

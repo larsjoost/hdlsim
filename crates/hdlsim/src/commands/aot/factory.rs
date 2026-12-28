@@ -17,6 +17,11 @@ pub(super) fn build<'a>(
     let pca = super::pca::Pca::new(flat);
     let monitors = super::monitor::Monitors::new(flat);
     let force_sigs = super::force::collect_targets(flat);
+    let assign_prev = force_sigs.iter().any(|sid| {
+        flat.assigns
+            .iter()
+            .any(|a| matches!(&a.lhs, hdl_ir::Expr::Sig(s) if s == sid))
+    });
     let force_event = wait_iff
         || has_delayed
         || pca.has_dynamic()
@@ -33,6 +38,7 @@ pub(super) fn build<'a>(
         has_delayed,
         edge_sigs,
         force_sigs,
+        assign_prev,
         has_wait_iff: wait_iff,
         wait_conds: Vec::new(),
         clock,
