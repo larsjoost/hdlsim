@@ -33,6 +33,7 @@ fn replication_in_binary_operators() {
     std::fs::write(&f, TB).unwrap();
     let code = dispatch(&[
         "run".to_string(),
+        "--no-aot".to_string(),
         "--top".to_string(),
         "tb_replicate".to_string(),
         f.to_string_lossy().to_string(),

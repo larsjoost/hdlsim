@@ -22,7 +22,7 @@ fn std_logic_1164_utility_subtypes_resolve() {
         .join("tests/fixtures/v_vhdl_util_subtypes/util_subtypes_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "util_subtypes_tb"])
+        .args(["run", "--no-aot", "--top", "util_subtypes_tb"])
         .arg(&f)
         .output()
         .expect("runs");

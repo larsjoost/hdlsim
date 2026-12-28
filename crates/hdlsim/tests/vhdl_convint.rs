@@ -14,7 +14,7 @@ fn conv_integer_sign_extends_signed_operands() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_convint_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_convint"])
+        .args(["run", "--no-aot", "--top", "tb_convint"])
         .arg(&f)
         .output()
         .expect("runs");

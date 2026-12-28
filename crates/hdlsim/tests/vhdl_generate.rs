@@ -14,7 +14,7 @@ fn hdlsim() -> Command {
 fn generate_and_block_simulate() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_generate_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_generate"])
+        .args(["run", "--no-aot", "--top", "tb_generate"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -25,6 +25,7 @@ fn run_counter(extra: &[&str]) -> std::process::Output {
     let tb = ex.join("tb_counter.v");
     let mut args: Vec<String> = vec![
         "run".to_string(),
+        "--no-aot".to_string(),
         "--top".to_string(),
         "tb_counter".to_string(),
         "-L".to_string(),
@@ -81,6 +82,7 @@ fn restore_rejects_mismatched_design() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_counter",
             "-L",

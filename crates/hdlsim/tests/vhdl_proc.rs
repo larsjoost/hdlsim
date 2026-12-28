@@ -23,7 +23,7 @@ fn run(top: &str, fixture: &str) -> std::process::Output {
         .join("tests/fixtures")
         .join(fixture);
     hdlsim()
-        .args(["run", "--top", top])
+        .args(["run", "--no-aot", "--top", top])
         .arg(&f)
         .output()
         .expect("runs")

@@ -23,6 +23,7 @@ fn guarded_right_operand_evaluates_once() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "cond_probe",
             fixture.to_str().unwrap(),

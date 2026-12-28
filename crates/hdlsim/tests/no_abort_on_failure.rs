@@ -10,7 +10,7 @@ fn run(extra: &[&str]) -> Output {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tb_no_abort.vhd");
     let mut c = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     c.arg("--no-cache")
-        .args(["run", "--top", "tb_no_abort"])
+        .args(["run", "--no-aot", "--top", "tb_no_abort"])
         .args(extra)
         .arg(&f);
     c.output().expect("runs")

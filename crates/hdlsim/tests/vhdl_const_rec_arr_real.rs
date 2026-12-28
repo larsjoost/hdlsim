@@ -23,7 +23,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn const_record_array_field_stays_real() {
     let out = hdlsim()
-        .args(["run", "--top", "tb"])
+        .args(["run", "--no-aot", "--top", "tb"])
         .arg(fixture("vhdl_const_rec_arr_real_tb.vhd"))
         .output()
         .expect("runs");

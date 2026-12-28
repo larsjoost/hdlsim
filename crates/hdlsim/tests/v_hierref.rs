@@ -15,7 +15,7 @@ fn hierarchical_reference_reads_and_pokes_the_dut_state() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_hierref/tb_hier.v");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_hier"])
+        .args(["run", "--no-aot", "--top", "tb_hier"])
         .arg(&f)
         .output()
         .expect("runs");

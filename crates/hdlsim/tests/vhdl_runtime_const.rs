@@ -17,7 +17,14 @@ fn function_call_constant_initializes_at_time_zero() {
     let f =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_runtime_const_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_runtime_const", "--max-time", "100ns"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_runtime_const",
+            "--max-time",
+            "100ns",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

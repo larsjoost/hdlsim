@@ -15,7 +15,7 @@ fn case_range_choice_matches_values_inside_the_range() {
         .join("tests/fixtures/vhdl_case_range/tb_casereport.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_casereport"])
+        .args(["run", "--no-aot", "--top", "tb_casereport"])
         .arg(&f)
         .output()
         .expect("runs");

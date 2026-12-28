@@ -19,7 +19,7 @@ fn named_property_with_sequence_functions_and_assume_compiles() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_sv_sva_seq/tb_sva_seq.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_sva_seq"])
+        .args(["run", "--no-aot", "--top", "tb_sva_seq"])
         .arg(&f)
         .output()
         .expect("runs");

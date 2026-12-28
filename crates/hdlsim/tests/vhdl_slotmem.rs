@@ -16,7 +16,7 @@ fn function_frame_slot_element_read_is_not_a_memory_word() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_slotmem_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_slotmem"])
+        .args(["run", "--no-aot", "--top", "tb_slotmem"])
         .arg(&f)
         .output()
         .expect("runs");

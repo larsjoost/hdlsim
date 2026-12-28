@@ -30,7 +30,7 @@ fn real_pow_constant_initializer_folds() {
     assert!(!stderr.contains("W0401"), "{}", stderr);
 
     let run = hdlsim()
-        .args(["run", "--top", "real_pow_tb"])
+        .args(["run", "--no-aot", "--top", "real_pow_tb"])
         .arg(&f)
         .output()
         .expect("runs");

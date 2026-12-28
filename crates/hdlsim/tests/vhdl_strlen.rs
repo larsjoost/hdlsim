@@ -20,7 +20,7 @@ fn fixture(name: &str) -> PathBuf {
 fn strlen_constant_folding() {
     let f = fixture("vhdl_strlen_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "strlen_tb"])
+        .args(["run", "--no-aot", "--top", "strlen_tb"])
         .arg(&f)
         .output()
         .expect("runs");
@@ -60,6 +60,7 @@ fn string_object_dims_and_char_literals_in_string_context() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "strattr_tb",
             "--max-time",

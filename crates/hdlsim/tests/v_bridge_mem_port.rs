@@ -26,7 +26,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_bridge_mem_port/bridge_mem_port.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "bridge_elem_port_probe"])
+        .args(["run", "--no-aot", "--top", "bridge_elem_port_probe"])
         .arg(&f)
         .output()
         .expect("runs");

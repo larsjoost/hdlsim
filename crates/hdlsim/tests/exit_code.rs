@@ -10,7 +10,7 @@ fn hdlsim() -> Command {
 
 fn run(top: &str, file: &str) -> std::process::Output {
     hdlsim()
-        .args(["run", "--top", top, file])
+        .args(["run", "--no-aot", "--top", top, file])
         .output()
         .expect("hdlsim binary runs")
 }
@@ -217,7 +217,14 @@ fn internal_guard_stop_prints_report_hint() {
     )
     .expect("write fixture");
     let out = hdlsim()
-        .args(["run", "--top", "tb_hint_delta", "--max-time", "1ms"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_hint_delta",
+            "--max-time",
+            "1ms",
+        ])
         .arg(&dir)
         .output()
         .expect("runs");

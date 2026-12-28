@@ -21,7 +21,7 @@ fn run_top(top: &str) -> (String, String) {
     // that once required this no longer reproduces — see note #49 item 3.)
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", top])
+        .args(["run", "--no-aot", "--top", top])
         .arg(&f)
         .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .output()

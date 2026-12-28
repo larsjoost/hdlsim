@@ -28,7 +28,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_ce_overload_real/ce_overload_real.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "ce_overload_real_probe"])
+        .args(["run", "--no-aot", "--top", "ce_overload_real_probe"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -31,7 +31,7 @@ fn run() -> (String, String, Option<i32>) {
         .join("tests/fixtures/v_vhdl_rec_sub_resolution/tb_rec_sub_resolution.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_rec_sub_resolution"])
+        .args(["run", "--no-aot", "--top", "tb_rec_sub_resolution"])
         .arg(&f)
         .args(["--max-time", "100ns", "--max-wall", "30s"])
         .output()

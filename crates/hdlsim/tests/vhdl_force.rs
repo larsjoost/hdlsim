@@ -18,7 +18,7 @@ fn hdlsim() -> Command {
 fn vhdl_2008_force_release_assignments() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_force_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_force"])
+        .args(["run", "--no-aot", "--top", "tb_force"])
         .arg(&f)
         .output()
         .expect("runs");

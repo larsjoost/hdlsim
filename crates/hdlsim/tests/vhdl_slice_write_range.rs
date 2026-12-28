@@ -101,7 +101,7 @@ end architecture;
 fn run(work: &PathBuf) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .current_dir(work)
-        .args(["--no-cache", "run", "--top", "clamp_top"])
+        .args(["--no-cache", "run", "--no-aot", "--top", "clamp_top"])
         .arg("clamp_top_entity.vhd")
         .arg("clamp_top_rtl.vhd")
         .arg("wide_child_entity.vhd")

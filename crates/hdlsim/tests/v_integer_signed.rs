@@ -16,7 +16,7 @@ fn integer_is_signed_until_an_unsigned_operand_makes_it_unsigned() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_integer_signed/tb_vint.v");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_vint"])
+        .args(["run", "--no-aot", "--top", "tb_vint"])
         .arg(&f)
         .output()
         .expect("runs");

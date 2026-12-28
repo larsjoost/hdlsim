@@ -15,7 +15,7 @@ fn hdlsim() -> Command {
 fn textio_write_writeline_readline_read() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_textio_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_textio"])
+        .args(["run", "--no-aot", "--top", "tb_textio"])
         .arg(&f)
         .output()
         .expect("runs");

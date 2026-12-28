@@ -53,7 +53,7 @@ fn run_tb(top: &str) -> (String, String) {
         .join("tests/fixtures/v_signed_shift_wide_arith/wide_sar_matrix.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", top])
+        .args(["run", "--no-aot", "--top", top])
         .arg(&f)
         .output()
         .expect("runs");

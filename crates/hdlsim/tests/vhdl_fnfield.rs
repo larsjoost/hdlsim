@@ -21,7 +21,7 @@ fn run_tb(fixture: &str, top: &str) -> (String, String, bool) {
         .join(fixture);
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", top])
+        .args(["run", "--no-aot", "--top", top])
         .arg(&f)
         .output()
         .expect("runs");

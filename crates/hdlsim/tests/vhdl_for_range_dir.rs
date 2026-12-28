@@ -66,7 +66,14 @@ fn for_loop_over_range_respects_direction() {
     let f = dir.join("tb.vhd");
     std::fs::write(&f, TB).unwrap();
     let out = hdlsim()
-        .args(["run", "--top", "tb_for_dir", "--max-time", "1us"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_for_dir",
+            "--max-time",
+            "1us",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

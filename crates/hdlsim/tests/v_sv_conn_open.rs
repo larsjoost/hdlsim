@@ -24,7 +24,7 @@ fn empty_actual_conns_are_unconnected_not_shorthand() {
         .join("tests/fixtures/v_sv_conn_open/tb_conn_open.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_conn_open"])
+        .args(["run", "--no-aot", "--top", "tb_conn_open"])
         .arg(&f)
         .arg("--max-time")
         .arg("100ns")

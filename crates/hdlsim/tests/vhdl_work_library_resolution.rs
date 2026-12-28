@@ -97,6 +97,7 @@ fn run(work: &Path) -> (bool, String) {
         .arg("--no-cache")
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb",
             "tb.vhd",

@@ -41,7 +41,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_signed_cmp_integer_upto/signed_cmp_integer_upto.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "signed_cmp_integer_upto_probe"])
+        .args(["run", "--no-aot", "--top", "signed_cmp_integer_upto_probe"])
         .arg(&f)
         .output()
         .expect("runs");

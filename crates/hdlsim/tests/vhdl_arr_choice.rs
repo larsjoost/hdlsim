@@ -22,7 +22,7 @@ fn fixture(name: &str) -> PathBuf {
 fn enum_choice_array_aggregate_and_record_field_fold() {
     let f = fixture("vhdl_arr_choice_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "arr_choice_tb"])
+        .args(["run", "--no-aot", "--top", "arr_choice_tb"])
         .arg(&f)
         .output()
         .expect("runs");

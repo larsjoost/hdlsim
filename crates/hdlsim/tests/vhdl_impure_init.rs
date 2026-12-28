@@ -26,7 +26,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn impure_initializer_folds_or_falls_back_silently() {
     let out = hdlsim()
-        .args(["run", "--top", "impure_init_tb"])
+        .args(["run", "--no-aot", "--top", "impure_init_tb"])
         .arg(fixture("impure_init_tb.vhd"))
         .output()
         .expect("runs");
@@ -49,7 +49,7 @@ fn impure_initializer_folds_or_falls_back_silently() {
 #[test]
 fn pure_function_initializer_that_fails_keeps_warning() {
     let out = hdlsim()
-        .args(["run", "--top", "pure_init_fails_tb"])
+        .args(["run", "--no-aot", "--top", "pure_init_fails_tb"])
         .arg(fixture("pure_init_fails_tb.vhd"))
         .output()
         .expect("runs");

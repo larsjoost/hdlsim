@@ -15,7 +15,7 @@ fn std_logic_resolution_keeps_the_weak_rows() {
         .join("tests/fixtures/vhdl_resweak/tb_resweak.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_resweak"])
+        .args(["run", "--no-aot", "--top", "tb_resweak"])
         .arg(&f)
         .output()
         .expect("runs");

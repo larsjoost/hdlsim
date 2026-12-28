@@ -63,7 +63,7 @@ fn verilog_real_arithmetic_and_display() {
     let f = tmp(&format!("{}_tb.v", uniq("v")));
     std::fs::write(&f, VERILOG_TB).unwrap();
     let out = hdlsim()
-        .args(["run", "--top", "tb", f.to_str().unwrap()])
+        .args(["run", "--no-aot", "--top", "tb", f.to_str().unwrap()])
         .output()
         .expect("runs");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -78,7 +78,7 @@ fn vhdl_real_signals() {
     let f = tmp(&format!("{}_tb.vhd", uniq("h")));
     std::fs::write(&f, VHDL_TB).unwrap();
     let out = hdlsim()
-        .args(["run", "--top", "tb", f.to_str().unwrap()])
+        .args(["run", "--no-aot", "--top", "tb", f.to_str().unwrap()])
         .output()
         .expect("runs");
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -122,6 +122,7 @@ fn run_with_sinks(f: &Path, vcd: &Path, html: &Path, hwf: &Path, fst: &Path) {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb",
             f.to_str().unwrap(),

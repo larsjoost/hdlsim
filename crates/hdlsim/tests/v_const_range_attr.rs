@@ -38,7 +38,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_const_range_attr/const_range_attr.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "const_range_attr"])
+        .args(["run", "--no-aot", "--top", "const_range_attr"])
         .arg(&f)
         .output()
         .expect("runs");

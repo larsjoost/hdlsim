@@ -18,7 +18,7 @@ fn indexed_part_select_with_computed_base_selects_the_window() {
         .join("tests/fixtures/v_sv_partselect/tb_partselect.v");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_partselect"])
+        .args(["run", "--no-aot", "--top", "tb_partselect"])
         .arg(&f)
         .output()
         .expect("runs");

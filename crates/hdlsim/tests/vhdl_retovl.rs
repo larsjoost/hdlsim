@@ -15,7 +15,7 @@ fn return_type_only_overloads_dispatch_by_context() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_retovl/tb_retovl.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_retovl"])
+        .args(["run", "--no-aot", "--top", "tb_retovl"])
         .arg(&f)
         .output()
         .expect("runs");

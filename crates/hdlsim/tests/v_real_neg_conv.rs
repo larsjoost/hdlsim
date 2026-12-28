@@ -33,7 +33,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_real_neg_conv/real_neg_conv.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "real_neg_conv_probe"])
+        .args(["run", "--no-aot", "--top", "real_neg_conv_probe"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -15,7 +15,7 @@ fn function_return_var_binds_to_the_return_slot_not_module_signal_zero() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/v_sv_fn_ret_var/tb_fn_ret_var.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
-        .args(["--no-cache", "run", "--top", "tb"])
+        .args(["--no-cache", "run", "--no-aot", "--top", "tb"])
         .arg(&f)
         .output()
         .expect("runs");

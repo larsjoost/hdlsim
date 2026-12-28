@@ -27,6 +27,7 @@ fn package_body_in_stem_differing_file_compiles() {
         .arg("--no-cache")
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_pkgbody",
             "-L",
@@ -66,6 +67,7 @@ fn record_field_formal_actual_dispatches_to_field_overload() {
         .arg("--no-cache")
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_selfield",
             "-L",

@@ -16,7 +16,7 @@ fn unconstrained_port_carries_the_actuals_values() {
         .join("tests/fixtures/vhdl_portrange/tb_portrange.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_portrange"])
+        .args(["run", "--no-aot", "--top", "tb_portrange"])
         .arg(&f)
         .output()
         .expect("runs");

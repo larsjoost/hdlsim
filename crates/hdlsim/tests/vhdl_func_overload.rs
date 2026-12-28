@@ -21,7 +21,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn overloaded_functions_match_by_arity() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_func_overload"])
+        .args(["run", "--no-aot", "--top", "tb_func_overload"])
         .arg(fixture("vhdl_func_overload_tb.vhd"))
         .output()
         .expect("runs");
@@ -44,7 +44,7 @@ fn overloaded_functions_match_by_arity() {
 #[test]
 fn infinite_function_recursion_stops_with_error() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_func_recursion"])
+        .args(["run", "--no-aot", "--top", "tb_func_recursion"])
         .arg(fixture("vhdl_func_recursion_tb.vhd"))
         .output()
         .expect("runs");

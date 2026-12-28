@@ -30,7 +30,7 @@ fn vhdl_missing_unit_error_names_the_instantiation_site() {
         "library ieee;\nuse ieee.std_logic_1164.all;\n\nentity tb is\nend entity;\n\narchitecture sim of tb is\n  signal a : std_logic := '0';\nbegin\n  u_dut : entity work.gone port map ( a => a );\nend architecture;\n",
     );
     let out = hdlsim()
-        .args(["run", "--top", "tb", f.to_str().unwrap()])
+        .args(["run", "--no-aot", "--top", "tb", f.to_str().unwrap()])
         .output()
         .expect("runs");
     assert!(!out.status.success(), "elaboration must fail");
@@ -52,7 +52,7 @@ fn verilog_missing_unit_error_names_the_instantiation_site() {
         "module tb;\n  reg a = 0;\n  wire y;\n\n  // a comment directly above the instantiation\n  gone u_dut (.a(a), .y(y));\nendmodule\n",
     );
     let out = hdlsim()
-        .args(["run", "--top", "tb", f.to_str().unwrap()])
+        .args(["run", "--no-aot", "--top", "tb", f.to_str().unwrap()])
         .output()
         .expect("runs");
     assert!(!out.status.success(), "elaboration must fail");
@@ -79,6 +79,7 @@ fn nested_missing_unit_points_at_the_child_instantiation() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb",
             tb.to_str().unwrap(),
@@ -121,7 +122,7 @@ fn bulk_resolve_pass_does_not_hide_the_requirement_site() {
     )
     .unwrap();
     let out = hdlsim()
-        .args(["run", "--top", "tb", "tb.vhd"])
+        .args(["run", "--no-aot", "--top", "tb", "tb.vhd"])
         .current_dir(&dir)
         .output()
         .expect("runs");

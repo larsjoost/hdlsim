@@ -26,6 +26,7 @@ fn run_tb() -> (String, String, Option<i32>) {
         .arg("--no-cache")
         .args([
             "run",
+            "--no-aot",
             "--top",
             "sv_interface_port_tb",
             "--max-time",

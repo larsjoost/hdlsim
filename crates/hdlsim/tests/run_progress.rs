@@ -87,6 +87,7 @@ fn max_time_ticks_deciles_then_stops_at_the_budget() {
         "deciles",
         &[
             "run",
+            "--no-aot",
             tb.to_str().unwrap(),
             "--top",
             "progress_tb",
@@ -121,6 +122,7 @@ fn finish_before_the_budget_stops_the_ticks() {
         "finish",
         &[
             "run",
+            "--no-aot",
             tb.to_str().unwrap(),
             "--top",
             "progress_tb",
@@ -151,6 +153,7 @@ fn without_progress_no_tick_lines() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             tb.to_str().unwrap(),
             "--top",
             "progress_tb",
@@ -187,6 +190,7 @@ fn checkpoint_leg(tb: &Path, ck: &Path) {
         "ckpt1",
         &[
             "run",
+            "--no-aot",
             tb.to_str().unwrap(),
             "--top",
             "progress_tb",
@@ -219,6 +223,7 @@ fn restore_leg(tb: &Path, ck: &Path) {
         "ckpt2",
         &[
             "run",
+            "--no-aot",
             tb.to_str().unwrap(),
             "--top",
             "progress_tb",
@@ -255,6 +260,7 @@ fn without_max_time_a_short_run_prints_no_wall_tick() {
         "wall",
         &[
             "run",
+            "--no-aot",
             tb.to_str().unwrap(),
             "--top",
             "progress_tb",

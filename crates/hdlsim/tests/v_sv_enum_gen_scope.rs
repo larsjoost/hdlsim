@@ -14,7 +14,15 @@ fn enum_labels_and_attributes_in_generate_branch_resolve() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/v_sv_enum_gen_scope/tb_enum_gen_scope.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
-        .args(["--no-cache", "run", "--top", "tb", "--max-wall", "10s"])
+        .args([
+            "--no-cache",
+            "run",
+            "--no-aot",
+            "--top",
+            "tb",
+            "--max-wall",
+            "10s",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

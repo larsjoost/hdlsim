@@ -14,7 +14,7 @@ fn force_overrides_and_release_holds_until_the_next_assignment() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_force/tb_force.v");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_force"])
+        .args(["run", "--no-aot", "--top", "tb_force"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -17,7 +17,7 @@ fn bare_header_params_are_in_scope_for_ranges() {
         .join("tests/fixtures/v_sv_hdr_param/tb_hdr_param.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_fx_hdr_param"])
+        .args(["run", "--no-aot", "--top", "tb_fx_hdr_param"])
         .arg(&f)
         .output()
         .expect("runs");

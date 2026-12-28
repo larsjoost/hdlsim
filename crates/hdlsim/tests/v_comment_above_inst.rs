@@ -45,6 +45,7 @@ fn comment_above_instantiation_resolves_the_unit() {
     std::fs::write(&sub, ADDER).unwrap();
     let code = dispatch(&[
         "run".to_string(),
+        "--no-aot".to_string(),
         "--top".to_string(),
         "tb_comment_inst".to_string(),
         top.to_string_lossy().to_string(),

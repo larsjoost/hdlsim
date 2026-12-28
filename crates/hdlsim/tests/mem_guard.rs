@@ -20,7 +20,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn phases_report_time_and_peak_rss() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_named_assoc"])
+        .args(["run", "--no-aot", "--top", "tb_named_assoc"])
         .arg(fixture("vhdl_named_assoc_tb.vhd"))
         .output()
         .expect("runs");
@@ -43,7 +43,7 @@ fn mem_limit_stops_the_run_with_a_diagnostic() {
     // 1 MiB: every run exceeds it, so the boundary check fires deterministically.
     let out = hdlsim()
         .args(["--max-mem-mb", "1"])
-        .args(["run", "--top", "tb_named_assoc"])
+        .args(["run", "--no-aot", "--top", "tb_named_assoc"])
         .arg(fixture("vhdl_named_assoc_tb.vhd"))
         .output()
         .expect("runs");

@@ -20,7 +20,7 @@ fn run_tb() -> (String, String) {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_sconv/tb_elabmem.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_elabmem"])
+        .args(["run", "--no-aot", "--top", "tb_elabmem"])
         .arg(&f)
         .output()
         .expect("runs");

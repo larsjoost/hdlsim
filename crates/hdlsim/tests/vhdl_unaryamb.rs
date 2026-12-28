@@ -23,6 +23,7 @@ fn unary_op_on_type_ambiguous_call_operand_binds_record_overload() {
         .arg("--no-cache")
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_unaryamb",
             "-L",

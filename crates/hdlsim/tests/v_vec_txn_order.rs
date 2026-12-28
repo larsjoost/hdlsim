@@ -46,7 +46,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_vec_txn_order/vec_txn_order.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "vec_txn_order"])
+        .args(["run", "--no-aot", "--top", "vec_txn_order"])
         .arg(&f)
         .output()
         .expect("runs");

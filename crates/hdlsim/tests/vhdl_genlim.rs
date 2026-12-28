@@ -35,7 +35,7 @@ fn generate_range_on_unbound_generic_does_not_warn_but_folds_per_instance() {
 
     // Per instance (G_W => 2): LIM = 0, so exactly one generate iteration.
     let run = hdlsim()
-        .args(["run", "--top", "genlim_tb"])
+        .args(["run", "--no-aot", "--top", "genlim_tb"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -14,7 +14,7 @@ fn real_image_uses_the_lrm_exponent_format() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_realimg/tb_realimg.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_realimg"])
+        .args(["run", "--no-aot", "--top", "tb_realimg"])
         .arg(&f)
         .output()
         .expect("runs");

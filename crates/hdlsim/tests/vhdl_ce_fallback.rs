@@ -24,7 +24,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn named_use_initializer_const_evals_through_package_internal_calls() {
     let out = hdlsim()
-        .args(["run", "--top", "ce_fallback_tb"])
+        .args(["run", "--no-aot", "--top", "ce_fallback_tb"])
         .arg(fixture("ce_pkg_fallback_pkg.vhd"))
         .arg(fixture("ce_pkg_fallback_tb.vhd"))
         .output()
@@ -55,7 +55,7 @@ fn named_use_initializer_const_evals_through_package_internal_calls() {
 fn uniform_seed_initializer_folds_without_warning() {
     let f = fixture("vhdl_uniform_fold_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "uniform_fold_tb"])
+        .args(["run", "--no-aot", "--top", "uniform_fold_tb"])
         .arg(&f)
         .output()
         .expect("runs");

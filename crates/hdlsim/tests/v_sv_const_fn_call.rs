@@ -13,7 +13,7 @@ fn constant_function_call_folds_and_selects_the_generate_branch() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/v_sv_const_fn_call/tb_const_fn_call.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
-        .args(["--no-cache", "run", "--top", "tb"])
+        .args(["--no-cache", "run", "--no-aot", "--top", "tb"])
         .arg(&f)
         .output()
         .expect("runs");

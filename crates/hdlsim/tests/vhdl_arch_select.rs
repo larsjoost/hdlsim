@@ -18,7 +18,7 @@ fn architecture_selection_simulates() {
     let f =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_arch_select_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_arch_select"])
+        .args(["run", "--no-aot", "--top", "tb_arch_select"])
         .arg(&f)
         .output()
         .expect("runs");

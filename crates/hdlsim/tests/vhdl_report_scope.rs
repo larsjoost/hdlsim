@@ -28,6 +28,7 @@ fn run(top: &str, file: &PathBuf) -> (String, Option<i32>) {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             top,
             "--max-time",

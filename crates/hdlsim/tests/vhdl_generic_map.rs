@@ -18,7 +18,7 @@ fn generic_map_rebinds_child_generics() {
     let f =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_generic_map_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_generic_map"])
+        .args(["run", "--no-aot", "--top", "tb_generic_map"])
         .arg(&f)
         .output()
         .expect("runs");

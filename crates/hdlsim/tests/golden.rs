@@ -13,6 +13,7 @@ fn counter_vcd_matches_golden() {
     let vcd = dir.join("out.vcd");
     let code = dispatch(&[
         "run".to_string(),
+        "--no-aot".to_string(),
         "--top".to_string(),
         "tb_counter".to_string(),
         "--vcd".to_string(),

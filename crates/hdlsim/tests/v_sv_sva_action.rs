@@ -29,7 +29,7 @@ fn concurrent_assert_pass_and_else_action_blocks_compile() {
         .join("tests/fixtures/v_sv_sva_action/tb_sva_action.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_sva_action"])
+        .args(["run", "--no-aot", "--top", "tb_sva_action"])
         .arg(&f)
         .output()
         .expect("runs");

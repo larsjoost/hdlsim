@@ -16,7 +16,7 @@ fn always_at_star_with_assignment_settles_without_a_zero_delay_loop() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_atstar/tb_atstar.v");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_atstar"])
+        .args(["run", "--no-aot", "--top", "tb_atstar"])
         .arg(&f)
         .output()
         .expect("runs");

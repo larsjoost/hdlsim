@@ -56,7 +56,7 @@ fn run(work: &Path, tag: &str) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .current_dir(work)
         .arg("--no-cache")
-        .args(["run", &format!("{tag}.vhd"), "--top", "mulwchk"])
+        .args(["run", "--no-aot", &format!("{tag}.vhd"), "--top", "mulwchk"])
         .args(["--max-time", "100ns", "--no-color"])
         .output()
         .expect("hdlsim runs");

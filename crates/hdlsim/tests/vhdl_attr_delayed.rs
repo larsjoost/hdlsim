@@ -14,7 +14,7 @@ fn delayed_attribute_delivers_the_historical_value() {
         .join("tests/fixtures/vhdl_attr_delayed/tb_delayed.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_delayed"])
+        .args(["run", "--no-aot", "--top", "tb_delayed"])
         .arg(&f)
         .output()
         .expect("runs");

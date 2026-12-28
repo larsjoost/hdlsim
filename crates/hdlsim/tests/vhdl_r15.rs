@@ -24,7 +24,7 @@ fn hdlsim() -> Command {
 fn vhdl_2019_cond_expr_without_final_else() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_r15_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_r15"])
+        .args(["run", "--no-aot", "--top", "tb_r15"])
         .arg(&f)
         .output()
         .expect("runs");

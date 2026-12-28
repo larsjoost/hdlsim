@@ -21,6 +21,7 @@ fn run_tb() -> (String, String) {
         .arg("--no-cache")
         .args([
             "run",
+            "--no-aot",
             "--top",
             "mag_tb",
             "--max-time",

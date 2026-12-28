@@ -52,6 +52,7 @@ fn run_cycles(dir: &std::path::Path, cycles: u32) -> (i32, std::time::Duration) 
     let t0 = Instant::now();
     let code = dispatch(&[
         "run".to_string(),
+        "--no-aot".to_string(),
         "--top".to_string(),
         "perf_tb".to_string(),
         dut.to_string_lossy().to_string(),

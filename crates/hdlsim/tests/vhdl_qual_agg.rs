@@ -51,7 +51,14 @@ fn qualified_array_aggregate_named_assoc() {
     let f = dir.join("tb.vhd");
     std::fs::write(&f, TB).unwrap();
     let out = hdlsim()
-        .args(["run", "--top", "tb_qual_agg", "--max-time", "1us"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_qual_agg",
+            "--max-time",
+            "1us",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

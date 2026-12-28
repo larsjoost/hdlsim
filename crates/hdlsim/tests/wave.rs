@@ -31,6 +31,7 @@ fn hwf_roundtrip_through_html_viewer() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_counter",
             "-L",
@@ -95,6 +96,7 @@ fn wave_rejects_garbage_and_vhdl_works() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_counter",
             "-L",

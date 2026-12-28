@@ -43,7 +43,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_subprogram_loop_exit/subprogram_loop_exit.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "subprogram_loop_exit_probe"])
+        .args(["run", "--no-aot", "--top", "subprogram_loop_exit_probe"])
         .arg(&f)
         .output()
         .expect("runs");

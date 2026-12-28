@@ -17,7 +17,7 @@ fn hdlsim() -> Command {
 fn osvvmish_constructs() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_osvvmish_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_osvvmish"])
+        .args(["run", "--no-aot", "--top", "tb_osvvmish"])
         .arg(&f)
         .output()
         .expect("runs");

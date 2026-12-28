@@ -28,7 +28,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_conv_delegate/tb_conv_delegate.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_conv_delegate"])
+        .args(["run", "--no-aot", "--top", "tb_conv_delegate"])
         .arg(&f)
         .output()
         .expect("runs");

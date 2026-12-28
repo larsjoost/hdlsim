@@ -56,7 +56,14 @@ fn element_wise_port_map_connects_correct_elements() {
     let f = dir.join("tb.vhd");
     std::fs::write(&f, TB).unwrap();
     let out = hdlsim()
-        .args(["run", "--top", "tb_idx_port", "--max-time", "1us"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_idx_port",
+            "--max-time",
+            "1us",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

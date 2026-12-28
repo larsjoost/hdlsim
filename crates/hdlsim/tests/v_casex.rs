@@ -14,7 +14,7 @@ fn casex_item_x_bits_are_dont_cares() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_casex/tb_casex_init.v");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_casex_init"])
+        .args(["run", "--no-aot", "--top", "tb_casex_init"])
         .arg(&f)
         .output()
         .expect("runs");

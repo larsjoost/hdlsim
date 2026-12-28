@@ -21,7 +21,7 @@ fn fixture(name: &str) -> PathBuf {
 fn record_field_selects_survive_function_lowering() {
     let f = fixture("vhdl_fn_slot_rec_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "fn_slot_tb"])
+        .args(["run", "--no-aot", "--top", "fn_slot_tb"])
         .arg(&f)
         .output()
         .expect("runs");

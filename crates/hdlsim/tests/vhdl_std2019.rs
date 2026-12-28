@@ -18,7 +18,7 @@ fn hdlsim() -> Command {
 fn std_context_numeric_std_unsigned_standard_additions_resolve() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_std2019_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_std2019"])
+        .args(["run", "--no-aot", "--top", "tb_std2019"])
         .arg(&f)
         .output()
         .expect("runs");

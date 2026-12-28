@@ -17,7 +17,7 @@ fn hdlsim() -> Command {
 fn configurations_simulate() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_config_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_config"])
+        .args(["run", "--no-aot", "--top", "tb_config"])
         .arg(&f)
         .output()
         .expect("runs");

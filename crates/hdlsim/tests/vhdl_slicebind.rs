@@ -14,7 +14,7 @@ fn slice_actual_binds_type_legal_overload() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_slicebind_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_slicebind"])
+        .args(["run", "--no-aot", "--top", "tb_slicebind"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -19,7 +19,7 @@ fn hdlsim() -> Command {
 fn vhdl_r20_protected_body_local_subtype() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_r20_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_r20"])
+        .args(["run", "--no-aot", "--top", "tb_r20"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -255,6 +255,7 @@ fn report_warns_upfront_that_sources_will_be_uploaded() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_pass",
             "tests/fixtures/tb_pass.vhd",
@@ -276,6 +277,7 @@ fn report_warns_upfront_that_sources_will_be_uploaded() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_pass",
             "tests/fixtures/tb_pass.vhd",

@@ -16,7 +16,7 @@ fn run_waveforms() -> (String, String) {
         .join("tests/fixtures/vhdl_waveforms/tb_waveforms.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_waveforms"])
+        .args(["run", "--no-aot", "--top", "tb_waveforms"])
         .arg(&f)
         .output()
         .expect("runs");

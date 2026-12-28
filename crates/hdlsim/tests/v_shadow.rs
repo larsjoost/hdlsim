@@ -19,7 +19,7 @@ fn run_tb() -> (String, String) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_shadow");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_shadow"])
+        .args(["run", "--no-aot", "--top", "tb_shadow"])
         .arg(dir.join("tb_shadow.vhd"))
         .current_dir(&dir)
         .output()

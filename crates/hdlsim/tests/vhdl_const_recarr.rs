@@ -16,7 +16,7 @@ fn const_record_arrays_and_array_initializers() {
     let f =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_const_recarr_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_const_recarr"])
+        .args(["run", "--no-aot", "--top", "tb_const_recarr"])
         .arg(&f)
         .output()
         .expect("runs");

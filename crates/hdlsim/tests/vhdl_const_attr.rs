@@ -16,7 +16,7 @@ fn hdlsim() -> Command {
 fn const_initializers_with_val_pos_image_to_integer() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_const_attr_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_const_attr"])
+        .args(["run", "--no-aot", "--top", "tb_const_attr"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -18,7 +18,7 @@ fn hdlsim() -> Command {
 fn vhdl_r19_case_q_seq_block_subprog_generic_return_of_u_bitstring() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_r19_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_r19"])
+        .args(["run", "--no-aot", "--top", "tb_r19"])
         .arg(&f)
         .output()
         .expect("runs");

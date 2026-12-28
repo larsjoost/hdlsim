@@ -18,7 +18,7 @@ fn fixture(name: &str) -> PathBuf {
 
 fn run_tb(files: &[&str]) -> (String, Option<i32>) {
     let out = hdlsim()
-        .args(["run", "--top", "tb_def_formals"])
+        .args(["run", "--no-aot", "--top", "tb_def_formals"])
         .args(files.iter().map(|f| fixture(f)))
         .output()
         .expect("runs");

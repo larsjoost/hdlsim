@@ -42,7 +42,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_composite_elem_store/composite_elem_store.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "composite_elem_store_probe"])
+        .args(["run", "--no-aot", "--top", "composite_elem_store_probe"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -16,7 +16,13 @@ fn run(args: &[&str]) -> std::process::Output {
 #[test]
 fn passing_run_prints_passed_verdict() {
     // A testbench that calls std.env.finish: the run completed.
-    let out = run(&["run", "--top", "tb_pass", "tests/fixtures/tb_pass.vhd"]);
+    let out = run(&[
+        "run",
+        "--no-aot",
+        "--top",
+        "tb_pass",
+        "tests/fixtures/tb_pass.vhd",
+    ]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{}", stdout);
     assert!(
@@ -36,7 +42,13 @@ fn passed_verdict_counts_assertions() {
     // A self-checking testbench with assertions: the verdict names how
     // many were evaluated, so "0 assertions" is itself visible as a red
     // flag rather than hidden.
-    let out = run(&["run", "--top", "tb_gaps", "tests/fixtures/vhdl_gaps_tb.vhd"]);
+    let out = run(&[
+        "run",
+        "--no-aot",
+        "--top",
+        "tb_gaps",
+        "tests/fixtures/vhdl_gaps_tb.vhd",
+    ]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{}", stdout);
     assert!(
@@ -58,6 +70,7 @@ fn max_time_truncation_prints_incomplete() {
     // beyond the horizon, so the testbench did not finish.
     let out = run(&[
         "run",
+        "--no-aot",
         "--top",
         "endless_tb",
         "--max-time",
@@ -89,6 +102,7 @@ fn finish_before_max_time_still_passed() {
     // PASSED — the bound did not truncate anything.
     let out = run(&[
         "run",
+        "--no-aot",
         "--top",
         "tb_pass",
         "--max-time",
@@ -116,6 +130,7 @@ fn incomplete_keeps_exit_zero() {
     // is documented in docs/debug-ux-proposal.md item 1.)
     let out = run(&[
         "run",
+        "--no-aot",
         "--top",
         "endless_tb",
         "--max-time",
@@ -135,6 +150,7 @@ fn failing_run_prints_failed_not_passed() {
     // A failing test prints FAILED (exit 1), never PASSED.
     let out = run(&[
         "run",
+        "--no-aot",
         "--top",
         "tb_fail_fatal",
         "tests/fixtures/tb_fail_fatal.vhd",
@@ -155,6 +171,7 @@ fn no_verdict_on_interrupt() {
     // before the verdict line: the interrupt's own message is the verdict.
     let out = run(&[
         "run",
+        "--no-aot",
         "--top",
         "endless_tb",
         "--max-wall",

@@ -15,7 +15,7 @@ fn unconstrained_formal_adopts_the_slice_bounds() {
         .join("tests/fixtures/vhdl_formalbounds/tb_sliceformal.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_sliceformal"])
+        .args(["run", "--no-aot", "--top", "tb_sliceformal"])
         .arg(&f)
         .output()
         .expect("runs");

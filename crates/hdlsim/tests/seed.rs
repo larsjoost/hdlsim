@@ -24,7 +24,7 @@ const RAND_TB: &str = "module tb;\n    initial begin\n        $display(\"r1=%0d\
 
 fn run_with_seed(f: &PathBuf, seed: Option<u64>) -> String {
     let mut c = hdlsim();
-    c.arg("run").arg("--top").arg("tb");
+    c.arg("run").arg("--no-aot").arg("--top").arg("tb");
     if let Some(s) = seed {
         c.arg("--seed").arg(s.to_string());
     }

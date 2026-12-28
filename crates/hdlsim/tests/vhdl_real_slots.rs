@@ -18,7 +18,14 @@ fn hdlsim() -> Command {
 fn real_slots_and_array_returns_decode() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_real_slots_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_real_slots", "--max-time", "100ns"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_real_slots",
+            "--max-time",
+            "100ns",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

@@ -22,7 +22,7 @@ fn run() -> (String, String, Option<i32>) {
         .join("tests/fixtures/v_vhdl_proc_uplevel_var/tb_proc_uplevel_var.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_proc_uplevel_var"])
+        .args(["run", "--no-aot", "--top", "tb_proc_uplevel_var"])
         .arg(&f)
         .args(["--max-time", "100ns", "--max-wall", "30s"])
         .output()

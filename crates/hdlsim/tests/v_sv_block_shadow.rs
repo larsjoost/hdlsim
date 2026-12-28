@@ -16,7 +16,15 @@ fn block_local_integer_shadows_same_named_module_reg() {
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         // Bounded: the current defect spins the interpreter; --max-wall turns
         // the hang into a fast fail instead of a CI timeout.
-        .args(["--no-cache", "run", "--top", "tb", "--max-wall", "10s"])
+        .args([
+            "--no-cache",
+            "run",
+            "--no-aot",
+            "--top",
+            "tb",
+            "--max-wall",
+            "10s",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

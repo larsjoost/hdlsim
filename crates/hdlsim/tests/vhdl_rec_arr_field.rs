@@ -22,7 +22,7 @@ fn fixture(name: &str) -> PathBuf {
 fn constrained_array_record_field_selects_fold() {
     let f = fixture("vhdl_rec_arr_field_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "rec_arr_field_tb"])
+        .args(["run", "--no-aot", "--top", "rec_arr_field_tb"])
         .arg(&f)
         .output()
         .expect("runs");

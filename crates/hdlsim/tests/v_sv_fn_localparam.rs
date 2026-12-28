@@ -17,7 +17,7 @@ fn function_local_localparams_scope_over_later_locals_and_loops() {
         .join("tests/fixtures/v_sv_fn_localparam/tb_fn_localparam.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_fx_fnloc"])
+        .args(["run", "--no-aot", "--top", "tb_fx_fnloc"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -20,7 +20,7 @@ fn fixture(name: &str) -> PathBuf {
 
 fn run(args: &[&str]) -> (String, String) {
     let out = hdlsim()
-        .args(["run", "--top", "trace_tb"])
+        .args(["run", "--no-aot", "--top", "trace_tb"])
         .args(args)
         .arg(fixture("trace_tb.vhd"))
         .output()
@@ -69,7 +69,14 @@ fn trace_assign_shows_downstream_reads() {
 #[test]
 fn trace_assign_rejects_process_driven_and_unmatched_names() {
     let out = hdlsim()
-        .args(["run", "--top", "watch_tb", "--trace-assign", "q"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "watch_tb",
+            "--trace-assign",
+            "q",
+        ])
         .arg(fixture("watch_tb.vhd"))
         .output()
         .expect("runs");
@@ -82,7 +89,14 @@ fn trace_assign_rejects_process_driven_and_unmatched_names() {
     assert!(err.contains("--watch or --when"), "{err}");
 
     let out = hdlsim()
-        .args(["run", "--top", "trace_tb", "--trace-assign", "nope"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "trace_tb",
+            "--trace-assign",
+            "nope",
+        ])
         .arg(fixture("trace_tb.vhd"))
         .output()
         .expect("runs");

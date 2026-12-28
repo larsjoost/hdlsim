@@ -43,7 +43,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_const_eval_real_table/const_eval_real_table.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "const_eval_real_table"])
+        .args(["run", "--no-aot", "--top", "const_eval_real_table"])
         .arg(&f)
         .output()
         .expect("runs");

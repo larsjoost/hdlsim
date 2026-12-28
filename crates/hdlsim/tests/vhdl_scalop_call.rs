@@ -14,7 +14,7 @@ fn scalar_division_over_scalar_returning_call_keeps_predefined_op() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_scalop_call_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_scalop"])
+        .args(["run", "--no-aot", "--top", "tb_scalop"])
         .arg(&f)
         .output()
         .expect("runs");

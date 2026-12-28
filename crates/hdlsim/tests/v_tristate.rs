@@ -12,7 +12,7 @@ fn one_strong_driver_wins_over_a_z_driver() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_tristate/tb_tri.v");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_tri"])
+        .args(["run", "--no-aot", "--top", "tb_tri"])
         .arg(&f)
         .output()
         .expect("runs");

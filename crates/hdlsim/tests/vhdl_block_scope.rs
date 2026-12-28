@@ -33,7 +33,14 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn block_scope_shadows_and_sees_entity_ports() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_block_shadow", "--max-time", "1us"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_block_shadow",
+            "--max-time",
+            "1us",
+        ])
         .arg(fixture("vhdl_block_shadow_tb.vhd"))
         .output()
         .expect("runs");
@@ -54,7 +61,14 @@ fn block_scope_shadows_and_sees_entity_ports() {
 fn runaway_loop_is_stopped_with_diagnostic() {
     let out = hdlsim()
         .args(["--max-proc-steps", "50000"])
-        .args(["run", "--top", "tb_runaway", "--max-time", "1ms"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_runaway",
+            "--max-time",
+            "1ms",
+        ])
         .arg(fixture("vhdl_runaway_loop_tb.vhd"))
         .output()
         .expect("runs");
@@ -86,7 +100,14 @@ fn delta_cycle_loop_is_stopped_with_diagnostic() {
     )
     .expect("write fixture");
     let out = hdlsim()
-        .args(["run", "--top", "tb_delta_loop", "--max-time", "1ms"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_delta_loop",
+            "--max-time",
+            "1ms",
+        ])
         .arg(&dir)
         .output()
         .expect("runs");
@@ -107,7 +128,14 @@ fn guards_stop_quickly_not_hang() {
     let start = std::time::Instant::now();
     let out = hdlsim()
         .args(["--max-proc-steps", "20000"])
-        .args(["run", "--top", "tb_runaway", "--max-time", "1ms"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_runaway",
+            "--max-time",
+            "1ms",
+        ])
         .arg(fixture("vhdl_runaway_loop_tb.vhd"))
         .output()
         .expect("runs");
@@ -121,7 +149,14 @@ fn guards_stop_quickly_not_hang() {
 #[test]
 fn for_loop_parameter_is_scoped_to_its_loop() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_for_param_scope", "--max-time", "2us"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_for_param_scope",
+            "--max-time",
+            "2us",
+        ])
         .arg(fixture("vhdl_for_param_scope_tb.vhd"))
         .output()
         .expect("runs");
@@ -142,7 +177,14 @@ fn for_loop_parameter_is_scoped_to_its_loop() {
 #[test]
 fn process_variable_scope_is_local_to_its_process() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_procvar_scope", "--max-time", "2us"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_procvar_scope",
+            "--max-time",
+            "2us",
+        ])
         .arg(fixture("vhdl_procvar_scope_tb.vhd"))
         .output()
         .expect("runs");

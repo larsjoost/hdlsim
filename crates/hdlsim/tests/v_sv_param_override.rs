@@ -14,7 +14,7 @@ fn named_and_positional_parameter_overrides_are_honored() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/v_sv_param_override/tb_param_override.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
-        .args(["--no-cache", "run", "--top", "tb"])
+        .args(["--no-cache", "run", "--no-aot", "--top", "tb"])
         .arg(&f)
         .output()
         .expect("runs");

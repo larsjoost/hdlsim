@@ -23,7 +23,7 @@ fn fixture(name: &str) -> PathBuf {
 fn length_with_dimension_folds() {
     let f = fixture("vhdl_len_dim_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "len_dim_tb"])
+        .args(["run", "--no-aot", "--top", "len_dim_tb"])
         .arg(&f)
         .output()
         .expect("runs");

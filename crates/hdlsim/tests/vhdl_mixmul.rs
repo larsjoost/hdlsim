@@ -11,7 +11,7 @@ fn mixed_signed_unsigned_multiply_zero_extends() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_mixmul_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_mixmul"])
+        .args(["run", "--no-aot", "--top", "tb_mixmul"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -36,6 +36,7 @@ fn run_tb() -> (String, String, Option<i32>) {
         .arg("--no-cache")
         .args([
             "run",
+            "--no-aot",
             "--top",
             "const_field_slice_tb",
             "--no-abort-on-failure",

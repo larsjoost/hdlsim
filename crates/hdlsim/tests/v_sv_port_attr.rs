@@ -19,7 +19,7 @@ fn attributes_on_module_ports_are_annotations() {
         .join("tests/fixtures/v_sv_port_attr/tb_port_attr.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_port_attr"])
+        .args(["run", "--no-aot", "--top", "tb_port_attr"])
         .arg(&f)
         .output()
         .expect("runs");

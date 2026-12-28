@@ -15,7 +15,7 @@ fn hdlsim() -> Command {
 fn last_value_and_stable_simulate() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_lastval_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_lastval"])
+        .args(["run", "--no-aot", "--top", "tb_lastval"])
         .arg(&f)
         .output()
         .expect("runs");

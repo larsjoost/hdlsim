@@ -19,7 +19,14 @@ fn fixture(name: &str) -> PathBuf {
 /// One `run` of the optimise_tb fixture with extra args.
 fn run(args: &[&str]) -> Output {
     hdlsim()
-        .args(["run", "--top", "optimise_tb", "--max-time", "1us"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "optimise_tb",
+            "--max-time",
+            "1us",
+        ])
         .args(args)
         .arg(fixture("optimise_tb.vhd"))
         .output()

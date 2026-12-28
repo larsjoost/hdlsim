@@ -35,7 +35,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_op_overload_dispatch/tb_op_overload_dispatch.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_op_overload_dispatch"])
+        .args(["run", "--no-aot", "--top", "tb_op_overload_dispatch"])
         .arg(&f)
         .output()
         .expect("runs");

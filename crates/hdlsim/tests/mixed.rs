@@ -41,7 +41,7 @@ const VERILOG_TB_UPPER: &str = "module tb3;\n    reg [7:0] a, b;\n    wire [7:0]
 
 fn run(top: &str, files: &[&PathBuf], extra: &[&str]) -> (bool, String, String) {
     let mut c = hdlsim();
-    c.arg("run").arg("--top").arg(top);
+    c.arg("run").arg("--no-aot").arg("--top").arg(top);
     for e in extra {
         c.arg(e);
     }

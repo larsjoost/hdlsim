@@ -20,7 +20,7 @@ fn fixture(name: &str) -> PathBuf {
 fn multidim_arrays_attrs_and_concurrent_assert_simulate() {
     let f = fixture("vhdl_gaps_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_gaps"])
+        .args(["run", "--no-aot", "--top", "tb_gaps"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -15,7 +15,7 @@ fn hdlsim() -> Command {
 fn pow_const_and_runtime() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_pow_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_pow"])
+        .args(["run", "--no-aot", "--top", "tb_pow"])
         .arg(&f)
         .output()
         .expect("runs");

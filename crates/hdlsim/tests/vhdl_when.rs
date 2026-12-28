@@ -20,7 +20,7 @@ fn fixture(name: &str) -> PathBuf {
 
 fn run(args: &[&str]) -> (String, String) {
     let out = hdlsim()
-        .args(["run", "--top", "watch_tb"])
+        .args(["run", "--no-aot", "--top", "watch_tb"])
         .args(args)
         .arg(fixture("watch_tb.vhd"))
         .output()
@@ -71,7 +71,7 @@ fn when_rejects_unmatched_names_values_and_times() {
         ("q@abc", "--when: bad time in 'q@abc'"),
     ] {
         let out = hdlsim()
-            .args(["run", "--top", "watch_tb", "--when", spec])
+            .args(["run", "--no-aot", "--top", "watch_tb", "--when", spec])
             .arg(fixture("watch_tb.vhd"))
             .output()
             .expect("runs");
@@ -111,6 +111,7 @@ fn examine_past_a_bounded_run_reports_not_reached() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "watch_tb",
             "--max-time",

@@ -19,7 +19,7 @@ fn hdlsim() -> Command {
 fn vhdl_r18_unaffected_box_generic_extname_math_real() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_r18_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_r18"])
+        .args(["run", "--no-aot", "--top", "tb_r18"])
         .arg(&f)
         .output()
         .expect("runs");

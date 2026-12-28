@@ -20,7 +20,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn textio_write_real_spells_the_number() {
     let out = hdlsim()
-        .args(["run", "--top", "tb"])
+        .args(["run", "--no-aot", "--top", "tb"])
         .arg(fixture("vhdl_textio_real_write_tb.vhd"))
         .output()
         .expect("runs");

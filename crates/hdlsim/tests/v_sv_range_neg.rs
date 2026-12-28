@@ -17,7 +17,7 @@ fn negative_range_bounds_size_as_signed_widths() {
         .join("tests/fixtures/v_sv_range_neg/tb_range_neg.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_fx_range_neg"])
+        .args(["run", "--no-aot", "--top", "tb_fx_range_neg"])
         .arg(&f)
         .output()
         .expect("runs");
