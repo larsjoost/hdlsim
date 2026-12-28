@@ -564,10 +564,10 @@ fn const_eval_routes_signed_trees_through_the_folder() {
     );
     // a bare Signed without arithmetic keeps the own arms
     assert_eq!(super::super::expr::const_eval(&signed(lit(4, 0xf))), None);
-    // signed trees with non-folder nodes keep the own arms
+    // compares are folder nodes now: $signed(4'hf) < 6'd1 folds to 1 (-1 < 1)
     assert_eq!(
         super::super::expr::const_eval(&bin(BinOp::Lt, signed(lit(4, 0xf)), lit(6, 1))),
-        None
+        Some(1)
     );
 }
 
@@ -579,4 +579,19 @@ fn nested_inexact_abs_remains_rejected() {
         un(UnOp::Abs, bin(BinOp::Sub, lit(8, 0), lit(8, 7))),
     );
     assert!(super::super::check::check_const_expr(&e).is_err());
+}
+
+#[test]
+fn const_eval_folds_compare_trees_and_rejects_inexact_ones() {
+    let ce = |e: &Expr| super::super::expr::const_eval(e);
+    let lt = bin(BinOp::Lt, bin(BinOp::Add, lit(4, 15), lit(4, 2)), lit(4, 3));
+    let slt = bin(BinOp::Lt, signed(lit(4, 0xf)), signed(lit(4, 1)));
+    let red = un(UnOp::RedOr, lit(4, 0xa));
+    assert_eq!(ce(&bin(BinOp::Add, lt, lit(4, 15))), Some(0));
+    assert_eq!(ce(&slt), Some(1));
+    assert_eq!(ce(&bin(BinOp::Add, slt, lit(4, 0))), Some(15));
+    assert_eq!(ce(&bin(BinOp::Eq, lit(4, 0xf), lit(8, 0x0f))), Some(1));
+    assert_eq!(ce(&un(UnOp::RedAnd, lit(4, 0xa))), None);
+    assert_eq!(ce(&bin(BinOp::Add, red, lit(4, 15))), None);
+    assert_eq!(ce(&bin(BinOp::Lt, lit(65, 1), lit(65, 2))), None);
 }

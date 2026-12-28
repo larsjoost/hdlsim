@@ -74,6 +74,9 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     if op == BinOp::Pow {
         return super::const_pow::eval_operands(left, right);
     }
+    if is_compare(op) {
+        return eval_compare(op, left, right);
+    }
     if matches!(op, BinOp::BAnd | BinOp::BOr | BinOp::BXor) && left.width != right.width {
         return None;
     }
@@ -160,6 +163,54 @@ fn eval_divrem(op: BinOp, left: Operand, right: Operand, width: usize) -> Option
         value: (value as u128) & mask(width),
         width,
         signed,
+    })
+}
+
+/// True for the compare operators, whose folder result is 1 bit.
+fn is_compare(op: BinOp) -> bool {
+    matches!(
+        op,
+        BinOp::Eq
+            | BinOp::Ne
+            | BinOp::EqStrict
+            | BinOp::NeStrict
+            | BinOp::Lt
+            | BinOp::Le
+            | BinOp::Gt
+            | BinOp::Ge
+    )
+}
+
+/// Constant compares mirror the kernel: the result is 1 bit and carries
+/// the `ls && rs` signed flag (`type_flags.rs::bin_flags_len`), so a signed
+/// compare result sign-extends inside a signed parent op. A signed side
+/// takes the kernel's signed path (`eval_bin_signed`/`signed_cmp`): both
+/// operands extend to the wider width per their own signedness and compare
+/// as two's-complement i128. Otherwise the masked patterns compare
+/// unsigned, mirroring `compare_eq`/`compare_ord` zero-extension (masked
+/// values stay below 2^64, so the i128 readings order identically).
+fn eval_compare(op: BinOp, left: Operand, right: Operand) -> Option<Operand> {
+    let width = left.width.max(right.width);
+    let (a, b) = if left.signed || right.signed {
+        (
+            signed_read(left.extended_value(width)?, width),
+            signed_read(right.extended_value(width)?, width),
+        )
+    } else {
+        (left.masked_value() as i128, right.masked_value() as i128)
+    };
+    let value = match op {
+        BinOp::Eq | BinOp::EqStrict => a == b,
+        BinOp::Ne | BinOp::NeStrict => a != b,
+        BinOp::Lt => a < b,
+        BinOp::Le => a <= b,
+        BinOp::Gt => a > b,
+        _ => a >= b,
+    };
+    Some(Operand {
+        value: u128::from(value),
+        width: 1,
+        signed: left.signed && right.signed,
     })
 }
 
@@ -275,7 +326,8 @@ pub(super) fn contains_divrem(e: &Expr) -> bool {
 }
 
 /// True if the expression tree contains an operator the exact folder
-/// evaluates (arithmetic, bitwise, pow, and the folder's unary ops).
+/// evaluates (arithmetic, bitwise, compares, pow, and the folder's unary
+/// ops).
 pub(super) fn contains_arith(e: &Expr) -> bool {
     contains_where(e, &|e| {
         matches!(
@@ -290,7 +342,15 @@ pub(super) fn contains_arith(e: &Expr) -> bool {
                     | BinOp::Pow
                     | BinOp::BAnd
                     | BinOp::BOr
-                    | BinOp::BXor,
+                    | BinOp::BXor
+                    | BinOp::Eq
+                    | BinOp::Ne
+                    | BinOp::EqStrict
+                    | BinOp::NeStrict
+                    | BinOp::Lt
+                    | BinOp::Le
+                    | BinOp::Gt
+                    | BinOp::Ge,
                 ..
             }
         ) || matches!(
@@ -304,11 +364,16 @@ pub(super) fn contains_arith(e: &Expr) -> bool {
 }
 
 /// Upper bound of the exact folder's result width for a tree, mirroring the
-/// folder's own width rules (Mul widens to L+R+1, everything else takes the
-/// wider operand). Anything outside the folder's node set yields
-/// `usize::MAX` so callers conservatively keep their previous behavior.
-/// Used to keep trees wider than the folder's 64-bit cap on their previous
-/// const_eval path (e.g. VHDL integer Mul widening past 64 bits).
+/// folder's own width rules (Mul widens to L+R+1, compares produce 1 bit,
+/// everything else takes the wider operand). Anything outside the folder's
+/// node set yields `usize::MAX` so callers conservatively keep their
+/// previous behavior. Used to keep trees wider than the folder's 64-bit cap
+/// on their previous const_eval path (e.g. VHDL integer Mul widening past
+/// 64 bits). Compares deliberately bound to 1, not the wider operand:
+/// wide-operand compares then route into the folder and reject (the
+/// folder caps operands at 64 bits), keeping the safe fallback instead of
+/// re-opening const_eval's unmasked own-arm compare edge — 65–128-bit
+/// literal compares trade their exact own-arm fold for that fallback.
 pub(super) fn width_upper_bound(e: &Expr) -> usize {
     match e {
         Expr::Lit(v) if v.is_known() && !v.real => v.width(),
@@ -338,12 +403,24 @@ pub(super) fn width_upper_bound(e: &Expr) -> usize {
             l,
             r,
         } => width_upper_bound(l).max(width_upper_bound(r)),
+        Expr::Bin {
+            op:
+                BinOp::Eq
+                | BinOp::Ne
+                | BinOp::EqStrict
+                | BinOp::NeStrict
+                | BinOp::Lt
+                | BinOp::Le
+                | BinOp::Gt
+                | BinOp::Ge,
+            ..
+        } => 1,
         _ => usize::MAX,
     }
 }
 
 /// True if the expression tree contains a node outside the exact folder's
-/// support (compares, shifts, selects, calls, real literals, ...). Trees
+/// support (shifts, reductions, selects, calls, real literals, ...). Trees
 /// with such nodes keep const_eval's own arms; pure folder-supported trees
 /// (literals, `Signed` wrappers, and the folder's unary/binary operators)
 /// let the folder be authoritative, including its rejections (mixed-width
@@ -371,7 +448,15 @@ pub(super) fn contains_nonfolder(e: &Expr) -> bool {
                     | BinOp::Pow
                     | BinOp::BAnd
                     | BinOp::BOr
-                    | BinOp::BXor,
+                    | BinOp::BXor
+                    | BinOp::Eq
+                    | BinOp::Ne
+                    | BinOp::EqStrict
+                    | BinOp::NeStrict
+                    | BinOp::Lt
+                    | BinOp::Le
+                    | BinOp::Gt
+                    | BinOp::Ge,
                 ..
             }
         ) && !matches!(e, Expr::Signed(_))
@@ -407,7 +492,11 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
                 UnOp::BNot => Some(!val),
                 UnOp::Neg => Some(val.wrapping_neg()),
                 UnOp::Not => Some(u128::from(val == 0)),
-                _ => Some(val),
+                UnOp::Pos => Some(val),
+                // Reductions stay rejected: the own arms read the operand
+                // pattern as identity, which is not the kernel's reduction
+                // result — consumers keep their dynamic/fallback paths.
+                _ => None,
             }
         }
         Expr::Bin { op, l, r } => {
