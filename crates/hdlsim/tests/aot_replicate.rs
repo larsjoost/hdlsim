@@ -12,6 +12,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "replicate_divrem_count",
         "PASS replicate divrem count",
     ),
+    (
+        "replicate_wrapped_count.v",
+        "replicate_wrapped_count",
+        "PASS replicate wrapped count",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
@@ -110,6 +115,12 @@ fn non_emittable_replicate_counts_use_interpreter_fallback() {
         "replicate_overflow_count.v",
         "replicate_overflow_count",
         "PASS replicate overflow count",
+        "zero replicate count",
+    );
+    check_fallback(
+        "replicate_mixed_width_count.v",
+        "replicate_mixed_width_count",
+        "PASS replicate mixed width count",
         "inexact replicate count",
     );
 }
