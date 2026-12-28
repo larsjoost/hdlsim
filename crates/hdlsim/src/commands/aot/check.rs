@@ -391,6 +391,7 @@ pub(super) fn expr_signed(flat: &Flat, e: &Expr) -> bool {
 pub(super) fn check_const_expr(e: &Expr) -> Result<(), String> {
     match e {
         Expr::Lit(_) => Ok(()),
+        Expr::Signed(e) => check_const_expr(e),
         Expr::Un { op: UnOp::Abs, e } => {
             if super::const_abs::fold(e).is_some() {
                 Ok(())
