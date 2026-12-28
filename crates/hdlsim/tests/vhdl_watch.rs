@@ -26,7 +26,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn watch_prints_each_change_with_time_value_and_driver() {
     let out = hdlsim()
-        .args(["run", "--top", "watch_tb", "--watch", "q"])
+        .args(["run", "--no-aot", "--top", "watch_tb", "--watch", "q"])
         .arg(fixture("watch_tb.vhd"))
         .output()
         .expect("runs");
@@ -53,6 +53,7 @@ fn watch_prints_mem_element_writes_and_snapshot_reads_whole_value() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "watch_mem_tb",
             "--watch",
@@ -91,7 +92,14 @@ fn watch_prints_mem_element_writes_and_snapshot_reads_whole_value() {
 #[test]
 fn watch_enum_indexed_element_writes_render_the_literal() {
     let out = hdlsim()
-        .args(["run", "--top", "watch_enum_tb", "--watch", "flag_i,vec_i"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "watch_enum_tb",
+            "--watch",
+            "flag_i,vec_i",
+        ])
         .arg(fixture("watch_enum_tb.vhd"))
         .output()
         .expect("runs");
@@ -111,7 +119,14 @@ fn watch_enum_indexed_element_writes_render_the_literal() {
 #[test]
 fn watch_rejects_unmatched_names_with_a_clear_error() {
     let out = hdlsim()
-        .args(["run", "--top", "watch_tb", "--watch", "q,no_such_signal"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "watch_tb",
+            "--watch",
+            "q,no_such_signal",
+        ])
         .arg(fixture("watch_tb.vhd"))
         .output()
         .expect("runs");
@@ -132,7 +147,15 @@ fn watch_rejects_unmatched_names_with_a_clear_error() {
 #[test]
 fn watch_x_only_shows_only_metavalue_transitions() {
     let out = hdlsim()
-        .args(["run", "--top", "watch_tb", "--watch", "q", "--watch-x"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "watch_tb",
+            "--watch",
+            "q",
+            "--watch-x",
+        ])
         .arg(fixture("watch_tb.vhd"))
         .output()
         .expect("runs");
@@ -150,6 +173,7 @@ fn watch_snapshots_print_settled_values_per_timestamp() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "watch_tb",
             "--watch",
@@ -179,6 +203,7 @@ fn watch_line_cap_suppresses_after_the_budget() {
     let mut child = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "watch_tb",
             "--watch",
@@ -227,7 +252,13 @@ fn watch_line_cap_suppresses_after_the_budget() {
 #[test]
 fn list_signals_prints_all_hierarchical_names_and_exits() {
     let out = hdlsim()
-        .args(["run", "--top", "watch_hier_tb", "--list-signals"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "watch_hier_tb",
+            "--list-signals",
+        ])
         .arg(fixture("watch_hier_tb.vhd"))
         .output()
         .expect("runs");
@@ -245,7 +276,13 @@ fn list_signals_prints_all_hierarchical_names_and_exits() {
 #[test]
 fn list_signals_filters_by_substring() {
     let out = hdlsim()
-        .args(["run", "--top", "watch_hier_tb", "--list-signals=CNT"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "watch_hier_tb",
+            "--list-signals=CNT",
+        ])
         .arg(fixture("watch_hier_tb.vhd"))
         .output()
         .expect("runs");
@@ -264,7 +301,14 @@ fn list_signals_filters_by_substring() {
 #[test]
 fn watch_typo_suggests_similar_name() {
     let out = hdlsim()
-        .args(["run", "--top", "watch_hier_tb", "--watch", "cmt"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "watch_hier_tb",
+            "--watch",
+            "cmt",
+        ])
         .arg(fixture("watch_hier_tb.vhd"))
         .output()
         .expect("runs");
@@ -283,7 +327,14 @@ fn watch_typo_suggests_similar_name() {
 #[test]
 fn watch_wrong_instance_suggests_component_count() {
     let out = hdlsim()
-        .args(["run", "--top", "watch_hier_tb", "--watch", "inst.cnt"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "watch_hier_tb",
+            "--watch",
+            "inst.cnt",
+        ])
         .arg(fixture("watch_hier_tb.vhd"))
         .output()
         .expect("runs");
@@ -301,7 +352,14 @@ fn watch_wrong_instance_suggests_component_count() {
 #[test]
 fn watch_unmatchable_suggests_listing() {
     let out = hdlsim()
-        .args(["run", "--top", "watch_hier_tb", "--watch", "zzzz"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "watch_hier_tb",
+            "--watch",
+            "zzzz",
+        ])
         .arg(fixture("watch_hier_tb.vhd"))
         .output()
         .expect("runs");
@@ -321,6 +379,7 @@ fn watch_exact_name_wins_over_lower_level_same_name() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "watch_shadow_tb",
             "--watch",

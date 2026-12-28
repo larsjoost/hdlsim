@@ -26,7 +26,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn if_generate_label_scopes_its_instances() {
     let out = hdlsim()
-        .args(["run", "--top", "tb", "--list-signals"])
+        .args(["run", "--no-aot", "--top", "tb", "--list-signals"])
         .arg(fixture("vhdl_gen_if_label_tb.vhd"))
         .output()
         .expect("runs");

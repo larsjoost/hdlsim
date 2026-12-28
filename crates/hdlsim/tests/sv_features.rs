@@ -25,7 +25,7 @@ fn run_src(name: &str, src: &str) -> String {
     ));
     std::fs::write(&p, src).unwrap();
     let out = hdlsim()
-        .args(["run", "--top", "tb"])
+        .args(["run", "--no-aot", "--top", "tb"])
         .arg(&p)
         .output()
         .unwrap();

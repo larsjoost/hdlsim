@@ -21,7 +21,14 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn wall_budget_stops_and_reports_location() {
     let out = hdlsim()
-        .args(["run", "--top", "endless_tb", "--max-wall", "0.3"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "endless_tb",
+            "--max-wall",
+            "0.3",
+        ])
         .arg(fixture("endless_tb.vhd"))
         .output()
         .expect("runs");
@@ -48,7 +55,7 @@ fn wall_budget_stops_and_reports_location() {
 #[test]
 fn sigint_stops_and_reports_location() {
     let child = hdlsim()
-        .args(["run", "--top", "endless_tb"])
+        .args(["run", "--no-aot", "--top", "endless_tb"])
         .arg(fixture("endless_tb.vhd"))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

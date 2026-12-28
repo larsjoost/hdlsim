@@ -22,7 +22,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn bare_name_initializers_reach_signal_and_variable() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_init_name"])
+        .args(["run", "--no-aot", "--top", "tb_init_name"])
         .arg(fixture("signal_init_name.vhd"))
         .output()
         .expect("runs");

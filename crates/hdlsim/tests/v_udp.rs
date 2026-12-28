@@ -18,7 +18,7 @@ fn run_src(name: &str, src: &str) -> String {
     std::fs::write(&p, src).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb", "--max-time", "1us"])
+        .args(["run", "--no-aot", "--top", "tb", "--max-time", "1us"])
         .arg(&p)
         .output()
         .unwrap();

@@ -80,6 +80,7 @@ fn concat_lhs_add_context_carry() {
     std::fs::write(&f, TB).unwrap();
     let code = dispatch(&[
         "run".to_string(),
+        "--no-aot".to_string(),
         "--top".to_string(),
         "tb_concat_carry".to_string(),
         f.to_string_lossy().to_string(),

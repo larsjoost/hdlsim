@@ -35,7 +35,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_arr_port_copy/arr_port_copy.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "arr_port_copy_probe"])
+        .args(["run", "--no-aot", "--top", "arr_port_copy_probe"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -25,7 +25,7 @@ fn boolean_layer_concurrent_asserts_compile_and_hold() {
         .join("tests/fixtures/v_sv_sva_bool/tb_sva_bool.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_sva_bool"])
+        .args(["run", "--no-aot", "--top", "tb_sva_bool"])
         .arg(&f)
         .output()
         .expect("runs");

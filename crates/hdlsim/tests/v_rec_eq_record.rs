@@ -35,7 +35,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_rec_eq_record/record_eq_probe.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "record_eq_probe"])
+        .args(["run", "--no-aot", "--top", "record_eq_probe"])
         .arg(&f)
         .output()
         .expect("runs");

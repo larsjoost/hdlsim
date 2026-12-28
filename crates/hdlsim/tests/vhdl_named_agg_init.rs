@@ -21,7 +21,7 @@ fn fixture(name: &str) -> PathBuf {
 fn named_index_aggregate_initializer_places_choice() {
     let f = fixture("vhdl_named_agg_init_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "named_agg_init_tb"])
+        .args(["run", "--no-aot", "--top", "named_agg_init_tb"])
         .arg(&f)
         .output()
         .expect("runs");

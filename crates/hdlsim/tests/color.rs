@@ -33,7 +33,7 @@ fn write_tmp(name: &str, src: &str) -> PathBuf {
 
 fn run_color(args: &[&str], file: &PathBuf, envs: &[(&str, &str)]) -> (String, String, i32) {
     let mut c = hdlsim();
-    let mut full = vec!["run", "--top", "tb"];
+    let mut full = vec!["run", "--no-aot", "--top", "tb"];
     full.extend_from_slice(args);
     c.args(&full).arg(file);
     // Hermetic w.r.t. the ambient `NO_COLOR`: the default-color tests must
@@ -86,7 +86,7 @@ fn color_flag_after_command_also_works() {
     // Flag after the subcommand args must still be picked up (global flag).
     let mut c = hdlsim();
     let out = c
-        .args(["run", "--top", "tb", "--color=always"])
+        .args(["run", "--no-aot", "--top", "tb", "--color=always"])
         .arg(&f)
         .output()
         .unwrap();

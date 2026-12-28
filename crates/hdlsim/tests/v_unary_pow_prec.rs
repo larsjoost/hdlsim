@@ -32,7 +32,7 @@ fn run_probe() -> (String, String) {
     // for all fixture tests.
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "unary_pow_prec"])
+        .args(["run", "--no-aot", "--top", "unary_pow_prec"])
         .arg(&f)
         .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .output()

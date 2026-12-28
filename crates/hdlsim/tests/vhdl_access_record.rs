@@ -16,7 +16,7 @@ fn access_record_and_gsr_simulate() {
     let f =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_access_record_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_access"])
+        .args(["run", "--no-aot", "--top", "tb_access"])
         .arg(&f)
         .output()
         .expect("runs");

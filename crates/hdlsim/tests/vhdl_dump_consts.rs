@@ -28,7 +28,7 @@ fn dump_lines(stderr: &str) -> Vec<&str> {
 /// (which carries the dump) is returned.
 fn run_dump() -> String {
     let out = hdlsim()
-        .args(["run", "--dump-consts", "--top", "dmp_tb"])
+        .args(["run", "--no-aot", "--dump-consts", "--top", "dmp_tb"])
         .arg(fixture("vhdl_dump_consts_tb.vhd"))
         .output()
         .expect("runs");
@@ -47,7 +47,7 @@ fn dump_consts_text() {
     let lines = dump_lines(&stderr);
     // Off by default: no records without the flag.
     let quiet = hdlsim()
-        .args(["run", "--top", "dmp_tb"])
+        .args(["run", "--no-aot", "--top", "dmp_tb"])
         .arg(fixture("vhdl_dump_consts_tb.vhd"))
         .output()
         .expect("runs");
@@ -141,6 +141,7 @@ fn dump_consts_json() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--dump-consts",
             "--error-format",
             "json",

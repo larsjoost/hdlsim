@@ -36,6 +36,7 @@ fn run_counter(tag: &str) -> (PathBuf, PathBuf) {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_counter",
             "-L",

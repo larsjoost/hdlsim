@@ -20,7 +20,7 @@ fn fixture(name: &str) -> PathBuf {
 fn record_fields_check_and_simulate() {
     let f = fixture("vhdl_record_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_record"])
+        .args(["run", "--no-aot", "--top", "tb_record"])
         .arg(&f)
         .output()
         .expect("runs");
@@ -45,7 +45,7 @@ fn record_fields_check_and_simulate() {
 fn enum_default_init_reads_leftmost_literal() {
     let f = fixture("vhdl_enum_default_init_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "enum_default_init_tb"])
+        .args(["run", "--no-aot", "--top", "enum_default_init_tb"])
         .arg(&f)
         .output()
         .expect("runs");
@@ -65,7 +65,7 @@ fn enum_default_init_reads_leftmost_literal() {
 fn port_field_actual_bridge_starts_at_the_actual_default() {
     let f = fixture("vhdl_port_field_bridge_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "port_field_bridge_tb"])
+        .args(["run", "--no-aot", "--top", "port_field_bridge_tb"])
         .arg(&f)
         .output()
         .expect("runs");
@@ -87,7 +87,7 @@ fn port_field_actual_bridge_starts_at_the_actual_default() {
 fn record_subtype_constraint_preserves_constant_fields() {
     let f = fixture("vhdl_record_subtype_const_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_rec_subtype"])
+        .args(["run", "--no-aot", "--top", "tb_rec_subtype"])
         .arg(&f)
         .output()
         .expect("runs");

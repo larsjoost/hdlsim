@@ -28,7 +28,6 @@ fn run_aot(
 ) -> (String, String, i32) {
     let output = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("run")
-        .arg("--aot")
         .arg("--top")
         .arg(top)
         .arg("--cache-dir")
@@ -124,7 +123,6 @@ fn no_cache_bypasses_cache() {
         let output = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
             .arg("--no-cache")
             .arg("run")
-            .arg("--aot")
             .arg("--top")
             .arg("now_time")
             .arg("--cache-dir")

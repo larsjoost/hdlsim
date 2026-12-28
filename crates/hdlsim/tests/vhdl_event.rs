@@ -15,7 +15,7 @@ fn hdlsim() -> Command {
 fn sig_event_and_wait_on_simulate() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_event_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_event"])
+        .args(["run", "--no-aot", "--top", "tb_event"])
         .arg(&f)
         .output()
         .expect("runs");

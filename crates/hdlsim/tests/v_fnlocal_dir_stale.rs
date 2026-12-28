@@ -21,7 +21,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_fnlocal_dir_stale/fnlocal_dir_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "fnlocal_dir_tb"])
+        .args(["run", "--no-aot", "--top", "fnlocal_dir_tb"])
         .arg(&f)
         .output()
         .expect("runs");

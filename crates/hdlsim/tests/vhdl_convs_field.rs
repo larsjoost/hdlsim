@@ -13,7 +13,7 @@ fn conv_signed_field_slice_zero_extends() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_convs_field_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_convs_field"])
+        .args(["run", "--no-aot", "--top", "tb_convs_field"])
         .arg(&f)
         .output()
         .expect("runs");

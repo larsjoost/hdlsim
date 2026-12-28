@@ -18,6 +18,7 @@ fn real_wait_literal_suspends_its_exact_femtoseconds() {
         .args([
             "--no-cache",
             "run",
+            "--no-aot",
             "--top",
             "fx_rdel",
             "--max-time",

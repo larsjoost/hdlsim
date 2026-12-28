@@ -79,6 +79,7 @@ fn vhdl_assert_failure_carries_source_location() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_fail_fatal",
             "tests/fixtures/tb_fail_fatal.vhd",
@@ -106,6 +107,7 @@ fn verilog_error_carries_source_location() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_fail_error",
             "tests/fixtures/tb_fail_error.v",
@@ -129,6 +131,7 @@ fn failure_summary_names_failing_instance_scope() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--jobs",
             "1",
             "--top",
@@ -160,6 +163,7 @@ fn failure_summary_names_failing_instance_scope_in_parallel_run() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--jobs",
             "2",
             "--top",
@@ -179,7 +183,13 @@ fn failure_summary_names_failing_instance_scope_in_parallel_run() {
 #[test]
 fn passing_run_has_no_failure_location() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_pass", "tests/fixtures/tb_pass.v"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_pass",
+            "tests/fixtures/tb_pass.v",
+        ])
         .output()
         .expect("runs");
     assert!(out.status.success());

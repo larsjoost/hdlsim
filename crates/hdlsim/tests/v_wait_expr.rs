@@ -17,7 +17,14 @@ fn wait_expression_releases_when_the_condition_becomes_true() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_wait_expr/tb_wait_expr.v");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_wait_expr", "--max-time", "1us"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_wait_expr",
+            "--max-time",
+            "1us",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

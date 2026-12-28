@@ -16,6 +16,7 @@ fn record_generic_variants_key_by_the_full_value() {
         .args([
             "--no-cache",
             "run",
+            "--no-aot",
             "--top",
             "fx_recvar",
             "--max-time",

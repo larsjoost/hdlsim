@@ -20,7 +20,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn next_skips_iteration_and_exit_ends_only_the_loop() {
     let out = hdlsim()
-        .args(["run", "--top", "loop_jumps_tb"])
+        .args(["run", "--no-aot", "--top", "loop_jumps_tb"])
         .arg(fixture("loop_jumps_tb.vhd"))
         .output()
         .expect("runs");
@@ -44,7 +44,7 @@ fn next_skips_iteration_and_exit_ends_only_the_loop() {
 #[test]
 fn labeled_exit_from_nested_loop_leaves_both_loops() {
     let out = hdlsim()
-        .args(["run", "--top", "loop_exit_label_tb"])
+        .args(["run", "--no-aot", "--top", "loop_exit_label_tb"])
         .arg(fixture("loop_exit_label_tb.vhd"))
         .output()
         .expect("runs");

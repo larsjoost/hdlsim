@@ -13,7 +13,6 @@ fn run(fixture: &str, top: &str) -> (String, String, bool) {
         .arg("--no-cache")
         .arg("--no-color")
         .arg("run")
-        .arg("--aot")
         .args(["--top", top, "--max-wall", "30s"])
         .arg(path)
         .output()

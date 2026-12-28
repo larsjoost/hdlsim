@@ -25,7 +25,7 @@ fn tmp(name: &str, content: &str) -> PathBuf {
 
 fn run(f: &PathBuf, seed: Option<u64>) -> (bool, String) {
     let mut c = hdlsim();
-    c.arg("run").arg("--top").arg("tb");
+    c.arg("run").arg("--no-aot").arg("--top").arg("tb");
     if let Some(s) = seed {
         c.arg("--seed").arg(s.to_string());
     }

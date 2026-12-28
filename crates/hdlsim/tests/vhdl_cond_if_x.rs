@@ -52,7 +52,7 @@ fn unknown_if_condition_takes_else_path_when_const_evaluating() {
 
     // Per instance (generic map G_W => 16) the condition is true: C_X = 1.
     let run = hdlsim()
-        .args(["run", "--top", "cond_if_x_tb"])
+        .args(["run", "--no-aot", "--top", "cond_if_x_tb"])
         .arg(&f)
         .output()
         .expect("runs");

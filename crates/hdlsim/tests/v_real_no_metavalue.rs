@@ -37,7 +37,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_real_no_metavalue/real_no_metavalue.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "real_no_metavalue_probe"])
+        .args(["run", "--no-aot", "--top", "real_no_metavalue_probe"])
         .arg(&f)
         .output()
         .expect("runs");

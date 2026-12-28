@@ -25,6 +25,7 @@ fn run_src(tag: &str, src: &str) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
         .arg("run")
+        .arg("--no-aot")
         .arg("--top")
         .arg("tb")
         .arg(&f)

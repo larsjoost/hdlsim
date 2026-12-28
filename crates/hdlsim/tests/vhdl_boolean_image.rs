@@ -87,7 +87,14 @@ fn run(dir: &Path, extra: &[&str]) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .current_dir(dir)
         .arg("--no-cache")
-        .args(["run", "--top", "boolimg_tb", "tb.vhd", "--no-color"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "boolimg_tb",
+            "tb.vhd",
+            "--no-color",
+        ])
         .args(extra)
         .output()
         .expect("hdlsim runs");

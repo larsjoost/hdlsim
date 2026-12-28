@@ -34,7 +34,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_cmul_operands/tb_cmul_operands.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_cmul_operands"])
+        .args(["run", "--no-aot", "--top", "tb_cmul_operands"])
         .arg(&f)
         .output()
         .expect("runs");

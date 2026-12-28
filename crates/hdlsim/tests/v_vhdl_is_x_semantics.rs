@@ -28,7 +28,7 @@ fn run() -> (String, String, Option<i32>) {
         .join("tests/fixtures/v_vhdl_is_x_semantics/tb_is_x_semantics.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_is_x_semantics"])
+        .args(["run", "--no-aot", "--top", "tb_is_x_semantics"])
         .arg(&f)
         .args(["--max-time", "2us", "--max-wall", "30s"])
         .output()

@@ -22,7 +22,7 @@ fn fixture(name: &str) -> PathBuf {
 fn record_element_constraint_compiles_clean() {
     let f = fixture("vhdl_rec_elem_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "rec_elem_tb"])
+        .args(["run", "--no-aot", "--top", "rec_elem_tb"])
         .arg(&f)
         .output()
         .expect("runs");

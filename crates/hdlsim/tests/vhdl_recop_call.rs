@@ -11,7 +11,7 @@ fn unary_minus_over_record_returning_call_dispatches_overload() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_recop_call_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_recop"])
+        .args(["run", "--no-aot", "--top", "tb_recop"])
         .arg(&f)
         .output()
         .expect("runs");

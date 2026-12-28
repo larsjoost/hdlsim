@@ -16,7 +16,7 @@ fn reports_inside_case_branches_in_procedures_execute() {
         .join("tests/fixtures/vhdl_case_proc_report/tb_caserange.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_caserange"])
+        .args(["run", "--no-aot", "--top", "tb_caserange"])
         .arg(&f)
         .output()
         .expect("runs");

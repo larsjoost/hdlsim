@@ -19,6 +19,7 @@ fn vital_types_support_state_table_constants() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_vital_types",
             "--max-time",

@@ -109,7 +109,7 @@ fn run(work: &Path, cli: &Path, args: &[&str]) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .current_dir(work)
         .arg("--no-cache")
-        .args(["run", "--top", "varprov_tb"])
+        .args(["run", "--no-aot", "--top", "varprov_tb"])
         .arg(cli.join("varprov_entity.vhd"))
         .arg(cli.join("varprov_rtl.vhd"))
         .arg("comp/varprov_tb.vhd")

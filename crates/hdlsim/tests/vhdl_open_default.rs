@@ -14,7 +14,7 @@ fn open_association_uses_the_declared_default() {
         .join("tests/fixtures/vhdl_open_default/tb_openport.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_openport"])
+        .args(["run", "--no-aot", "--top", "tb_openport"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -33,7 +33,7 @@ fn run_tb() -> (String, String) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_conv_call_const");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_conv_call_const"])
+        .args(["run", "--no-aot", "--top", "tb_conv_call_const"])
         .arg(dir.join("scale_pkg.vhd"))
         .arg(dir.join("tb_conv_call_const.vhd"))
         .output()

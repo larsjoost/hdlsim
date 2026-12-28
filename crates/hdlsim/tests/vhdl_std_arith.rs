@@ -18,7 +18,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn std_logic_arith_package_resolves_and_simulates() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_std_arith"])
+        .args(["run", "--no-aot", "--top", "tb_std_arith"])
         .arg(fixture("std_arith_tb.vhd"))
         .output()
         .expect("runs");

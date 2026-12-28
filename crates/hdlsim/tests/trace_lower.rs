@@ -11,7 +11,7 @@ fn run(extra: &[&str]) -> (String, String) {
         "/tests/fixtures/vhdl_len_dim_tb.vhd"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
-        .args(["run", "--no-cache", "--top", "len_dim_tb"])
+        .args(["run", "--no-aot", "--no-cache", "--top", "len_dim_tb"])
         .args(extra)
         .arg(fx)
         .output()

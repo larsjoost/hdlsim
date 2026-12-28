@@ -24,7 +24,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn named_assoc_maps_bind() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_named_assoc"])
+        .args(["run", "--no-aot", "--top", "tb_named_assoc"])
         .arg(fixture("vhdl_named_assoc_tb.vhd"))
         .output()
         .expect("runs");
@@ -47,7 +47,7 @@ fn named_assoc_maps_bind() {
 #[test]
 fn positional_generic_map_binds_in_order() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_positional_generic"])
+        .args(["run", "--no-aot", "--top", "tb_positional_generic"])
         .arg(fixture("vhdl_named_assoc_positional_tb.vhd"))
         .output()
         .expect("runs");

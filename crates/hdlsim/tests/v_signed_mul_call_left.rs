@@ -41,7 +41,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_signed_mul_call_left/call_left_mul.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "call_left_mul"])
+        .args(["run", "--no-aot", "--top", "call_left_mul"])
         .arg(&f)
         .output()
         .expect("runs");

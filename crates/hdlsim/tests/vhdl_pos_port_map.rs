@@ -18,7 +18,14 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn positional_port_map_connects() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_posmap", "--max-time", "100ns"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_posmap",
+            "--max-time",
+            "100ns",
+        ])
         .arg(fixture("vhdl_pos_port_map_tb.vhd"))
         .output()
         .expect("runs");

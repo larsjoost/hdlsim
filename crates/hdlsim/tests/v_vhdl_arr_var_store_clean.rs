@@ -22,7 +22,7 @@ fn vhdl_composite_variable_store_neighbors_stay_green() {
         .join("tests/fixtures/v_vhdl_arr_var_store_clean/arr_var_store_clean_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "arr_var_store_clean_tb"])
+        .args(["run", "--no-aot", "--top", "arr_var_store_clean_tb"])
         .arg(&f)
         .args(["--max-time", "100ns", "--max-wall", "30s"])
         .output()

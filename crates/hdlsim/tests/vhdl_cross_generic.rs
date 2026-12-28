@@ -23,7 +23,7 @@ fn fixture(name: &str) -> PathBuf {
 /// the transcript.
 fn run_ok(top: &str, files: &[&str]) -> String {
     let out = hdlsim()
-        .args(["run", "--top", top])
+        .args(["run", "--no-aot", "--top", top])
         .args(files.iter().map(|f| fixture(f)))
         .output()
         .expect("runs");

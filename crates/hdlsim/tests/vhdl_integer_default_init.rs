@@ -26,6 +26,7 @@ fn integer_signal_defaults_to_subtype_left_bound() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb",
             "--max-time",

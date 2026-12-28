@@ -35,7 +35,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_concurrent_call_eval/concurrent_call_eval.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "concurrent_call_eval"])
+        .args(["run", "--no-aot", "--top", "concurrent_call_eval"])
         .arg(&f)
         .output()
         .expect("runs");

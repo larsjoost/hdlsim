@@ -16,7 +16,7 @@ fn hdlsim() -> Command {
 fn real_fixed_float_simulation() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_real_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_real"])
+        .args(["run", "--no-aot", "--top", "tb_real"])
         .arg(&f)
         .output()
         .expect("runs");

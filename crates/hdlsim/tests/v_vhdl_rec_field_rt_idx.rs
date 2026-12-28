@@ -33,7 +33,7 @@ fn run() -> (String, String, Option<i32>) {
         .join("tests/fixtures/v_vhdl_rec_field_rt_idx/tb_rec_field_rt_idx.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_rec_field_rt_idx"])
+        .args(["run", "--no-aot", "--top", "tb_rec_field_rt_idx"])
         .arg(&f)
         .args(["--max-time", "100ns", "--max-wall", "30s"])
         .output()

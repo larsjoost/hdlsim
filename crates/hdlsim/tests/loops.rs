@@ -41,6 +41,7 @@ fn while_repeat_forever_do_while_execute() {
     std::fs::write(&f, TB).unwrap();
     let code = dispatch(&[
         "run".to_string(),
+        "--no-aot".to_string(),
         "--top".to_string(),
         "tb_loops".to_string(),
         f.to_string_lossy().to_string(),

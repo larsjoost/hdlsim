@@ -30,7 +30,7 @@ fn unconstrained_vector_formal_takes_the_actuals_index_range() {
     let f =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_formal_shape_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "formal_shape_tb"])
+        .args(["run", "--no-aot", "--top", "formal_shape_tb"])
         .arg(&f)
         .output()
         .expect("runs");

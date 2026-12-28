@@ -18,7 +18,7 @@ fn hdlsim() -> Command {
 fn procedure_inout_copies_back_to_caller_variable() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_proc_inout_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "proc_inout_tb"])
+        .args(["run", "--no-aot", "--top", "proc_inout_tb"])
         .arg(&f)
         .output()
         .expect("runs");
@@ -40,7 +40,7 @@ fn procedure_inout_copies_back_to_caller_variable() {
 fn const_eval_runs_procedures_and_copies_back() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_proc_ce_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "proc_ce_tb"])
+        .args(["run", "--no-aot", "--top", "proc_ce_tb"])
         .arg(&f)
         .output()
         .expect("runs");

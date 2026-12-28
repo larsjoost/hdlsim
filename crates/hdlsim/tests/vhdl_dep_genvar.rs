@@ -11,7 +11,7 @@ fn generate_variable_bound_deposit_lands() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_dep_genvar_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_depgen"])
+        .args(["run", "--no-aot", "--top", "tb_depgen"])
         .arg(&f)
         .output()
         .expect("runs");
@@ -40,7 +40,7 @@ fn generate_variable_bound_deposit_lands_parallel() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_dep_genvar_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_depgen", "--jobs", "2"])
+        .args(["run", "--no-aot", "--top", "tb_depgen", "--jobs", "2"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -21,7 +21,7 @@ fn vhdl_arr_var_bookkeeping_table_publishes_entries() {
         .join("tests/fixtures/v_vhdl_arr_var_bookkeeping/arr_var_bookkeeping_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "arr_var_bookkeeping_tb"])
+        .args(["run", "--no-aot", "--top", "arr_var_bookkeeping_tb"])
         .arg(&f)
         .args(["--max-time", "300ns", "--max-wall", "30s"])
         .output()

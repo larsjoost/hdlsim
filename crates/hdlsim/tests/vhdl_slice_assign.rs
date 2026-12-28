@@ -23,7 +23,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn reversed_dynamic_slice_assign_terminates_and_writes_the_clamped_bit() {
     let mut child = hdlsim()
-        .args(["run", "--top", "slice_rev_tb"])
+        .args(["run", "--no-aot", "--top", "slice_rev_tb"])
         .arg(fixture("slice_rev_tb.vhd"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

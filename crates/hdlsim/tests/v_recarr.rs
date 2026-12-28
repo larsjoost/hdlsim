@@ -17,7 +17,7 @@ fn run_tb() -> (String, String) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_recarr");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_recarr"])
+        .args(["run", "--no-aot", "--top", "tb_recarr"])
         .arg(dir.join("v_recarr_pkg.vhd"))
         .arg(dir.join("tb_recarr.vhd"))
         .current_dir(&dir)

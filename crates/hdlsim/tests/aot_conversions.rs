@@ -8,8 +8,8 @@ fn run_fixture(aot: bool) -> Output {
         .join("tests/fixtures/aot_conversions/aot_conversions.vhd");
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     command.arg("--no-cache").arg("run");
-    if aot {
-        command.arg("--aot");
+    if !aot {
+        command.arg("--no-aot");
     }
     command
         .args(["--top", "conversion_test", "--max-wall", "30s"])

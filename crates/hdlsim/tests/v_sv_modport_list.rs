@@ -18,7 +18,7 @@ fn modport_direction_group_accepts_multiple_names() {
         .join("tests/fixtures/v_sv_modport_list/tb_modport_list.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_modport_list"])
+        .args(["run", "--no-aot", "--top", "tb_modport_list"])
         .arg(&f)
         .output()
         .expect("runs");

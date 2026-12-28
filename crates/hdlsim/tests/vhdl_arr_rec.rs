@@ -15,7 +15,7 @@ fn hdlsim() -> Command {
 fn arrays_of_records_runtime() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_arr_rec_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_arr_rec"])
+        .args(["run", "--no-aot", "--top", "tb_arr_rec"])
         .arg(&f)
         .output()
         .expect("runs");

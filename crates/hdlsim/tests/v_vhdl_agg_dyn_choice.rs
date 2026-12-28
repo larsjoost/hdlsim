@@ -30,7 +30,7 @@ fn vhdl_aggregate_dynamic_index_choices_evaluate() {
         .join("tests/fixtures/v_vhdl_agg_dyn_choice/agg_dyn_choice_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "agg_dyn_choice_tb"])
+        .args(["run", "--no-aot", "--top", "agg_dyn_choice_tb"])
         .arg(&f)
         .output()
         .expect("runs");

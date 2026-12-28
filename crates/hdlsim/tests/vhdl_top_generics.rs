@@ -105,7 +105,7 @@ fn run(work: &PathBuf, generics: &[&str]) -> (bool, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     cmd.current_dir(work)
         .arg("--no-cache")
-        .args(["run", "--top", "gtop"])
+        .args(["run", "--no-aot", "--top", "gtop"])
         .arg("gtop_entity.vhd")
         .arg("gtop_sim.vhd")
         .arg("gchild_entity.vhd")

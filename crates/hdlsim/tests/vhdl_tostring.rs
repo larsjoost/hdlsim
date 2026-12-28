@@ -15,7 +15,7 @@ fn to_string_std_logic_vector_returns_bits_msb_first() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_tostring/tb_tostring.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_tostring"])
+        .args(["run", "--no-aot", "--top", "tb_tostring"])
         .arg(&f)
         .output()
         .expect("runs");

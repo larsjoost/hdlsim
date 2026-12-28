@@ -17,7 +17,7 @@ fn run_fixture(fixture: &str, top: &str, pass_msg: &str) {
         .join("tests/fixtures")
         .join(fixture);
     let out = hdlsim()
-        .args(["run", "--top", top])
+        .args(["run", "--no-aot", "--top", top])
         .arg(&f)
         .output()
         .expect("runs");

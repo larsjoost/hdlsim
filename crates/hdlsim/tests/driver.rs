@@ -145,7 +145,7 @@ fn run_without_top_picks_single_entity_over_arch_variants() {
         "library std;\nuse std.env.all;\nentity unit_tests is end entity;\narchitecture behavior of unit_tests is\nbegin\n  process\n  begin\n    report \"PASS: unit_tests\";\n    std.env.finish;\n    wait;\n  end process;\nend architecture;\n",
     );
     let out = hdlsim()
-        .args(["run", f.to_str().unwrap()])
+        .args(["run", "--no-aot", f.to_str().unwrap()])
         .output()
         .expect("runs");
     let all = format!(
@@ -170,7 +170,7 @@ fn run_without_top_picks_single_entity_over_arch_variants() {
         "entity a is end entity;\narchitecture r of a is begin end architecture;\nentity b is end entity;\narchitecture r of b is begin end architecture;\n",
     );
     let out = hdlsim()
-        .args(["run", f2.to_str().unwrap()])
+        .args(["run", "--no-aot", f2.to_str().unwrap()])
         .output()
         .expect("runs");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -204,6 +204,7 @@ fn run_with_omitted_and_open_ports() {
         .current_dir(&dir)
         .args([
             "run",
+            "--no-aot",
             "unit_tests_behavior.vhd",
             "--max-time",
             "10ms",

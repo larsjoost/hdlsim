@@ -16,7 +16,7 @@ fn signed_cast_changes_comparison_signedness() {
         .join("tests/fixtures/v_signed_cast/tb_signed_cast.v");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_signed_cast"])
+        .args(["run", "--no-aot", "--top", "tb_signed_cast"])
         .arg(&f)
         .output()
         .expect("runs");

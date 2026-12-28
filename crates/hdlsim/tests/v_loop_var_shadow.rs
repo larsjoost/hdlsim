@@ -20,7 +20,7 @@ fn run_probe() -> (String, String) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_loop_var_shadow");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "loop_var_shadow_probe"])
+        .args(["run", "--no-aot", "--top", "loop_var_shadow_probe"])
         .arg(dir.join("loop_shadow_pkg.vhd"))
         .arg(dir.join("loop_var_shadow.vhd"))
         .output()

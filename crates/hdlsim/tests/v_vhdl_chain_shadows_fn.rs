@@ -22,6 +22,7 @@ fn indexed_field_chain_walks_a_formal_shadows_fn() {
         .args([
             "--no-cache",
             "run",
+            "--no-aot",
             "--top",
             "chain_shadow_probe",
             "--max-time",

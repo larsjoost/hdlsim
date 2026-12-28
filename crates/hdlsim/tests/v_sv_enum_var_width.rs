@@ -17,6 +17,7 @@ fn inline_enum_variable_has_the_enums_declared_width() {
         .args([
             "--no-cache",
             "run",
+            "--no-aot",
             "--top",
             "tb",
             "--max-time",

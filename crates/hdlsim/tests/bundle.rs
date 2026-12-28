@@ -36,6 +36,7 @@ fn bundle_library_project_roundtrip() {
         .current_dir(std::env::temp_dir())
         .args([
             "run",
+            "--no-aot",
             "--bundle",
             tar.to_str().unwrap(),
             "--top",
@@ -79,6 +80,7 @@ fn bundle_explicit_files_roundtrip() {
         .current_dir(std::env::temp_dir())
         .args([
             "run",
+            "--no-aot",
             "--bundle",
             tar.to_str().unwrap(),
             "--top",
@@ -164,6 +166,7 @@ fn run_tb_from_bundle(tar: &std::path::Path, tb: &str) {
         .current_dir(std::env::temp_dir())
         .args([
             "run",
+            "--no-aot",
             "--bundle",
             tar.to_str().unwrap(),
             "--top",
@@ -207,6 +210,7 @@ fn bundle_carries_failure_exit_code() {
         .current_dir(std::env::temp_dir())
         .args([
             "run",
+            "--no-aot",
             "--bundle",
             tar.to_str().unwrap(),
             "--top",

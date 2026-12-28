@@ -89,7 +89,7 @@ fn run_tb() -> (String, String) {
         .join("tests/fixtures/v_func_local_array_return/func_local_array_return.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "func_local_array_return_probe"])
+        .args(["run", "--no-aot", "--top", "func_local_array_return_probe"])
         .arg(&f)
         .output()
         .expect("runs");

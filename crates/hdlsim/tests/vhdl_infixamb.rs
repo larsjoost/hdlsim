@@ -17,7 +17,7 @@ fn record_infix_dispatches_through_registry_ambiguity() {
         .join("tests/fixtures/vhdl_infixamb/tb_infixamb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_infixamb"])
+        .args(["run", "--no-aot", "--top", "tb_infixamb"])
         .arg(&f)
         .output()
         .expect("runs");

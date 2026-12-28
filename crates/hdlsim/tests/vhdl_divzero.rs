@@ -14,7 +14,7 @@ fn integer_division_by_zero_is_an_error() {
         .join("tests/fixtures/vhdl_divzero/tb_divzero.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_divzero"])
+        .args(["run", "--no-aot", "--top", "tb_divzero"])
         .arg(&f)
         .output()
         .expect("runs");

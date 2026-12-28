@@ -17,7 +17,7 @@ fn write_field_justification_and_time_unit_format_the_line() {
         .join("tests/fixtures/vhdl_textio_write/tb_wr.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_wr"])
+        .args(["run", "--no-aot", "--top", "tb_wr"])
         .arg(&f)
         .output()
         .expect("runs");

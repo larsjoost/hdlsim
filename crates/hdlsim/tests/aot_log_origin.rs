@@ -13,7 +13,6 @@ fn fallback_notices_are_logged_with_their_origin() {
         .arg("--no-cache")
         .arg("--no-color")
         .arg("run")
-        .arg("--aot")
         .args(["--top", "aot_log_origin_fallback", "--max-wall", "30s"])
         .arg(fixture)
         .output()
@@ -34,7 +33,7 @@ fn fallback_notices_are_logged_with_their_origin() {
     );
     assert!(
         stderr.contains(
-            "WARN hdlsim::commands::aot: hdlsim: falling back to interpreter (drop --aot)"
+            "WARN hdlsim::commands::aot: hdlsim: falling back to interpreter (--no-aot to disable AOT)"
         ),
         "fallback notice must carry its log origin\n{stderr}"
     );

@@ -19,7 +19,7 @@ fn fixture(name: &str) -> PathBuf {
 
 fn run_clean(top: &str, file: &PathBuf, marker: &str) {
     let out = hdlsim()
-        .args(["run", "--top", top, "--max-time", "10ms"])
+        .args(["run", "--no-aot", "--top", top, "--max-time", "10ms"])
         .arg(file)
         .output()
         .expect("runs");

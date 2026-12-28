@@ -68,7 +68,15 @@ edit → simulate → diagnose cycle.
   cannot be split safely (shared RNG, cross-partition memories, same-timestamp
   cross-partition races) fall back to serial automatically; results are
   identical either way.
-
+- **AOT compilation (default).** `hdlsim run` compiles the design to a
+  standalone Rust binary via rustc and runs it natively — measured 6.9x
+  speedup on a 10M-cycle counter benchmark vs the interpreter. Subset: 2-state
+  simulation, signals up to 64 bits; unsupported designs fall back to the
+  interpreter automatically with a warning naming the construct and its
+  source location. Generated source and binaries are cached content-addressed
+  under `.hdlsim-cache/aot/` (an unchanged design skips rustc). Use `--no-aot`
+  to force the interpreter; `--aot-check-only` prints the capability verdict
+  without running.
 - **Design optimisation.** `hdlsim run --optimise` prunes the elaborated
   design before sim-init: signals nothing reads and the processes/assigns
   that only drive those are removed, so the kernel allocates and schedules
@@ -160,7 +168,8 @@ hdlsim init --progress                       # same, with live scan progress on 
 hdlsim help <command>                        # detailed help for any command (e.g. hdlsim help init)
 hdlsim check file.v ...                      # parse + lower + resolve, report diagnostics
 hdlsim ast file.v                            # dump the reusable CST (s-expression)
-hdlsim run --top tb_counter counter.v tb.v   # simulate; --vcd out.vcd --max-time 1us --seed 42
+hdlsim run --top tb_counter counter.v tb.v   # simulate (AOT by default); --vcd out.vcd --max-time 1us --seed 42
+hdlsim run --top tb tb.v --no-aot            # force the interpreter instead of AOT
 hdlsim run --top tb tb.v -L work=rtl         # resolve missing units from libraries
 hdlsim run --top tb tb.v -g WIDTH=32         # override a top-level generic (repeatable; widths/decisions see it)
 hdlsim run --top tb                           # no files: resolve everything from hdlsim.ini libraries

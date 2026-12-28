@@ -17,7 +17,7 @@ fn hdlsim() -> Command {
 fn seq_assign_after_delay_simulates() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_after_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_after"])
+        .args(["run", "--no-aot", "--top", "tb_after"])
         .arg(&f)
         .output()
         .expect("runs");

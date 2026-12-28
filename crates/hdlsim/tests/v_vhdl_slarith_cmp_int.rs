@@ -30,7 +30,7 @@ fn run() -> (String, String, Option<i32>) {
         .join("tests/fixtures/v_vhdl_slarith_cmp_int/tb_slarith_cmp_int.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_slarith_cmp_int"])
+        .args(["run", "--no-aot", "--top", "tb_slarith_cmp_int"])
         .arg(&f)
         .args(["--max-time", "100ns", "--max-wall", "30s"])
         .output()

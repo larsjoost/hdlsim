@@ -23,7 +23,7 @@ fn const_index_and_slice_follow_range_direction() {
     let f =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_const_slice_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "const_slice_tb"])
+        .args(["run", "--no-aot", "--top", "const_slice_tb"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -15,7 +15,7 @@ fn hdlsim() -> Command {
 fn severity_literals_resolve_and_simulate() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_severity_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_severity"])
+        .args(["run", "--no-aot", "--top", "tb_severity"])
         .arg(&f)
         .output()
         .expect("runs");

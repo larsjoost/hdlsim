@@ -18,7 +18,7 @@ fn interface_typed_port_carries_the_instance() {
         .join("tests/fixtures/v_sv_iface_port/tb_iface_port.sv");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_iface_port"])
+        .args(["run", "--no-aot", "--top", "tb_iface_port"])
         .arg(&f)
         .output()
         .expect("runs");

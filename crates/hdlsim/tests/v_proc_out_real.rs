@@ -21,7 +21,7 @@ fn run_top(top: &str) -> (String, String) {
         .join("tests/fixtures/v_proc_out_real/proc_out_real.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", top])
+        .args(["run", "--no-aot", "--top", top])
         .arg(&f)
         .output()
         .expect("runs");

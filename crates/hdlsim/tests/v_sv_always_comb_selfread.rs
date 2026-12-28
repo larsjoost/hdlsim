@@ -24,6 +24,7 @@ fn always_comb_selfread_evaluates_and_terminates() {
         .args([
             "--no-cache",
             "run",
+            "--no-aot",
             "--top",
             "tb",
             "--max-time",

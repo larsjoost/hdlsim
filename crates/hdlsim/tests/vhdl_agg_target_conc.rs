@@ -16,7 +16,14 @@ fn aggregate_target_distributes_and_stays_sensitive() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/vhdl_agg_target_conc_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_agg_target", "--max-time", "100ns"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_agg_target",
+            "--max-time",
+            "100ns",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

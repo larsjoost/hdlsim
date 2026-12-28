@@ -19,7 +19,7 @@ fn fixture(name: &str) -> PathBuf {
 fn chain_with_mid_index_folds_from_const_and_formal() {
     let f = fixture("vhdl_deep_chain_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "deep_chain_tb"])
+        .args(["run", "--no-aot", "--top", "deep_chain_tb"])
         .arg(&f)
         .output()
         .expect("runs");

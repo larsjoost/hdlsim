@@ -18,7 +18,7 @@ fn run_tb_stdout() -> String {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_namedagg");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_namedagg"])
+        .args(["run", "--no-aot", "--top", "tb_namedagg"])
         .arg(dir.join("tb_namedagg.vhd"))
         .current_dir(&dir)
         .output()

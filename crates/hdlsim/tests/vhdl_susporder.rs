@@ -17,7 +17,7 @@ fn body_registration_invalidates_the_suspend_memo() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_susporder_tb.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_susporder"])
+        .args(["run", "--no-aot", "--top", "tb_susporder"])
         .arg(&f)
         .output()
         .expect("runs");

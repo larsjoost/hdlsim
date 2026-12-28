@@ -16,7 +16,7 @@ fn hdlsim() -> Command {
 fn unconstrained_port_attributes_simulate() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_unconport_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_unconport"])
+        .args(["run", "--no-aot", "--top", "tb_unconport"])
         .arg(&f)
         .output()
         .expect("runs");

@@ -18,7 +18,7 @@ fn hdlsim() -> Command {
 fn run(top: &str, file: &str, extra: &[&str]) -> (std::process::Output, String, String) {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(file);
     let out = hdlsim()
-        .args(["run", "--top", top])
+        .args(["run", "--no-aot", "--top", top])
         .args(extra)
         .arg(&f)
         .output()

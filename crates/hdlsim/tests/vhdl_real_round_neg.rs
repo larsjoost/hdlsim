@@ -23,7 +23,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn const_integer_of_negative_real_rounds_negative() {
     let out = hdlsim()
-        .args(["run", "--top", "tb"])
+        .args(["run", "--no-aot", "--top", "tb"])
         .arg(fixture("vhdl_real_round_neg_tb.vhd"))
         .output()
         .expect("runs");

@@ -19,6 +19,7 @@ fn resolved_record_subtype_mark_keeps_field_element_shape() {
         .args([
             "--no-cache",
             "run",
+            "--no-aot",
             "--top",
             "fx_rec_subtype_field",
             "--max-time",

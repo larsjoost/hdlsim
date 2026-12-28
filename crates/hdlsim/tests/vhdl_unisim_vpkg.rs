@@ -21,6 +21,7 @@ fn unisim_vpkg_compiles_and_simulates() {
     let out = hdlsim()
         .args([
             "run",
+            "--no-aot",
             "--top",
             "tb_vpkg",
             "--max-time",

@@ -19,7 +19,7 @@ fn textio_string_read_consumes_characters_as_is() {
     let _ = std::fs::create_dir_all(&cwd);
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_textio"])
+        .args(["run", "--no-aot", "--top", "tb_textio"])
         .arg(&f)
         .current_dir(&cwd)
         .output()

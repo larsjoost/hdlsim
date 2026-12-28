@@ -17,7 +17,7 @@ fn run_tb() -> (String, String) {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_resfn/tb_resfn.vhd");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_resfn"])
+        .args(["run", "--no-aot", "--top", "tb_resfn"])
         .arg(&f)
         .output()
         .expect("runs");

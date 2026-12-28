@@ -19,7 +19,7 @@ fn tmp(name: &str, content: &str) -> PathBuf {
 
 fn run(f: &Path) -> std::process::Output {
     hdlsim()
-        .args(["run", "--top", "tb", f.to_str().unwrap()])
+        .args(["run", "--no-aot", "--top", "tb", f.to_str().unwrap()])
         .output()
         .expect("runs")
 }

@@ -22,7 +22,7 @@ fn fixture(name: &str) -> PathBuf {
 #[test]
 fn real_conversion_reaches_the_real_overload() {
     let out = hdlsim()
-        .args(["run", "--top", "tb_real_conv"])
+        .args(["run", "--no-aot", "--top", "tb_real_conv"])
         .arg(fixture("real_conv_pkg.vhd"))
         .arg(fixture("real_conv_tb.vhd"))
         .output()

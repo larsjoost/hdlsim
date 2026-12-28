@@ -20,7 +20,7 @@ fn fixtures() -> PathBuf {
 fn package_function_calls_in_constant_initializers() {
     let dir = fixtures();
     let out = hdlsim()
-        .args(["run", "--top", "tb_constfn", "-L"])
+        .args(["run", "--no-aot", "--top", "tb_constfn", "-L"])
         .arg(format!("work={}", dir.display()))
         .arg(dir.join("top.vhd"))
         .output()
@@ -66,7 +66,7 @@ fn function_local_param_dependent_constant_checks_clean_and_evaluates_per_call()
     assert!(!all.contains("error["), "{}", all);
 
     let out = hdlsim()
-        .args(["run", "--top", "tb_fnlocalconst", "-L", &lib])
+        .args(["run", "--no-aot", "--top", "tb_fnlocalconst", "-L", &lib])
         .arg(dir.join("top.vhd"))
         .output()
         .expect("runs");

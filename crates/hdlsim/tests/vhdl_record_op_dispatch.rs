@@ -20,7 +20,14 @@ fn record_overloads_dispatch_by_type_mark() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/vhdl_record_op_dispatch_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_record_op", "--max-time", "100ns"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_record_op",
+            "--max-time",
+            "100ns",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

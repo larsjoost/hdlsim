@@ -29,7 +29,7 @@ fn hdlsim() -> Command {
 fn vhdl_r13_entity_decls_view_ports_pkg_insts() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_r13");
     let out = hdlsim()
-        .args(["run", "--top", "tb"])
+        .args(["run", "--no-aot", "--top", "tb"])
         .arg("-L")
         .arg(format!("r13lib={}", dir.join("lib").display()))
         .arg(dir.join("tb.vhd"))

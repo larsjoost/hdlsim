@@ -17,7 +17,14 @@ fn real_array_constant_and_signal_elements_decode() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/vhdl_real_array_elem_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_real_array_elem", "--max-time", "100ns"])
+        .args([
+            "run",
+            "--no-aot",
+            "--top",
+            "tb_real_array_elem",
+            "--max-time",
+            "100ns",
+        ])
         .arg(&f)
         .output()
         .expect("runs");

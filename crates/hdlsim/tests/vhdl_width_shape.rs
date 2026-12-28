@@ -28,7 +28,7 @@ fn run_fixture(top: &str, fixture: &str) -> (std::process::Output, String, Strin
         .join("tests/fixtures")
         .join(fixture);
     let out = hdlsim()
-        .args(["run", "--top", top, "--max-time", "100ns"])
+        .args(["run", "--no-aot", "--top", top, "--max-time", "100ns"])
         .arg(&f)
         .output()
         .expect("runs");

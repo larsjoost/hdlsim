@@ -17,7 +17,7 @@ fn interface_template_from_svh_resolves_for_member_access() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v_sv_iface_cross");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
-        .args(["run", "--top", "tb_fx_cross"])
+        .args(["run", "--no-aot", "--top", "tb_fx_cross"])
         .arg(dir.join("tb_iface_cross.sv"))
         .arg(dir.join("pkg/fxt_stream.svh"))
         .output()

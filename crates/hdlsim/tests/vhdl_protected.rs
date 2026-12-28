@@ -20,7 +20,7 @@ fn hdlsim() -> Command {
 fn protected_type_state_and_methods_simulate() {
     let f = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/vhdl_protected_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_protected"])
+        .args(["run", "--no-aot", "--top", "tb_protected"])
         .arg(&f)
         .output()
         .expect("runs");
@@ -50,7 +50,7 @@ fn protected_type_cross_file_simulates() {
     let pkg = dir.join("vhdl_protected_pkg.vhd");
     let tb = dir.join("vhdl_protected_xfile_tb.vhd");
     let out = hdlsim()
-        .args(["run", "--top", "tb_protected_xfile"])
+        .args(["run", "--no-aot", "--top", "tb_protected_xfile"])
         .arg(&pkg)
         .arg(&tb)
         .output()
