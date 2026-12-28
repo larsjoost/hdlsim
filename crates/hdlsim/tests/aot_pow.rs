@@ -32,6 +32,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "PASS pow constant signed mul",
     ),
     (
+        "pow_constant_signed_addsub.v",
+        "pow_constant_signed_addsub",
+        "PASS pow constant signed addsub",
+    ),
+    (
         "pow_constant_nested.v",
         "pow_constant_nested",
         "PASS pow constant nested",
@@ -206,6 +211,16 @@ fn wide_signed_mul_constant_exponentiation_uses_interpreter_fallback() {
         "pow_constant_wide_signed_mul_fallback.v",
         "pow_constant_wide_signed_mul_fallback",
         "PASS pow constant wide signed mul fallback",
+        "inexact constant pow",
+    );
+}
+
+#[test]
+fn wide_signed_add_constant_exponentiation_uses_interpreter_fallback() {
+    check_fallback(
+        "pow_constant_wide_signed_add_fallback.v",
+        "pow_constant_wide_signed_add_fallback",
+        "PASS pow constant wide signed add fallback",
         "inexact constant pow",
     );
 }

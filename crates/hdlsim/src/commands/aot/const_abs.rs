@@ -91,14 +91,13 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     if op == BinOp::Mul && (left.signed || right.signed) {
         return eval_signed_mul(left, right, width);
     }
-    let extend_left = op == BinOp::Add && left.signed && !right.signed && left.width < width;
-    if (left.signed || right.signed)
-        && (left.width != width || right.width != width)
-        && !extend_left
-    {
+    if matches!(op, BinOp::Add | BinOp::Sub) && (left.signed || right.signed) {
+        return eval_signed_add_sub(op, left, right, width);
+    }
+    if (left.signed || right.signed) && (left.width != width || right.width != width) {
         return None;
     }
-    let left_value = bin_operand_value(left, width, extend_left)?;
+    let left_value = left.value & mask(left.width);
     let right_value = right.value & mask(right.width);
     let value = (match op {
         BinOp::Add => left_value.wrapping_add(right_value),
@@ -184,12 +183,22 @@ fn eval_signed_mul(left: Operand, right: Operand, width: usize) -> Option<Operan
     })
 }
 
-fn bin_operand_value(operand: Operand, width: usize, extend: bool) -> Option<u128> {
-    if extend {
-        operand.extended_value(width)
-    } else {
-        Some(operand.value & mask(operand.width))
-    }
+/// Signed constant Add/Sub mirrors the kernel's `eval_bin_signed` i128 arm:
+/// each operand extends to the result width per its own signedness and the
+/// wrapping sum keeps the low `width` bits (two's-complement addition is
+/// mod 2^width, so the pattern sum matches the i128 reading exactly).
+fn eval_signed_add_sub(op: BinOp, left: Operand, right: Operand, width: usize) -> Option<Operand> {
+    let a = left.extended_value(width)?;
+    let b = right.extended_value(width)?;
+    let value = match op {
+        BinOp::Add => a.wrapping_add(b),
+        _ => a.wrapping_sub(b),
+    } & mask(width);
+    Some(Operand {
+        value,
+        width,
+        signed: left.signed && right.signed,
+    })
 }
 
 fn abs(operand: Operand, allow_unsigned: bool) -> Option<Operand> {
