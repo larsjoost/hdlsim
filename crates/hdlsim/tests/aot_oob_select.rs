@@ -67,6 +67,47 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "sel_read_u128_partial_oob",
         "PASS sel read u128 partial oob",
     ),
+    (
+        "cont_sel_write_huge.v",
+        "cont_sel_write_huge",
+        "PASS cont sel write huge",
+    ),
+    (
+        "cont_sel_write_partial.v",
+        "cont_sel_write_partial",
+        "PASS cont sel write partial",
+    ),
+    (
+        "cont_sel_write_reversed.v",
+        "cont_sel_write_reversed",
+        "PASS cont sel write reversed",
+    ),
+    ("sel_write_huge.v", "sel_write_huge", "PASS sel write huge"),
+    (
+        "sel_write_partial_clamp.v",
+        "sel_write_partial_clamp",
+        "PASS sel write partial clamp",
+    ),
+    (
+        "sel_write_reversed.v",
+        "sel_write_reversed",
+        "PASS sel write reversed",
+    ),
+    (
+        "sel_write_reversed_oob.v",
+        "sel_write_reversed_oob",
+        "PASS sel write reversed oob",
+    ),
+    (
+        "wide_sel_write_far_oob.v",
+        "wide_sel_write_far_oob",
+        "PASS wide sel write far oob",
+    ),
+    (
+        "wide_sel_write_partial.v",
+        "wide_sel_write_partial",
+        "PASS wide sel write partial",
+    ),
 ];
 
 /// Out-of-range bit-select reads diverge by design: the kernel reads X,
