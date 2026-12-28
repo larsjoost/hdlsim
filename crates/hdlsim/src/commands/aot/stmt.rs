@@ -295,33 +295,80 @@ impl Codegen<'_> {
 
     fn emit_report(&mut self, args: &[Expr], pad: &str) {
         let Some(msg_expr) = args.first() else {
+            writeln!(self.out, "{pad}println!(\"[note]\");")
+                .expect("write to String is infallible");
             return;
         };
-        let severity = args
-            .get(1)
-            .and_then(super::expr::lit_string)
-            .unwrap_or_else(|| "note".into())
-            .to_ascii_lowercase();
-        if let Some(msg) = super::expr::lit_string(msg_expr) {
-            let msg = format!("{msg:?}");
-            writeln!(self.out, "{pad}println!(\"[{severity}] {{}}\", {msg});")
-                .expect("write to String is infallible");
-        } else {
-            let width = self.expr_width(msg_expr);
-            let value = self.gen_expr(msg_expr);
-            self.uses_string.set(true);
-            writeln!(
-                self.out,
-                "{pad}println!(\"[{severity}] {{}}\", self.hdl_string(({value}) as u128, {width}));"
-            )
-            .expect("write to String is infallible");
+        let msg = self.report_message_code(msg_expr);
+        match args.get(1) {
+            None => {
+                writeln!(self.out, "{pad}println!(\"[note] {{}}\", {msg});")
+                    .expect("write to String is infallible");
+            }
+            Some(sev_expr) => match super::expr::lit_string(sev_expr) {
+                Some(severity) => {
+                    let severity = severity.to_ascii_lowercase();
+                    writeln!(self.out, "{pad}println!(\"[{severity}] {{}}\", {msg});")
+                        .expect("write to String is infallible");
+                    if severity == "failure" {
+                        self.emit_report_failure(pad);
+                    }
+                }
+                None => {
+                    let severity = self.emit_dynamic_severity(sev_expr, pad);
+                    writeln!(
+                        self.out,
+                        "{pad}println!(\"[{{}}] {{}}\", {severity}, {msg});"
+                    )
+                    .expect("write to String is infallible");
+                    writeln!(self.out, "{pad}if {severity} == \"failure\" {{")
+                        .expect("write to String is infallible");
+                    self.emit_report_failure(&format!("{pad}    "));
+                    writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+                }
+            },
         }
-        if severity == "failure" {
-            writeln!(self.out, "{pad}self.exit_code = 1;").expect("write to String is infallible");
-            writeln!(self.out, "{pad}self.finished = true;")
-                .expect("write to String is infallible");
-            writeln!(self.out, "{pad}return;").expect("write to String is infallible");
+    }
+
+    /// The report message as a Rust expression: a quoted literal or a
+    /// runtime hdl_string conversion of the evaluated value.
+    fn report_message_code(&mut self, msg_expr: &Expr) -> String {
+        match super::expr::lit_string(msg_expr) {
+            Some(msg) => format!("{msg:?}"),
+            None => {
+                let width = self.expr_width(msg_expr);
+                let value = self.gen_expr(msg_expr);
+                self.uses_string.set(true);
+                format!("self.hdl_string(({value}) as u128, {width})")
+            }
         }
+    }
+
+    /// Emit the runtime severity match (kernel `MessageSeverity::from_name`
+    /// on the lowercased string, defaulting to note) and return the
+    /// generated binding's name.
+    fn emit_dynamic_severity(&mut self, sev_expr: &Expr, pad: &str) -> String {
+        let code = self.gen_expr(sev_expr);
+        let width = self.expr_width(sev_expr);
+        self.uses_string.set(true);
+        writeln!(
+            self.out,
+            "{pad}let severity = match self.hdl_string(({code}) as u128, {width}).to_ascii_lowercase().as_str() {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "{pad}    \"warning\" => \"warning\", \"error\" => \"error\", \"failure\" => \"failure\", _ => \"note\""
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "{pad}}};").expect("write to String is infallible");
+        "severity".into()
+    }
+
+    fn emit_report_failure(&mut self, pad: &str) {
+        writeln!(self.out, "{pad}self.exit_code = 1;").expect("write to String is infallible");
+        writeln!(self.out, "{pad}self.finished = true;").expect("write to String is infallible");
+        writeln!(self.out, "{pad}return;").expect("write to String is infallible");
     }
 
     fn emit_repeat_load(&mut self, args: &[Expr], pad: &str) {

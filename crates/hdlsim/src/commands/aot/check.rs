@@ -158,9 +158,7 @@ fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
 
 fn check_assert(flat: &Flat, args: &[Expr]) -> Result<(), String> {
     if let Some(msg) = args.get(1) {
-        if super::expr::lit_string(msg).is_none()
-            && super::fmt::dynamic_string_width(flat, msg).is_none()
-        {
+        if super::expr::lit_string(msg).is_none() && super::fmt::string_width(flat, msg).is_none() {
             return Err("dynamic assert message".into());
         }
     }
@@ -168,24 +166,25 @@ fn check_assert(flat: &Flat, args: &[Expr]) -> Result<(), String> {
 }
 
 fn check_report(flat: &Flat, args: &[Expr]) -> Result<(), String> {
-    if args.is_empty() || args.len() > 2 {
-        return Err("report arguments".into());
-    }
-    if super::expr::lit_string(&args[0]).is_none()
-        && super::fmt::dynamic_string_width(flat, &args[0]).is_none()
-    {
-        return Err("dynamic report message".into());
-    }
-    let Some(severity) = args.get(1) else {
+    // Zero arguments print an empty note and extra arguments are ignored,
+    // exactly like the kernel's systask_report; the message may be any
+    // string-width expression (hdl_string handles partial top bytes) and
+    // the severity may be dynamic (matched at runtime, defaulting to note).
+    let Some(msg) = args.first() else {
         return Ok(());
     };
-    let Some(severity) = super::expr::lit_string(severity) else {
-        return Err("dynamic report severity".into());
-    };
-    match severity.to_ascii_lowercase().as_str() {
-        "note" | "warning" | "error" | "failure" => Ok(()),
-        _ => Err("report severity".into()),
+    if super::expr::lit_string(msg).is_none() && super::fmt::string_width(flat, msg).is_none() {
+        return Err("dynamic report message".into());
     }
+    if let Some(severity) = args.get(1) {
+        if let Some(lit) = super::expr::lit_string(severity) {
+            match lit.to_ascii_lowercase().as_str() {
+                "note" | "warning" | "error" | "failure" => {}
+                _ => return Err("report severity".into()),
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Binary operators the AOT codegen emits. Anything else is rejected here
