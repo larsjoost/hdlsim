@@ -465,6 +465,33 @@ fn const_eval_accepts_exact_nested_abs() {
 }
 
 #[test]
+fn const_eval_routes_divrem_trees_through_the_exact_folder() {
+    let div = bin(BinOp::Div, lit(4, 6), lit(4, 3));
+    assert_eq!(super::super::expr::const_eval(&div), Some(2));
+    assert_eq!(
+        super::super::expr::const_eval(&bin(BinOp::Add, div.clone(), lit(4, 1))),
+        Some(3)
+    );
+    // masked at the expression width like the kernel, not unmasked
+    assert_eq!(
+        super::super::expr::const_eval(&bin(BinOp::Add, div, lit(4, 15))),
+        Some(1)
+    );
+    assert_eq!(
+        super::super::expr::const_eval(&bin(BinOp::Mod, lit(4, 7), lit(4, 4))),
+        Some(3)
+    );
+    assert_eq!(
+        super::super::expr::const_eval(&bin(BinOp::Rem, lit(4, 7), lit(4, 4))),
+        Some(3)
+    );
+    assert_eq!(
+        super::super::expr::const_eval(&bin(BinOp::Div, lit(4, 6), lit(4, 0))),
+        None
+    );
+}
+
+#[test]
 fn nested_inexact_abs_remains_rejected() {
     let e = bin(
         BinOp::Add,
