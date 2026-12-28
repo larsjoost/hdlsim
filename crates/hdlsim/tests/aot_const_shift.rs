@@ -21,6 +21,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "PASS shl resize amount count",
     ),
     ("shl_index.v", "shl_index", "PASS shl index"),
+    (
+        "shl_signed_amount_pos.v",
+        "shl_signed_amount_pos",
+        "PASS shl signed amount pos",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
@@ -85,4 +90,44 @@ fn shift_constant_forms_match_interpreter_through_aot() {
             "fixture {file} must execute through AOT\n{compiled_err}"
         );
     }
+}
+
+fn check_fallback(file: &str, top: &str, expected: &str, diagnostic: &str) {
+    let interpreted = run_fixture(file, top, false);
+    let compiled = run_fixture(file, top, true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains(expected),
+        "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains(expected)
+            && compiled_err.contains(diagnostic)
+            && compiled_err.contains("falling back to interpreter")
+            && !compiled_err.contains("AOT run"),
+        "fixture {file} must use the interpreter\n{compiled_out}{compiled_err}"
+    );
+    assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+}
+
+#[test]
+fn signed_amount_extension_shapes_use_interpreter_fallback() {
+    // a negative constant signed amount sign-extends past 64 on the kernel's
+    // signed path, where the runtime path would read it raw
+    check_fallback(
+        "shl_neg_amount_fallback.v",
+        "shl_neg_amount_fallback",
+        "PASS shl neg amount fallback",
+        "signed shift amount extension",
+    );
+    // a huge unsigned amount truncates to the left width on the kernel's
+    // signed path, where the runtime path would read it raw
+    check_fallback(
+        "shl_huge_amount_fallback.v",
+        "shl_huge_amount_fallback",
+        "PASS shl huge amount fallback",
+        "signed shift amount extension",
+    );
 }

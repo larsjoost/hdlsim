@@ -8,7 +8,9 @@
 //! top bit (`arith_sar`), and rotates reduce the amount mod the width
 //! (`arith_rotate`).
 
+use hdl_ir::elab::Flat;
 use hdl_ir::value::BinOp;
+use hdl_ir::Expr;
 
 use super::const_abs::Operand;
 
@@ -116,6 +118,47 @@ fn rotate_value(op: BinOp, a: u64, b: u64, w: usize, m: u128) -> u128 {
 
 fn mask(width: usize) -> u128 {
     (1u128 << width) - 1
+}
+
+/// The runtime shift path reads the amount operand raw, while the kernel's
+/// signed path extends it to the left width per its own signedness
+/// (`eval_bin_signed`): a signed amount narrower than the left sign-extends
+/// (changing the reading when the amount is negative) and an unsigned
+/// amount wider than the left truncates. Where the kernel stays defined
+/// those shapes would emit a wrong value, so they keep the explicit
+/// interpreter fallback; constant amounts that read the same either way
+/// (non-negative sign extension, truncation no-op) stay on AOT, and shapes
+/// where the kernel itself yields X (left width over 64 with sign
+/// extension) are left to the 2-state contract.
+pub(super) fn check_amount(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
+    if !is_shift(op) {
+        return Ok(());
+    }
+    let ls = super::check::expr_signed(flat, l);
+    let rs = super::check::expr_signed(flat, r);
+    if !ls && !rs {
+        return Ok(());
+    }
+    let w = super::expr::expr_width(flat, l).max(1);
+    let rw = super::expr::expr_width(flat, r).max(1);
+    let folded = super::const_abs::eval(r);
+    if rs && w > rw && w <= 64 {
+        let non_negative = folded
+            .as_ref()
+            .is_some_and(|o| o.masked_value() & (1u128 << (o.width - 1)) == 0);
+        if !non_negative {
+            return Err("signed shift amount extension".into());
+        }
+    }
+    if !rs && rw > w {
+        let fits = folded
+            .as_ref()
+            .is_some_and(|o| w >= 128 || o.masked_value() < (1u128 << w));
+        if !fits {
+            return Err("signed shift amount extension".into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
