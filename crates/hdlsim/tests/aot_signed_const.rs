@@ -39,6 +39,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
     ),
     ("signed_index.v", "signed_index", "PASS signed index"),
     (
+        "signed_compare_count.v",
+        "signed_compare_count",
+        "PASS signed compare count",
+    ),
+    (
         "signed_case_item.v",
         "signed_case_item",
         "PASS signed case item",
@@ -148,12 +153,6 @@ fn rejected_signed_constant_forms_use_interpreter_fallback() {
         "signed_bare_count.v",
         "signed_bare_count",
         "PASS signed bare count",
-        "inexact replicate count",
-    );
-    check_fallback(
-        "signed_compare_count.v",
-        "signed_compare_count",
-        "PASS signed compare count",
         "inexact replicate count",
     );
 }
