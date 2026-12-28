@@ -32,6 +32,23 @@ pub fn lhs_sig_ids(e: &Expr, out: &mut Vec<u32>) {
     }
 }
 
+/// Clamp a constant select write like the kernel's `clamp_slice_bounds`:
+/// a write entirely beyond the signal's width is dropped (`None`), a
+/// partially out-of-range one is clamped onto the top bit and keeps the
+/// rhs low bits. Unclamped, the emitted mask shift can panic the
+/// generator or produce a literal rustc rejects.
+fn clamp_sel_write(sig_w: u128, offset: u128, width: u128) -> Option<(u128, u128)> {
+    if offset >= sig_w {
+        return None;
+    }
+    let abs_msb = offset
+        .saturating_add(width)
+        .saturating_sub(1)
+        .min(sig_w - 1);
+    let offset = offset.min(abs_msb);
+    Some((offset, abs_msb - offset + 1))
+}
+
 impl Codegen<'_> {
     /// Find the base signal ID and bit offset for an LHS expression.
     /// Returns (sig_id, lsb_offset, width) for Sel/Idx, or the signal for Sig.
@@ -130,7 +147,17 @@ impl Codegen<'_> {
                 .expect("write to String is infallible");
             return;
         };
-        if width >= 128 {
+        // Clamp like the kernel's clamp_slice_bounds (see
+        // clamp_sel_write): drop writes entirely beyond the signal, clamp
+        // partially out-of-range ones onto the top bit.
+        let Some((offset, width)) =
+            clamp_sel_write(self.sig_total_width(sid) as u128, offset, width)
+        else {
+            writeln!(self.out, "{pad}// sel lhs out of range")
+                .expect("write to String is infallible");
+            return;
+        };
+        if width >= 128 || offset >= 128 {
             writeln!(self.out, "{pad}// sel lhs too wide").expect("write to String is infallible");
             return;
         }
@@ -328,6 +355,16 @@ impl Codegen<'_> {
         pad: &str,
     ) {
         let ty = self.ty;
+        // Skip out-of-range bit writes like the kernel's Value::set_bit
+        // no-op (the dynamic path bounds-checks the same way). Unclamped,
+        // the mask shift can panic the generator or emit a literal rustc
+        // rejects.
+        let width = self.flat.signals[sid as usize].width;
+        if offset >= width as u128 || offset >= 128 {
+            writeln!(self.out, "{pad}// idx lhs out of range")
+                .expect("write to String is infallible");
+            return;
+        }
         let bit_mask = 1u128 << offset;
         if nba {
             self.emit_nba_read_old(sid, pad);
@@ -462,5 +499,20 @@ impl Codegen<'_> {
         }
         writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
             .expect("write to String is infallible");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_sel_write;
+
+    #[test]
+    fn clamp_sel_write_mirrors_the_kernel() {
+        assert_eq!(clamp_sel_write(64, 5, 4), Some((5, 4)));
+        assert_eq!(clamp_sel_write(64, 100, 4), None);
+        assert_eq!(clamp_sel_write(64, 64, 1), None);
+        assert_eq!(clamp_sel_write(64, 62, 4), Some((62, 2)));
+        assert_eq!(clamp_sel_write(64, 0, 64), Some((0, 64)));
+        assert_eq!(clamp_sel_write(0, 0, 1), None);
     }
 }
