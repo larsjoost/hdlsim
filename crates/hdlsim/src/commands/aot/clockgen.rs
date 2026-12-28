@@ -209,6 +209,10 @@ impl Codegen<'_> {
                 self.emit_forced_nba(*sid, "        ");
                 continue;
             }
+            if self.pca.has_target(*sid) {
+                self.emit_pca_nba(*sid, "        ");
+                continue;
+            }
             writeln!(
                 self.out,
                 "        if let Some(v) = self.sig_nba[{sid}].take() {{"

@@ -72,6 +72,9 @@ fn check_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     {
         return Err("force/release storage".into());
     }
+    if super::pca::has_any_target(flat, *sid) {
+        return Err("force/release unsupported write".into());
+    }
     if name == "force" {
         if contains_divrem(&args[1]) {
             return Err("force/release faulting expression".into());
