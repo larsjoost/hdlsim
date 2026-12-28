@@ -195,7 +195,13 @@ impl Codegen<'_> {
         let (Some(m), Some(l)) = (self.const_eval(msb), self.const_eval(lsb)) else {
             return;
         };
-        let width = m - l + 1;
+        // Clamp like the kernel's clamp_slice_bounds: a dropped write
+        // emits nothing, anything else collapses onto the in-range bits.
+        let Some((l, width)) =
+            super::lhs::clamp_sel_write(self.sig_total_width(*sid) as u128, m, l)
+        else {
+            return;
+        };
         if width >= 128 {
             return;
         }
@@ -283,7 +289,13 @@ impl Codegen<'_> {
         let Some(l) = self.const_eval(lsb) else {
             return;
         };
-        let width = m - l + 1;
+        // Clamp like the kernel's clamp_slice_bounds: a dropped write
+        // emits nothing, anything else collapses onto the in-range bits
+        // (a reversed range becomes one bit at the clamped msb).
+        let Some((l, width)) = super::lhs::clamp_sel_write(self.sig_total_width(sid) as u128, m, l)
+        else {
+            return;
+        };
         if width >= 128 {
             return;
         }
