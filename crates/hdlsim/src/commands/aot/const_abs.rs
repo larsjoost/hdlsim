@@ -221,11 +221,12 @@ fn mask(width: usize) -> u128 {
     (1u128 << width) - 1
 }
 
-/// True if the expression tree contains an `Abs` unary operator
-/// anywhere. Used by check_caps to reject nested/inexact constant abs.
-pub(super) fn contains_abs(e: &Expr) -> bool {
+/// True if the expression tree contains a node matching `hit` anywhere.
+fn contains_where(e: &Expr, hit: &impl Fn(&Expr) -> bool) -> bool {
+    if hit(e) {
+        return true;
+    }
     match e {
-        Expr::Un { op: UnOp::Abs, .. } => true,
         Expr::Un { e, .. }
         | Expr::Signed(e)
         | Expr::Stream { e, .. }
@@ -234,15 +235,43 @@ pub(super) fn contains_abs(e: &Expr) -> bool {
         | Expr::Prev(e)
         | Expr::ToInt(e)
         | Expr::ToString { e, .. }
-        | Expr::Resize { e, .. } => contains_abs(e),
-        Expr::Bin { l, r, .. } => contains_abs(l) || contains_abs(r),
-        Expr::Cond { c, t, e } => contains_abs(c) || contains_abs(t) || contains_abs(e),
-        Expr::Concat(parts) | Expr::Call { args: parts, .. } => parts.iter().any(contains_abs),
-        Expr::Sel { e, msb, lsb } => contains_abs(e) || contains_abs(msb) || contains_abs(lsb),
-        Expr::Idx { e, i } => contains_abs(e) || contains_abs(i),
-        Expr::Replicate { count, e } => contains_abs(count) || contains_abs(e),
+        | Expr::Resize { e, .. } => contains_where(e, hit),
+        Expr::Bin { l, r, .. } => contains_where(l, hit) || contains_where(r, hit),
+        Expr::Cond { c, t, e } => {
+            contains_where(c, hit) || contains_where(t, hit) || contains_where(e, hit)
+        }
+        Expr::Concat(parts) | Expr::Call { args: parts, .. } => {
+            parts.iter().any(|p| contains_where(p, hit))
+        }
+        Expr::Sel { e, msb, lsb } => {
+            contains_where(e, hit) || contains_where(msb, hit) || contains_where(lsb, hit)
+        }
+        Expr::Idx { e, i } => contains_where(e, hit) || contains_where(i, hit),
+        Expr::Replicate { count, e } => contains_where(count, hit) || contains_where(e, hit),
         _ => false,
     }
+}
+
+/// True if the expression tree contains an `Abs` unary operator
+/// anywhere. Used by check_caps to reject nested/inexact constant abs.
+pub(super) fn contains_abs(e: &Expr) -> bool {
+    contains_where(e, &|e| matches!(e, Expr::Un { op: UnOp::Abs, .. }))
+}
+
+/// True if the expression tree contains a Div/Mod/Rem operator anywhere.
+/// Used by const_eval to route whole trees through the exact folder: the
+/// folder masks at the expression width like the kernel, while const_eval's
+/// own arms read unmasked patterns.
+pub(super) fn contains_divrem(e: &Expr) -> bool {
+    contains_where(e, &|e| {
+        matches!(
+            e,
+            Expr::Bin {
+                op: BinOp::Div | BinOp::Mod | BinOp::Rem,
+                ..
+            }
+        )
+    })
 }
 
 #[cfg(test)]
