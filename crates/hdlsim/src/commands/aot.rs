@@ -118,6 +118,7 @@ fn run_cached(cache: &cache::AotCache, code: &str, top_name: &str) -> anyhow::Re
     let key = cache::cache_key(code, top_name);
     if let Some(bin) = cache.lookup(&key) {
         eprintln!("hdlsim: AOT cache hit → {}", bin.display());
+        log::info!("hdlsim: AOT cache hit, binary: {}", bin.display());
         return run_binary(&bin);
     }
     let dir = std::env::temp_dir().join(format!("hdlsim_aot_{}", std::process::id()));
@@ -130,8 +131,17 @@ fn run_cached(cache: &cache::AotCache, code: &str, top_name: &str) -> anyhow::Re
         code.len(),
         src.display()
     );
+    log::info!(
+        "hdlsim: AOT generated Rust source ({} bytes) written to: {}",
+        code.len(),
+        src.display()
+    );
     compile(&src, &bin)?;
     cache.store(&key, code, &bin);
+    log::info!(
+        "hdlsim: AOT cached Rust source: {}",
+        cache.source_path(&key).display()
+    );
     let result = run_binary(&bin);
     let _ = std::fs::remove_dir_all(&dir);
     result
@@ -146,6 +156,11 @@ fn run_uncached(code: &str) -> anyhow::Result<i32> {
     std::fs::File::create(&src)?.write_all(code.as_bytes())?;
     eprintln!(
         "hdlsim: AOT codegen {} bytes → {}",
+        code.len(),
+        src.display()
+    );
+    log::info!(
+        "hdlsim: AOT generated Rust source ({} bytes) written to: {}",
         code.len(),
         src.display()
     );

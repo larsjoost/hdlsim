@@ -160,6 +160,12 @@ pub(super) struct RunArgs {
     /// Currently supports a subset: 2-state, signals ≤64 bits, no
     /// continuous assigns or functions. Falls back to the interpreter
     /// with a diagnostic for unsupported designs.
+    ///
+    /// The generated Rust source is written to `.hdlsim-cache/aot/<key>.rs`
+    /// (or `--cache-dir`/aot/<key>.rs) for inspection and debugging; the
+    /// compiled binary sits next to it as `<key>.bin`. With `--no-cache`
+    /// both go to a temp dir (`hdlsim_aot_<pid>/sim.rs`) that is deleted
+    /// after the run. The full path is logged at INFO level when written.
     #[arg(long)]
     pub(super) aot: bool,
     /// Source files.

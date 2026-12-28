@@ -45,6 +45,11 @@ impl AotCache {
         bin.is_file().then_some(bin)
     }
 
+    /// Path where the generated Rust source for `key` is (or will be) stored.
+    pub fn source_path(&self, key: &str) -> PathBuf {
+        self.dir.join(format!("{key}.rs"))
+    }
+
     /// Store the generated source and compiled binary under `key`.
     /// Atomic via tmp+rename; failures are silently ignored — the cache is
     /// an optimization, never a correctness requirement.
