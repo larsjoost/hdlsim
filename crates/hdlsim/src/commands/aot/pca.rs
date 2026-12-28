@@ -126,8 +126,10 @@ fn simple_target(flat: &Flat, lhs: &Expr) -> Result<SigId, String> {
 }
 
 fn check_exclusive(flat: &Flat, sid: SigId) -> Result<(), String> {
-    let continuous = flat.assigns.iter().any(|assign| drives(&assign.lhs, sid));
-    if continuous {
+    let partial_continuous = flat.assigns.iter().any(|assign| {
+        drives(&assign.lhs, sid) && !matches!(&assign.lhs, Expr::Sig(s) if *s == sid)
+    });
+    if partial_continuous {
         return Err("procedural continuous assignment target".into());
     }
     let partial = flat.procs.iter().any(|proc| partial_drive(&proc.body, sid));
