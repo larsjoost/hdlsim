@@ -47,8 +47,9 @@ pub(super) fn select_width(flat: &Flat, e: &Expr, msb: &Expr, lsb: &Expr) -> Opt
 
 /// Validate select bounds for the AOT capability check. Dynamic selects
 /// (non-constant msb or lsb) are handled at runtime by hdl_sel/hdl_sel_write
-/// with clamping, so only constant selects need bounds validation here —
-/// the static codegen path does not clamp.
+/// with clamping, so only constant selects need bounds validation here.
+/// Position out-of-range constant selects are not rejected: the static
+/// codegen path clamps them exactly like the kernel's Value::slice.
 pub(super) fn check_sel_bounds(
     flat: &Flat,
     e: &Expr,

@@ -132,6 +132,14 @@ impl Codegen<'_> {
         let inner = self.gen_expr(e);
         match (self.const_eval(msb), self.const_eval(lsb)) {
             (Some(m), Some(l)) => {
+                // Clamp the bounds like the kernel's Value::slice (and the
+                // dynamic hdl_sel helper): m = min(m, w-1), l = min(l, m).
+                // Unclamped, a position out-of-range constant select emits
+                // a shift past the storage word, which rustc rejects.
+                let bits = if ty == "u64" { 64 } else { 128 };
+                let w = self.expr_width(e).min(bits).max(1) as u128;
+                let m = m.min(w - 1);
+                let l = l.min(m);
                 let width = m - l + 1;
                 if width >= 128 {
                     format!("({inner} >> {l})")

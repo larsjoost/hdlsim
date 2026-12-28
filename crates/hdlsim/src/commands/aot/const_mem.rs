@@ -468,9 +468,27 @@ impl Codegen<'_> {
             }
         }
         let inner = self.gen_expr(e);
+        // Bounds-check the bit read: an out-of-range index reads X in the
+        // interpreter, which the 2-state model maps to 0. Unchecked, a
+        // constant shift past the storage word does not compile (rustc
+        // rejects `>> 100` on u64) and a dynamic one wraps the shift amount
+        // and reads garbage bits.
+        let bits = if ty == "u64" { 64 } else { 128 };
+        let width = self.expr_width(e).min(bits);
         match self.const_eval(i) {
-            Some(idx) => format!("(({inner} >> {idx}) & 1{ty})"),
-            None => format!("(({inner} >> {}) & 1{ty})", self.gen_expr(i)),
+            Some(idx) => {
+                if idx >= width as u128 {
+                    format!("0{ty}")
+                } else {
+                    format!("(({inner} >> {idx}) & 1{ty})")
+                }
+            }
+            None => {
+                let idx_code = self.gen_expr(i);
+                format!(
+                    "(if ({idx_code}) < {width}{ty} {{ (({inner} >> ({idx_code})) & 1{ty}) }} else {{ 0{ty} }})"
+                )
+            }
         }
     }
 
