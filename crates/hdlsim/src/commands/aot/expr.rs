@@ -6,52 +6,7 @@ use hdl_ir::internal_names::{FUNC_CONST_IDX, FUNC_NOW};
 use hdl_ir::value::BinOp;
 use hdl_ir::Expr;
 
-pub(super) fn const_eval(e: &Expr) -> Option<u128> {
-    // Trees containing pow or div/mod/rem route wholly through the exact
-    // folder: it masks at the expression width like the kernel, while the
-    // arms below read unmasked patterns (and cannot evaluate div at all).
-    if super::const_pow::contains(e) || super::const_abs::contains_divrem(e) {
-        return super::const_abs::eval(e).map(|operand| operand.masked_value());
-    }
-    match e {
-        Expr::Lit(v) => Some(super::codegen::value_to_u128(v)),
-        Expr::Un { op, e } => {
-            if *op == hdl_ir::value::UnOp::Abs {
-                return super::const_abs::fold(e);
-            }
-            let val = const_eval(e)?;
-            match op {
-                hdl_ir::value::UnOp::BNot => Some(!val),
-                hdl_ir::value::UnOp::Neg => Some(val.wrapping_neg()),
-                hdl_ir::value::UnOp::Not => Some(u128::from(val == 0)),
-                _ => Some(val),
-            }
-        }
-        Expr::Bin { op, l, r } => {
-            if *op == BinOp::Pow {
-                return super::const_pow::fold(l, r);
-            }
-            let lv = const_eval(l)?;
-            let rv = const_eval(r)?;
-            match op {
-                BinOp::Add => Some(lv.wrapping_add(rv)),
-                BinOp::Sub => Some(lv.wrapping_sub(rv)),
-                BinOp::Mul => Some(lv.wrapping_mul(rv)),
-                BinOp::BAnd => Some(lv & rv),
-                BinOp::BOr => Some(lv | rv),
-                BinOp::BXor => Some(lv ^ rv),
-                BinOp::Eq | BinOp::EqStrict => Some(u128::from(lv == rv)),
-                BinOp::Ne | BinOp::NeStrict => Some(u128::from(lv != rv)),
-                BinOp::Lt => Some(u128::from(lv < rv)),
-                BinOp::Le => Some(u128::from(lv <= rv)),
-                BinOp::Gt => Some(u128::from(lv > rv)),
-                BinOp::Ge => Some(u128::from(lv >= rv)),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
+pub(super) use super::const_abs::const_eval;
 
 pub(super) fn is_current_time_call(name: &str, args: &[Expr]) -> bool {
     args.is_empty() && (name == FUNC_NOW || name == "time" || name == "realtime")
