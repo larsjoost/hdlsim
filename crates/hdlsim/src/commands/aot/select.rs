@@ -19,6 +19,11 @@ pub(super) fn select_width(flat: &Flat, e: &Expr, msb: &Expr, lsb: &Expr) -> Opt
             }
             _ => expr_width(flat, e),
         },
+        // A wide signal's own expr width reads 1 (it fits no single word),
+        // but a part-select of it has a real, representable width.
+        Expr::Sig(sid) if super::wide::is_wide(flat, *sid) => {
+            flat.signals[*sid as usize].width.max(1)
+        }
         Expr::Call { name, args, .. }
             if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 =>
         {
