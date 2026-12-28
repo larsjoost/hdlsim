@@ -11,7 +11,7 @@
 use super::lookup::{display_name, find_callee};
 use super::reject;
 use hdl_ir::elab::{Flat, FlatFunc};
-use hdl_ir::{Expr, ShapeBind, Stmt};
+use hdl_ir::{Expr, ShapeBind, SigId, Stmt};
 pub(super) fn supported_body(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &FlatFunc) -> bool {
     // Definitely-written tracking at bit granularity: one mask per slot
     // (slots are ≤128 bits — `slots_ok`). A whole-slot write sets every
@@ -407,6 +407,26 @@ fn bounded_read_ok(
     }
 }
 
+/// A slot attribute ('length/'low/'high) on a frame slot resolves
+/// statically from the slot table: flat frame slots are 0-based, so 'low
+/// is 0, 'length is the slot width, 'high is width-1. These are
+/// compile-time constants that read no slot bits. A slot outside the
+/// frame is a package/enclosing-object read — rejected like any other
+/// out-of-frame read.
+fn sig_attr_ok(sig: SigId, attr: &str, f: &FlatFunc) -> bool {
+    let idx = sig as usize;
+    if idx >= f.slots.len() {
+        reject::note_detail(
+            display_name(&f.name),
+            format!(
+                "read of out-of-frame slot {idx} attribute '{attr} (package/enclosing-object read — outside the AOT function frame)"
+            ),
+        );
+        return false;
+    }
+    matches!(attr, "length" | "low" | "high")
+}
+
 /// Check that an expression only reads written slots and proven leaf calls.
 fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[u128]) -> bool {
     if !super::wide::expr_ok(flat, expr, f) {
@@ -417,25 +437,7 @@ fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[u
         // path — `gen_operand_f64` decodes them, `try_gen_expr_real`
         // encodes them at the assignment.
         Expr::Lit(_) | Expr::Real(_) => true,
-        // A slot attribute ('length/'low/'high) on a frame slot resolves
-        // statically from the slot table: flat frame slots are 0-based, so
-        // 'low is 0, 'length is the slot width, 'high is width-1. These
-        // are compile-time constants that read no slot bits. A slot outside
-        // the frame is a package/enclosing-object read — rejected like any
-        // other out-of-frame read.
-        Expr::SigAttr { sig, attr } => {
-            let idx = *sig as usize;
-            if idx >= f.slots.len() {
-                reject::note_detail(
-                    display_name(&f.name),
-                    format!(
-                        "read of out-of-frame slot {idx} attribute '{attr} (package/enclosing-object read — outside the AOT function frame)"
-                    ),
-                );
-                return false;
-            }
-            matches!(*attr, "length" | "low" | "high")
-        }
+        Expr::SigAttr { sig, attr } => sig_attr_ok(*sig, attr, f),
         Expr::Sig(_) | Expr::Sel { .. } | Expr::Idx { .. } => {
             bounded_read_ok(flat, expr, f, written)
         }
