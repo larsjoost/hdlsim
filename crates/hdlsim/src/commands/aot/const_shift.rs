@@ -118,3 +118,5 @@ fn mask(width: usize) -> u128 {
     (1u128 << width) - 1
 }
 
+#[cfg(test)]
+mod tests;
