@@ -178,16 +178,6 @@ fn inexact_constant_exponentiation_uses_interpreter_fallback() {
 }
 
 #[test]
-fn rejected_signed_constant_forms_use_interpreter_fallback() {
-    check_fallback(
-        "pow_constant_signed_sub_fallback.v",
-        "pow_constant_signed_sub_fallback",
-        "PASS pow constant signed sub fallback",
-        "non-constant index/count",
-    );
-}
-
-#[test]
 fn negative_signed_exponent_uses_interpreter_fallback() {
     check_fallback(
         "pow_constant_signed_neg_exponent_fallback.v",

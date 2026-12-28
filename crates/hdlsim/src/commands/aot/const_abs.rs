@@ -274,11 +274,6 @@ pub(super) fn contains_divrem(e: &Expr) -> bool {
     })
 }
 
-/// True if the expression tree contains a `Signed` wrapper anywhere.
-pub(super) fn contains_signed(e: &Expr) -> bool {
-    contains_where(e, &|e| matches!(e, Expr::Signed(_)))
-}
-
 /// True if the expression tree contains an operator the exact folder
 /// evaluates (arithmetic, bitwise, pow, and the folder's unary ops).
 pub(super) fn contains_arith(e: &Expr) -> bool {
@@ -317,6 +312,7 @@ pub(super) fn contains_arith(e: &Expr) -> bool {
 pub(super) fn width_upper_bound(e: &Expr) -> usize {
     match e {
         Expr::Lit(v) if v.is_known() && !v.real => v.width(),
+        Expr::Signed(e) => width_upper_bound(e),
         Expr::Un {
             op: UnOp::Neg | UnOp::Pos | UnOp::BNot | UnOp::Abs,
             e,
@@ -349,6 +345,7 @@ pub(super) fn width_upper_bound(e: &Expr) -> usize {
 /// True if the expression tree contains a node outside the exact folder's
 /// support (compares, shifts, selects, calls, real literals, ...). Trees
 /// with such nodes keep const_eval's own arms; pure folder-supported trees
+/// (literals, `Signed` wrappers, and the folder's unary/binary operators)
 /// let the folder be authoritative, including its rejections (mixed-width
 /// bitwise X-extension, wide forms, zero divisors) that the two-state own
 /// arms would get wrong.
@@ -377,22 +374,20 @@ pub(super) fn contains_nonfolder(e: &Expr) -> bool {
                     | BinOp::BXor,
                 ..
             }
-        )
+        ) && !matches!(e, Expr::Signed(_))
     })
 }
 
 pub(super) fn const_eval(e: &Expr) -> Option<u128> {
-    // Pure unsigned arithmetic trees within the folder's 64-bit cap let the
-    // exact folder be authoritative: it masks at the expression width like
-    // the kernel, and its rejections (mixed-width bitwise X-extension, zero
-    // divisors) are cases the two-state arms below would get wrong. Wider
-    // trees (e.g. VHDL integer Mul widening past 64 bits), signed trees, and
-    // trees with non-folder nodes keep the routes and arms below.
-    if !contains_signed(e)
-        && contains_arith(e)
-        && !contains_nonfolder(e)
-        && width_upper_bound(e) <= 64
-    {
+    // Arithmetic trees within the folder's 64-bit cap let the exact folder
+    // be authoritative: it masks at the expression width like the kernel and
+    // mirrors the kernel's signedness model (`Signed` wrappers, per-operand
+    // extension, `ls && rs` result flags), and its rejections (mixed-width
+    // bitwise X-extension, zero divisors, wide forms) are cases the
+    // two-state arms below would get wrong. Wider trees (e.g. VHDL integer
+    // Mul widening past 64 bits) and trees with non-folder nodes keep the
+    // routes and arms below.
+    if contains_arith(e) && !contains_nonfolder(e) && width_upper_bound(e) <= 64 {
         return eval(e).map(|operand| operand.masked_value());
     }
     // Trees containing pow or div/mod/rem route wholly through the exact
