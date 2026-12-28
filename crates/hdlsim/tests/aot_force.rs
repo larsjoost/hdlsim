@@ -9,6 +9,9 @@ const PASS_CASES: &[(&str, &str)] = &[
     ("clock.v", "PASS force clock"),
     ("cross.v", "PASS force cross"),
     ("continuous_fallback.v", "PASS force continuous fallback"),
+    ("net_release.v", "PASS force net release"),
+    ("net_release_driver.v", "PASS force net release driver"),
+    ("net_double_force.v", "PASS force net double"),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str)] = &[
@@ -31,6 +34,11 @@ const FALLBACK_CASES: &[(&str, &str, &str)] = &[
         "pca_fallback.v",
         "PASS force pca fallback",
         "force/release unsupported write",
+    ),
+    (
+        "cont_partial_fallback.v",
+        "PASS force cont partial fallback",
+        "force/release partial write",
     ),
 ];
 
