@@ -1,11 +1,18 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-const AOT_CASES: &[(&str, &str, &str)] = &[(
-    "replicate_good_count.v",
-    "replicate_good_count",
-    "PASS replicate good count",
-)];
+const AOT_CASES: &[(&str, &str, &str)] = &[
+    (
+        "replicate_good_count.v",
+        "replicate_good_count",
+        "PASS replicate good count",
+    ),
+    (
+        "replicate_divrem_count.v",
+        "replicate_divrem_count",
+        "PASS replicate divrem count",
+    ),
+];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -98,12 +105,6 @@ fn non_emittable_replicate_counts_use_interpreter_fallback() {
         "replicate_zero_count",
         "PASS replicate zero count",
         "zero replicate count",
-    );
-    check_fallback(
-        "replicate_inexact_count.v",
-        "replicate_inexact_count",
-        "PASS replicate inexact count",
-        "inexact replicate count",
     );
     check_fallback(
         "replicate_overflow_count.v",

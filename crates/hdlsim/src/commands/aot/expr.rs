@@ -7,7 +7,10 @@ use hdl_ir::value::BinOp;
 use hdl_ir::Expr;
 
 pub(super) fn const_eval(e: &Expr) -> Option<u128> {
-    if super::const_pow::contains(e) {
+    // Trees containing pow or div/mod/rem route wholly through the exact
+    // folder: it masks at the expression width like the kernel, while the
+    // arms below read unmasked patterns (and cannot evaluate div at all).
+    if super::const_pow::contains(e) || super::const_abs::contains_divrem(e) {
         return super::const_abs::eval(e).map(|operand| operand.masked_value());
     }
     match e {
