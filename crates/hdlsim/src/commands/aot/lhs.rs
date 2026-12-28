@@ -33,38 +33,40 @@ pub fn lhs_sig_ids(e: &Expr, out: &mut Vec<u32>) {
 }
 
 /// Clamp a constant select write like the kernel's `clamp_slice_bounds`:
-/// a write entirely beyond the signal's width is dropped (`None`), a
-/// partially out-of-range one is clamped onto the top bit and keeps the
-/// rhs low bits. Unclamped, the emitted mask shift can panic the
-/// generator or produce a literal rustc rejects.
-fn clamp_sel_write(sig_w: u128, offset: u128, width: u128) -> Option<(u128, u128)> {
-    if offset >= sig_w {
+/// a write with ordered bounds entirely beyond the signal's width is
+/// dropped (`None`); anything else is clamped onto the in-range bits and
+/// keeps the rhs low bits — a reversed range collapses to a single bit at
+/// the clamped msb, which the kernel also never drops. Unclamped, the
+/// emitted mask shift can panic the generator, index past the wide
+/// storage, or produce a literal rustc rejects.
+pub(super) fn clamp_sel_write(sig_w: u128, msb: u128, lsb: u128) -> Option<(u128, u128)> {
+    if msb >= lsb && lsb >= sig_w {
         return None;
     }
-    let abs_msb = offset
-        .saturating_add(width)
-        .saturating_sub(1)
-        .min(sig_w - 1);
-    let offset = offset.min(abs_msb);
-    Some((offset, abs_msb - offset + 1))
+    let msb = msb.min(sig_w.saturating_sub(1));
+    let lsb = lsb.min(msb);
+    Some((lsb, msb - lsb + 1))
 }
 
 impl Codegen<'_> {
-    /// Find the base signal ID and bit offset for an LHS expression.
-    /// Returns (sig_id, lsb_offset, width) for Sel/Idx, or the signal for Sig.
+    /// Find the base signal ID and absolute select bounds for an LHS
+    /// expression. Returns (sig_id, abs_msb, abs_lsb) for Sel/Idx (both
+    /// equal to the index for Idx), or the signal for Sig. Bounds compose
+    /// additively on the inner lsb; the caller clamps them with
+    /// clamp_sel_write, so reversed ranges cannot underflow here.
     pub fn lhs_base_sig(&self, e: &Expr) -> Option<(u32, u128, u128)> {
         match e {
             Expr::Sig(sid) => Some((*sid, 0, 0)),
             Expr::Sel { e, msb, lsb } => {
-                let (sid, base_off, _) = self.lhs_base_sig(e)?;
+                let (sid, _, base_lsb) = self.lhs_base_sig(e)?;
                 let l = self.const_eval(lsb)?;
                 let m = self.const_eval(msb)?;
-                Some((sid, base_off + l, m - l + 1))
+                Some((sid, base_lsb + m, base_lsb + l))
             }
             Expr::Idx { e, i } => {
-                let (sid, base_off, _) = self.lhs_base_sig(e)?;
+                let (sid, _, base_lsb) = self.lhs_base_sig(e)?;
                 let idx = self.const_eval(i)?;
-                Some((sid, base_off + idx, 1))
+                Some((sid, base_lsb + idx, base_lsb + idx))
             }
             _ => None,
         }
@@ -107,7 +109,12 @@ impl Codegen<'_> {
         let (Some(m), Some(l)) = (self.const_eval(msb), self.const_eval(lsb)) else {
             return false;
         };
-        let width = m - l + 1;
+        let sig_w = self.sig_total_width(sid) as u128;
+        // Clamp like the kernel's clamp_slice_bounds: a dropped write
+        // emits nothing, anything else collapses onto the in-range bits.
+        let Some((l, width)) = clamp_sel_write(sig_w, m, l) else {
+            return true;
+        };
         writeln!(
             self.out,
             "{pad}self.wide_write({widx}, {l}, {width}, {rhs_code});"
@@ -138,7 +145,7 @@ impl Codegen<'_> {
                 return;
             }
         }
-        let Some((sid, offset, width)) = self.lhs_base_sig(&Expr::Sel {
+        let Some((sid, abs_msb, abs_lsb)) = self.lhs_base_sig(&Expr::Sel {
             e: Box::new(e.clone()),
             msb: Box::new(msb.clone()),
             lsb: Box::new(lsb.clone()),
@@ -151,7 +158,7 @@ impl Codegen<'_> {
         // clamp_sel_write): drop writes entirely beyond the signal, clamp
         // partially out-of-range ones onto the top bit.
         let Some((offset, width)) =
-            clamp_sel_write(self.sig_total_width(sid) as u128, offset, width)
+            clamp_sel_write(self.sig_total_width(sid) as u128, abs_msb, abs_lsb)
         else {
             writeln!(self.out, "{pad}// sel lhs out of range")
                 .expect("write to String is infallible");
@@ -508,11 +515,18 @@ mod tests {
 
     #[test]
     fn clamp_sel_write_mirrors_the_kernel() {
-        assert_eq!(clamp_sel_write(64, 5, 4), Some((5, 4)));
-        assert_eq!(clamp_sel_write(64, 100, 4), None);
-        assert_eq!(clamp_sel_write(64, 64, 1), None);
-        assert_eq!(clamp_sel_write(64, 62, 4), Some((62, 2)));
-        assert_eq!(clamp_sel_write(64, 0, 64), Some((0, 64)));
-        assert_eq!(clamp_sel_write(0, 0, 1), None);
+        // (sig_w, msb, lsb) -> (offset, width), like clamp_slice_bounds
+        assert_eq!(clamp_sel_write(64, 8, 5), Some((5, 4)));
+        assert_eq!(clamp_sel_write(64, 103, 100), None);
+        assert_eq!(clamp_sel_write(64, 64, 64), None);
+        assert_eq!(clamp_sel_write(64, 65, 62), Some((62, 2)));
+        assert_eq!(clamp_sel_write(64, 63, 0), Some((0, 64)));
+        assert_eq!(clamp_sel_write(0, 0, 0), None);
+        // reversed ranges collapse to one bit at the clamped msb and are
+        // never dropped, exactly like the kernel
+        assert_eq!(clamp_sel_write(64, 0, 3), Some((0, 1)));
+        assert_eq!(clamp_sel_write(64, 0, 100), Some((0, 1)));
+        assert_eq!(clamp_sel_write(4, 7, 4), None);
+        assert_eq!(clamp_sel_write(4, 3, 0), Some((0, 4)));
     }
 }
