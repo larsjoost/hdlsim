@@ -50,6 +50,21 @@ fn vector_bound(flat: &Flat, sig: SigId, attr: &str) -> Result<usize, String> {
 
 impl Codegen<'_> {
     pub(super) fn gen_sig_attr(&self, sig: SigId, attr: &str) -> String {
+        // In function-body context the attribute reads a frame slot, not
+        // a flat signal: flat frame slots are 0-based, so 'low is 0,
+        // 'length is the slot width, 'high is width-1 — all compile-time
+        // constants from the slot table.
+        if let Some(widths) = &self.func_slot_widths {
+            let idx = sig as usize;
+            let width = widths.get(idx).copied().unwrap_or(0);
+            let value = match attr {
+                "length" => width,
+                "low" => 0,
+                "high" => width.saturating_sub(1),
+                _ => unreachable!("slot attribute rejected by check_caps: {attr}"),
+            };
+            return format!("{value}{}", self.ty);
+        }
         match vector_attr(self.flat, sig, attr) {
             Ok(value) => format!("{value}{}", self.ty),
             Err(reason) => unreachable!("signal attribute rejected by check_caps: {reason}"),

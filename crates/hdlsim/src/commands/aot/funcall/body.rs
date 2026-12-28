@@ -417,6 +417,25 @@ fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[u
         // path — `gen_operand_f64` decodes them, `try_gen_expr_real`
         // encodes them at the assignment.
         Expr::Lit(_) | Expr::Real(_) => true,
+        // A slot attribute ('length/'low/'high) on a frame slot resolves
+        // statically from the slot table: flat frame slots are 0-based, so
+        // 'low is 0, 'length is the slot width, 'high is width-1. These
+        // are compile-time constants that read no slot bits. A slot outside
+        // the frame is a package/enclosing-object read — rejected like any
+        // other out-of-frame read.
+        Expr::SigAttr { sig, attr } => {
+            let idx = *sig as usize;
+            if idx >= f.slots.len() {
+                reject::note_detail(
+                    display_name(&f.name),
+                    format!(
+                        "read of out-of-frame slot {idx} attribute '{attr} (package/enclosing-object read — outside the AOT function frame)"
+                    ),
+                );
+                return false;
+            }
+            matches!(*attr, "length" | "low" | "high")
+        }
         Expr::Sig(_) | Expr::Sel { .. } | Expr::Idx { .. } => {
             bounded_read_ok(flat, expr, f, written)
         }

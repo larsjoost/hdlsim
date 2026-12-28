@@ -50,6 +50,11 @@ thread_local! {
     static SPAN: RefCell<Option<Span>> = const { RefCell::new(None) };
     /// 0 unknown, 1 supported, 2 rejected, 3 check in progress.
     static MEMO: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// Stack of function indices currently being checked, innermost last.
+    static CALL_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    /// Cycle member sets recorded when a re-entry is detected: each entry
+    /// is the call-stack slice from the re-entered function to the top.
+    static CYCLE_MEMBERS: RefCell<Vec<Vec<usize>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Record what was unsupported and in whose body. The deepest site notes
@@ -135,11 +140,29 @@ pub(in super::super) fn reset() {
     CAUSE.with(|c| *c.borrow_mut() = None);
     SPAN.with(|s| *s.borrow_mut() = None);
     MEMO.with(|m| m.borrow_mut().clear());
+    CALL_STACK.with(|s| s.borrow_mut().clear());
+    CYCLE_MEMBERS.with(|c| c.borrow_mut().clear());
+}
+
+/// Push a function index onto the check call stack.
+pub(super) fn push_stack(index: usize) {
+    CALL_STACK.with(|s| s.borrow_mut().push(index));
+}
+
+/// Pop the top function index from the check call stack.
+pub(super) fn pop_stack() {
+    CALL_STACK.with(|s| {
+        s.borrow_mut().pop();
+    });
 }
 
 /// Memoized capability check: one result per function index per pass. A
-/// re-entry while a check is in progress is a recursion cycle — rejected,
-/// since the subset cannot compile recursive calls.
+/// re-entry while a check is in progress is a static call-graph cycle.
+/// Rust item-level recursion is fine — the generated methods may call
+/// each other cyclically — so the re-entry is admitted provisionally and
+/// the cycle members are recorded. When any member's own check later
+/// rejects, every member of every cycle containing it is rejected too,
+/// so a cycle stands or falls as a unit.
 pub(super) fn memo(index: usize, compute: impl FnOnce() -> bool) -> bool {
     let cached = MEMO.with(|m| {
         let mut m = m.borrow_mut();
@@ -150,11 +173,45 @@ pub(super) fn memo(index: usize, compute: impl FnOnce() -> bool) -> bool {
     });
     match cached {
         1 => return true,
-        2 | 3 => return false,
+        2 => return false,
+        3 => {
+            // Re-entry: a static call-graph cycle. Record the members
+            // (the call-stack slice from this function to the top) and
+            // admit the edge provisionally; the group verdict is
+            // reconciled when each member's own check completes.
+            CALL_STACK.with(|s| {
+                let stack = s.borrow();
+                if let Some(pos) = stack.iter().position(|&i| i == index) {
+                    let members: Vec<usize> = stack[pos..].to_vec();
+                    CYCLE_MEMBERS.with(|c| c.borrow_mut().push(members));
+                }
+            });
+            return true;
+        }
         _ => {}
     }
     MEMO.with(|m| m.borrow_mut()[index] = 3);
     let supported = compute();
+    if !supported {
+        // A rejected function drags every recorded cycle containing it
+        // down: mark all members rejected so no cycle member keeps a
+        // provisional acceptance after the group has failed.
+        CYCLE_MEMBERS.with(|c| {
+            let cycles = c.borrow();
+            for members in cycles.iter() {
+                if members.contains(&index) {
+                    MEMO.with(|m| {
+                        let mut m = m.borrow_mut();
+                        for &member in members {
+                            if m.len() > member {
+                                m[member] = 2;
+                            }
+                        }
+                    });
+                }
+            }
+        });
+    }
     MEMO.with(|m| {
         let mut m = m.borrow_mut();
         if m.len() > index {

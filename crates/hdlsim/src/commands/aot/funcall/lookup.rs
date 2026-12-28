@@ -311,10 +311,12 @@ fn callee_supported(flat: &Flat, index: usize, caller: usize) -> bool {
     if index < caller {
         supported_function(flat, index)
     } else {
-        // A forward call resolves through the same full check: the body
-        // walk's context is the callee's own frame, so earlier calls
-        // verify fully and later ones bottom out on the memo's
-        // in-progress marker (a recursion cycle is outside the subset).
+        // A forward call resolves through the same full check. A mutual
+        // cycle (index != caller) bottoms out on the memo's in-progress
+        // marker, which admits the back edge provisionally and reconciles
+        // the cycle members as a unit — Rust item-level recursion between
+        // distinct functions is fine. Direct self-recursion (index ==
+        // caller) stays outside the subset.
         index != caller && supported_function(flat, index)
     }
 }

@@ -36,8 +36,10 @@ pub(in super::super) fn supported_function(flat: &Flat, index: usize) -> bool {
         let Some(f) = flat.functions.get(index) else {
             return false;
         };
+        reject::push_stack(index);
         let sig = supported_signature(f);
         let body = sig && supported_body(Some((flat, index)), &f.body, f);
+        reject::pop_stack();
         if !(sig && body) {
             // The deepest reject site notes first; this fallback names
             // the function only when nothing deeper did (e.g. a body

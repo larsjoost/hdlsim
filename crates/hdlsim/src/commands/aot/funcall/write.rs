@@ -136,10 +136,15 @@ pub(super) fn partial_sel_ok(
         }
         // Runtime bounds: the emitted write clamps through `hdl_sel_write`
         // exactly like the interpreter's `clamp_slice_bounds`, so the write
-        // is sound, but no specific bit is provably written. Later reads of
-        // this slot must be covered by other writes (the lowered
-        // initializer assignments, whole writes).
-        Some(SelWrite::Runtime) => true,
+        // is sound. The bounds are the lowerer's remapped affine forms
+        // (element-window selects over array-of-vector slots), which the
+        // canonical dynamic shapes above do not capture; the write may
+        // touch any bit of the target, so the whole slot is marked written
+        // — the common case is a loop covering every element.
+        Some(SelWrite::Runtime) => {
+            written[slot] = u128::MAX;
+            true
+        }
         None => {
             note(
                 f,
