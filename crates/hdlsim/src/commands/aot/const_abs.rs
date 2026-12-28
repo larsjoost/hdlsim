@@ -64,6 +64,32 @@ fn eval_un(op: UnOp, e: &Expr) -> Option<Operand> {
             ..operand
         }),
         UnOp::Abs => abs(operand, false),
+        // Reductions produce 1 bit, folding with the operator's identity
+        // like the kernel's `reduce` (AND seed 1, OR/XOR seed 0, inverted
+        // for the negated forms); the signed flag passes through the
+        // operand like every kernel unary op (type_flags.rs), so a signed
+        // reduction result sign-extends inside a signed parent.
+        UnOp::RedAnd
+        | UnOp::RedNand
+        | UnOp::RedOr
+        | UnOp::RedNor
+        | UnOp::RedXor
+        | UnOp::RedXnor => {
+            let value = operand.masked_value();
+            let bit = match op {
+                UnOp::RedAnd => value == mask,
+                UnOp::RedNand => value != mask,
+                UnOp::RedOr => value != 0,
+                UnOp::RedNor => value == 0,
+                UnOp::RedXor => value.count_ones() % 2 == 1,
+                _ => value.count_ones() % 2 == 0,
+            };
+            Some(Operand {
+                value: u128::from(bit),
+                width: 1,
+                signed: operand.signed,
+            })
+        }
         _ => None,
     }
 }
@@ -326,8 +352,8 @@ pub(super) fn contains_divrem(e: &Expr) -> bool {
 }
 
 /// True if the expression tree contains an operator the exact folder
-/// evaluates (arithmetic, bitwise, compares, pow, and the folder's unary
-/// ops).
+/// evaluates (arithmetic, bitwise, compares, reductions, pow, and the
+/// folder's unary ops).
 pub(super) fn contains_arith(e: &Expr) -> bool {
     contains_where(e, &|e| {
         matches!(
@@ -356,7 +382,16 @@ pub(super) fn contains_arith(e: &Expr) -> bool {
         ) || matches!(
             e,
             Expr::Un {
-                op: UnOp::Neg | UnOp::Pos | UnOp::BNot | UnOp::Abs,
+                op: UnOp::Neg
+                    | UnOp::Pos
+                    | UnOp::BNot
+                    | UnOp::Abs
+                    | UnOp::RedAnd
+                    | UnOp::RedNand
+                    | UnOp::RedOr
+                    | UnOp::RedNor
+                    | UnOp::RedXor
+                    | UnOp::RedXnor,
                 ..
             }
         )
@@ -364,8 +399,8 @@ pub(super) fn contains_arith(e: &Expr) -> bool {
 }
 
 /// Upper bound of the exact folder's result width for a tree, mirroring the
-/// folder's own width rules (Mul widens to L+R+1, compares produce 1 bit,
-/// everything else takes the wider operand). Anything outside the folder's
+/// folder's own width rules (Mul widens to L+R+1, compares and reductions
+/// produce 1 bit, everything else takes the wider operand). Anything outside the folder's
 /// node set yields `usize::MAX` so callers conservatively keep their
 /// previous behavior. Used to keep trees wider than the folder's 64-bit cap
 /// on their previous const_eval path (e.g. VHDL integer Mul widening past
@@ -403,6 +438,11 @@ pub(super) fn width_upper_bound(e: &Expr) -> usize {
             l,
             r,
         } => width_upper_bound(l).max(width_upper_bound(r)),
+        Expr::Un {
+            op:
+                UnOp::RedAnd | UnOp::RedNand | UnOp::RedOr | UnOp::RedNor | UnOp::RedXor | UnOp::RedXnor,
+            ..
+        } => 1,
         Expr::Bin {
             op:
                 BinOp::Eq
@@ -420,7 +460,7 @@ pub(super) fn width_upper_bound(e: &Expr) -> usize {
 }
 
 /// True if the expression tree contains a node outside the exact folder's
-/// support (shifts, reductions, selects, calls, real literals, ...). Trees
+/// support (shifts, logical not, selects, calls, real literals, ...). Trees
 /// with such nodes keep const_eval's own arms; pure folder-supported trees
 /// (literals, `Signed` wrappers, and the folder's unary/binary operators)
 /// let the folder be authoritative, including its rejections (mixed-width
@@ -433,7 +473,16 @@ pub(super) fn contains_nonfolder(e: &Expr) -> bool {
         ) && !matches!(
             e,
             Expr::Un {
-                op: UnOp::Neg | UnOp::Pos | UnOp::BNot | UnOp::Abs,
+                op: UnOp::Neg
+                    | UnOp::Pos
+                    | UnOp::BNot
+                    | UnOp::Abs
+                    | UnOp::RedAnd
+                    | UnOp::RedNand
+                    | UnOp::RedOr
+                    | UnOp::RedNor
+                    | UnOp::RedXor
+                    | UnOp::RedXnor,
                 ..
             }
         ) && !matches!(
