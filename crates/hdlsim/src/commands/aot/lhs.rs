@@ -502,3 +502,17 @@ impl Codegen<'_> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::clamp_sel_write;
+
+    #[test]
+    fn clamp_sel_write_mirrors_the_kernel() {
+        assert_eq!(clamp_sel_write(64, 5, 4), Some((5, 4)));
+        assert_eq!(clamp_sel_write(64, 100, 4), None);
+        assert_eq!(clamp_sel_write(64, 64, 1), None);
+        assert_eq!(clamp_sel_write(64, 62, 4), Some((62, 2)));
+        assert_eq!(clamp_sel_write(64, 0, 64), Some((0, 64)));
+        assert_eq!(clamp_sel_write(0, 0, 1), None);
+    }
+}
