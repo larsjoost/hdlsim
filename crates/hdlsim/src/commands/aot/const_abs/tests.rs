@@ -582,7 +582,7 @@ fn nested_inexact_abs_remains_rejected() {
 }
 
 #[test]
-fn const_eval_folds_compare_trees_and_rejects_inexact_ones() {
+fn const_eval_folds_compare_and_reduction_trees() {
     let ce = |e: &Expr| super::super::expr::const_eval(e);
     let lt = bin(BinOp::Lt, bin(BinOp::Add, lit(4, 15), lit(4, 2)), lit(4, 3));
     let slt = bin(BinOp::Lt, signed(lit(4, 0xf)), signed(lit(4, 1)));
@@ -591,7 +591,7 @@ fn const_eval_folds_compare_trees_and_rejects_inexact_ones() {
     assert_eq!(ce(&slt), Some(1));
     assert_eq!(ce(&bin(BinOp::Add, slt, lit(4, 0))), Some(15));
     assert_eq!(ce(&bin(BinOp::Eq, lit(4, 0xf), lit(8, 0x0f))), Some(1));
-    assert_eq!(ce(&un(UnOp::RedAnd, lit(4, 0xa))), None);
-    assert_eq!(ce(&bin(BinOp::Add, red, lit(4, 15))), None);
+    assert_eq!(ce(&un(UnOp::RedAnd, lit(4, 0xa))), Some(0));
+    assert_eq!(ce(&bin(BinOp::Add, red, lit(4, 15))), Some(0));
     assert_eq!(ce(&bin(BinOp::Lt, lit(65, 1), lit(65, 2))), None);
 }
