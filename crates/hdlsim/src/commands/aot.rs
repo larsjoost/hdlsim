@@ -26,6 +26,7 @@ mod codegen;
 mod const_abs;
 mod const_mem;
 mod const_pow;
+mod const_shift;
 mod control;
 mod delayed;
 mod display;

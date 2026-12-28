@@ -103,6 +103,9 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     if is_compare(op) {
         return eval_compare(op, left, right);
     }
+    if super::const_shift::is_shift(op) {
+        return super::const_shift::eval_shift(op, left, right);
+    }
     if matches!(op, BinOp::BAnd | BinOp::BOr | BinOp::BXor) && left.width != right.width {
         return None;
     }
@@ -351,56 +354,55 @@ pub(super) fn contains_divrem(e: &Expr) -> bool {
     })
 }
 
+/// True for the binary operators the exact folder evaluates.
+fn is_folder_bin(op: BinOp) -> bool {
+    matches!(
+        op,
+        BinOp::Add
+            | BinOp::Sub
+            | BinOp::Mul
+            | BinOp::Div
+            | BinOp::Mod
+            | BinOp::Rem
+            | BinOp::Pow
+            | BinOp::BAnd
+            | BinOp::BOr
+            | BinOp::BXor
+    ) || is_compare(op)
+        || super::const_shift::is_shift(op)
+}
+
+/// True for the unary operators the exact folder evaluates.
+fn is_folder_un(op: UnOp) -> bool {
+    matches!(
+        op,
+        UnOp::Neg
+            | UnOp::Pos
+            | UnOp::BNot
+            | UnOp::Abs
+            | UnOp::RedAnd
+            | UnOp::RedNand
+            | UnOp::RedOr
+            | UnOp::RedNor
+            | UnOp::RedXor
+            | UnOp::RedXnor
+    )
+}
+
 /// True if the expression tree contains an operator the exact folder
-/// evaluates (arithmetic, bitwise, compares, reductions, pow, and the
-/// folder's unary ops).
+/// evaluates (arithmetic, bitwise, compares, shifts, reductions, pow, and
+/// the folder's unary ops).
 pub(super) fn contains_arith(e: &Expr) -> bool {
     contains_where(e, &|e| {
-        matches!(
-            e,
-            Expr::Bin {
-                op: BinOp::Add
-                    | BinOp::Sub
-                    | BinOp::Mul
-                    | BinOp::Div
-                    | BinOp::Mod
-                    | BinOp::Rem
-                    | BinOp::Pow
-                    | BinOp::BAnd
-                    | BinOp::BOr
-                    | BinOp::BXor
-                    | BinOp::Eq
-                    | BinOp::Ne
-                    | BinOp::EqStrict
-                    | BinOp::NeStrict
-                    | BinOp::Lt
-                    | BinOp::Le
-                    | BinOp::Gt
-                    | BinOp::Ge,
-                ..
-            }
-        ) || matches!(
-            e,
-            Expr::Un {
-                op: UnOp::Neg
-                    | UnOp::Pos
-                    | UnOp::BNot
-                    | UnOp::Abs
-                    | UnOp::RedAnd
-                    | UnOp::RedNand
-                    | UnOp::RedOr
-                    | UnOp::RedNor
-                    | UnOp::RedXor
-                    | UnOp::RedXnor,
-                ..
-            }
-        )
+        matches!(e, Expr::Bin { op, .. } if is_folder_bin(*op))
+            || matches!(e, Expr::Un { op, .. } if is_folder_un(*op))
     })
 }
 
 /// Upper bound of the exact folder's result width for a tree, mirroring the
 /// folder's own width rules (Mul widens to L+R+1, compares and reductions
-/// produce 1 bit, everything else takes the wider operand). Anything outside the folder's
+/// produce 1 bit, shifts keep the left width, everything else takes the
+/// wider operand). Anything outside the folder's
 /// node set yields `usize::MAX` so callers conservatively keep their
 /// previous behavior. Used to keep trees wider than the folder's 64-bit cap
 /// on their previous const_eval path (e.g. VHDL integer Mul widening past
@@ -443,6 +445,7 @@ pub(super) fn width_upper_bound(e: &Expr) -> usize {
                 UnOp::RedAnd | UnOp::RedNand | UnOp::RedOr | UnOp::RedNor | UnOp::RedXor | UnOp::RedXnor,
             ..
         } => 1,
+        Expr::Bin { op, l, .. } if super::const_shift::is_shift(*op) => width_upper_bound(l),
         Expr::Bin {
             op:
                 BinOp::Eq
@@ -468,47 +471,10 @@ pub(super) fn width_upper_bound(e: &Expr) -> usize {
 /// arms would get wrong.
 pub(super) fn contains_nonfolder(e: &Expr) -> bool {
     contains_where(e, &|e| {
-        !matches!(e,
-            Expr::Lit(v) if v.is_known() && !v.real
-        ) && !matches!(
-            e,
-            Expr::Un {
-                op: UnOp::Neg
-                    | UnOp::Pos
-                    | UnOp::BNot
-                    | UnOp::Abs
-                    | UnOp::RedAnd
-                    | UnOp::RedNand
-                    | UnOp::RedOr
-                    | UnOp::RedNor
-                    | UnOp::RedXor
-                    | UnOp::RedXnor,
-                ..
-            }
-        ) && !matches!(
-            e,
-            Expr::Bin {
-                op: BinOp::Add
-                    | BinOp::Sub
-                    | BinOp::Mul
-                    | BinOp::Div
-                    | BinOp::Mod
-                    | BinOp::Rem
-                    | BinOp::Pow
-                    | BinOp::BAnd
-                    | BinOp::BOr
-                    | BinOp::BXor
-                    | BinOp::Eq
-                    | BinOp::Ne
-                    | BinOp::EqStrict
-                    | BinOp::NeStrict
-                    | BinOp::Lt
-                    | BinOp::Le
-                    | BinOp::Gt
-                    | BinOp::Ge,
-                ..
-            }
-        ) && !matches!(e, Expr::Signed(_))
+        !matches!(e, Expr::Lit(v) if v.is_known() && !v.real)
+            && !matches!(e, Expr::Signed(_))
+            && !matches!(e, Expr::Un { op, .. } if is_folder_un(*op))
+            && !matches!(e, Expr::Bin { op, .. } if is_folder_bin(*op))
     })
 }
 
