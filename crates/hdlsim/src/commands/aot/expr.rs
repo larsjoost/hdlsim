@@ -411,16 +411,8 @@ impl Codegen<'_> {
                 };
                 mask_width(self.ty, code, self.bin_width(op, l, r))
             }
-            // Div/rem by zero stops the sim like the interpreter (math
-            // fault); the helpers are emitted by emit_math_helpers.
-            BinOp::Div => {
-                self.uses_divrem.set(true);
-                format!("self.hdl_div({lhs}, {rhs})")
-            }
-            BinOp::Rem | BinOp::Mod => {
-                self.uses_divrem.set(true);
-                format!("self.hdl_rem({lhs}, {rhs})")
-            }
+            // Constant non-zero divisor cannot fault: plain op, no &mut helper.
+            BinOp::Div | BinOp::Rem | BinOp::Mod => self.gen_divrem(op, r, &lhs, &rhs),
             _ => unreachable!("not an arithmetic binop: {op:?}"),
         }
     }

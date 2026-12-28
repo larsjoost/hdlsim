@@ -317,7 +317,7 @@ impl Codegen<'_> {
                 let code = self.gen_sig_ref(*sid);
                 format!("f64::from_bits(({code}) as u64)")
             }
-            Expr::Call { name, args, .. } if self.expr_is_real(e) => {
+            Expr::Call { name, args, shapes } if self.expr_is_real(e) => {
                 // The builtin transcendentals emit the native f64 op; a
                 // user call returns the raw ret-slot bits (the real
                 // return codegen stores `to_bits()`), decoded here
@@ -326,7 +326,7 @@ impl Codegen<'_> {
                 if let Some(method) = mathreal_op(name, args.len()) {
                     return self.gen_mathreal(method, args);
                 }
-                let bits = self.gen_user_call(name, args);
+                let bits = self.gen_user_call(name, args, shapes);
                 format!("f64::from_bits(({bits}) as u64)")
             }
             Expr::Bin { op, l, r } if self.expr_is_real(e) => self.gen_bin_real(*op, l, r),

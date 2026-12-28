@@ -12,7 +12,7 @@ use super::lookup::{display_name, find_function};
 use super::reject;
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::ir::{ArgMode, FormalClass};
-use hdl_ir::{Expr, Value};
+use hdl_ir::{Expr, SigId, Value};
 
 /// Whether `e` is real-typed in the current codegen context. Function
 /// bodies classify over the function's own slot typing (return type mark,
@@ -73,6 +73,46 @@ fn supported_signature(f: &FlatFunc) -> bool {
     supported_signature_clauses(f)
 }
 
+/// All SigIds a function's hidden shape slots occupy (lo/asc/per-dim
+/// lo+size for each shape-bound formal).
+pub(in super::super) fn hidden_slot_ids(f: &FlatFunc) -> Vec<SigId> {
+    let mut ids = Vec::new();
+    for h in &f.hidden {
+        ids.push(h.lo);
+        ids.push(h.asc);
+        for &(lo, size) in &h.dims {
+            ids.push(lo);
+            ids.push(size);
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Whether `formal` (0-based) is a shape-bound (unconstrained array)
+/// formal of `f`.
+pub(in super::super) fn is_shape_bound(f: &FlatFunc, formal: usize) -> bool {
+    f.hidden.iter().any(|h| h.formal == formal)
+}
+
+/// The FormalShape record for a shape-bound formal, if any.
+pub(in super::super) fn shape_of(f: &FlatFunc, formal: usize) -> Option<&hdl_ir::FormalShape> {
+    f.hidden.iter().find(|h| h.formal == formal)
+}
+
+/// Hidden shape slots are admissible when every slot they name lies
+/// inside the frame beyond the formals (slots 1..=arity are the formal
+/// values; slot 0 is the return) and carries a sane width. The slots are
+/// seeded at call time from the call's shape binds (or the recorded
+/// fallback), so the body may read them like pre-written locals.
+fn hidden_slots_ok(f: &FlatFunc) -> bool {
+    hidden_slot_ids(f).iter().all(|&sid| {
+        let idx = sid as usize;
+        idx > f.arity && idx < f.slots.len() && f.slots[idx] > 0 && f.slots[idx] <= 128
+    })
+}
+
 fn supported_signature_clauses(f: &FlatFunc) -> bool {
     f.ret_width > 0
         && f.slots.len() > f.arity
@@ -86,7 +126,7 @@ fn supported_signature_clauses(f: &FlatFunc) -> bool {
             None => true,
             Some(v) => default_ok(v, f.slots.get(i + 1).copied().unwrap_or(0)),
         })
-        && f.hidden.is_empty()
+        && hidden_slots_ok(f)
         && f.dyn_locals.is_empty()
         && f.uplevel.is_empty()
         && f.modes.iter().all(|mode| *mode == ArgMode::In)
@@ -202,6 +242,20 @@ pub(super) fn check_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), S
     for (i, arg) in args.iter().enumerate() {
         let formal_width = f.slots[i + 1];
         let arg_width = super::super::expr::expr_width(flat, arg);
+        // A shape-bound formal's slot width is the element-width
+        // placeholder; the interpreter keeps the actual at its full
+        // width (the slot is a lower bound, never a truncation). Skip
+        // the static width fit — the codegen passes the actual unmasked.
+        if is_shape_bound(f, i) {
+            if arg_width == 0 || arg_width > 128 {
+                return Err(format!(
+                    "unsupported expr: function '{}' arg {i} width",
+                    display_name(name)
+                ));
+            }
+            super::super::check::check_expr(flat, arg)?;
+            continue;
+        }
         // A known literal whose value fits the formal's mask needs no
         // width fit: masking is then a no-op, matching the interpreter's
         // value-based binding (enum literals lower as 32-bit position
