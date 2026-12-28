@@ -42,7 +42,7 @@ fn folds_exact_literals_and_composites() {
 }
 
 #[test]
-fn folds_signed_left_addition_with_wider_unsigned_right() {
+fn folds_signed_left_add_sub_with_wider_unsigned_right() {
     let plus_zero = bin(BinOp::Add, signed(lit(4, 0xf)), lit(6, 0));
     let plus_one = bin(BinOp::Add, signed(lit(4, 0xf)), lit(6, 1));
     assert_eq!(
@@ -56,7 +56,7 @@ fn folds_signed_left_addition_with_wider_unsigned_right() {
     assert_eq!(
         eval(&bin(BinOp::Sub, signed(lit(4, 0xf)), lit(6, 1)))
             .map(|operand| operand.masked_value()),
-        None
+        Some(62)
     );
 }
 
@@ -332,6 +332,117 @@ fn folds_signed_mul_semantics() {
     assert!(eval(&bin(BinOp::Mul, signed(lit(40, 3)), signed(lit(40, 2)))).is_none());
     assert!(eval(&bin(BinOp::Mul, signed(lit(8, 2)), signed(lit(8, 3)))).is_some_and(|o| o.signed));
     assert!(!eval(&bin(BinOp::Mul, signed(lit(8, 2)), lit(8, 3))).is_some_and(|o| o.signed));
+}
+
+/// Reference for signed constant Add/Sub, mirroring the kernel's
+/// `eval_bin_signed` i128 arm on the public `Value` primitives: result width
+/// is the wider operand, each side extends per its own signedness, and the
+/// wrapping i128 sum keeps the low `w` bits.
+fn kernel_signed_add_sub(
+    op: BinOp,
+    left: &Value,
+    right: &Value,
+    left_signed: bool,
+    right_signed: bool,
+) -> Option<u64> {
+    let w = left.width().max(right.width()).max(1);
+    let extend = |v: &Value, signed: bool| -> Option<Value> {
+        if signed {
+            Some(Value::from_i128(w, v.to_i128_signed(v.width())?))
+        } else {
+            Some(v.resize(w))
+        }
+    };
+    let a = extend(left, left_signed)?.to_i128_signed(w)?;
+    let b = extend(right, right_signed)?.to_i128_signed(w)?;
+    let r = match op {
+        BinOp::Add => a.wrapping_add(b),
+        _ => a.wrapping_sub(b),
+    };
+    Value::from_i128(w, r).to_u64()
+}
+
+fn check_signed_add_sub(
+    op: BinOp,
+    left_width: usize,
+    right_width: usize,
+    a: u64,
+    b: u64,
+    left_signed: bool,
+    right_signed: bool,
+) {
+    let left = Value::from_u64(left_width, a);
+    let right = Value::from_u64(right_width, b);
+    let wrap = |e: Expr, is_signed: bool| if is_signed { signed(e) } else { e };
+    let expr = bin(
+        op,
+        wrap(Expr::Lit(left.clone()), left_signed),
+        wrap(Expr::Lit(right.clone()), right_signed),
+    );
+    let folded = eval(&expr).map(|operand| operand.masked_value());
+    let expected = kernel_signed_add_sub(op, &left, &right, left_signed, right_signed)
+        .expect("known operands at width <= 64");
+    assert_eq!(
+        folded,
+        Some(u128::from(expected)),
+        "op={op:?} left_width={left_width} right_width={right_width} a={a} b={b} left_signed={left_signed} right_signed={right_signed}"
+    );
+}
+
+#[test]
+fn folds_signed_add_sub_like_interpreter() {
+    let widths = [1, 4, 8, 32, 64];
+    let values = [0, 1, 2, 3, 7, u64::MAX];
+    for op in [BinOp::Add, BinOp::Sub] {
+        for left_width in widths {
+            for right_width in widths {
+                for a in values {
+                    for b in values {
+                        for (left_signed, right_signed) in
+                            [(true, true), (true, false), (false, true)]
+                        {
+                            check_signed_add_sub(
+                                op,
+                                left_width,
+                                right_width,
+                                a,
+                                b,
+                                left_signed,
+                                right_signed,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn folds_signed_add_sub_mixed_width_semantics() {
+    let masked = |e: Expr| eval(&e).map(|operand| operand.masked_value());
+    assert_eq!(
+        masked(bin(BinOp::Add, lit(6, 1), signed(lit(4, 0xf)))),
+        Some(0)
+    );
+    assert_eq!(
+        masked(bin(BinOp::Sub, lit(6, 1), signed(lit(4, 0xf)))),
+        Some(2)
+    );
+    assert_eq!(
+        masked(bin(BinOp::Add, signed(lit(6, 2)), signed(lit(4, 0xf)))),
+        Some(1)
+    );
+    assert_eq!(
+        masked(bin(BinOp::Sub, signed(lit(6, 2)), signed(lit(4, 0xf)))),
+        Some(3)
+    );
+    assert_eq!(
+        masked(bin(BinOp::Add, signed(lit(4, 0xf)), signed(lit(4, 0xf)))),
+        Some(0xe)
+    );
+    assert!(eval(&bin(BinOp::Add, signed(lit(8, 2)), signed(lit(8, 3)))).is_some_and(|o| o.signed));
+    assert!(!eval(&bin(BinOp::Add, signed(lit(8, 2)), lit(8, 3))).is_some_and(|o| o.signed));
 }
 
 #[test]
