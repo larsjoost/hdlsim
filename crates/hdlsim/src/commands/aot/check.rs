@@ -308,6 +308,7 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
     if expr_signed(flat, l) || expr_signed(flat, r) {
         check_signed_binop(op)?;
     }
+    super::const_shift::check_amount(flat, op, l, r)?;
     check_expr(flat, l)?;
     check_expr(flat, r)
 }
