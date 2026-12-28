@@ -353,10 +353,9 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
             super::select::check_sel_bounds(flat, e, msb, lsb)
         }
         Expr::Idx { e, i } => check_expr(flat, e).and_then(|_| check_expr(flat, i)),
-        Expr::Replicate { count, e } => {
-            check_const_expr(count)?;
-            check_expr(flat, e)
-        }
+        Expr::Replicate { count, e } => check_const_expr(count)
+            .and_then(|()| super::expr_gen::check_replicate_count(flat, count, e))
+            .and_then(|()| check_expr(flat, e)),
         Expr::Stream { e, slice } => {
             check_expr(flat, e)?;
             super::stream::check_exact(flat, e, *slice)
