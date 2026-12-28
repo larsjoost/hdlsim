@@ -24,6 +24,21 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_case_width_call",
         "PASS case width call",
     ),
+    (
+        "case_const_expr_choice.v",
+        "aot_case_const_expr_choice",
+        "PASS case const expr choice",
+    ),
+    (
+        "case_x_literal_choice.v",
+        "aot_case_x_literal_choice",
+        "PASS case x literal choice",
+    ),
+    (
+        "case_arith_choice.vhd",
+        "aot_case_arith_choice",
+        "PASS case arith choice",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str)] = &[
