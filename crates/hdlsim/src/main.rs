@@ -3,7 +3,9 @@
 /// Minimal stderr logger so the library crates can trace via the `log` facade
 /// (e.g. `hdl-wave` write failures, `hdl-sim` live watch echoes, AOT fallback
 /// notices). Each line carries the record's level and target module path so a
-/// diagnostic can be pinpointed to the code that emitted it.
+/// diagnostic can be pinpointed to the code that emitted it. With the global
+/// `--log-location` flag, the source file:line of the log call is prepended
+/// so the call site is greppable in the hdlsim source.
 struct StderrLogger;
 
 impl log::Log for StderrLogger {
@@ -11,7 +13,18 @@ impl log::Log for StderrLogger {
         true
     }
     fn log(&self, record: &log::Record<'_>) {
-        eprintln!("{} {}: {}", record.level(), record.target(), record.args());
+        if hdlsim::commands::log_location() {
+            eprintln!(
+                "{} {}:{}: {} {}",
+                record.level(),
+                record.file().unwrap_or("?"),
+                record.line().unwrap_or(0),
+                record.target(),
+                record.args()
+            );
+        } else {
+            eprintln!("{} {}: {}", record.level(), record.target(), record.args());
+        }
     }
     fn flush(&self) {}
 }

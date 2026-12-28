@@ -97,6 +97,10 @@ fn print_global_flags() {
     println!("                                 code/severity/message and file/line/column/byte");
     println!("                                 offsets (for agents and scripts)");
     println!(
+        "    --log-location               prepend src file:line to log lines (from the log facade)"
+    );
+    println!("                                 so the log call site is greppable in the source");
+    println!(
         "    --report \"msg\"             on failure, file a PUBLIC GitHub issue with a reproducer"
     );
     println!(

@@ -48,8 +48,8 @@ use self::help::{Help, HelpCmd};
 // commands, `crate::commands::run_options`, `hdlsim::commands::apply_global_args`
 // from `main`) keeps resolving after the module split.
 pub use self::globals::{
-    apply_global_args, emit_diags, error_format, run_options, set_error_format, ErrorFormat,
-    RunOptions,
+    apply_global_args, emit_diags, error_format, log_location, run_options, set_error_format,
+    set_log_location, ErrorFormat, RunOptions,
 };
 pub use self::manager::build_manager;
 

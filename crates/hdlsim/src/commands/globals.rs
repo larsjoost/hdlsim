@@ -1,7 +1,8 @@
 //! Process-global CLI options and diagnostic output settings: the run/debug
 //! knobs (`--trace*`, `--max-*`, `--progress-sec`, `--no-cache`, `--cache-dir`,
-//! `--dump-maps`, `--dump-consts`), the `--error-format human|json` flag, and
-//! the single emission point for compile diagnostics.
+//! `--dump-maps`, `--dump-consts`), the `--error-format human|json` flag,
+//! the `--log-location` flag, and the single emission point for compile
+//! diagnostics.
 //!
 //! Global (statics) on purpose: the flags are stripped from argv anywhere
 //! (before or after the subcommand, like `--color`) and read from free
@@ -89,6 +90,20 @@ pub fn error_format() -> ErrorFormat {
     }
 }
 
+static LOG_LOCATION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Arm whether log lines include the source file:line of the log call
+/// (called from [`apply_global_args`]).
+pub fn set_log_location(on: bool) {
+    LOG_LOCATION.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether log lines include the source file:line of the log call
+/// (off until `--log-location` says otherwise).
+pub fn log_location() -> bool {
+    LOG_LOCATION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Print diagnostics to stderr in the armed [`ErrorFormat`]: rustc-style
 /// human text by default, JSON Lines with `--error-format json`. This is the
 /// single emission point for compile diagnostics in the CLI, so every
@@ -106,6 +121,7 @@ pub fn emit_diags(diags: &hdl_syntax::diagnostic::Diagnostics, db: &hdl_syntax::
 ///   to the diagnostic renderer;
 /// - the diagnostic format (`--error-format human|json`) via
 ///   [`set_error_format`];
+/// - the log location flag (`--log-location`) via [`set_log_location`];
 /// - the run options (`--trace*`, `--max-*`, `--progress-sec`,
 ///   `--no-cache`, `--cache-dir`) — armed once, before any command runs
 ///   (see [`RunOptions`]).
@@ -149,6 +165,9 @@ pub fn apply_global_args(
                     std::process::exit(2);
                 }
             });
+        } else if a == "--log-location" {
+            set_log_location(true);
+            i += 1;
         } else if !parse_run_option(a, args, &mut i, &mut ro) {
             rest.push(a.clone());
             i += 1;
