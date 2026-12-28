@@ -16,15 +16,41 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
     ("continuous.v", "aot_pca_continuous", "PASS pca continuous"),
     ("call.v", "aot_pca_call", "PASS pca call"),
     ("call_chain.v", "aot_pca_call_chain", "PASS pca call chain"),
-];
-
-const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
     (
         "multi_fallback.v",
         "aot_pca_multi_fallback",
         "PASS pca multi fallback",
-        "procedural continuous assignment target",
     ),
+    ("overlay.v", "aot_pca_overlay", "PASS pca overlay"),
+    (
+        "write_blocked.v",
+        "aot_pca_write_blocked",
+        "PASS pca write blocked",
+    ),
+    (
+        "write_resume.v",
+        "aot_pca_write_resume",
+        "PASS pca write resume",
+    ),
+    (
+        "nba_blocked.v",
+        "aot_pca_nba_blocked",
+        "PASS pca nba blocked",
+    ),
+    (
+        "const_blocked.v",
+        "aot_pca_const_blocked",
+        "PASS pca const blocked",
+    ),
+    ("reassign.v", "aot_pca_reassign", "PASS pca reassign"),
+    (
+        "deassign_only.v",
+        "aot_pca_deassign_only",
+        "PASS pca deassign only",
+    ),
+];
+
+const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
     (
         "unknown_fallback.v",
         "aot_pca_unknown_fallback",
