@@ -1,0 +1,83 @@
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+const AOT_CASES: &[(&str, &str, &str)] = &[
+    ("red_or_count.v", "red_or_count", "PASS red or count"),
+    ("red_and_count.v", "red_and_count", "PASS red and count"),
+    (
+        "red_signed_flag_count.v",
+        "red_signed_flag_count",
+        "PASS red signed flag count",
+    ),
+    ("red_eq_count.v", "red_eq_count", "PASS red eq count"),
+    ("red_xor_count.v", "red_xor_count", "PASS red xor count"),
+    ("red_nand_count.v", "red_nand_count", "PASS red nand count"),
+    ("red_nor_count.v", "red_nor_count", "PASS red nor count"),
+    ("red_xnor_count.v", "red_xnor_count", "PASS red xnor count"),
+    ("red_index.v", "red_index", "PASS red index"),
+    ("red_bound.v", "red_bound", "PASS red bound"),
+];
+
+fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_const_reduction")
+        .join(file);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+    command.arg("--no-cache").arg("run");
+    if aot {
+        command.arg("--aot");
+    }
+    command
+        .args(["--top", top, "--max-wall", "30s"])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs")
+}
+
+fn text(output: &Output) -> (String, String) {
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+fn transcript(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.starts_with("hdlsim:"))
+        .map(|line| {
+            line.find("[note]")
+                .map_or_else(|| line.to_string(), |index| line[index..].to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn reduction_constant_forms_match_interpreter_through_aot() {
+    for &(file, top, expected) in AOT_CASES {
+        let interpreted = run_fixture(file, top, false);
+        let compiled = run_fixture(file, top, true);
+        let (interpreted_out, interpreted_err) = text(&interpreted);
+        let (compiled_out, compiled_err) = text(&compiled);
+        assert!(
+            interpreted.status.success()
+                && interpreted_out.contains(expected)
+                && !interpreted_out.contains("FAIL")
+                && !interpreted_err.contains("FAIL"),
+            "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
+        );
+        assert!(
+            compiled.status.success()
+                && compiled_out.contains(expected)
+                && !compiled_out.contains("FAIL")
+                && !compiled_err.contains("FAIL"),
+            "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
+        );
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+        assert!(
+            compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "fixture {file} must execute through AOT\n{compiled_err}"
+        );
+    }
+}
