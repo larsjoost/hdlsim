@@ -24,11 +24,47 @@ import argparse
 import re
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 TESTS = REPO / "crates/hdlsim/tests"
+
+# Input files needed by aot_memfile fixtures (from tests/aot_memfile.rs INPUT_FILES).
+# memfile_read.rs reads these at compile time during normalization; without them
+# the readmemh call is not normalized and falls back with "syscall 'readmemh'".
+MEMFILE_INPUT_FILES = {
+    "read.txt": "12 34 ",
+    "read_binary.txt": "00010010 00110100 ",
+    "directive.txt": "@0\n12 34 ",
+    "range_window.txt": "22 33 ",
+    "sparse.txt": "@1 34 @0 12 ",
+    "binary_directive.txt": "@1 00110100 @0 00010010 ",
+    "window_sparse.txt": "@2 33 @1 22 ",
+    "window_binary.txt": "@2 00110100 @1 00010010 ",
+    "window_oob.txt": "@0 11 @1 22 @2 33 ",
+    "window_short.txt": "@1 34 ",
+    "window_extra.txt": "22 33 44 ",
+    "sparse_partial.txt": "@2 34 ",
+    "binary_partial.txt": "00010010 ",
+    "empty_read.txt": "",
+    "duplicate.txt": "@0 12 @0 34 ",
+    "oob.txt": "@2 12 ",
+    "bad_directive.txt": "@x 12 34 ",
+    "range_oob.txt": "12 34 56 ",
+    "unknown_read.txt": "xx 34 ",
+    "sign.txt": "+1 34 ",
+    "short.txt": "12 ",
+    "second.txt": "56 78 ",
+    "wide65.txt": "1_0000_0000_0000_0001 ",
+    "wide128.txt": "8000_0000_0000_0000_0000_0000_0000_0001 ",
+    "fit.txt": "20 ",
+    "unknown.txt": "xx xx ",
+    "unknown_range.txt": "12 34 ",
+    "partial.txt": "56 xx ",
+    "nba_immediate.txt": "xx xx ",
+}
 
 # (file, top) inside a tuple table entry: ("file.vhd", "top", ...)
 TUPLE_RE = re.compile(r'\(\s*"([^"]+\.(?:vhd|v|vhdl|sv))"\s*,\s*"([^"]+)"')
@@ -115,7 +151,15 @@ def main() -> int:
             "run", "--top", t, "--max-wall", "20s", str(fixture),
         ]
         try:
-            subprocess.run(cmd, capture_output=True, timeout=40)
+            if d == "aot_memfile":
+                # memfile fixtures need input .txt files in the cwd — the
+                # normalization reads them at compile time.
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    for name, content in MEMFILE_INPUT_FILES.items():
+                        (Path(tmpdir) / name).write_text(content)
+                    subprocess.run(cmd, capture_output=True, timeout=40, cwd=tmpdir)
+            else:
+                subprocess.run(cmd, capture_output=True, timeout=40)
             return True, ""
         except subprocess.TimeoutExpired:
             return False, f"timeout {d}/{f} (top {t})"
