@@ -146,7 +146,12 @@ fn body_ok(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &FlatFunc, written: &mu
         // with a bare `return;` in the generated code — that form cannot
         // exist inside a `-> ty` function method, so failure-severity
         // (and non-constant severity) asserts stay out of the subset.
-        Stmt::SysCall { name, args, .. } if name == "assert" => assert_ok(flat, args, f, written),
+        Stmt::SysCall { name, args, .. } if name == "assert" => {
+            super::syscall_ok::assert_ok(flat, args, f, written)
+        }
+        Stmt::SysCall { name, args, .. } if name == "report" => {
+            super::syscall_ok::report_ok(flat, args, f, written)
+        }
         other => {
             reject::note_detail(
                 display_name(&f.name),
@@ -170,27 +175,6 @@ fn stmt_kind(stmt: &Stmt) -> &'static str {
         Stmt::SysCall { .. } => "syscall",
         _ => "statement",
     }
-}
-
-/// Check a function-body assert: condition and optional message
-/// generable, optional severity a constant other than `failure` (the
-/// default severity is `error`, which prints and continues in both
-/// backends).
-fn assert_ok(flat: Option<(&Flat, usize)>, args: &[Expr], f: &FlatFunc, written: &[u128]) -> bool {
-    let Some(cond) = args.first() else {
-        return false;
-    };
-    expr_ok(flat, cond, f, written)
-        && args
-            .get(1)
-            .map(|msg| expr_ok(flat, msg, f, written))
-            .unwrap_or(true)
-        && match args.get(2) {
-            None => true,
-            Some(sev) => super::super::expr::lit_string(sev)
-                .map(|s| !s.eq_ignore_ascii_case("failure"))
-                .unwrap_or(false),
-        }
 }
 
 fn assign_ok(
@@ -437,7 +421,12 @@ fn sig_attr_ok(sig: SigId, attr: &str, f: &FlatFunc) -> bool {
 }
 
 /// Check that an expression only reads written slots and proven leaf calls.
-fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[u128]) -> bool {
+pub(super) fn expr_ok(
+    flat: Option<(&Flat, usize)>,
+    expr: &Expr,
+    f: &FlatFunc,
+    written: &[u128],
+) -> bool {
     if !super::wide::expr_ok(flat, expr, f) {
         return false;
     }
