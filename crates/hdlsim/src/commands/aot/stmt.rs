@@ -221,8 +221,7 @@ impl Codegen<'_> {
                     super::funcall::lookup::resolve_call(self.flat, name, args, &arg_real)
                 {
                     if super::funcall::supported_procedure(self.flat, idx) {
-                        let call = super::funcall::proc::gen_proc_call(self, idx, args, shapes);
-                        writeln!(self.out, "{pad}{call};").expect("write to String is infallible");
+                        super::funcall::proc::emit_proc_call(self, idx, args, shapes, &pad);
                     }
                 }
             }

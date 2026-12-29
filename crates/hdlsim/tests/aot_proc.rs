@@ -9,7 +9,10 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-const PASS_CASES: &[(&str, &str, &str)] = &[("basic.vhd", "aot_proc_basic", "PASS proc basic")];
+const PASS_CASES: &[(&str, &str, &str)] = &[
+    ("basic.vhd", "aot_proc_basic", "PASS proc basic"),
+    ("out_param.vhd", "aot_proc_out", "PASS proc out"),
+];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

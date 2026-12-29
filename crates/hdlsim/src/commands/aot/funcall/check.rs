@@ -71,7 +71,7 @@ pub(in super::super) fn supported_procedure(flat: &Flat, index: usize) -> bool {
         return false;
     };
     reject::push_stack(index);
-    let sig = supported_signature(flat, f);
+    let sig = supported_procedure_signature(flat, f);
     let body = sig && supported_body(Some((flat, index)), &f.body, f, true);
     reject::pop_stack();
     if !(sig && body) {
@@ -85,6 +85,43 @@ pub(in super::super) fn supported_procedure(flat: &Flat, index: usize) -> bool {
         );
     }
     sig && body
+}
+
+/// Procedure signature check: same clauses as `supported_signature_clauses`
+/// but allows `Out`/`Inout` formal modes (copy-back is emitted at the call
+/// site via tuple return) and skips the return-slot checks (procedures have
+/// no return value). Signal-class formals still stay out of the subset.
+fn supported_procedure_signature(flat: &Flat, f: &FlatFunc) -> bool {
+    let clauses = [
+        ("slots.len > arity", f.slots.len() > f.arity),
+        ("slots_typed_ok", slots_typed_ok(f)),
+        (
+            "arg_real_ranges",
+            f.arg_real_ranges.iter().enumerate().all(|(i, rr)| {
+                rr.is_empty() || real_ranges_ok(rr, f.slots.get(i + 1).copied().unwrap_or(0))
+            }),
+        ),
+        ("local_ranges_covered", local_ranges_covered(f)),
+        (
+            "defaults",
+            f.defaults.iter().enumerate().all(|(i, d)| match d {
+                None => true,
+                Some(v) => default_ok(v, f.slots.get(i + 1).copied().unwrap_or(0)),
+            }),
+        ),
+        ("hidden_slots_ok", hidden_slots_ok(f)),
+        ("dyn_locals_empty", f.dyn_locals.is_empty()),
+        ("uplevel_readonly", {
+            let ro = super::uplevel::read_only_uplevel(flat, f);
+            ro.len() == f.uplevel.len()
+        }),
+        (
+            "classes_not_signal",
+            f.classes.iter().all(|class| *class != FormalClass::Signal),
+        ),
+        ("wide_slots_ok", super::wide::slots_ok(f)),
+    ];
+    clauses.iter().all(|(_, ok)| *ok)
 }
 
 /// An interface default the AOT can seed at call sites: a known
