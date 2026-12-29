@@ -374,6 +374,9 @@ impl Codegen<'_> {
         writeln!(self.out, "    sig: [{ty}; {n_sig}],").expect("write to String is infallible");
         writeln!(self.out, "    sig_prev: [{ty}; {n_sig}],")
             .expect("write to String is infallible");
+        if self.aot_4state() {
+            self.emit_sig_prev_x_field(n_sig);
+        }
         writeln!(self.out, "    sig_nba: [Option<{ty}>; {n_sig}],")
             .expect("write to String is infallible");
         if self.aot_4state() {
@@ -421,6 +424,9 @@ impl Codegen<'_> {
         writeln!(self.out, "            time: 0,").expect("write to String is infallible");
         writeln!(self.out, "            sig,").expect("write to String is infallible");
         writeln!(self.out, "            sig_prev: sig,").expect("write to String is infallible");
+        if self.aot_4state() {
+            self.emit_sig_prev_x_entry();
+        }
         writeln!(self.out, "            sig_nba: [None; {n_sig}],")
             .expect("write to String is infallible");
         if self.aot_4state() {

@@ -276,6 +276,11 @@ impl Codegen<'_> {
         writeln!(self.out, "    sig_edge_prev: [{ty}; {n}],")
             .expect("write to String is infallible");
         writeln!(self.out, "    sig_evt: [u64; {n}],").expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "    #[allow(dead_code)]").expect("write to String is infallible");
+            writeln!(self.out, "    sig_edge_prev_x: [{ty}; {n}],")
+                .expect("write to String is infallible");
+        }
     }
 
     pub(super) fn emit_edge_ctor(&mut self) {
@@ -287,6 +292,10 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "            sig_evt: [0; {n}],")
             .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "            sig_edge_prev_x: sig_x,")
+                .expect("write to String is infallible");
+        }
     }
 
     pub(super) fn emit_edge_blocking_write(&mut self, sid: SigId, value: &str, pad: &str) -> bool {
@@ -298,6 +307,7 @@ impl Codegen<'_> {
         self.emit_edge_capture_if(sid, "edge_value", pad);
         writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
             .expect("write to String is infallible");
+        self.emit_sig_prev_x_snapshot(sid, pad);
         writeln!(self.out, "{pad}self.sig[{sid}] = edge_value;")
             .expect("write to String is infallible");
         if self.aot_4state() {
@@ -326,6 +336,13 @@ impl Codegen<'_> {
             "{pad}self.sig_edge_prev[{sid}] = self.sig[{sid}];"
         )
         .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(
+                self.out,
+                "{pad}self.sig_edge_prev_x[{sid}] = self.sig_x[{sid}];"
+            )
+            .expect("write to String is infallible");
+        }
         writeln!(self.out, "{pad}self.sig_evt[{sid}] = self.cur_gen;")
             .expect("write to String is infallible");
     }
@@ -349,6 +366,13 @@ impl Codegen<'_> {
             "{pad}        self.sig_edge_prev[sid] = self.sig[sid];"
         )
         .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(
+                self.out,
+                "{pad}        self.sig_edge_prev_x[sid] = self.sig_x[sid];"
+            )
+            .expect("write to String is infallible");
+        }
         writeln!(self.out, "{pad}        self.sig_evt[sid] = self.cur_gen;")
             .expect("write to String is infallible");
         writeln!(self.out, "{pad}    }}").expect("write to String is infallible");
@@ -360,8 +384,20 @@ impl Codegen<'_> {
             unreachable!("edge operand rejected by check_caps")
         };
         let (prev, cur) = if rising { (0, 1) } else { (1, 0) };
+        // Interpreter semantics (hdl-sim signal.rs eval_edge): an edge
+        // fires only when cur and prev are EXACT known states — any
+        // metavalue in either blocks the edge. The 2-state condition
+        // below compares values only; under --aot-4state the sidecar X
+        // masks add the known-ness conditions, fixing spurious edges
+        // from uninitialized (X) history, e.g. a no-init clock whose
+        // first toggle is U->1 (no edge) rather than 0->1 (edge).
+        let known = if self.aot_4state() {
+            format!(" && self.sig_x[{sid}] == 0 && self.sig_edge_prev_x[{sid}] == 0")
+        } else {
+            String::new()
+        };
         format!(
-            "{}::from(self.cur_gen.saturating_sub(self.sig_evt[{sid}]) <= 1 && self.sig_edge_prev[{sid}] == {prev} && self.sig[{sid}] == {cur})",
+            "{}::from(self.cur_gen.saturating_sub(self.sig_evt[{sid}]) <= 1 && self.sig_edge_prev[{sid}] == {prev} && self.sig[{sid}] == {cur}{known})",
             self.ty
         )
     }

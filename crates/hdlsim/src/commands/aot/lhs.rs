@@ -234,6 +234,7 @@ impl Codegen<'_> {
         } else {
             writeln!(self.out, "{pad}    self.sig_prev[{sid}] = old;")
                 .expect("write to String is infallible");
+            self.emit_sig_prev_x_snapshot(sid, pad);
             writeln!(self.out, "{pad}    self.sig[{sid}] = new_val;")
                 .expect("write to String is infallible");
             self.emit_sig_x_zero(sid, pad);
@@ -534,6 +535,7 @@ impl Codegen<'_> {
         }
         writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
             .expect("write to String is infallible");
+        self.emit_sig_prev_x_snapshot(sid, pad);
     }
 }
 

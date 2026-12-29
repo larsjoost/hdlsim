@@ -109,6 +109,22 @@ impl Codegen<'_> {
         writeln!(self.out, "            sig_x,").expect("write to String is infallible");
     }
 
+    /// Emit the `sig_prev_x` field, parallel to `sig_prev` (edge
+    /// detection reads the pair under `--aot-4state`).
+    pub(super) fn emit_sig_prev_x_field(&mut self, n_sig: usize) {
+        let ty = self.ty;
+        writeln!(self.out, "    #[allow(dead_code)]").expect("write to String is infallible");
+        writeln!(self.out, "    sig_prev_x: [{ty}; {n_sig}],")
+            .expect("write to String is infallible");
+    }
+
+    /// Emit the `sig_prev_x` entry in the `Sim` struct literal,
+    /// initialized from `sig_x` like `sig_prev` is from `sig`.
+    pub(super) fn emit_sig_prev_x_entry(&mut self) {
+        writeln!(self.out, "            sig_prev_x: sig_x,")
+            .expect("write to String is infallible");
+    }
+
     /// Emit the `sig_nba_x` field: X masks staged alongside `sig_nba`.
     pub(super) fn emit_sig_nba_x_field(&mut self, n_sig: usize) {
         let ty = self.ty;
@@ -166,6 +182,32 @@ impl Codegen<'_> {
         }
         let x = self.gen_expr_x_masked(rhs, width);
         writeln!(self.out, "{pad}self.sig_x[{sid}] = {x};").expect("write to String is infallible");
+    }
+
+    /// Snapshot the X mask alongside a `sig_prev[sid] = ...` snapshot.
+    /// Call immediately after the sig_prev snapshot, before the write
+    /// updates `sig_x`, so the pair stays consistent. No-op unless
+    /// `--aot-4state` is armed.
+    pub(super) fn emit_sig_prev_x_snapshot(&mut self, sid: u32, pad: &str) {
+        if !self.aot_4state() {
+            return;
+        }
+        writeln!(self.out, "{pad}self.sig_prev_x[{sid}] = self.sig_x[{sid}];")
+            .expect("write to String is infallible");
+    }
+
+    /// Known-ness conditions to append to a Pos/Neg edge condition when
+    /// `--aot-4state` is armed (empty otherwise). Interpreter semantics
+    /// (hdl-sim `eval_edge`): an edge fires only when cur and prev are
+    /// exact known states — any metavalue in either blocks the edge.
+    /// `sid_expr` is the generated-code signal index expression (`{sid}`
+    /// format args are handled by the caller; pass e.g. `"{sid}"` or
+    /// `"sid"`).
+    pub(super) fn edge_x_known(&self, sid_expr: &str) -> String {
+        if !self.aot_4state() {
+            return String::new();
+        }
+        format!(" && self.sig_prev_x[{sid_expr}] == 0 && self.sig_x[{sid_expr}] == 0")
     }
 
     /// X-mask code for expression `e`: exact for the bitwise fragment
