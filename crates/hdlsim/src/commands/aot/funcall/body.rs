@@ -465,6 +465,7 @@ fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[u
             expr_ok(flat, count, f, written) && expr_ok(flat, e, f, written)
         }
         Expr::Concat(parts) => parts.iter().all(|p| expr_ok(flat, p, f, written)),
+        Expr::Stream { e, slice } => stream_ok(flat, e, *slice, f, written),
         Expr::Call { name, args, shapes } => {
             // The builtin `ieee.math_real` transcendentals (`$mathreal::`
             // rewrite — a bodied user overload shadows the rewrite, so the
@@ -492,6 +493,34 @@ fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[u
             false
         }
     }
+}
+
+/// Check a streaming-operator expression in a function body. Same exactness
+/// rule as the process-level `stream::check_exact`: a short top chunk would
+/// introduce X bits the 2-state AOT cannot represent. Width is computed
+/// against the function's slot widths (`func_expr_width`), not the flat
+/// signal widths. Extracted from `expr_ok` to keep it under the 50-line
+/// split standard.
+fn stream_ok(
+    flat: Option<(&Flat, usize)>,
+    e: &Expr,
+    slice: u32,
+    f: &FlatFunc,
+    written: &[u128],
+) -> bool {
+    if !expr_ok(flat, e, f, written) {
+        return false;
+    }
+    let width = super::func_expr_width(e, &f.slots, flat);
+    let slice = slice.max(1) as usize;
+    if width == 0 || width > 128 || width % slice != 0 {
+        reject::note_detail(
+            display_name(&f.name),
+            "unsupported expression (stream with short top chunk)".to_string(),
+        );
+        return false;
+    }
+    true
 }
 
 fn call_ok(
