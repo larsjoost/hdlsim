@@ -602,3 +602,15 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   `[severity]` prefix and `at t=Nfs` timestamp vs interpreter.
   All gates green: build, clippy `-D warnings`, fmt, standards ratchet,
   `aot_census` 10/10, `aot_report` 15/15, 15 AOT suites pass.
+- (this session, continued) **PR #578 merged** (constant abs folding:
+  `const_abs::fold` now always treats operands as signed, matching the
+  interpreter's `Value::abs` which reads two's complement regardless of
+  declared type). **PR #579 merged** (`const_eval` own arms gained
+  `Expr::Signed(inner) => const_eval(inner)` — the interpreter no-ops
+  `Signed` for value evaluation; arithmetic trees still route through
+  `eval()` which tracks signedness). Census: 341 → 344 compiled (74.3%
+  → 74.9%). Remaining Class A gaps are deliberate limits (128-bit width
+  cap, wide pow), intentional `_fallback` canaries, or complex features
+  (variable slice report). Remaining Class B gaps (mixed-width bitwise
+  ×7, zero replicate count ×4, matching metavalue ×5, signed shift
+  amount ×2) need 4-state X-semantics work.
