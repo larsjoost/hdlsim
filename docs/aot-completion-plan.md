@@ -38,7 +38,7 @@ Two classes of fallback:
   Recorded for Phase 5. User accepted the verbosity/optimization tradeoff.
 - **Phase 1 approved to start immediately.**
 
-## Phase 1 — Measure (census). STATUS: IN PROGRESS (1.1 done)
+## Phase 1 — Measure (census). STATUS: COMPLETE (1.1–1.3 done; 1.4 deferred)
 
 Cannot drive fallbacks to zero without knowing their source. Today the reason is only a
 WARN string; the data is collected (`funcall::reject::Cause`) but not aggregated.
@@ -51,14 +51,70 @@ WARN string; the data is collected (`funcall::reject::Cause`) but not aggregated
       Aggregated across a corpus this yields the first-reason distribution. A deeper
       "collect ALL reject sites per design" mode (convert `check_caps` from `?`-abort to
       collect-and-continue) is a follow-up — see 1.4.
-- [ ] 1.2 Add a corpus census runner: script/mode that runs `--aot-census` across the
-      existing corpus + user designs and aggregates the JSONL into a ranked table.
-- [ ] 1.3 Commit the ranked table here as the priority queue for Phases 2–4.
-- [ ] 1.4 (follow-up) Collect-all reject sites per design, so fixing reason #1 doesn't
-      just reveal reason #2 invisibly. Invasive: `check_caps`/`check_stmt`/`check_expr`
-      currently `?`-abort on first error.
+- [x] 1.2 Corpus census runner: `scripts/aot-census-run.py` (parallel, `--jobs N`,
+      per-worker part-files concatenated to avoid append corruption) + 
+      `scripts/aot-census-report.py` (aggregates JSONL into ranked Markdown table,
+      `--by reason|cause`, `--top N`). Extracts 580 runnable (dir,file,top) triples
+      from `tests/aot_*.rs`.
+- [x] 1.3 Ranked table committed below + raw data at `docs/aot/census-baseline.jsonl`.
+- [ ] 1.4 (follow-up, deferred) Collect-all reject sites per design, so fixing reason #1
+      doesn't just reveal reason #2 invisibly. Invasive: `check_caps`/`check_stmt`/
+      `check_expr` currently `?`-abort on first error.
 
 **Deliverable:** ranked fallback-reason table. Phases 2–4 are ordered by it.
+
+### Census baseline (446 designs reaching AOT decision, from 580 runnable fixtures)
+
+- **Compiled under AOT: 318 (71.3%)**
+- **Fell back to interpreter: 128 (28.7%)**
+- **Distinct fallback reasons: 46**
+
+Top fallback reasons (by frequency):
+
+| count | reason | class | notes |
+|---:|---|---|---|
+| 29 | syscall 'readmemh' | A/B | memfile_read.rs normalization is conservative; many cases rejected |
+| 7 | mixed-width bitwise operand extension | B | kernel reads missing bits as X; 2-state zero-extends |
+| 6 | memory file task range | A/B | range args not literal/known |
+| 6 | delayed assignment on unsupported storage | A/B | wide/mem/dynamic storage |
+| 6 | memory file task unknown data | B | X in file data |
+| 5 | inexact constant pow | A | 64-bit folder cap; some are width>64 |
+| 4 | syscall 'readmemb' | A/B | same as readmemh |
+| 4 | zero replicate count | B | interpreter yields X; 2-state can't represent |
+| 4 | inexact replicate count | A | count not const-evaluable or overflows width |
+| 4 | unsupported tostring expr | A | only 1-bit non-boolean non-enum supported |
+| 4 | procedural continuous assignment RHS | A | PCA expression forms |
+| 4 | display float argument | A | real/float args to $display |
+| 3 | expression width 130 (>128) | A | exceeds u128 codegen type |
+| 3 | matching case (case?) | A | case? not in AOT |
+| 3 | display float argument | A | real args |
+| 2 | signed shift amount extension | A | shift amount signedness |
+| 2 | matching equality runtime choice | B | === with X at runtime |
+| 2 | matching relational runtime choice | B | relational with X |
+| 2 | delayed assignment on multi-driven signal | B | multi-driver X resolution |
+| 2 | edge expression on partially written signal | B | partial write leaves X |
+| 2 | procedural continuous assignment target/dependency | A | PCA forms |
+| 1 | inexact constant abs | A | 64-bit folder cap |
+| 1 | wide abs in lhs | A | abs in wide LHS context |
+| 1 | non-constant index/count | A | dynamic index in const context |
+| 1 | wide arithmetic shift | A | sar on >128-bit lhs |
+| 1 | dynamic report message | A | non-constant report message |
+| 1 | signal attribute 'left' | A | attribute not in AOT |
+| 1 | wait until with sensitivity all | A | wait on all |
+| ... | (21 more singletons) | | see docs/aot/census-baseline.jsonl |
+
+**Key findings:**
+- **Memory-file tasks (readmemh/readmemb/range/unknown/filename) = ~46 designs (36% of
+  fallbacks).** The existing `memfile_read.rs` normalization is deliberately conservative
+  (full-memory, single-driver, known-data only). Widening it is the single highest-value
+  target but requires careful X-safety analysis per rejected case.
+- **The 64-bit constant-folder cap** (`const_abs.rs`, `const_pow.rs`) causes several
+  "inexact constant" fallbacks. The codegen already uses `u128` for wide designs; raising
+  the folder cap to 128 is plausible but the cap is deliberately conservative (see
+  `const_abs.rs::const_eval` comments about "unmasked own-arm edge"). Needs careful audit.
+- **Class B (X-guards) are a significant fraction**: mixed-width bitwise, zero replicate,
+  memory-file unknown data, matching equality/relational with metavalues, multi-driven
+  delayed assignment, partial-write edges. These need Goal B (4-state) to lift.
 
 ## Phase 2 — Funcall subset gaps (highest frequency in real VHDL). STATUS: NOT STARTED
 
@@ -131,4 +187,11 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
 - (this session) User decided: pursue BOTH Goal A and Goal B; Goal B representation =
   `Struct { val, x_mask }`. Phase 1.1 implemented + tested (`--aot-census` flag, JSONL
   record per design, `tests/aot_census.rs`). clippy/fmt/ratchet clean; AOT funcall tests
-  green. Next: Phase 1.2 corpus census runner.
+  green.
+- (this session) **Phase 1 complete.** Parallel census runner + report aggregator built
+  (`scripts/aot-census-run.py`, `scripts/aot-census-report.py`). Full census: 446 designs
+  reaching AOT decision, **318 compiled (71.3%), 128 fallback (28.7%), 46 distinct
+  reasons**. Raw data at `docs/aot/census-baseline.jsonl`. Top targets identified:
+  memory-file tasks (~46), constant-folder 64-bit cap (pow/abs/replicate), tostring,
+  display float, PCA, case?. Class B X-guards are a significant fraction. Next: Phase 2
+  targeting highest-value Class A gaps.
