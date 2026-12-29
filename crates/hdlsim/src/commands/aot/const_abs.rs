@@ -28,7 +28,11 @@ impl Operand {
 }
 
 pub(super) fn fold(e: &Expr) -> Option<u128> {
-    abs(eval(e)?, matches!(e, Expr::Lit(_))).map(|operand| operand.value)
+    // The interpreter's Value::abs always interprets the low bits as
+    // two's complement signed, regardless of the declared type — so the
+    // constant folder must too (allow_unsigned: true). This matches the
+    // runtime gen_abs which checks the sign bit unconditionally.
+    abs(eval(e)?, true).map(|operand| operand.value)
 }
 
 pub(super) fn eval(e: &Expr) -> Option<Operand> {
@@ -72,7 +76,7 @@ fn eval_un(op: UnOp, e: &Expr) -> Option<Operand> {
             width: 1,
             signed: operand.signed,
         }),
-        UnOp::Abs => abs(operand, false),
+        UnOp::Abs => abs(operand, true),
         // Reductions produce 1 bit, folding with the operator's identity
         // like the kernel's `reduce` (AND seed 1, OR/XOR seed 0, inverted
         // for the negated forms); the signed flag passes through the

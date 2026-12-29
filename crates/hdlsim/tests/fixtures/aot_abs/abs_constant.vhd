@@ -13,7 +13,7 @@ begin
       when abs(0 - 7) => null;
       when others => assert false report "FAIL ambiguous constant abs" severity failure;
     end case;
-    report "PASS abs constant fallback";
+    report "PASS abs constant";
     finish;
   end process;
 end architecture;
