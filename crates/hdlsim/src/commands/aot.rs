@@ -20,6 +20,7 @@ mod attrs;
 mod cache;
 mod casefold;
 mod check;
+mod check_syscall;
 mod classify;
 mod clockdetect;
 mod clockgen;

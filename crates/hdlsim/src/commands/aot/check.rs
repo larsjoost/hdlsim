@@ -1,7 +1,7 @@
 //! Capability checking: determine whether a design fits the AOT subset.
 
 use hdl_ir::elab::Flat;
-use hdl_ir::internal_names::{FUNC_CONST_IDX, FUNC_ENV_FINISH};
+use hdl_ir::internal_names::FUNC_CONST_IDX;
 use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::{Expr, Stmt};
 
@@ -138,53 +138,7 @@ fn check_wait_until(
 }
 
 fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
-    match name {
-        "display" | "write" | "monitor" | "error" | "fatal" | "warning" | "info" => {
-            super::fmt::check_display(flat, args)?;
-        }
-        "finish" | "stop" | "force" | "release" => {}
-        "writememh" | "writememb" => super::memfile::check_syscall(flat, name, args)?,
-        "sva_assert" if args.len() == 1 => {}
-        _ if name == FUNC_ENV_FINISH => {}
-        "assert" => check_assert(flat, args)?,
-        "report" => check_report(flat, args)?,
-        _ => return Err(format!("syscall '{name}'")),
-    }
-    for a in args {
-        super::funcall::wide::check_narrow_expr(flat, a)?;
-    }
-    Ok(())
-}
-
-fn check_assert(flat: &Flat, args: &[Expr]) -> Result<(), String> {
-    if let Some(msg) = args.get(1) {
-        if super::expr::lit_string(msg).is_none() && super::fmt::string_width(flat, msg).is_none() {
-            return Err("dynamic assert message".into());
-        }
-    }
-    Ok(())
-}
-
-fn check_report(flat: &Flat, args: &[Expr]) -> Result<(), String> {
-    // Zero arguments print an empty note and extra arguments are ignored,
-    // exactly like the kernel's systask_report; the message may be any
-    // string-width expression (hdl_string handles partial top bytes) and
-    // the severity may be dynamic (matched at runtime, defaulting to note).
-    let Some(msg) = args.first() else {
-        return Ok(());
-    };
-    if super::expr::lit_string(msg).is_none() && super::fmt::string_width(flat, msg).is_none() {
-        return Err("dynamic report message".into());
-    }
-    if let Some(severity) = args.get(1) {
-        if let Some(lit) = super::expr::lit_string(severity) {
-            match lit.to_ascii_lowercase().as_str() {
-                "note" | "warning" | "error" | "failure" => {}
-                _ => return Err("report severity".into()),
-            }
-        }
-    }
-    Ok(())
+    super::check_syscall::check_syscall(flat, name, args)
 }
 
 /// Binary operators the AOT codegen emits. Anything else is rejected here
@@ -323,6 +277,31 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
     check_expr(flat, r)
 }
 
+/// Check a builtin system-function call. Returns `Some(result)` when the
+/// call matches a known builtin (the result is the capability verdict),
+/// `None` when it is not a builtin (caller falls through to user-function
+/// handling). Extracted from `check_expr` to keep that function under the
+/// 50-line split standard.
+fn check_builtin_call(flat: &Flat, name: &str, args: &[Expr]) -> Option<Result<(), String>> {
+    if super::expr::is_current_time_call(name, args) || super::expr::is_random_call(name, args) {
+        return Some(Ok(()));
+    }
+    if super::expr::is_clog2_call(name, args) {
+        return Some(check_expr(flat, &args[0]));
+    }
+    if super::expr::is_urandom_range_call(name, args) {
+        return Some(args.iter().try_for_each(|a| check_expr(flat, a)));
+    }
+    if name == FUNC_CONST_IDX && args.len() == 3 {
+        return Some(
+            super::const_mem::check_const_idx_args(args)
+                .and_then(|()| super::const_mem::check_const_idx_base_width(args))
+                .and_then(|()| super::funcall::wide::check_narrow_expr(flat, &args[1])),
+        );
+    }
+    None
+}
+
 pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
     super::funcall::wide::check_context(flat, e)?;
     if let Some(r) = super::real::check_real_expr(flat, e)
@@ -336,21 +315,11 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
     match e {
         Expr::Lit(_) | Expr::Sig(_) | Expr::Real(_) => Ok(()),
         Expr::SigAttr { sig, attr } => super::attrs::vector_attr(flat, *sig, attr).map(|_| ()),
-        Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => Ok(()),
-        Expr::Call { name, args, .. } if super::expr::is_random_call(name, args) => Ok(()),
-        Expr::Call { name, args, .. } if super::expr::is_clog2_call(name, args) => {
-            check_expr(flat, &args[0])
-        }
-        Expr::Call { name, args, .. } if super::expr::is_urandom_range_call(name, args) => {
-            for a in args {
-                check_expr(flat, a)?;
+        Expr::Call { name, args, .. } => {
+            if let Some(r) = check_builtin_call(flat, name, args) {
+                return r;
             }
-            Ok(())
-        }
-        Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
-            super::const_mem::check_const_idx_args(args)?;
-            super::const_mem::check_const_idx_base_width(args)?;
-            super::funcall::wide::check_narrow_expr(flat, &args[1])
+            super::funcall::check_fallback(flat, e)
         }
         Expr::Un { op, e } => check_unexpr(flat, *op, e),
         Expr::Bin { op, l, r } => check_bin_expr(flat, *op, l, r),
