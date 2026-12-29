@@ -149,24 +149,55 @@ Function calls are where real designs most often fall back. Ordered by expected 
 - [x] **`$clog2`** — inline ceiling-log2 matching `hdl_ir::math_real::clog2_ceil`.
 - [x] **`$urandom_range`** — rejection-sampled range matching `rand.rs::Rng::range`.
 
-### 2.1–2.6 Funcall signature and body gaps (not started)
+### 2.1–2.6 Funcall signature and body gaps
 
 - [ ] 2.1 **`uplevel`** — functions reading/writing global (enclosing-architecture) signals.
       Hard gate `f.uplevel.is_empty()` at `funcall/check.rs:131`. Kernel seeds shadow cells
       at call time + forwards writes back; AOT needs the same (shadow-slot params seeded
       from `self.sig[...]`, write-back on return). *Most common real-design fallback.*
+      **Blocker:** requires `&mut self` funcall methods (write-back mutates state).
 - [ ] 2.2 **`dyn_locals`** — locals whose width reads a formal (`variable x : string(1 to size)`).
       Gate at `funcall/check.rs:130`. Requires re-folding the width expr per call at the
-      call site (kernel does this; AOT must emit the fold inline).
+      call site (kernel does this; AOT must emit the fold inline). Partially supported
+      for default-value case; full support needs dynamic frames.
 - [ ] 2.3 **Direct self-recursion** — rejected at `callee_supported` (`index == caller`).
       Mutual cycles admitted in PR #559; direct recursion needs the same provisional-admit
-      + a runtime depth guard (kernel has `max_fn_calls`; AOT has none).
+      + a runtime depth guard (kernel has `max_fn_calls`; AOT has none). **Does NOT need
+      `&mut self`** — tractable within the current architecture.
 - [ ] 2.4 **Non-`In` modes / non-`Constant` classes** — `out`/`inout` copy-back and
       signal-class formals. Requires emitting copy-back on return.
-- [ ] 2.5 **Missing `Expr` arms in function bodies**: `Prev` (`'last_value`), `Rising`/
-      `Falling`, `ToString` (`'image`), `Stream`, `Hier`.
-- [ ] 2.6 **Missing `Stmt` arms in function bodies**: `report` syscall, `case?`.
-      (`wait`/timing in functions likely stays out.)
+      **Blocker:** procedures are not `FlatFunc` entries (lowered as `Stmt::SysCall`).
+      See "Procedure support" below.
+- [x] 2.5 **Missing `Expr` arms in function bodies**: `Stream` done (PR #562).
+      `Prev`/`Rising`/`Falling` need prev-value history (Class B). `ToString` needs
+      string support. `Hier` should be resolved at elaboration.
+- [x] 2.6 **Missing `Stmt` arms in function bodies**: `report` done (PR #563, non-failure
+      severity only). `case?` mostly Class B (matching operators involve X/Z).
+
+### 2.7 Procedure support (long-running, multi-crate) — STARTED
+
+**Architectural finding (this session):** Funcall methods are `&self` (pure functions).
+Changing to `&mut self` breaks nested calls (`self.helper(self.func(...))` — borrow
+checker rejects simultaneous borrows). The only fix is let-normalization of all nested
+call codegen (multi-day, high risk).
+
+**Key insight:** Procedure calls are `Stmt::SysCall` (statements), NOT `Expr::Call`
+(expressions). They are NOT nested, so `&mut self` methods for procedures don't hit the
+borrow checker issue. Functions stay `&self`; procedures can be `&mut self`.
+
+**Current state:** The VHDL lowerer only lowers true functions (with `return` before
+`begin`) as `FlatFunc` entries. Procedures are lowered as `Stmt::SysCall` statements,
+resolved by the kernel at runtime by name.
+
+**Plan:**
+- [ ] 2.7.1 **IR change:** Lower procedures as `FlatFunc` entries with a `kind` field
+      (Function vs Procedure) or `ret_width = 0` sentinel. Affects `hdl-ir` lowerer.
+- [ ] 2.7.2 **Kernel change:** Handle procedure `FlatFunc` entries — resolve `Stmt::SysCall`
+      to procedure `FlatFunc`, execute body, copy back `out`/`inout` formals.
+- [ ] 2.7.3 **AOT change:** Generate `&mut self` methods for procedures, handle
+      `Stmt::SysCall` for user procedures in capability check + codegen, emit copy-back.
+- [ ] 2.7.4 **Tests:** Procedure call fixtures with `out`/`inout` parameters, bit-identical
+      interpreter/AOT transcripts.
 
 ## Phase 3 — Process-level gaps. STATUS: NOT STARTED
 
