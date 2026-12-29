@@ -34,18 +34,7 @@ pub(super) fn supported_body(
             written[idx] = u128::MAX;
         }
     }
-    // Read-only uplevel shadow slots are seeded at call time from the
-    // enclosing flat signals (passed as extra call arguments) — treat them
-    // as pre-written too, so reads of them don't trip the never-written
-    // guard.
-    if let Some((flat, _)) = flat {
-        for &(shadow, _) in &super::uplevel::read_only_uplevel(flat, f) {
-            let idx = shadow as usize;
-            if idx < written.len() {
-                written[idx] = u128::MAX;
-            }
-        }
-    }
+    super::uplevel::mark_uplevel_prewritten(flat, f, is_procedure, &mut written);
     if !body_ok(flat, stmt, f, &mut written) {
         return false;
     }

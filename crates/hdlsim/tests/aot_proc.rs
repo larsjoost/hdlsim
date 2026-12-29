@@ -12,6 +12,11 @@ use std::process::{Command, Output};
 const PASS_CASES: &[(&str, &str, &str)] = &[
     ("basic.vhd", "aot_proc_basic", "PASS proc basic"),
     ("out_param.vhd", "aot_proc_out", "PASS proc out"),
+    (
+        "write_uplevel.vhd",
+        "aot_proc_write_uplevel",
+        "PASS proc write uplevel",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
