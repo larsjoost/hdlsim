@@ -544,32 +544,23 @@ fn const_eval_masks_unsigned_arithmetic_like_the_kernel() {
 
 #[test]
 fn const_eval_routes_signed_trees_through_the_folder() {
+    let ce = super::super::expr::const_eval;
     // signed Mul widens to L+R+1 and keeps the low bits (-1 * 2 = 30 at 5)
-    assert_eq!(
-        super::super::expr::const_eval(&bin(BinOp::Mul, signed(lit(2, 3)), lit(2, 2))),
-        Some(30)
-    );
+    assert_eq!(ce(&bin(BinOp::Mul, signed(lit(2, 3)), lit(2, 2))), Some(30));
     // equal-width signed bitwise folds; mixed-width stays rejected
     assert_eq!(
-        super::super::expr::const_eval(&bin(BinOp::BAnd, signed(lit(4, 0xf)), lit(4, 3))),
+        ce(&bin(BinOp::BAnd, signed(lit(4, 0xf)), lit(4, 3))),
         Some(3)
     );
+    assert_eq!(ce(&bin(BinOp::BAnd, signed(lit(4, 0xf)), lit(6, 3))), None);
+    // signed trees past the 64-bit cap use the own arms; Signed unwraps
     assert_eq!(
-        super::super::expr::const_eval(&bin(BinOp::BAnd, signed(lit(4, 0xf)), lit(6, 3))),
-        None
+        ce(&bin(BinOp::Add, signed(lit(65, 1)), signed(lit(65, 1)))),
+        Some(2)
     );
-    // signed trees past the 64-bit cap keep the own arms (None at Signed)
-    assert_eq!(
-        super::super::expr::const_eval(&bin(BinOp::Add, signed(lit(65, 1)), signed(lit(65, 1)))),
-        None
-    );
-    // a bare Signed without arithmetic keeps the own arms
-    assert_eq!(super::super::expr::const_eval(&signed(lit(4, 0xf))), None);
+    assert_eq!(ce(&signed(lit(4, 0xf))), Some(15));
     // compares are folder nodes now: $signed(4'hf) < 6'd1 folds to 1 (-1 < 1)
-    assert_eq!(
-        super::super::expr::const_eval(&bin(BinOp::Lt, signed(lit(4, 0xf)), lit(6, 1))),
-        Some(1)
-    );
+    assert_eq!(ce(&bin(BinOp::Lt, signed(lit(4, 0xf)), lit(6, 1))), Some(1));
 }
 
 #[test]

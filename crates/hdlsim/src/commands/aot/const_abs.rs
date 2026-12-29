@@ -503,6 +503,11 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
     }
     match e {
         Expr::Lit(v) => Some(super::codegen::value_to_u128(v)),
+        // Signed is transparent for value evaluation: the interpreter's
+        // eval_tree no-ops Expr::Signed. Trees with arithmetic route through
+        // eval() above (which tracks signedness); this arm fires for bare
+        // Signed wrappers and Signed operands in wide trees past the cap.
+        Expr::Signed(inner) => const_eval(inner),
         Expr::Un { op, e } => {
             if *op == UnOp::Abs {
                 return fold(e);
