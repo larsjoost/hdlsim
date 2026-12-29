@@ -222,8 +222,13 @@ needed. Most real-world VHDL functions only read globals (constants, config).
       **Key finding:** memo collision between `supported_function` and
       `supported_procedure` (shared `reject::memo` by index) — `supported_procedure`
       bypasses the memo to avoid caching function results under procedure queries.
-- [ ] 2.7.4 **`out`/`inout` copy-back** for procedures: emit copy-back code after the
-      procedure call statement. Requires `&mut self` methods (safe for statements).
+- [x] 2.7.4 **`out`/`inout` copy-back** for procedures — DONE (this session).
+      `supported_procedure_signature` allows `Out`/`Inout` modes and `Variable` class
+      (but not `Signal` class — delta-delay needs kernel NBA forwarding). Procedures
+      with copyback formals return a tuple of final values; `emit_proc_call` unpacks
+      and writes back to `Expr::Sig` actuals via `self.sig[sid] = cb{i}`. Out/inout
+      params are `mut` in the method signature. Element/slice actuals stay out of
+      the subset. Test: `aot_proc/out_param.vhd` (out formal, bit-identical).
 - [ ] 2.7.4 **`out`/`inout` copy-back** for procedures: emit copy-back code after the
       procedure call statement.
 - [ ] 2.7.5 **Write `uplevel`** for procedures: forward shadow slot writes back to flat

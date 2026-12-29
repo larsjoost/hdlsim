@@ -13,8 +13,19 @@ use super::check;
 use super::lookup;
 use super::supported_procedure;
 use super::{read_only_uplevel_pairs, read_only_uplevel_slots, slot_names};
-use hdl_ir::{Expr, ShapeBind, SigId};
+use hdl_ir::{ArgMode, Expr, ShapeBind, SigId};
 use std::fmt::Write as _;
+
+/// Indices of formals with `Out` or `Inout` mode — these need copy-back
+/// at the call site. Returns (formal_index, slot_id) pairs.
+fn copyback_formals(f: &hdl_ir::elab::FlatFunc) -> Vec<(usize, SigId)> {
+    f.modes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| matches!(m, ArgMode::Out | ArgMode::Inout))
+        .map(|(i, _)| (i, (i + 1) as SigId))
+        .collect()
+}
 
 /// Collect the set of FlatFunc indices that are called as procedures
 /// (via Stmt::SysCall) anywhere in the design.
@@ -88,19 +99,72 @@ fn emit_procedure(cg: &mut Codegen, idx: usize) {
     let names = slot_names(cg.flat, f);
     let hidden = check::hidden_slot_ids(f);
     let uplevel = read_only_uplevel_slots(cg.flat, f);
+    let copyback = copyback_formals(f);
     writeln!(cg.out, "impl Sim {{").expect("write to String is infallible");
     writeln!(cg.out, "    #[allow(unused_assignments)]").expect("write to String is infallible");
+    emit_proc_signature(cg, idx, f, &names, &hidden, &uplevel, &copyback);
+    emit_proc_locals(cg, f, &names, &hidden, &uplevel);
+    cg.func_slot_names = Some(names.clone());
+    cg.func_slot_widths = Some(f.slots.clone());
+    cg.func_call_index = Some(idx);
+    cg.emit_stmt(&f.body, 2);
+    cg.func_slot_names = None;
+    cg.func_slot_widths = None;
+    cg.func_call_index = None;
+    if !copyback.is_empty() {
+        let vals: Vec<String> = copyback
+            .iter()
+            .map(|&(_, sid)| names[sid as usize].clone())
+            .collect();
+        writeln!(cg.out, "        ({})", vals.join(", ")).expect("write to String is infallible");
+    }
+    writeln!(cg.out, "    }}").expect("write to String is infallible");
+    writeln!(cg.out, "}}").expect("write to String is infallible");
+    writeln!(cg.out).expect("write to String is infallible");
+    let _ = ty;
+}
+
+fn emit_proc_signature(
+    cg: &mut Codegen,
+    idx: usize,
+    f: &hdl_ir::elab::FlatFunc,
+    names: &[String],
+    hidden: &[SigId],
+    uplevel: &[SigId],
+    copyback: &[(usize, SigId)],
+) {
+    let ty = cg.ty;
     write!(cg.out, "    fn proc{idx}(&self").expect("write to String is infallible");
     for i in 0..f.arity {
-        write!(cg.out, ", arg{i}: {ty}").expect("write to String is infallible");
+        if copyback.iter().any(|&(fi, _)| fi == i) {
+            write!(cg.out, ", mut arg{i}: {ty}").expect("write to String is infallible");
+        } else {
+            write!(cg.out, ", arg{i}: {ty}").expect("write to String is infallible");
+        }
     }
-    for &sid in &hidden {
+    for &sid in hidden {
         write!(cg.out, ", {}: {ty}", names[sid as usize]).expect("write to String is infallible");
     }
-    for &sid in &uplevel {
+    for &sid in uplevel {
         write!(cg.out, ", {}: {ty}", names[sid as usize]).expect("write to String is infallible");
     }
-    writeln!(cg.out, ") {{").expect("write to String is infallible");
+    if copyback.is_empty() {
+        writeln!(cg.out, ") {{").expect("write to String is infallible");
+    } else {
+        let ret_tys: Vec<&str> = copyback.iter().map(|_| ty).collect();
+        writeln!(cg.out, ") -> ({}) {{", ret_tys.join(", "))
+            .expect("write to String is infallible");
+    }
+}
+
+fn emit_proc_locals(
+    cg: &mut Codegen,
+    f: &hdl_ir::elab::FlatFunc,
+    names: &[String],
+    hidden: &[SigId],
+    uplevel: &[SigId],
+) {
+    let ty = cg.ty;
     for (slot, name) in names.iter().enumerate() {
         if slot > f.arity
             && !hidden.contains(&(slot as SigId))
@@ -110,28 +174,38 @@ fn emit_procedure(cg: &mut Codegen, idx: usize) {
                 .expect("write to String is infallible");
         }
     }
-    cg.func_slot_names = Some(names.clone());
-    cg.func_slot_widths = Some(f.slots.clone());
-    cg.func_call_index = Some(idx);
-    cg.emit_stmt(&f.body, 2);
-    cg.func_slot_names = None;
-    cg.func_slot_widths = None;
-    cg.func_call_index = None;
-    writeln!(cg.out, "    }}").expect("write to String is infallible");
-    writeln!(cg.out, "}}").expect("write to String is infallible");
-    writeln!(cg.out).expect("write to String is infallible");
 }
 
-/// Generate a procedure call statement. Same argument processing as
-/// `gen_call` but calls `self.proc{idx}` (returns `()`) instead of
-/// `self.func{idx}` (returns `{ty}`).
-pub(in super::super) fn gen_proc_call(
-    cg: &Codegen,
+/// Emit a procedure call statement, including out/inout copy-back.
+/// For procedures with copyback formals, the method returns a tuple of
+/// final values; the call site unpacks and writes each back to its actual
+/// (only `Expr::Sig` whole-signal actuals are supported — element/slice
+/// actuals stay out of the subset).
+pub(in super::super) fn emit_proc_call(
+    cg: &mut Codegen,
     idx: usize,
     args: &[Expr],
     shapes: &[ShapeBind],
-) -> String {
+    pad: &str,
+) {
     let f = &cg.flat.functions[idx];
+    let copyback = copyback_formals(f);
+    let guarded = build_proc_call_string(cg, idx, f, args, shapes);
+
+    if copyback.is_empty() {
+        writeln!(cg.out, "{pad}{guarded};").expect("write to String is infallible");
+        return;
+    }
+    emit_copyback(cg, f, args, &copyback, &guarded, pad);
+}
+
+fn build_proc_call_string(
+    cg: &Codegen,
+    idx: usize,
+    f: &hdl_ir::elab::FlatFunc,
+    args: &[Expr],
+    shapes: &[ShapeBind],
+) -> String {
     let mut call = format!("self.proc{idx}(");
     let mut first = true;
     for i in 0..f.arity {
@@ -165,4 +239,31 @@ pub(in super::super) fn gen_proc_call(
     }
     call.push(')');
     format!("self.call_guard(|| {call})")
+}
+
+fn emit_copyback(
+    cg: &mut Codegen,
+    _f: &hdl_ir::elab::FlatFunc,
+    args: &[Expr],
+    copyback: &[(usize, SigId)],
+    guarded: &str,
+    pad: &str,
+) {
+    let bindings: Vec<String> = (0..copyback.len()).map(|i| format!("cb{i}")).collect();
+    writeln!(cg.out, "{pad}let ({}) = {guarded};", bindings.join(", "))
+        .expect("write to String is infallible");
+    for (i, &(formal_idx, _)) in copyback.iter().enumerate() {
+        let Some(Expr::Sig(sid)) = args.get(formal_idx) else {
+            continue;
+        };
+        let width = cg.sig_total_width(*sid);
+        let masked = if width < 128 {
+            let mask = (1u128 << width) - 1;
+            format!("({}) & {}", bindings[i], mask)
+        } else {
+            bindings[i].clone()
+        };
+        writeln!(cg.out, "{pad}self.sig[{sid}] = {masked};")
+            .expect("write to String is infallible");
+    }
 }
