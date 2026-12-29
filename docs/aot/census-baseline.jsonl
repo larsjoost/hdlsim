@@ -1,0 +1,446 @@
+{"top":"aot_case_width_literal_call","aot":true,"class":"capability"}
+{"top":"arithmetic_shift","aot":true,"class":"capability"}
+{"top":"cmp_ne_bound_overflow","aot":true,"class":"capability"}
+{"top":"abs_constant","aot":false,"class":"capability","reason":"process 0: inexact constant abs (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_abs/abs_constant.vhd:12:5)"}
+{"top":"aot_case_range_mixed","aot":true,"class":"capability"}
+{"top":"not_add_idx","aot":true,"class":"capability"}
+{"top":"red_xnor_count","aot":true,"class":"capability"}
+{"top":"aot_display_wide_fallback","aot":false,"class":"capability","reason":"process 0: display argument width (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_display/unsupported_wide.v:3:18)"}
+{"top":"shl_huge_amount_fallback","aot":false,"class":"x-guard","reason":"process 0: signed shift amount extension (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_const_shift/shl_huge_amount_fallback.v:4:18)"}
+{"top":"dynamic_sel","aot":true,"class":"capability"}
+{"top":"for_always_delay","aot":true,"class":"capability"}
+{"top":"aot_edge_mem_fallback","aot":false,"class":"capability","reason":"process 0: edge expression on unsupported storage (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_edge_expr/mem_fallback.vhd:12:9)"}
+{"top":"if_wait_until_vhd","aot":true,"class":"capability"}
+{"top":"aot_rec_fields","aot":true,"class":"capability"}
+{"top":"aot_match_eq","aot":true,"class":"capability"}
+{"top":"aot_match_eq_fallback","aot":false,"class":"x-guard","reason":"process 0: matching equality runtime choice (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_matching/match_eq_fallback.vhd:14:9)"}
+{"top":"aot_memfile_read_sparse_directive","aot":true,"class":"capability"}
+{"top":"aot_memfile_branch_call","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_binary_partial_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemb' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_binary_partial_fallback.v:4:18)"}
+{"top":"aot_memfile_read_empty_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_empty_fallback.v:4:18)"}
+{"top":"aot_memfile_range_cross_fallback","aot":false,"class":"capability","reason":"memory file task range"}
+{"top":"aot_monitor_edge","aot":true,"class":"capability"}
+{"top":"sel_read_dynamic_full_oob","aot":true,"class":"capability"}
+{"top":"now_realtime","aot":true,"class":"capability"}
+{"top":"bit_read_dynamic_oob","aot":true,"class":"capability"}
+{"top":"aot_pca_write_resume","aot":true,"class":"capability"}
+{"top":"aot_pca_expr_unknown_fallback","aot":false,"class":"capability","reason":"process 0: procedural continuous assignment RHS (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pca/expr_unknown_fallback.v:6:11)"}
+{"top":"pow_constant_divrem_signed","aot":true,"class":"capability"}
+{"top":"pow_constant_inexact","aot":false,"class":"capability","reason":"process 0: inexact constant pow (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pow/pow_constant_inexact.v:4:18)"}
+{"top":"replicate_wrapped_count","aot":true,"class":"capability"}
+{"top":"assert_dynamic_slice","aot":true,"class":"capability"}
+{"top":"signed_case_item","aot":true,"class":"capability"}
+{"top":"aot_attr_bounds","aot":true,"class":"capability"}
+{"top":"aot_delayed_wide_fallback","aot":false,"class":"capability","reason":"process 0: delayed assignment on unsupported storage (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_transport/wide_fallback.vhd:10:9)"}
+{"top":"aot_transport_lhs_bit","aot":true,"class":"capability"}
+{"top":"aot_transport_basic","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_whole","aot":true,"class":"capability"}
+{"top":"aot_wide_proc_var","aot":true,"class":"capability"}
+{"top":"wide_arithmetic_shift","aot":true,"class":"capability"}
+{"top":"aot_case_width_call","aot":true,"class":"capability"}
+{"top":"abs_lhs_wide_fallback","aot":false,"class":"capability","reason":"process 0: wide abs in lhs (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_abs/abs_lhs_wide_fallback.vhd:14:5)"}
+{"top":"cmp_reduction_idx","aot":true,"class":"capability"}
+{"top":"aot_case_range_meta_fallback","aot":false,"class":"capability","reason":"process 0: non-constant index/count (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_case_ranges/case_range_meta_fallback.vhd:10:9)"}
+{"top":"not_lit_idx","aot":true,"class":"capability"}
+{"top":"red_index","aot":true,"class":"capability"}
+{"top":"aot_display_multi","aot":true,"class":"capability"}
+{"top":"aot_divzero_stop","aot":true,"class":"capability"}
+{"top":"dynamic_sel_vhdl","aot":true,"class":"capability"}
+{"top":"aot_edge_wide_fallback","aot":false,"class":"capability","reason":"process 0: wide signal 'v' in sensitivity list"}
+{"top":"for_wait_until","aot":true,"class":"capability"}
+{"top":"wide_logical_shift","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_binary_directive","aot":true,"class":"capability"}
+{"top":"aot_match_signed","aot":true,"class":"capability"}
+{"top":"aot_memfile_nba_delay","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_duplicate_directive_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_duplicate_directive_fallback.v:4:18)"}
+{"top":"aot_memfile_read_multidriver_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_multidriver_fallback.v:4:18)"}
+{"top":"aot_monitor_stateless","aot":true,"class":"capability"}
+{"top":"aot_memfile_range_control_fallback","aot":false,"class":"capability","reason":"memory file task range"}
+{"top":"bit_read_const_inrange","aot":true,"class":"capability"}
+{"top":"sel_read_u128_partial_oob","aot":true,"class":"capability"}
+{"top":"aot_match_meta_literal_left_fallback","aot":false,"class":"x-guard","reason":"process 0: matching equality runtime choice (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_matching/match_meta_literal_left_fallback.vhd:11:9)"}
+{"top":"aot_pca_constant","aot":true,"class":"capability"}
+{"top":"aot_pca_nba_blocked","aot":true,"class":"capability"}
+{"top":"pow_constant_signed_neg_exponent_fallback","aot":false,"class":"x-guard","reason":"process 0: zero replicate count (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pow/pow_constant_signed_neg_exponent_fallback.v:4:18)"}
+{"top":"aot_pca_call_arg_fallback","aot":false,"class":"capability","reason":"process 0: procedural continuous assignment RHS (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pca/call_arg_fallback.v:8:11)"}
+{"top":"report_variable_slice","aot":false,"class":"capability","reason":"process 0: dynamic report message (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_report/report_variable_slice.vhd:14:5)"}
+{"top":"replicate_zero_count","aot":false,"class":"x-guard","reason":"process 0: zero replicate count (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_replicate/replicate_zero_count.v:4:18)"}
+{"top":"signed_delay","aot":true,"class":"capability"}
+{"top":"aot_attr_direction_fallback","aot":false,"class":"capability","reason":"process 1: signal attribute 'left' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_signal_attrs/direction_fallback.vhd:14:9)"}
+{"top":"pow_constant_divrem_signed_vhdl","aot":true,"class":"capability"}
+{"top":"aot_cross_unit_gain","aot":true,"class":"capability"}
+{"top":"aot_transport_zero_future","aot":true,"class":"capability"}
+{"top":"aot_delayed_dynamic_bit","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_whole_dynamic","aot":true,"class":"capability"}
+{"top":"wait_declared","aot":true,"class":"capability"}
+{"top":"aot_wide_cont_assign","aot":true,"class":"capability"}
+{"top":"too_wide_arithmetic_shift","aot":false,"class":"capability","reason":"process 0: wide arithmetic shift (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_arithmetic_shift/too_wide_arithmetic_shift.v:11:8)"}
+{"top":"case_wait_until","aot":true,"class":"capability"}
+{"top":"aot_case_const_expr_choice","aot":true,"class":"capability"}
+{"top":"abs_signed","aot":true,"class":"capability"}
+{"top":"cmp_signed_eq_count","aot":true,"class":"capability"}
+{"top":"not_reduction_count","aot":true,"class":"capability"}
+{"top":"red_bound","aot":true,"class":"capability"}
+{"top":"aot_display_formats","aot":true,"class":"capability"}
+{"top":"aot_divzero_mod","aot":true,"class":"capability"}
+{"top":"iff_sens","aot":true,"class":"capability"}
+{"top":"dynamic_width","aot":true,"class":"capability"}
+{"top":"for_nested_delay","aot":true,"class":"capability"}
+{"top":"aot_dyn_local_default","aot":true,"class":"capability"}
+{"top":"logical_shift_amount","aot":true,"class":"capability"}
+{"top":"aot_match_meta_fallback","aot":false,"class":"x-guard","reason":"process 0: matching equality metavalue choice (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_matching/match_meta_fallback.vhd:12:9)"}
+{"top":"aot_match_literals","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_combined","aot":true,"class":"capability"}
+{"top":"aot_memfile_nba_zero","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_oob_directive_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_oob_directive_fallback.v:4:18)"}
+{"top":"aot_memfile_read_observer_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_observer_fallback.v:5:18)"}
+{"top":"aot_memfile_unknown_fallback","aot":false,"class":"x-guard","reason":"memory file task unknown data"}
+{"top":"aot_monitor_expr","aot":true,"class":"capability"}
+{"top":"bit_write_const_oob","aot":true,"class":"capability"}
+{"top":"cont_sel_write_huge","aot":true,"class":"capability"}
+{"top":"aot_pca_stateless","aot":true,"class":"capability"}
+{"top":"aot_pca_const_blocked","aot":true,"class":"capability"}
+{"top":"aot_pca_call_recursion_fallback","aot":false,"class":"capability","reason":"process 0: procedural continuous assignment RHS (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pca/call_recursion_fallback.v:14:11)","cause":"countdown: no resolvable callee 'countdown' (ambiguous or missing) (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pca/call_recursion_fallback.v:9:17)"}
+{"top":"pow_constant_divrem_signed_fallback","aot":false,"class":"capability","reason":"process 0: inexact constant pow (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pow/pow_constant_divrem_signed_fallback.v:6:18)"}
+{"top":"pow_constant_signed_mul","aot":true,"class":"capability"}
+{"top":"replicate_overflow_count","aot":false,"class":"x-guard","reason":"process 0: zero replicate count (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_replicate/replicate_overflow_count.v:4:18)"}
+{"top":"report_long","aot":true,"class":"capability"}
+{"top":"signed_mixed_bitwise_count","aot":false,"class":"capability","reason":"process 0: inexact replicate count (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_signed_const/signed_mixed_bitwise_count.v:4:18)"}
+{"top":"wait_declared_v","aot":true,"class":"capability"}
+{"top":"aot_attr_nonzero_fallback","aot":false,"class":"capability","reason":"process 1: signal bound attribute on unproven vector (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_signal_attrs/nonzero_fallback.vhd:14:9)"}
+{"top":"aot_transport_stateless","aot":true,"class":"capability"}
+{"top":"aot_delayed_dynamic_slice","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_whole_stateless","aot":true,"class":"capability"}
+{"top":"aot_wide_cont_assign_concat","aot":true,"class":"capability"}
+{"top":"bitwise_same_width","aot":true,"class":"capability"}
+{"top":"case_default_delay","aot":true,"class":"capability"}
+{"top":"aot_case_x_literal_choice","aot":true,"class":"capability"}
+{"top":"cmp_signed_flag_parent","aot":true,"class":"capability"}
+{"top":"abs_wide","aot":true,"class":"capability"}
+{"top":"not_signed_flag_count","aot":true,"class":"capability"}
+{"top":"shl_count","aot":true,"class":"capability"}
+{"top":"aot_display_short_strings","aot":true,"class":"capability"}
+{"top":"aot_divzero_const","aot":true,"class":"capability"}
+{"top":"iff_wait","aot":true,"class":"capability"}
+{"top":"aot_edge_complex","aot":true,"class":"capability"}
+{"top":"for_repeat_delay","aot":true,"class":"capability"}
+{"top":"aot_dyn_local_mismatch","aot":false,"class":"capability","reason":"process 0: unsupported expr: function 'edge_marks' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_funcall/dyn_local_mismatch_fallback.vhd:34:9)","cause":"edge_marks: unsupported signature"}
+{"top":"signed_logical_amount","aot":true,"class":"capability"}
+{"top":"aot_match_narrow","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_wide65","aot":true,"class":"capability"}
+{"top":"aot_match_rel_runtime_fallback","aot":false,"class":"x-guard","reason":"process 0: matching relational runtime choice (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_matching/match_rel_runtime_fallback.vhd:15:9)"}
+{"top":"aot_memfile_nba_wait","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_window_oob_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_window_oob_fallback.v:4:18)"}
+{"top":"aot_memfile_multidriver_fallback","aot":false,"class":"x-guard","reason":"memory file task unknown data"}
+{"top":"aot_memfile_read_continuous_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_continuous_fallback.v:6:18)"}
+{"top":"aot_monitor_call_fallback","aot":true,"class":"capability"}
+{"top":"bit_write_dynamic_oob","aot":true,"class":"capability"}
+{"top":"cont_sel_write_partial","aot":true,"class":"capability"}
+{"top":"aot_pca_dynamic","aot":true,"class":"capability"}
+{"top":"aot_pca_reassign","aot":true,"class":"capability"}
+{"top":"pow_constant_signed_addsub","aot":true,"class":"capability"}
+{"top":"aot_pca_call_width_fallback","aot":false,"class":"capability","reason":"process 0: unsupported expr: function 'identity' arg 0 width (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pca/call_width_fallback.v:9:11)"}
+{"top":"pow_constant_divrem_wide_signed_fallback","aot":false,"class":"capability","reason":"process 0: inexact constant pow (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pow/pow_constant_divrem_wide_signed_fallback.v:4:18)"}
+{"top":"replicate_mixed_width_count","aot":false,"class":"capability","reason":"process 0: inexact replicate count (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_replicate/replicate_mixed_width_count.v:4:18)"}
+{"top":"report_dynamic_severity","aot":true,"class":"capability"}
+{"top":"signed_sub_count","aot":true,"class":"capability"}
+{"top":"signed_wide_add_count","aot":false,"class":"capability","reason":"process 0: inexact replicate count (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_signed_const/signed_wide_add_count.v:4:18)"}
+{"top":"aot_transport_wait_until","aot":true,"class":"capability"}
+{"top":"aot_delayed_dynamic_zero","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_zero","aot":true,"class":"capability"}
+{"top":"aot_wide_cont_assign_fallback","aot":false,"class":"capability","reason":"whole-signal write on wide signal 'w'"}
+{"top":"wait_declared_timeout","aot":true,"class":"capability"}
+{"top":"bitwise_and_mixed","aot":false,"class":"x-guard","reason":"process 0: mixed-width bitwise operand extension (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_bitwise_widths/bitwise_and_mixed.v:6:23)"}
+{"top":"case_nested","aot":true,"class":"capability"}
+{"top":"cmp_signed_lt_count","aot":true,"class":"capability"}
+{"top":"abs_real","aot":true,"class":"capability"}
+{"top":"aot_case_arith_choice","aot":true,"class":"capability"}
+{"top":"not_wide_add_idx","aot":true,"class":"capability"}
+{"top":"shr_count","aot":true,"class":"capability"}
+{"top":"aot_display_float","aot":true,"class":"capability"}
+{"top":"aot_divzero_cont","aot":true,"class":"capability"}
+{"top":"iff_wide","aot":true,"class":"capability"}
+{"top":"for_multi_wait","aot":true,"class":"capability"}
+{"top":"aot_edge_prev","aot":true,"class":"capability"}
+{"top":"aot_array_of_vectors_func","aot":true,"class":"capability"}
+{"top":"too_wide_logical_shift","aot":false,"class":"capability","reason":"expression width 130 (>128)"}
+{"top":"aot_match_stateless","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_wide128","aot":true,"class":"capability"}
+{"top":"aot_match_rel_meta_fallback","aot":false,"class":"x-guard","reason":"process 0: matching relational metavalue choice (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_matching/match_rel_meta_fallback.vhd:13:9)"}
+{"top":"aot_memfile_error","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_window_duplicate_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_window_duplicate_fallback.v:4:18)"}
+{"top":"aot_memfile_read_repeated_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_repeated_fallback.v:4:18)"}
+{"top":"aot_memfile_partial_fallback","aot":false,"class":"x-guard","reason":"memory file task unknown data"}
+{"top":"aot_monitor_format","aot":true,"class":"capability"}
+{"top":"bit_write_dynamic_inrange","aot":true,"class":"capability"}
+{"top":"cont_sel_write_reversed","aot":true,"class":"capability"}
+{"top":"aot_pca_replace","aot":true,"class":"capability"}
+{"top":"aot_pca_deassign_only","aot":true,"class":"capability"}
+{"top":"aot_pca_net_partial_driver_fallback","aot":false,"class":"capability","reason":"process 0: procedural continuous assignment target (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pca/net_partial_driver_fallback.v:8:19)"}
+{"top":"pow_constant_signed_exponent","aot":true,"class":"capability"}
+{"top":"pow_constant_wide_signed_mul_fallback","aot":false,"class":"capability","reason":"process 0: inexact constant pow (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pow/pow_constant_wide_signed_mul_fallback.v:4:18)"}
+{"top":"report_levels","aot":true,"class":"capability"}
+{"top":"report_arg_forms","aot":true,"class":"capability"}
+{"top":"signed_mul_count","aot":true,"class":"capability"}
+{"top":"signed_bare_count","aot":false,"class":"capability","reason":"process 0: inexact replicate count (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_signed_const/signed_bare_count.v:4:18)"}
+{"top":"wait_sens_all","aot":false,"class":"capability","reason":"process 0: wait until with sensitivity all"}
+{"top":"aot_delayed_inertial_basic","aot":true,"class":"capability"}
+{"top":"aot_delayed_zero_merge","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_reversal","aot":true,"class":"capability"}
+{"top":"bitwise_and_lit_mixed","aot":false,"class":"x-guard","reason":"process 0: mixed-width bitwise operand extension (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_bitwise_widths/bitwise_and_lit_mixed.v:4:18)"}
+{"top":"aot_case_wild_fallback","aot":false,"class":"capability","reason":"process 0: matching case (case?) (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_case_wildcard/case_wild_fallback.v:6:12)"}
+{"top":"case_repeat_wait_until","aot":true,"class":"capability"}
+{"top":"abs_unsigned","aot":true,"class":"capability"}
+{"top":"red_or_count","aot":true,"class":"capability"}
+{"top":"sar_count","aot":true,"class":"capability"}
+{"top":"aot_display_proven_calls","aot":true,"class":"capability"}
+{"top":"aot_divzero_signed","aot":true,"class":"capability"}
+{"top":"iff_div","aot":true,"class":"capability"}
+{"top":"aot_edge_blocking","aot":true,"class":"capability"}
+{"top":"for_wait_until_vhd","aot":true,"class":"capability"}
+{"top":"loop_for_continue","aot":true,"class":"capability"}
+{"top":"aot_memfile_write","aot":true,"class":"capability"}
+{"top":"aot_memfile_scope","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_window_bad_directive_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_window_bad_directive_fallback.v:4:18)"}
+{"top":"aot_match_rel","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_fit_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_fit_fallback.v:4:18)"}
+{"top":"aot_match_meta_literal_left_rel_fallback","aot":false,"class":"x-guard","reason":"process 0: matching relational runtime choice (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_matching/match_meta_literal_left_rel_fallback.vhd:12:9)"}
+{"top":"aot_monitor_strength","aot":true,"class":"capability"}
+{"top":"aot_memfile_nba_immediate_fallback","aot":false,"class":"x-guard","reason":"memory file task unknown data"}
+{"top":"bit_write_u128_oob","aot":true,"class":"capability"}
+{"top":"sel_write_huge","aot":true,"class":"capability"}
+{"top":"aot_pca_stateless_dynamic","aot":true,"class":"capability"}
+{"top":"aot_pca_net_overlay","aot":true,"class":"capability"}
+{"top":"aot_pca_net_force_fallback","aot":false,"class":"capability","reason":"force/release unsupported write"}
+{"top":"pow_constant_signed_right","aot":true,"class":"capability"}
+{"top":"pow_constant_wide_signed_add_fallback","aot":false,"class":"capability","reason":"process 0: inexact constant pow (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pow/pow_constant_wide_signed_add_fallback.v:4:18)"}
+{"top":"report_failure","aot":true,"class":"capability"}
+{"top":"report_narrow_message","aot":true,"class":"capability"}
+{"top":"signed_zero_count","aot":false,"class":"x-guard","reason":"process 0: zero replicate count (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_signed_const/signed_zero_count.v:4:18)"}
+{"top":"signed_neg_count","aot":true,"class":"capability"}
+{"top":"wait_recheck","aot":true,"class":"capability"}
+{"top":"aot_delayed_inertial","aot":true,"class":"capability"}
+{"top":"aot_delayed_future_merge","aot":true,"class":"capability"}
+{"top":"aot_transport_multi_fallback","aot":false,"class":"x-guard","reason":"process 0: delayed assignment on multi-driven signal 's'"}
+{"top":"aot_cycle_dead_backedge","aot":true,"class":"capability"}
+{"top":"bitwise_and_mixed_right","aot":false,"class":"x-guard","reason":"process 0: mixed-width bitwise operand extension (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_bitwise_widths/bitwise_and_mixed_right.v:4:18)"}
+{"top":"case_multi_wait","aot":true,"class":"capability"}
+{"top":"aot_case_width_unknown_call_fallback","aot":false,"class":"capability","reason":"process 0: matching case (case?) (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_case_wildcard/case_width_unknown_call_fallback.v:8:12)"}
+{"top":"abs_wide_unsigned","aot":true,"class":"capability"}
+{"top":"red_and_count","aot":true,"class":"capability"}
+{"top":"sar_mod64_count","aot":true,"class":"capability"}
+{"top":"aot_display_scope","aot":true,"class":"capability"}
+{"top":"aot_divzero_signed_mod","aot":true,"class":"capability"}
+{"top":"iff_unsupported","aot":true,"class":"capability"}
+{"top":"for_stateless_control","aot":true,"class":"capability"}
+{"top":"if_else_wait_until","aot":true,"class":"capability"}
+{"top":"loop_for_direct","aot":true,"class":"capability"}
+{"top":"aot_edge_cont","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_range_window_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_range_window_fallback.v:4:18)"}
+{"top":"aot_memfile_rows","aot":true,"class":"capability"}
+{"top":"aot_memfile_name_fallback","aot":false,"class":"capability","reason":"process 0: memory file task filename (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/name_fallback.v:7:24)"}
+{"top":"aot_memfile_read_window_extra_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_window_extra_fallback.v:4:18)"}
+{"top":"aot_monitor_scope","aot":true,"class":"capability"}
+{"top":"aot_memfile_loop_fallback","aot":false,"class":"x-guard","reason":"memory file task unknown data"}
+{"top":"sel_write_const_oob","aot":true,"class":"capability"}
+{"top":"sel_write_partial_clamp","aot":true,"class":"capability"}
+{"top":"aot_pca_continuous","aot":true,"class":"capability"}
+{"top":"aot_match_rel_supported","aot":true,"class":"capability"}
+{"top":"aot_rw_mem","aot":true,"class":"capability"}
+{"top":"aot_pca_net_driver_cycle","aot":true,"class":"capability"}
+{"top":"pow_basic","aot":true,"class":"capability"}
+{"top":"pow_constant_nested","aot":true,"class":"capability"}
+{"top":"aot_real_signal","aot":true,"class":"capability"}
+{"top":"report_dynamic_msg","aot":true,"class":"capability"}
+{"top":"signed_bnot_count","aot":true,"class":"capability"}
+{"top":"report_dynamic_failure","aot":true,"class":"capability"}
+{"top":"aot_stream_exact","aot":true,"class":"capability"}
+{"top":"wait_repeat","aot":true,"class":"capability"}
+{"top":"aot_delayed_transport_earlier","aot":true,"class":"capability"}
+{"top":"aot_delayed_repeat_target","aot":true,"class":"capability"}
+{"top":"aot_tostring_boolean_fallback","aot":false,"class":"capability","reason":"process 0: unsupported tostring expr (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_tostring/boolean_fallback.vhd:11:9)"}
+{"top":"aot_delayed_multi_target_fallback","aot":false,"class":"x-guard","reason":"process 0: delayed assignment on multi-driven signal 's'"}
+{"top":"bitwise_and_narrow_lit","aot":false,"class":"x-guard","reason":"process 0: mixed-width bitwise operand extension (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_bitwise_widths/bitwise_and_narrow_lit.v:6:18)"}
+{"top":"case_wait_until_vhd","aot":true,"class":"capability"}
+{"top":"aot_case_width_recursive_call_fallback","aot":false,"class":"capability","reason":"process 0: matching case (case?) (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_case_wildcard/case_width_recursive_call_fallback.v:10:12)","cause":"countdown: no resolvable callee 'countdown' (ambiguous or missing) (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_case_wildcard/case_width_recursive_call_fallback.v:6:13)"}
+{"top":"abs_constant_unsigned","aot":true,"class":"capability"}
+{"top":"red_signed_flag_count","aot":true,"class":"capability"}
+{"top":"aot_const_mem","aot":true,"class":"capability"}
+{"top":"shl_signed_amount_count","aot":true,"class":"capability"}
+{"top":"aot_display_float_unknown_fallback","aot":false,"class":"capability","reason":"process 0: display float argument (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_display/float_unknown_fallback.v:5:12)"}
+{"top":"aot_divzero_output","aot":true,"class":"capability"}
+{"top":"iff_sens_unsupported","aot":true,"class":"capability"}
+{"top":"aot_edge_delayed","aot":true,"class":"capability"}
+{"top":"for_suspension_break","aot":true,"class":"capability"}
+{"top":"if_else_stateless","aot":true,"class":"capability"}
+{"top":"loop_repeat_control","aot":true,"class":"capability"}
+{"top":"aot_match_rel_signed","aot":true,"class":"capability"}
+{"top":"aot_memfile_range_dynamic","aot":true,"class":"capability"}
+{"top":"aot_rw_mem_dynamic","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_window_sparse_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_window_sparse_fallback.v:4:18)"}
+{"top":"aot_memfile_read_bad_directive_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_bad_directive_fallback.v:4:18)"}
+{"top":"aot_memfile_target_fallback","aot":false,"class":"capability","reason":"process 0: memory file task memory (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/target_fallback.v:5:24)"}
+{"top":"aot_memfile_literal_unknown_fallback","aot":false,"class":"x-guard","reason":"memory file task unknown data"}
+{"top":"aot_monitor_strength_unknown_fallback","aot":false,"class":"capability","reason":"process 0: display strength argument (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_monitor/strength_unknown_fallback.v:4:18)"}
+{"top":"sel_write_far_oob","aot":true,"class":"capability"}
+{"top":"sel_write_reversed","aot":true,"class":"capability"}
+{"top":"aot_pca_call","aot":true,"class":"capability"}
+{"top":"aot_pca_net_dynamic_rhs","aot":true,"class":"capability"}
+{"top":"pow_signed","aot":true,"class":"capability"}
+{"top":"pow_index_nested","aot":true,"class":"capability"}
+{"top":"report_dynamic_concat","aot":true,"class":"capability"}
+{"top":"rotate_vhd","aot":true,"class":"capability"}
+{"top":"signed_and_count","aot":true,"class":"capability"}
+{"top":"aot_stream_wide","aot":true,"class":"capability"}
+{"top":"wait_timeout","aot":true,"class":"capability"}
+{"top":"aot_real_signal_vhdl","aot":true,"class":"capability"}
+{"top":"aot_tostring_integer_fallback","aot":false,"class":"capability","reason":"process 0: unsupported tostring expr (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_tostring/integer_fallback.vhd:9:9)"}
+{"top":"aot_delayed_clamp","aot":true,"class":"capability"}
+{"top":"aot_delayed_dynamic_basic","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_dynamic_fallback","aot":false,"class":"capability","reason":"process 0: delayed assignment on unsupported storage (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_transport/mem_dynamic_fallback.vhd:13:9)"}
+{"top":"bitwise_or_mixed","aot":false,"class":"x-guard","reason":"process 0: mixed-width bitwise operand extension (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_bitwise_widths/bitwise_or_mixed.v:4:18)"}
+{"top":"aot_case_wild","aot":true,"class":"capability"}
+{"top":"abs_constant_nested","aot":true,"class":"capability"}
+{"top":"red_eq_count","aot":true,"class":"capability"}
+{"top":"aot_const_mem_large","aot":true,"class":"capability"}
+{"top":"shl_resize_amount_count","aot":true,"class":"capability"}
+{"top":"aot_display_unknown_call_fallback","aot":false,"class":"capability","reason":"process 0: display float argument (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_display/unknown_call_fallback.v:8:12)"}
+{"top":"dynamic_lhs","aot":true,"class":"capability"}
+{"top":"aot_error_continue","aot":true,"class":"capability"}
+{"top":"aot_edge_stateful","aot":true,"class":"capability"}
+{"top":"nested_delay","aot":true,"class":"capability"}
+{"top":"loop_repeat_direct","aot":true,"class":"capability"}
+{"top":"aot_memfile_read","aot":true,"class":"capability"}
+{"top":"aot_match_rel_stateless","aot":true,"class":"capability"}
+{"top":"aot_memfile_range_window","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_window_binary_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemb' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_window_binary_fallback.v:4:18)"}
+{"top":"aot_memfile_read_range_expr_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_range_expr_fallback.v:6:20)"}
+{"top":"aot_memfile_range_unknown_fallback","aot":false,"class":"capability","reason":"memory file task range"}
+{"top":"now_time","aot":true,"class":"capability"}
+{"top":"aot_monitor_basic","aot":true,"class":"capability"}
+{"top":"sel_write_partial_oob","aot":true,"class":"capability"}
+{"top":"sel_write_reversed_oob","aot":true,"class":"capability"}
+{"top":"aot_pca_call_chain","aot":true,"class":"capability"}
+{"top":"aot_pca_unknown_fallback","aot":false,"class":"capability","reason":"process 0: procedural continuous assignment RHS (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pca/unknown_fallback.v:5:12)"}
+{"top":"pow_wide","aot":true,"class":"capability"}
+{"top":"pow_constant_signed_mixed","aot":true,"class":"capability"}
+{"top":"aot_real_arith_v","aot":true,"class":"capability"}
+{"top":"wide_rotate_vhd","aot":true,"class":"capability"}
+{"top":"assert_dynamic_msg","aot":true,"class":"capability"}
+{"top":"aot_stream_short","aot":false,"class":"capability","reason":"process 0: stream with short top chunk (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_stream/short_fallback.v:6:12)"}
+{"top":"signed_nested_count","aot":true,"class":"capability"}
+{"top":"wait_stale","aot":true,"class":"capability"}
+{"top":"aot_delayed_dynamic_transport","aot":true,"class":"capability"}
+{"top":"aot_tostring_enum_fallback","aot":false,"class":"capability","reason":"process 0: unsupported tostring expr (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_tostring/enum_fallback.vhd:12:9)"}
+{"top":"aot_delayed_target_stateless","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_oob_fallback","aot":false,"class":"capability","reason":"process 0: delayed assignment on unsupported storage (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_transport/mem_oob_fallback.vhd:12:9)"}
+{"top":"bitwise_xor_mixed","aot":false,"class":"x-guard","reason":"process 0: mixed-width bitwise operand extension (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_bitwise_widths/bitwise_xor_mixed.v:4:18)"}
+{"top":"abs_lhs_nested","aot":true,"class":"capability"}
+{"top":"aot_case_wild_vhdl","aot":true,"class":"capability"}
+{"top":"aot_const_mem_hier","aot":true,"class":"capability"}
+{"top":"red_xor_count","aot":true,"class":"capability"}
+{"top":"shl_index","aot":true,"class":"capability"}
+{"top":"aot_display_recursive_call_fallback","aot":false,"class":"capability","reason":"process 0: display float argument (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_display/recursive_call_fallback.v:10:12)","cause":"countdown: no resolvable callee 'countdown' (ambiguous or missing) (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_display/recursive_call_fallback.v:6:13)"}
+{"top":"aot_fatal_single","aot":true,"class":"capability"}
+{"top":"dynamic_lhs_vhdl","aot":true,"class":"capability"}
+{"top":"aot_edge_complex_fallback","aot":false,"class":"capability","reason":"process 0: edge expression on complex operand (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_edge_expr/complex_fallback.vhd:11:9)"}
+{"top":"aot_real_func","aot":true,"class":"capability"}
+{"top":"if_div_delay","aot":true,"class":"capability"}
+{"top":"loop_case_control","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_binary","aot":true,"class":"capability"}
+{"top":"aot_match_rel_wide","aot":true,"class":"capability"}
+{"top":"aot_memfile_range_init","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_short_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_short_fallback.v:4:18)"}
+{"top":"aot_memfile_read_range_oob_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_range_oob_fallback.v:4:18)"}
+{"top":"aot_memfile_range_expr_fallback","aot":false,"class":"capability","reason":"memory file task range"}
+{"top":"aot_monitor_multi","aot":true,"class":"capability"}
+{"top":"now_basic","aot":true,"class":"capability"}
+{"top":"sel_read_partial_oob","aot":true,"class":"capability"}
+{"top":"wide_sel_write_far_oob","aot":true,"class":"capability"}
+{"top":"aot_pca_multi_fallback","aot":true,"class":"capability"}
+{"top":"aot_pca_select_fallback","aot":false,"class":"capability","reason":"process 0: procedural continuous assignment target (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pca/select_fallback.v:5:12)"}
+{"top":"pow_constant","aot":true,"class":"capability"}
+{"top":"pow_constant_signed_nested","aot":true,"class":"capability"}
+{"top":"assert_literal_resize","aot":true,"class":"capability"}
+{"top":"signed_wide_rotate_vhd","aot":true,"class":"capability"}
+{"top":"signed_both_count","aot":true,"class":"capability"}
+{"top":"aot_real_arith","aot":true,"class":"capability"}
+{"top":"wait_timeout_only","aot":true,"class":"capability"}
+{"top":"aot_tostring_vector_fallback","aot":false,"class":"capability","reason":"process 0: unsupported tostring expr (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_tostring/vector_fallback.vhd:11:9)"}
+{"top":"aot_delayed_same_time_reversal","aot":true,"class":"capability"}
+{"top":"aot_delayed_dynamic_inertial","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_sensitive_fallback","aot":false,"class":"capability","reason":"process 1: delayed assignment on unsupported storage (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_transport/mem_sensitive_fallback.vhd:17:9)"}
+{"top":"bitwise_signals_mixed","aot":false,"class":"x-guard","reason":"process 0: mixed-width bitwise operand extension (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_bitwise_widths/bitwise_signals_mixed.v:8:19)"}
+{"top":"aot_case_wild_stateless","aot":true,"class":"capability"}
+{"top":"cmp_lt_idx_overflow","aot":true,"class":"capability"}
+{"top":"abs_lhs","aot":true,"class":"capability"}
+{"top":"aot_const_wide_elem","aot":true,"class":"capability"}
+{"top":"red_nand_count","aot":true,"class":"capability"}
+{"top":"shl_signed_amount_pos","aot":true,"class":"capability"}
+{"top":"aot_display_real_call_fallback","aot":false,"class":"capability","reason":"process 0: display float argument (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_display/real_call_fallback.v:8:12)"}
+{"top":"dynamic_idx_lhs","aot":true,"class":"capability"}
+{"top":"aot_edge_partial_fallback","aot":false,"class":"x-guard","reason":"edge expression on partially written signal"}
+{"top":"aot_fallback_loc","aot":false,"class":"capability","reason":"unsupported expr: function 'scaled' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_fallback_location/assign_loc.vhd:14:5)","cause":"scaled: unsupported signature"}
+{"top":"aot_loop_enum_mathreal","aot":true,"class":"capability"}
+{"top":"if_wait","aot":true,"class":"capability"}
+{"top":"loop_stateless_inside_stateful","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_range","aot":true,"class":"capability"}
+{"top":"aot_memfile_conditional","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_window_short_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_window_short_fallback.v:4:18)"}
+{"top":"aot_memfile_read_unknown_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_unknown_fallback.v:4:18)"}
+{"top":"aot_match_known_literal_left","aot":true,"class":"capability"}
+{"top":"aot_memfile_range_nba_fallback","aot":false,"class":"capability","reason":"memory file task range"}
+{"top":"aot_monitor_repeat","aot":true,"class":"capability"}
+{"top":"now_timeout","aot":true,"class":"capability"}
+{"top":"sel_read_full_oob","aot":true,"class":"capability"}
+{"top":"wide_sel_write_partial","aot":true,"class":"capability"}
+{"top":"aot_pca_overlay","aot":true,"class":"capability"}
+{"top":"aot_pca_continuous_fallback","aot":false,"class":"capability","reason":"process 0: procedural continuous assignment dependency (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pca/continuous_fallback.v:8:11)"}
+{"top":"pow_constant_divrem","aot":true,"class":"capability"}
+{"top":"pow_constant_signed_extended","aot":true,"class":"capability"}
+{"top":"replicate_good_count","aot":true,"class":"capability"}
+{"top":"too_wide_rotate_vhd","aot":false,"class":"capability","reason":"expression width 130 (>128)"}
+{"top":"assert_dynamic_concat","aot":true,"class":"capability"}
+{"top":"signed_index","aot":true,"class":"capability"}
+{"top":"aot_tostring_real_fallback","aot":false,"class":"capability","reason":"process 0: unsupported expr: function '$real_image' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_tostring/real_fallback.vhd:9:9)"}
+{"top":"aot_delayed_dynamic_stateless","aot":true,"class":"capability"}
+{"top":"wait_pure_edge","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_bit","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_whole_sensitive_fallback","aot":false,"class":"capability","reason":"process 1: delayed assignment on unsupported storage (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_transport/mem_whole_sensitive_fallback.vhd:17:9)"}
+{"top":"aot_case_width","aot":true,"class":"capability"}
+{"top":"cmp_eq_idx_overflow","aot":true,"class":"capability"}
+{"top":"abs_lhs_dynamic_sel","aot":true,"class":"capability"}
+{"top":"aot_case_range","aot":true,"class":"capability"}
+{"top":"aot_const_mem_fail","aot":true,"class":"capability"}
+{"top":"red_nor_count","aot":true,"class":"capability"}
+{"top":"shl_neg_amount_fallback","aot":false,"class":"x-guard","reason":"process 0: signed shift amount extension (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_const_shift/shl_neg_amount_fallback.v:4:18)"}
+{"top":"aot_display_short_unknown_fallback","aot":false,"class":"capability","reason":"process 0: display string argument (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_display/short_unknown_fallback.v:5:12)"}
+{"top":"dynamic_width_lhs","aot":true,"class":"capability"}
+{"top":"aot_edge_partial_cont_fallback","aot":false,"class":"x-guard","reason":"edge expression on partially written signal"}
+{"top":"for_delay","aot":true,"class":"capability"}
+{"top":"aot_default_formal","aot":true,"class":"capability"}
+{"top":"repeat_if_wait_until","aot":true,"class":"capability"}
+{"top":"loop_nested_vhd","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_directive","aot":true,"class":"capability"}
+{"top":"aot_memfile_case","aot":true,"class":"capability"}
+{"top":"aot_memfile_read_sparse_partial_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_sparse_partial_fallback.v:4:18)"}
+{"top":"aot_memfile_read_sign_fallback","aot":false,"class":"x-guard","reason":"process 0: syscall 'readmemh' (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_memfile/read_sign_fallback.v:4:18)"}
+{"top":"aot_memfile_range_multidriver_fallback","aot":false,"class":"capability","reason":"memory file task range"}
+{"top":"now_wide","aot":true,"class":"capability"}
+{"top":"aot_monitor_continuous","aot":true,"class":"capability"}
+{"top":"sel_read_full_oob_msb","aot":true,"class":"capability"}
+{"top":"aot_match_known_literal_left_rel","aot":true,"class":"capability"}
+{"top":"bit_read_const_oob","aot":true,"class":"capability"}
+{"top":"aot_pca_feedback_fallback","aot":false,"class":"capability","reason":"process 1: procedural continuous assignment dependency (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_pca/feedback_fallback.v:8:11)"}
+{"top":"aot_pca_write_blocked","aot":true,"class":"capability"}
+{"top":"pow_too_wide","aot":false,"class":"capability","reason":"expression width 130 (>128)"}
+{"top":"replicate_divrem_count","aot":true,"class":"capability"}
+{"top":"report_dynamic_slice","aot":true,"class":"capability"}
+{"top":"signed_compare_count","aot":true,"class":"capability"}
+{"top":"pow_constant_divrem_vhdl","aot":true,"class":"capability"}
+{"top":"aot_attr_length","aot":true,"class":"capability"}
+{"top":"wait_nested","aot":true,"class":"capability"}
+{"top":"aot_tostring_char","aot":true,"class":"capability"}
+{"top":"aot_delayed_dynamic_wait_until","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_element","aot":true,"class":"capability"}
+{"top":"aot_delayed_mem_wait_fallback","aot":false,"class":"capability","reason":"process 1: delayed assignment on unsupported storage (at /workspace/github__larsjoost__hdlsim/crates/hdlsim/tests/fixtures/aot_transport/mem_wait_fallback.vhd:18:9)"}

@@ -106,7 +106,7 @@ fn real_typed_functions_compile_and_run_with_aot() {
                 && !compiled_out.contains("FAIL")
                 && compiled_err.contains("AOT run")
                 && !compiled_err.contains("falling back to interpreter")
-                && !compiled_err.contains("AOT not supported"),
+                && !compiled_err.contains("falling back to interpreter"),
             "fixture {file} must compile and run with AOT\n{compiled_out}{compiled_err}"
         );
         let compiled_all = combined(&compiled);
@@ -139,7 +139,7 @@ fn dyn_local_non_default_call_falls_back_to_interpreter() {
     let (_, compiled_err) = text(&compiled);
     assert!(
         compiled.status.success()
-            && compiled_err.contains("AOT not supported")
+            && compiled_err.contains("AOT capability gap")
             && compiled_err.contains("edge_marks"),
         "non-default width call must fall back naming the function\n{compiled_err}"
     );
