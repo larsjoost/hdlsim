@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module aot_const_func_nested_recursion_fallback;
+module aot_const_func_nested_recursion;
     function automatic [3:0] countdown(input reg [3:0] value);
         begin
             if (value == 0)
@@ -10,7 +10,7 @@ module aot_const_func_nested_recursion_fallback;
     endfunction
     initial begin
         $display("nested_recursion=%h", countdown(4'd3));
-        $display("PASS const func nested recursion fallback");
+        $display("PASS const func nested recursion");
         $finish;
     end
 endmodule

@@ -39,6 +39,12 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_case_arith_choice",
         "PASS case arith choice",
     ),
+    // Direct self-recursion admitted since PR #565 (call_guard depth counter).
+    (
+        "case_width_recursive_call.v",
+        "aot_case_width_recursive_call",
+        "PASS case width recursive call default",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str)] = &[
@@ -51,11 +57,6 @@ const FALLBACK_CASES: &[(&str, &str, &str)] = &[
         "case_width_unknown_call_fallback.v",
         "aot_case_width_unknown_call_fallback",
         "PASS case width unknown call fallback default",
-    ),
-    (
-        "case_width_recursive_call_fallback.v",
-        "aot_case_width_recursive_call_fallback",
-        "PASS case width recursive call fallback default",
     ),
 ];
 

@@ -63,6 +63,12 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_pca_net_dynamic_rhs",
         "PASS pca net dynamic rhs",
     ),
+    // Direct self-recursion admitted since PR #565 (call_guard depth counter).
+    (
+        "call_recursion.v",
+        "aot_pca_call_recursion",
+        "PASS pca call recursion",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -100,12 +106,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "call_arg_fallback.v",
         "aot_pca_call_arg_fallback",
         "PASS pca call argument fallback",
-        "procedural continuous assignment RHS",
-    ),
-    (
-        "call_recursion_fallback.v",
-        "aot_pca_call_recursion_fallback",
-        "PASS pca call recursion fallback",
         "procedural continuous assignment RHS",
     ),
     (

@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module aot_case_width_recursive_call_fallback;
+module aot_case_width_recursive_call;
     function automatic [5:0] countdown(input [5:0] value);
         if (value == 0)
             countdown = 0;
@@ -9,8 +9,8 @@ module aot_case_width_recursive_call_fallback;
     initial begin
         #1;
         casez (countdown(6'd2))
-            4'b01zz: $display("PASS case width recursive call fallback match");
-            default: $display("PASS case width recursive call fallback default");
+            4'b01zz: $display("PASS case width recursive call match");
+            default: $display("PASS case width recursive call default");
         endcase
         $finish;
     end

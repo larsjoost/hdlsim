@@ -308,17 +308,14 @@ pub(super) fn find_callee(
 }
 
 fn callee_supported(flat: &Flat, index: usize, caller: usize) -> bool {
-    if index < caller {
-        supported_function(flat, index)
-    } else {
-        // A forward call resolves through the same full check. A mutual
-        // cycle (index != caller) bottoms out on the memo's in-progress
-        // marker, which admits the back edge provisionally and reconciles
-        // the cycle members as a unit — Rust item-level recursion between
-        // distinct functions is fine. Direct self-recursion (index ==
-        // caller) stays outside the subset.
-        index != caller && supported_function(flat, index)
-    }
+    let _ = caller;
+    // Direct self-recursion and mutual recursion are admitted: the
+    // generated code wraps every call in `call_guard`, which tracks
+    // depth via a Cell<u64> on the Sim struct and panics past
+    // MAX_FN_DEPTH — unbounded recursion aborts cleanly instead of
+    // overflowing the stack. Rust item-level recursion between
+    // distinct functions was already fine; self-recursion now is too.
+    supported_function(flat, index)
 }
 
 /// The designator as the source wrote it, for diagnostics: call names carry

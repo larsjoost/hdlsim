@@ -39,10 +39,10 @@ fn census_records_aot_success_and_fallback() {
     let ok = run_census("aot_funcall/rec_fields.vhd", "aot_rec_fields", &census);
     assert!(ok.status.success(), "compiling design must run");
 
-    // A design that falls back (direct self-recursion stays out of subset).
+    // A design that falls back (dynamic bit-select write in callee).
     let fb = run_census(
-        "aot_const_func/nested_recursion_fallback.v",
-        "aot_const_func_nested_recursion_fallback",
+        "aot_const_func/nested_unsupported_callee_fallback.v",
+        "aot_const_func_nested_unsupported_callee_fallback",
         &census,
     );
     assert!(
@@ -72,7 +72,7 @@ fn census_records_aot_success_and_fallback() {
         "fallback record carries reason + cause\n{fallback}"
     );
     assert!(
-        fallback.contains("countdown"),
+        fallback.contains("bad"),
         "cause names the failing function\n{fallback}"
     );
 
@@ -101,10 +101,10 @@ fn census_records_fallback_class() {
     let census = census_path("class");
     let _ = std::fs::remove_file(&census);
 
-    // A Class A (capability gap) fallback: direct self-recursion.
+    // A Class A (capability gap) fallback: dynamic bit-select write.
     let fb = run_census(
-        "aot_const_func/nested_recursion_fallback.v",
-        "aot_const_func_nested_recursion_fallback",
+        "aot_const_func/nested_unsupported_callee_fallback.v",
+        "aot_const_func_nested_unsupported_callee_fallback",
         &census,
     );
     assert!(fb.status.success(), "fallback design still runs");
@@ -123,7 +123,7 @@ fn aot_strict_capability_gap_is_hard_error() {
     // A Class A fallback under --aot-strict exits with a hard error (code 2)
     // instead of falling back to the interpreter.
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/aot_const_func/nested_recursion_fallback.v");
+        .join("tests/fixtures/aot_const_func/nested_unsupported_callee_fallback.v");
     let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
         .arg("--no-cache")
         .arg("--no-color")
@@ -131,7 +131,7 @@ fn aot_strict_capability_gap_is_hard_error() {
         .arg("run")
         .args([
             "--top",
-            "aot_const_func_nested_recursion_fallback",
+            "aot_const_func_nested_unsupported_callee_fallback",
             "--max-wall",
             "30s",
         ])

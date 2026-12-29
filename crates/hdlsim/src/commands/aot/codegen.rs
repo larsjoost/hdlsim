@@ -309,7 +309,11 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "// Design: {top_name}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
+        writeln!(self.out, "use std::cell::Cell;").expect("write to String is infallible");
         writeln!(self.out, "use std::collections::BTreeMap;")
+            .expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+        writeln!(self.out, "const MAX_FN_DEPTH: u64 = 10_000;")
             .expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }
@@ -398,6 +402,7 @@ impl Codegen<'_> {
         }
         writeln!(self.out, "    cur_gen: u64,").expect("write to String is infallible");
         writeln!(self.out, "    rng_state: u64,").expect("write to String is infallible");
+        writeln!(self.out, "    fn_depth: Cell<u64>,").expect("write to String is infallible");
         writeln!(self.out, "    repeat_counts: [{ty}; {n_repeats}],")
             .expect("write to String is infallible");
         self.emit_const_mem_fields();
@@ -475,6 +480,8 @@ impl Codegen<'_> {
             super::rng::DEFAULT_RNG_SEED
         )
         .expect("write to String is infallible");
+        writeln!(self.out, "            fn_depth: Cell::new(0),")
+            .expect("write to String is infallible");
         writeln!(self.out, "            repeat_counts: [0; {n_repeats}],")
             .expect("write to String is infallible");
         self.emit_const_mem_ctor();
@@ -482,6 +489,33 @@ impl Codegen<'_> {
         writeln!(self.out, "            finished: false,").expect("write to String is infallible");
         writeln!(self.out, "            exit_code: 0,").expect("write to String is infallible");
         writeln!(self.out, "        }}").expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
+        writeln!(self.out).expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "    fn call_guard<R>(&self, f: impl FnOnce() -> R) -> R {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        self.fn_depth.set(self.fn_depth.get() + 1);"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        if self.fn_depth.get() > MAX_FN_DEPTH {{")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            panic!(\"AOT runaway recursion: fn_depth > {{}}\", MAX_FN_DEPTH);"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        }}").expect("write to String is infallible");
+        writeln!(self.out, "        let r = f();").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        self.fn_depth.set(self.fn_depth.get() - 1);"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        r").expect("write to String is infallible");
         writeln!(self.out, "    }}").expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");

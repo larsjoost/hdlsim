@@ -188,7 +188,7 @@ pub(super) fn gen_call(cg: &Codegen, idx: usize, args: &[Expr], shapes: &[ShapeB
         call.push_str(&format!("self.sig[{enclosing}]"));
     }
     call.push(')');
-    call
+    format!("self.call_guard(|| {call})")
 }
 
 /// The (slot, value-expression) pairs for a callee's hidden shape slots
