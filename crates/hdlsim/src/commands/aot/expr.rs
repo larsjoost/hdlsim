@@ -19,6 +19,13 @@ pub(super) fn is_random_call(name: &str, args: &[Expr]) -> bool {
     args.is_empty() && (name == "random" || name == "urandom")
 }
 
+/// `$clog2(n)` — ceiling log2, a pure function. The lowerer strips the `$`.
+/// Matches the kernel's `hdl_ir::math_real::clog2_ceil`: 0 for n <= 1,
+/// else `64 - (n-1).leading_zeros()`.
+pub(super) fn is_clog2_call(name: &str, args: &[Expr]) -> bool {
+    name == "clog2" && args.len() == 1
+}
+
 /// Decode a string literal (ASCII bytes packed MSB-first) to a String.
 pub(super) fn lit_string(e: &Expr) -> Option<String> {
     let Expr::Lit(v) = e else {
@@ -78,6 +85,7 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
         },
         Expr::Call { name, args, .. } if is_current_time_call(name, args) => 64,
         Expr::Call { name, args, .. } if is_random_call(name, args) => 32,
+        Expr::Call { name, args, .. } if is_clog2_call(name, args) => 32,
         Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             super::const_mem::const_idx_width(args)
         }

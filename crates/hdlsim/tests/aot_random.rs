@@ -1,8 +1,9 @@
-//! `$random`/`$urandom` AOT support: the generated Sim embeds the same
-//! xorshift64* stream as the kernel (hdl-sim `sim/rng.rs`), so draws match
-//! the interpreter bit-for-bit. Function bodies are `&self` methods and
-//! cannot mutate the RNG state, so `$random` inside a function body keeps
-//! its interpreter fallback.
+//! `$random`/`$urandom`/`$clog2` AOT support: the generated Sim embeds the
+//! same xorshift64* stream as the kernel (hdl-sim `sim/rng.rs`), so draws
+//! match the interpreter bit-for-bit. `$clog2` generates inline ceiling-log2
+//! code matching `hdl_ir::math_real::clog2_ceil`. Function bodies are `&self`
+//! methods and cannot mutate the RNG state, so `$random` inside a function
+//! body keeps its interpreter fallback.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -10,6 +11,7 @@ use std::process::{Command, Output};
 const PASS_CASES: &[(&str, &str, &str)] = &[
     ("basic.v", "aot_random_basic", "PASS random basic"),
     ("expr.v", "aot_random_expr", "PASS random expr"),
+    ("clog2.v", "aot_clog2_basic", "PASS clog2 basic"),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[(

@@ -53,6 +53,12 @@ impl Codegen<'_> {
                 self.uses_rng.set(true);
                 return format!("self.next_random() as {ty}");
             }
+            Expr::Call { name, args, .. } if super::expr::is_clog2_call(name, args) => {
+                let n = self.gen_expr(&args[0]);
+                return format!(
+                    "{{ let n = ({n}) as u64; if n <= 1 {{ 0{ty} }} else {{ (64 - (n - 1).leading_zeros()) as {ty} }} }}"
+                );
+            }
             Expr::Call { name, args, .. }
                 if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 =>
             {
