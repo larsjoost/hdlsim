@@ -174,30 +174,42 @@ Function calls are where real designs most often fall back. Ordered by expected 
 - [x] 2.6 **Missing `Stmt` arms in function bodies**: `report` done (PR #563, non-failure
       severity only). `case?` mostly Class B (matching operators involve X/Z).
 
-### 2.7 Procedure support (long-running, multi-crate) — STARTED
+### 2.7 Procedure support (long-running, multi-crate) — REVISED APPROACH
 
 **Architectural finding (this session):** Funcall methods are `&self` (pure functions).
-Changing to `&mut self` breaks nested calls (`self.helper(self.func(...))` — borrow
+Changing ALL to `&mut self` breaks nested calls (`self.helper(self.func(...))` — borrow
 checker rejects simultaneous borrows). The only fix is let-normalization of all nested
 call codegen (multi-day, high risk).
 
-**Key insight:** Procedure calls are `Stmt::SysCall` (statements), NOT `Expr::Call`
+**Key insight 1:** Procedure calls are `Stmt::SysCall` (statements), NOT `Expr::Call`
 (expressions). They are NOT nested, so `&mut self` methods for procedures don't hit the
-borrow checker issue. Functions stay `&self`; procedures can be `&mut self`.
+borrow checker issue.
 
-**Current state:** The VHDL lowerer only lowers true functions (with `return` before
-`begin`) as `FlatFunc` entries. Procedures are lowered as `Stmt::SysCall` statements,
-resolved by the kernel at runtime by name.
+**Key insight 2:** The VHDL lowerer deliberately does NOT lower procedures as `FlatFunc`:
+"Process-local procedures are not lowered: their bodies reference outer-scope names
+(ports, process aliases) that the subprogram slot space does not see." This is the
+`uplevel` problem — procedures are tightly coupled with Phase 2.1.
 
-**Plan:**
-- [ ] 2.7.1 **IR change:** Lower procedures as `FlatFunc` entries with a `kind` field
-      (Function vs Procedure) or `ret_width = 0` sentinel. Affects `hdl-ir` lowerer.
-- [ ] 2.7.2 **Kernel change:** Handle procedure `FlatFunc` entries — resolve `Stmt::SysCall`
-      to procedure `FlatFunc`, execute body, copy back `out`/`inout` formals.
-- [ ] 2.7.3 **AOT change:** Generate `&mut self` methods for procedures, handle
-      `Stmt::SysCall` for user procedures in capability check + codegen, emit copy-back.
-- [ ] 2.7.4 **Tests:** Procedure call fixtures with `out`/`inout` parameters, bit-identical
-      interpreter/AOT transcripts.
+**Key insight 3:** Read-only `uplevel` (functions that READ global signals but don't
+write them) works with `&self` — seed shadow slots as extra call arguments, no write-back
+needed. Most real-world VHDL functions only read globals (constants, config).
+
+**Revised plan — incremental:**
+- [ ] 2.7.1 **Read-only `uplevel`** for functions (`&self` compatible): detect uplevel
+      slots that are never written in the body, pass their values as extra call
+      arguments, map `Expr::Sig(shadow_slot)` to the extra parameter. Relaxes the
+      `f.uplevel.is_empty()` gate for read-only cases.
+- [ ] 2.7.2 **Procedure lowering** as `FlatFunc` entries (requires 2.7.1 first, since
+      procedure bodies reference outer-scope names). Add a `kind` field or `ret_width=0`
+      sentinel to distinguish procedures from functions.
+- [ ] 2.7.3 **Procedure `&mut self` methods** in AOT: generate `&mut self` for procedures
+      (statements, no nesting issue), handle `Stmt::SysCall` for user procedures.
+- [ ] 2.7.4 **`out`/`inout` copy-back** for procedures: emit copy-back code after the
+      procedure call statement.
+- [ ] 2.7.5 **Write `uplevel`** for procedures: forward shadow slot writes back to flat
+      signals on return (requires `&mut self`, only safe for statement-level procedures).
+- [ ] 2.7.6 **Tests:** read-only uplevel fixtures, procedure call fixtures with
+      `out`/`inout` parameters, bit-identical interpreter/AOT transcripts.
 
 ## Phase 3 — Process-level gaps. STATUS: NOT STARTED
 
