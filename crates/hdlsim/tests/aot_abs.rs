@@ -1,20 +1,12 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
-    (
-        "abs_constant.vhd",
-        "abs_constant",
-        "PASS abs constant fallback",
-        "inexact constant abs",
-    ),
-    (
-        "abs_lhs_wide_fallback.vhd",
-        "abs_lhs_wide_fallback",
-        "PASS abs lhs wide fallback",
-        "wide abs in lhs",
-    ),
-];
+const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[(
+    "abs_lhs_wide_fallback.vhd",
+    "abs_lhs_wide_fallback",
+    "PASS abs lhs wide fallback",
+    "wide abs in lhs",
+)];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -168,6 +160,7 @@ fn unsigned_abs_matches_interpreter_through_aot() {
 #[test]
 fn proven_abs_forms_match_interpreter_through_aot() {
     for (file, top, expected) in [
+        ("abs_constant.vhd", "abs_constant", "PASS abs constant"),
         (
             "abs_constant_nested.vhd",
             "abs_constant_nested",
