@@ -3,7 +3,7 @@
 //! deepest cause). Locks in the flag parsing, the success record, and the
 //! fallback record. See `docs/aot-completion-plan.md` Phase 1.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn run_census(fixture: &str, top: &str, census: &PathBuf) -> std::process::Output {
@@ -233,4 +233,92 @@ fn aot_4state_flag_emits_sv_struct() {
         stderr.contains("AOT run") && !stderr.contains("falling back"),
         "still compiles under AOT\n{stderr}"
     );
+}
+
+/// Read the single generated `.rs` the AOT cache stored under `cache`.
+fn read_cached_source(cache: &Path) -> String {
+    let mut srcs: Vec<PathBuf> = std::fs::read_dir(cache.join("aot"))
+        .expect("aot cache dir exists")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
+        .collect();
+    assert_eq!(srcs.len(), 1, "exactly one cached generated source");
+    std::fs::read_to_string(srcs.pop().expect("one source")).expect("cached source readable")
+}
+
+/// Parse the `let sig_x: [ty; n] = [ ... ];` constructor array out of
+/// generated source, returning the per-slot init masks.
+fn sig_x_masks(src: &str) -> Vec<u128> {
+    let start = src.find("let sig_x:").expect("sig_x ctor emitted");
+    let eq = src[start..].find("= [").expect("sig_x array literal") + start + 3;
+    let end = src[eq..].find(']').expect("sig_x array end") + eq;
+    src[eq..end]
+        .split(',')
+        .filter_map(|s| s.trim().parse::<u128>().ok())
+        .collect()
+}
+
+#[test]
+fn aot_4state_sig_x_storage() {
+    // Goal B Step 2 (Phase 5.4): `--aot-4state` emits the `sig_x` X-mask
+    // array parallel to `sig`, initialized from each signal's init value.
+    // Known 0/1 init bits start known; metavalue init bits ('U' here) and
+    // never-written signals (no init value) start X. Storage only —
+    // dynamic write-tracking and expression reads arrive in later steps.
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aot_4state/sig_storage.vhd");
+    let cache_off = std::env::temp_dir().join(format!("hdlsim_aot4s_off_{}", std::process::id()));
+    let cache_on = std::env::temp_dir().join(format!("hdlsim_aot4s_on_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cache_off);
+    let _ = std::fs::remove_dir_all(&cache_on);
+
+    let run = |cache: &PathBuf, extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+            .arg("--no-color")
+            .arg("--cache-dir")
+            .arg(cache)
+            .args(extra)
+            .arg("run")
+            .args(["--top", "aot_4state_sig_storage", "--max-wall", "30s"])
+            .arg(&fixture)
+            .output()
+            .expect("hdlsim runs")
+    };
+
+    // Without the flag: no sig_x anywhere in the generated source.
+    let out = run(&cache_off, &[]);
+    assert!(out.status.success(), "run without flag succeeds");
+    let src_off = read_cached_source(&cache_off);
+    assert!(!src_off.contains("sig_x"), "no sig_x without the flag");
+
+    // With the flag: sig_x field + ctor emitted; output unchanged.
+    let out = run(&cache_on, &["--aot-4state"]);
+    assert!(
+        out.status.success(),
+        "run with --aot-4state succeeds\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("PASS 4state sig storage"),
+        "same output with flag\n{stdout}"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("AOT run") && !stderr.contains("falling back"),
+        "still compiles under AOT\n{stderr}"
+    );
+
+    let src_on = read_cached_source(&cache_on);
+    assert!(src_on.contains("sig_x: ["), "sig_x field emitted\n{src_on}");
+    // Fixture masks, order-independent: with_init ('0') and vec_init
+    // ("0101") are known -> 0; no_init (std_logic default 'U') -> 1;
+    // vec_no_init (no init value, 4 bits) -> 0b1111 = 15.
+    let mut masks = sig_x_masks(&src_on);
+    masks.sort_unstable();
+    assert_eq!(masks, vec![0, 0, 1, 15], "init X masks\n{src_on}");
+
+    let _ = std::fs::remove_dir_all(&cache_off);
+    let _ = std::fs::remove_dir_all(&cache_on);
 }

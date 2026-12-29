@@ -317,7 +317,7 @@ impl Codegen<'_> {
         writeln!(self.out, "const MAX_FN_DEPTH: u64 = 10_000;")
             .expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
-        if crate::commands::run_options().aot_4state {
+        if self.aot_4state() {
             self.emit_sv_struct();
         }
     }
@@ -376,6 +376,9 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "    sig_nba: [Option<{ty}>; {n_sig}],")
             .expect("write to String is infallible");
+        if self.aot_4state() {
+            self.emit_sig_x_field(n_sig);
+        }
         self.emit_force_fields(n_sig);
         self.emit_assign_prev_field();
         self.emit_edge_fields();
@@ -383,27 +386,7 @@ impl Codegen<'_> {
         self.emit_monitor_fields();
         self.emit_event_field();
         writeln!(self.out, "    pc: [usize; {n_proc}],").expect("write to String is infallible");
-        writeln!(
-            self.out,
-            "    wait_edges: [[(u32, u8); {max_edge}]; {n_proc}],",
-            max_edge = self.max_wait_edges
-        )
-        .expect("write to String is infallible");
-        if self.has_wait_iff {
-            writeln!(
-                self.out,
-                "    wait_edge_conds: [[u32; {max_edge}]; {n_proc}],",
-                max_edge = self.max_wait_edges
-            )
-            .expect("write to String is infallible");
-        }
-        writeln!(self.out, "    wait_edge_len: [u8; {n_proc}],")
-            .expect("write to String is infallible");
-        writeln!(self.out, "    pending_gen: [u64; {n_proc}],")
-            .expect("write to String is infallible");
-        if self.has_wait_until {
-            self.emit_wait_until_fields(n_proc);
-        }
+        self.emit_wait_fields(n_proc);
         writeln!(self.out, "    cur_gen: u64,").expect("write to String is infallible");
         writeln!(self.out, "    rng_state: u64,").expect("write to String is infallible");
         writeln!(self.out, "    fn_depth: Cell<u64>,").expect("write to String is infallible");
@@ -419,13 +402,6 @@ impl Codegen<'_> {
         writeln!(self.out).expect("write to String is infallible");
     }
 
-    fn emit_wait_until_fields(&mut self, n_proc: usize) {
-        writeln!(self.out, "    wait_until_state: [WaitState; {n_proc}],")
-            .expect("write to String is infallible");
-        writeln!(self.out, "    wait_timeout_gen: [u64; {n_proc}],")
-            .expect("write to String is infallible");
-    }
-
     fn emit_struct_ctor(&mut self, n_sig: usize, n_proc: usize, n_repeats: usize) {
         let ty = self.ty;
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
@@ -437,12 +413,18 @@ impl Codegen<'_> {
                 .expect("write to String is infallible");
         }
         writeln!(self.out, "        ];").expect("write to String is infallible");
+        if self.aot_4state() {
+            self.emit_sig_x_array(n_sig);
+        }
         writeln!(self.out, "        Sim {{").expect("write to String is infallible");
         writeln!(self.out, "            time: 0,").expect("write to String is infallible");
         writeln!(self.out, "            sig,").expect("write to String is infallible");
         writeln!(self.out, "            sig_prev: sig,").expect("write to String is infallible");
         writeln!(self.out, "            sig_nba: [None; {n_sig}],")
             .expect("write to String is infallible");
+        if self.aot_4state() {
+            self.emit_sig_x_entry();
+        }
         self.emit_force_ctor(n_sig);
         self.emit_assign_prev_ctor();
         self.emit_edge_ctor();
@@ -452,27 +434,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "            pc: [0; {n_proc}],")
             .expect("write to String is infallible");
-        writeln!(
-            self.out,
-            "            wait_edges: [[(0, 0); {max_edge}]; {n_proc}],",
-            max_edge = self.max_wait_edges
-        )
-        .expect("write to String is infallible");
-        if self.has_wait_iff {
-            writeln!(
-                self.out,
-                "            wait_edge_conds: [[u32::MAX; {max_edge}]; {n_proc}],",
-                max_edge = self.max_wait_edges
-            )
-            .expect("write to String is infallible");
-        }
-        writeln!(self.out, "            wait_edge_len: [0; {n_proc}],")
-            .expect("write to String is infallible");
-        writeln!(self.out, "            pending_gen: [0; {n_proc}],")
-            .expect("write to String is infallible");
-        if self.has_wait_until {
-            self.emit_wait_until_ctor(n_proc);
-        }
+        self.emit_wait_ctor(n_proc);
         self.emit_sim_ctor_tail(n_repeats);
     }
 
@@ -523,16 +485,6 @@ impl Codegen<'_> {
         writeln!(self.out, "    }}").expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
-    }
-
-    fn emit_wait_until_ctor(&mut self, n_proc: usize) {
-        writeln!(
-            self.out,
-            "            wait_until_state: [WaitState::Idle; {n_proc}],"
-        )
-        .expect("write to String is infallible");
-        writeln!(self.out, "            wait_timeout_gen: [0; {n_proc}],")
-            .expect("write to String is infallible");
     }
 
     fn count_repeats(&self) -> usize {

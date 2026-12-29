@@ -1,10 +1,13 @@
 //! Wait-statement analysis over the design's statement trees: the
 //! maximum sensitivity-list width (sizing the generated event queues)
 //! and whether any `wait` carries an `iff` guard (selecting the
-//! process-loop shape).
+//! process-loop shape). Also emits the wait-related `Sim` struct fields
+//! and constructor entries (each feature module emits its own fields).
 
+use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
 use hdl_ir::Stmt;
+use std::fmt::Write as _;
 
 /// Largest sensitivity list across every wait statement in the design.
 pub(in super::super) fn compute_max_wait_edges(flat: &Flat) -> usize {
@@ -79,5 +82,75 @@ pub(in super::super) fn has_wait_iff_stmt(s: &Stmt) -> bool {
             init, step, body, ..
         } => has_wait_iff_stmt(init) || has_wait_iff_stmt(step) || has_wait_iff_stmt(body),
         _ => false,
+    }
+}
+
+impl Codegen<'_> {
+    /// Emit the wait-related `Sim` struct fields, in the original order:
+    /// wait_edges, wait_edge_conds (iff designs), wait_edge_len,
+    /// pending_gen, then the wait-until fields (wait-until designs).
+    pub(super) fn emit_wait_fields(&mut self, n_proc: usize) {
+        let max_edge = self.max_wait_edges;
+        writeln!(
+            self.out,
+            "    wait_edges: [[(u32, u8); {max_edge}]; {n_proc}],"
+        )
+        .expect("write to String is infallible");
+        if self.has_wait_iff {
+            writeln!(
+                self.out,
+                "    wait_edge_conds: [[u32; {max_edge}]; {n_proc}],"
+            )
+            .expect("write to String is infallible");
+        }
+        writeln!(self.out, "    wait_edge_len: [u8; {n_proc}],")
+            .expect("write to String is infallible");
+        writeln!(self.out, "    pending_gen: [u64; {n_proc}],")
+            .expect("write to String is infallible");
+        if self.has_wait_until {
+            self.emit_wait_until_fields(n_proc);
+        }
+    }
+
+    /// Emit the wait-related `Sim` constructor entries, mirroring
+    /// `emit_wait_fields`.
+    pub(super) fn emit_wait_ctor(&mut self, n_proc: usize) {
+        let max_edge = self.max_wait_edges;
+        writeln!(
+            self.out,
+            "            wait_edges: [[(0, 0); {max_edge}]; {n_proc}],"
+        )
+        .expect("write to String is infallible");
+        if self.has_wait_iff {
+            writeln!(
+                self.out,
+                "            wait_edge_conds: [[u32::MAX; {max_edge}]; {n_proc}],"
+            )
+            .expect("write to String is infallible");
+        }
+        writeln!(self.out, "            wait_edge_len: [0; {n_proc}],")
+            .expect("write to String is infallible");
+        writeln!(self.out, "            pending_gen: [0; {n_proc}],")
+            .expect("write to String is infallible");
+        if self.has_wait_until {
+            self.emit_wait_until_ctor(n_proc);
+        }
+    }
+
+    fn emit_wait_until_fields(&mut self, n_proc: usize) {
+        writeln!(self.out, "    wait_until_state: [WaitState; {n_proc}],")
+            .expect("write to String is infallible");
+        writeln!(self.out, "    wait_timeout_gen: [u64; {n_proc}],")
+            .expect("write to String is infallible");
+    }
+
+    fn emit_wait_until_ctor(&mut self, n_proc: usize) {
+        writeln!(
+            self.out,
+            "            wait_until_state: [WaitState::Idle; {n_proc}],"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "            wait_timeout_gen: [0; {n_proc}],")
+            .expect("write to String is infallible");
     }
 }

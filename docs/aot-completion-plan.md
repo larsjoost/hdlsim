@@ -315,18 +315,44 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
 - [ ] 5.4 Roll out 4-state across codegen + runtime; lift Class B guards incrementally,
       keeping the differential tests (interpreter vs AOT transcripts) green throughout.
       **Incremental rollout steps (user chose Step 1 first):**
-      - [~] **Step 1 — Foundation** (`--aot-4state` flag + `Sv` struct emission):
+      - [x] **Step 1 — Foundation** (`--aot-4state` flag + `Sv` struct emission):
         `RunOptions.aot_4state` + flag parsing in `globals.rs`; `emit_sv_struct` in
         `aot/sv.rs` (split into per-method emitters to stay under the 50-line function
         ratchet) called from `emit_header` in `codegen.rs` when the flag is armed.
         Struct is defined but NOT yet used — storage and ops remain 2-state.
         Test: `aot_4state_flag_emits_sv_struct` in `tests/aot_census.rs`.
         Verified: without flag 2894 bytes codegen, with flag 4058 bytes (+1164),
-        both `PASS proc basic`, no fallback.
-      - [ ] **Step 2 — Signal storage**: parallel `sig_x` array for X masks, track
-        written/unwritten per slot.
-      - [ ] **Step 3 — AND/OR/NOT**: 4-state propagation for basic bitwise ops using
-        the validated formulas above.
+        both `PASS proc basic`, no fallback. Merged as PR #572.
+      - [x] **Step 2 — Signal storage** (`sig_x` X-mask array + init masks):
+        `sig_x: [ty; n_sig]` field + constructor array emitted when `--aot-4state`
+        is armed (helpers in `aot/sv.rs`: `aot_4state()`, `sig_x_init()`,
+        `emit_sig_x_field/array/entry()`; wired into `emit_struct_fields`/
+        `emit_struct_ctor` in `codegen.rs`). Init masks derived from each signal's
+        init `Value`: known 0/1 bits start known, metavalue bits (U/X/Z/W/L/H/-)
+        start X (`hdl_ir::value::is_known`), no init value at all = never written
+        (all bits of the total flat width X, memories included via
+        `sig_total_width`); const-mem/wide signals keep 0 (separate storage).
+        Storage only — dynamic write-tracking deliberately NOT wired yet (see
+        Step 3 deferrals below). Test: `aot_4state_sig_x_storage` in
+        `tests/aot_census.rs` inspects the cached generated source via
+        `--cache-dir` (fixture `tests/fixtures/aot_4state/sig_storage.vhd`:
+        masks 0/1/0/15 for with_init/no_init('U')/vec_init/vec_no_init).
+        Ratchet-driven refactor in the same PR: wait-related `Sim` field/ctor
+        emission moved from `codegen.rs` to `wait_edges.rs`
+        (`emit_wait_fields`/`emit_wait_ctor`, following the per-feature-module
+        pattern of edge.rs/force.rs/pca.rs/monitor.rs); generated output
+        verified byte-identical pre/post refactor, all ~60 AOT suites green.
+      - [ ] **Step 3 — AND/OR/NOT + dynamic write-tracking**: 4-state propagation
+        for basic bitwise ops using the validated formulas above, wired together
+        with the write paths. **Deferred from Step 2 (do all of these together):**
+        - NBA staging masks: `sig_nba_x` parallel to `sig_nba` so partial-write
+          read-modify-write merges carry per-bit X masks (a plain
+          `sig_x[sid] = 0` at commit would be wrong for part-select writes to
+          no-init signals — unwritten bits must stay X)
+        - `sig_prev_x` parallel to `sig_prev` for edge detection
+        - all direct `self.sig[sid] = ...` write sites (continuous assigns,
+          clockgen, edge capture, force/release, PCA, lhs immediate writes)
+        - expression reads consume `sig_x` (signal reads become `Sv`)
       - [ ] **Step 4 — Lift "read of never-written slot" guard** for simple cases.
       - [ ] **Step 5 — Compare ops, arithmetic, etc.**: one guard at a time, keeping
         differential tests green.
@@ -402,3 +428,24 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   file; new files get no baseline allowance). All gates green: build, clippy
   `-D warnings`, fmt, standards ratchet, `aot_census` 6/6, `aot_proc` 1/1.
   **Next session: merge this PR, then Step 2 (signal storage `sig_x` array).**
+- (this session) **PR #572 merged** (Goal B Step 1). **Goal B Step 2 implemented**
+  on branch `vibe/aot-4state-sigstore-58bbe9`: `sig_x` X-mask array storage +
+  init masks (see Phase 5.4 Step 2 above). Key findings this step:
+  - Scalar `std_logic` without explicit init gets LRM default init 'U'
+    (`init = Some(VU bits)`), NOT `None` — so the X mask must be derived from
+    init bit states via `hdl_ir::value::is_known`, not from `init.is_some()`.
+    `std_logic_vector` without init gets `init = None` (all bits X).
+  - Memory init values cover the full flat width (elem width × depth), so
+    `v.bits()` works uniformly; `sig_total_width` handles the None case.
+  - Dynamic write-tracking deferred to Step 3: a `sig_x[sid] = 0` placeholder
+    at NBA commit would be semantically wrong for part-select writes (lhs.rs
+    supports Sel/Idx/Concat LHS), which merge with old bits that may be X.
+  - Tests can inspect generated source via `--cache-dir <dir>` (cache keeps
+    `<key>.rs`); temp-dir runs (`--no-cache`) delete the source.
+  - rustfmt default `single_line_if_else_max_width=50` expands short one-line
+    `if` gates — the standards ratchet (600 lines/module, 50 lines/function)
+    is best satisfied by moving emission into feature modules, not by
+    compressing call sites.
+  All gates green: build, clippy `-D warnings`, fmt, standards ratchet,
+  `aot_census` 7/7, all ~60 AOT suites, generated output byte-identical
+  pre/post wait_edges refactor. **Next: Step 3 (AND/OR/NOT + write-tracking).**
