@@ -120,6 +120,8 @@ pub struct Codegen<'a> {
     pub uses_dynamic_sel_write: std::cell::Cell<bool>,
     /// Set when an exact streaming reversal needs the runtime helper.
     pub uses_stream: std::cell::Cell<bool>,
+    /// Set when `$random`/`$urandom` needs the xorshift64* RNG helper.
+    pub uses_rng: std::cell::Cell<bool>,
     /// Set when a `$const_idx` base literal exceeds 128 bits and needs
     /// the chunked-read helper.
     pub uses_wide_const_idx: std::cell::Cell<bool>,
@@ -207,6 +209,7 @@ impl Codegen<'_> {
         self.emit_dynamic_sel_helper();
         self.emit_dynamic_sel_write_helper();
         self.emit_stream_helper();
+        self.emit_rng_helper();
         self.emit_wide_helpers();
         self.emit_wide_const_idx_helper();
         self.emit_delayed_helper();
@@ -394,6 +397,7 @@ impl Codegen<'_> {
             self.emit_wait_until_fields(n_proc);
         }
         writeln!(self.out, "    cur_gen: u64,").expect("write to String is infallible");
+        writeln!(self.out, "    rng_state: u64,").expect("write to String is infallible");
         writeln!(self.out, "    repeat_counts: [{ty}; {n_repeats}],")
             .expect("write to String is infallible");
         self.emit_const_mem_fields();
@@ -465,6 +469,12 @@ impl Codegen<'_> {
 
     fn emit_sim_ctor_tail(&mut self, n_repeats: usize) {
         writeln!(self.out, "            cur_gen: 1,").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            rng_state: {},",
+            super::rng::DEFAULT_RNG_SEED
+        )
+        .expect("write to String is infallible");
         writeln!(self.out, "            repeat_counts: [0; {n_repeats}],")
             .expect("write to String is infallible");
         self.emit_const_mem_ctor();

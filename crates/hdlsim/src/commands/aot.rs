@@ -51,6 +51,7 @@ mod normalize;
 mod pca;
 mod process;
 mod real;
+mod rng;
 mod runloop;
 mod select;
 mod stmt;

@@ -49,6 +49,10 @@ impl Codegen<'_> {
             Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => {
                 return format!("self.time as {ty}");
             }
+            Expr::Call { name, args, .. } if super::expr::is_random_call(name, args) => {
+                self.uses_rng.set(true);
+                return format!("self.next_random() as {ty}");
+            }
             Expr::Call { name, args, .. }
                 if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 =>
             {
@@ -62,21 +66,7 @@ impl Codegen<'_> {
             Expr::Rising(e) => self.gen_edge(e, true),
             Expr::Falling(e) => self.gen_edge(e, false),
             Expr::Prev(e) => self.gen_prev(e),
-            Expr::ToInt(e) => {
-                if self.expr_is_real(e) {
-                    // integer(r): round to the nearest integer, ties
-                    // away from zero (VHDL LRM) — the interpreter's
-                    // `eval_to_int` contract. The operand's gen_expr
-                    // is its u64 IEEE-754 pattern.
-                    format!(
-                        "((f64::from_bits(({}) as u64).round() as i64) as u64)",
-                        self.gen_operand_f64(e)
-                    )
-                } else {
-                    let signed = self.expr_signed(e);
-                    self.gen_resize(e, 32, signed)
-                }
-            }
+            Expr::ToInt(e) => self.gen_to_int(e),
             Expr::Resize { e, width, signed } => self.gen_resize(e, *width, *signed),
             Expr::Cond { c, t, e } => {
                 let cond = self.gen_expr(c);
@@ -92,6 +82,21 @@ impl Codegen<'_> {
             _ => return format!("0{ty}"),
         };
         format!("({code})")
+    }
+
+    fn gen_to_int(&self, e: &Expr) -> String {
+        if self.expr_is_real(e) {
+            // integer(r): round to the nearest integer, ties away from zero
+            // (VHDL LRM) — the interpreter's `eval_to_int` contract. The
+            // operand's gen_expr is its u64 IEEE-754 pattern.
+            format!(
+                "((f64::from_bits(({}) as u64).round() as i64) as u64)",
+                self.gen_operand_f64(e)
+            )
+        } else {
+            let signed = self.expr_signed(e);
+            self.gen_resize(e, 32, signed)
+        }
     }
 
     fn gen_concat(&self, parts: &[Expr]) -> String {

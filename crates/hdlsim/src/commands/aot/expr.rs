@@ -12,6 +12,13 @@ pub(super) fn is_current_time_call(name: &str, args: &[Expr]) -> bool {
     args.is_empty() && (name == FUNC_NOW || name == "time" || name == "realtime")
 }
 
+/// `$random` / `$urandom` — the `$` is stripped by the lowerer, so the IR
+/// name is bare `random`/`urandom`. Both draw from the same xorshift64*
+/// stream (hdl-sim `sim/rng.rs`); the AOT mirrors it in the generated Sim.
+pub(super) fn is_random_call(name: &str, args: &[Expr]) -> bool {
+    args.is_empty() && (name == "random" || name == "urandom")
+}
+
 /// Decode a string literal (ASCII bytes packed MSB-first) to a String.
 pub(super) fn lit_string(e: &Expr) -> Option<String> {
     let Expr::Lit(v) = e else {
@@ -70,6 +77,7 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
             None => 64,
         },
         Expr::Call { name, args, .. } if is_current_time_call(name, args) => 64,
+        Expr::Call { name, args, .. } if is_random_call(name, args) => 32,
         Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             super::const_mem::const_idx_width(args)
         }
