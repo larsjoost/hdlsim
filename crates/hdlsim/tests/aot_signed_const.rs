@@ -49,6 +49,16 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "PASS signed case item",
     ),
     ("signed_delay.v", "signed_delay", "PASS signed delay"),
+    (
+        "signed_bare_count.v",
+        "signed_bare_count",
+        "PASS signed bare count",
+    ),
+    (
+        "signed_wide_add_count.v",
+        "signed_wide_add_count",
+        "PASS signed wide add count",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
@@ -141,18 +151,6 @@ fn rejected_signed_constant_forms_use_interpreter_fallback() {
         "signed_mixed_bitwise_count.v",
         "signed_mixed_bitwise_count",
         "PASS signed mixed bitwise count",
-        "inexact replicate count",
-    );
-    check_fallback(
-        "signed_wide_add_count.v",
-        "signed_wide_add_count",
-        "PASS signed wide add count",
-        "inexact replicate count",
-    );
-    check_fallback(
-        "signed_bare_count.v",
-        "signed_bare_count",
-        "PASS signed bare count",
         "inexact replicate count",
     );
 }
