@@ -317,6 +317,9 @@ impl Codegen<'_> {
         writeln!(self.out, "const MAX_FN_DEPTH: u64 = 10_000;")
             .expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
+        if crate::commands::run_options().aot_4state {
+            self.emit_sv_struct();
+        }
     }
 
     pub fn sig_init(&self, i: usize) -> u128 {

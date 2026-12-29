@@ -57,6 +57,7 @@ mod runloop;
 mod select;
 mod stmt;
 mod stream;
+mod sv;
 mod sva;
 mod tostring;
 mod wait_edges;
