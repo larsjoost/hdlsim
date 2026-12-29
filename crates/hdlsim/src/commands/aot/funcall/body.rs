@@ -13,7 +13,12 @@ use super::reject;
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::{Expr, ShapeBind, SigId, Stmt};
 
-pub(super) fn supported_body(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &FlatFunc) -> bool {
+pub(super) fn supported_body(
+    flat: Option<(&Flat, usize)>,
+    stmt: &Stmt,
+    f: &FlatFunc,
+    is_procedure: bool,
+) -> bool {
     // Definitely-written tracking at bit granularity: one mask per slot
     // (slots are ≤128 bits — `slots_ok`). A whole-slot write sets every
     // bit, a field write sets its range; reads require the bits they
@@ -51,7 +56,7 @@ pub(super) fn supported_body(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &Flat
     // return values diverge (interpreter X, AOT 0). VHDL bodies always
     // carry an explicit Return (LRM-mandated), which body_ok already
     // proves through its own read check.
-    if !has_explicit_return(stmt) && !super::write::slot_full(&written, 0, f) {
+    if !is_procedure && !has_explicit_return(stmt) && !super::write::slot_full(&written, 0, f) {
         reject::note_detail(
             display_name(&f.name),
             "implicit return of a partially-written return slot (Verilog function-name variable; unassigned bits read X in the interpreter)".to_string(),

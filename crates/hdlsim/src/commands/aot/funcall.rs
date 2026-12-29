@@ -24,6 +24,7 @@ pub(super) mod body;
 pub(super) mod check;
 pub(super) mod dynlocal;
 pub(super) mod lookup;
+pub(super) mod proc;
 pub(super) mod real;
 pub(super) mod reject;
 pub(super) mod syscall_ok;
@@ -31,7 +32,9 @@ pub(super) mod uplevel;
 pub(super) mod wide;
 pub(super) mod write;
 
-pub(super) use check::{call_width, check_fallback, expr_is_real, supported_function};
+pub(super) use check::{
+    call_width, check_fallback, expr_is_real, supported_function, supported_procedure,
+};
 pub(super) use lookup::find_function;
 pub(super) use reject::take_cause;
 
@@ -101,7 +104,7 @@ fn emit_function(cg: &mut Codegen, idx: usize) {
 /// Shadow slot IDs of the callee's read-only uplevel references, in
 /// ascending slot order. These ride as extra call parameters seeded from
 /// `self.sig[enclosing_flat_id]` at each call site (see `gen_call`).
-fn read_only_uplevel_slots(flat: &Flat, f: &FlatFunc) -> Vec<SigId> {
+pub(super) fn read_only_uplevel_slots(flat: &Flat, f: &FlatFunc) -> Vec<SigId> {
     let mut slots: Vec<SigId> = uplevel::read_only_uplevel(flat, f)
         .iter()
         .map(|&(shadow, _)| shadow)
@@ -113,7 +116,7 @@ fn read_only_uplevel_slots(flat: &Flat, f: &FlatFunc) -> Vec<SigId> {
 /// Read-only uplevel (shadow slot, enclosing flat id) pairs, sorted by
 /// shadow slot ID — the parameter order used by `emit_function` and the
 /// argument order used by `gen_call`.
-fn read_only_uplevel_pairs(flat: &Flat, f: &FlatFunc) -> Vec<(SigId, SigId)> {
+pub(super) fn read_only_uplevel_pairs(flat: &Flat, f: &FlatFunc) -> Vec<(SigId, SigId)> {
     let mut pairs = uplevel::read_only_uplevel(flat, f);
     pairs.sort_by_key(|&(shadow, _)| shadow);
     pairs
@@ -121,7 +124,7 @@ fn read_only_uplevel_pairs(flat: &Flat, f: &FlatFunc) -> Vec<(SigId, SigId)> {
 
 /// other locals → `slot{n}`. Read-only uplevel shadow slots → `uplevel{slot}`
 /// (extra call parameters seeded from the enclosing flat signal).
-fn slot_names(flat: &Flat, f: &FlatFunc) -> Vec<String> {
+pub(super) fn slot_names(flat: &Flat, f: &FlatFunc) -> Vec<String> {
     let hidden = check::hidden_slot_ids(f);
     let uplevel = read_only_uplevel_slots(flat, f);
     (0..f.slots.len())
@@ -197,7 +200,7 @@ pub(super) fn gen_call(cg: &Codegen, idx: usize, args: &[Expr], shapes: &[ShapeB
 /// per-dim entry) takes the formal's recorded fallback, mirroring the
 /// interpreter's `fill_hidden`. Slots shared between lo and dims[0].lo
 /// are emitted once.
-fn hidden_slot_values(f: &FlatFunc, shapes: &[ShapeBind]) -> Vec<(SigId, Expr)> {
+pub(super) fn hidden_slot_values(f: &FlatFunc, shapes: &[ShapeBind]) -> Vec<(SigId, Expr)> {
     let mut values: Vec<(SigId, Expr)> = Vec::new();
     fn push(sid: SigId, e: Expr, values: &mut Vec<(SigId, Expr)>) {
         if !values.iter().any(|&(s, _)| s == sid) {
@@ -234,7 +237,7 @@ fn hidden_slot_values(f: &FlatFunc, shapes: &[ShapeBind]) -> Vec<(SigId, Expr)> 
 /// Bits literal for an omitted actual's interface default; `0` is
 /// unreachable when the capability check passed (every omitted formal
 /// carries a known default), kept defensive for direct codegen calls.
-fn default_seed(default: Option<&Option<Value>>) -> String {
+pub(super) fn default_seed(default: Option<&Option<Value>>) -> String {
     default
         .and_then(|d| d.as_ref())
         .and_then(|v| v.to_u64())

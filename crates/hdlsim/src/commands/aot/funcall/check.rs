@@ -38,7 +38,7 @@ pub(in super::super) fn supported_function(flat: &Flat, index: usize) -> bool {
         };
         reject::push_stack(index);
         let sig = supported_signature(flat, f);
-        let body = sig && supported_body(Some((flat, index)), &f.body, f);
+        let body = sig && supported_body(Some((flat, index)), &f.body, f, false);
         reject::pop_stack();
         if !(sig && body) {
             // The deepest reject site notes first; this fallback names
@@ -55,6 +55,36 @@ pub(in super::super) fn supported_function(flat: &Flat, index: usize) -> bool {
         }
         sig && body
     })
+}
+
+/// Whether a procedure (a FlatFunc called via Stmt::SysCall, not Expr::Call)
+/// is supported for AOT codegen. Same signature and body checks as
+/// functions, except the implicit-return-slot proof is skipped — procedures
+/// have no return value. The minimal subset supported here uses &self
+/// methods (all-In formals, read-only uplevel, no copy-back); out/inout
+/// copy-back and write uplevel need &mut self and stay out of the subset.
+pub(in super::super) fn supported_procedure(flat: &Flat, index: usize) -> bool {
+    // No reject::memo here: the memo is shared with supported_function,
+    // which has different logic (implicit-return check). Sharing the memo
+    // would cache function results under procedure queries and vice versa.
+    let Some(f) = flat.functions.get(index) else {
+        return false;
+    };
+    reject::push_stack(index);
+    let sig = supported_signature(flat, f);
+    let body = sig && supported_body(Some((flat, index)), &f.body, f, true);
+    reject::pop_stack();
+    if !(sig && body) {
+        reject::note_detail(
+            display_name(&f.name),
+            if sig {
+                "body rejected".to_string()
+            } else {
+                "unsupported signature".to_string()
+            },
+        );
+    }
+    sig && body
 }
 
 /// An interface default the AOT can seed at call sites: a known
