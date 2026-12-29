@@ -374,6 +374,35 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
         copyback / delayed writes (currently zero-approximation),
         BNand/BNor/BXnor, Sel/Idx/Concat reads in the fragment.
       - [ ] **Step 4 — Lift "read of never-written slot" guard** for simple cases.
+        **SOUNDNESS PREREQUISITE (verified this session): do not lift any
+        Class B guard before the consumers of possibly-X values are
+        x-aware.** Lifting a guard makes previously-falling-back designs
+        compile; their AOT output is 2-state vals (the sidecar X mask is
+        unread by consumers), which can observably diverge from the
+        interpreter's X semantics (e.g. equality: the interpreter's
+        metavalue equality is lenient — probes showed `"UUUU" = "0000"`
+        evaluating true — while 2-state compares bits directly). That
+        breaks Goal B's bit-identical invariant. Correct order: convert
+        ONE consumer to x-aware first (candidates below), verify
+        bit-identical transcripts on X-reading designs, THEN lift the
+        guards whose values flow only through converted consumers.
+        Consumer candidates, roughly by boundedness:
+        - **Edge detection** (rising_edge/falling_edge): IEEE
+          std_logic_1164 transition semantics are fully specified
+          (X-involved transitions → no edge); needs `sig_prev_x`
+          storage + x-aware edge eval; lifts "edge expression on
+          partially written signal".
+        - **'image / report messages**: the user's original fallback
+          pain point, but the largest — variable-width strings
+          (tostring.rs today supports only 1-bit 'image; display.rs is
+          a full $display-style formatter to extend).
+        - **Equality/asserts**: interpreter metavalue equality semantics
+          are lenient and must be characterized precisely before
+          matching them.
+        Frame-slot X tracking (function locals currently Rust locals in
+        emit_function, funcall.rs) is the storage prerequisite for
+        lifting the funcall/body.rs never-written proof; it is only
+        useful together with an x-aware consumer.
       - [ ] **Step 5 — Compare ops, arithmetic, etc.**: one guard at a time, keeping
         differential tests green.
 
