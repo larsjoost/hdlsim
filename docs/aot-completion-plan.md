@@ -229,9 +229,7 @@ needed. Most real-world VHDL functions only read globals (constants, config).
       and writes back to `Expr::Sig` actuals via `self.sig[sid] = cb{i}`. Out/inout
       params are `mut` in the method signature. Element/slice actuals stay out of
       the subset. Test: `aot_proc/out_param.vhd` (out formal, bit-identical).
-- [ ] 2.7.4 **`out`/`inout` copy-back** for procedures: emit copy-back code after the
-      procedure call statement.
-- [x] 2.7.5 **Write `uplevel`** for procedures — DONE (this session).
+- [x] 2.7.5 **Write `uplevel`** for procedures — DONE (this session, PR #569).
       Uses the same tuple-return pattern as out/inout copy-back (PR #568): write-uplevel
       shadow slots are included in the method's return tuple, and the call site writes
       them back to `self.sig[enclosing]`. No `&mut self` needed — procedures stay `&self`.
@@ -257,6 +255,13 @@ needed. Most real-world VHDL functions only read globals (constants, config).
       result; AOT now does the same via `let _ = <code>;`. Test:
       `tests/aot_expr_stmt.rs` + fixture `aot_expr_stmt/expr_stmt.v`.
 - [ ] 3.2 **Dynamic assert/report messages** — non-constant message expressions.
+      **Investigation (this session):** `'image` attributes lower to `Expr::ToString`
+      which produces variable-width strings (`boolean'image` → "true"=32bit/"false"=40bit;
+      `integer'image(5)` → "5"=8bit, `integer'image(12345)` → "12345"=40bit). The AOT's
+      fixed-width `u64`/`u128` representation cannot represent variable-width strings.
+      This is a **Class B gap** — requires dynamic string support or Goal B (4-state AOT).
+      The `tb_proc_uplevel_var` fixture now fails only on this gap (procedure calls
+      themselves are accepted after PR #569).
 - [ ] 3.3 **`case?`** (matching case) in process + funcall bodies.
 - [ ] 3.4 **Signed-binop / mixed-width bitwise gaps**; **wide arithmetic shift**.
 - [ ] 3.5 **`wait until ... on all`**; **for-loop init/step with loop control**.
