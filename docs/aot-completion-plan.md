@@ -160,10 +160,17 @@ Function calls are where real designs most often fall back. Ordered by expected 
       Gate at `funcall/check.rs:130`. Requires re-folding the width expr per call at the
       call site (kernel does this; AOT must emit the fold inline). Partially supported
       for default-value case; full support needs dynamic frames.
-- [ ] 2.3 **Direct self-recursion** — rejected at `callee_supported` (`index == caller`).
-      Mutual cycles admitted in PR #559; direct recursion needs the same provisional-admit
-      + a runtime depth guard (kernel has `max_fn_calls`; AOT has none). **Does NOT need
-      `&mut self`** — tractable within the current architecture.
+- [x] 2.3 **Direct self-recursion** — DONE (this session, PR #565).
+      Added `fn_depth: Cell<u64>` field + `call_guard` helper method to the generated
+      Sim struct. `gen_call` wraps every call as `self.call_guard(|| self.funcN(...))`.
+      The guard increments depth before the call, panics past `MAX_FN_DEPTH` (10_000),
+      and decrements after. `Cell<u64>` preserves the `&self` method signature (no
+      borrow-checker conflict with nested calls). Removed `index != caller` in
+      `callee_supported`. Bounded recursion bit-identical to interpreter; unbounded
+      recursion panics cleanly with "AOT runaway recursion" instead of stack-overflowing.
+      Fixture renamed `nested_recursion_fallback.v` → `nested_recursion.v`, moved from
+      FALLBACK_CASES to PASS_CASES. Census tests updated to use
+      `nested_unsupported_callee_fallback.v` as the Class A example.
 - [ ] 2.4 **Non-`In` modes / non-`Constant` classes** — `out`/`inout` copy-back and
       signal-class formals. Requires emitting copy-back on return.
       **Blocker:** procedures are not `FlatFunc` entries (lowered as `Stmt::SysCall`).
@@ -285,8 +292,20 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   compile time. 9 false positives identified and corrected (true compiled: 327/446 =
   73.3%). Most memfile FALLBACK_CASES are intentional Class B guards. Updated 6 test files
   referencing the old "AOT not supported" WARN text.
-- (this session) **PR #560 merged** (Phases 1 + 4). Branch `vibe/aot-phase2-58bbe9` created
-  for Phase 2 work. Implemented builtin system function support (Class A quick wins):
-  `$random`/`$urandom` (xorshift64* RNG, bit-identical to kernel), `$clog2` (inline
-  ceiling-log2), `$urandom_range` (rejection-sampled). All verified bit-identical
-  interpreter/AOT transcripts. Tests in `tests/aot_random.rs`.
+- (this session) **PR #560 merged** (Phases 1 + 4). **PR #561 merged** (`$random`,
+  `$clog2`, `$urandom_range` — bit-identical to kernel). **PR #562 merged** (Stream
+  operator in function bodies). **PR #563 merged** (`report` syscall in function bodies,
+  non-failure severity). **PR #564 merged** (read-only uplevel — functions reading
+  enclosing signals compile under AOT via extra call arguments).
+- (this session) **Architectural findings documented:**
+  - `&mut self` for all funcall methods breaks nested calls (borrow checker) — would
+    need let-normalization of all nested call codegen (multi-day, high risk).
+  - Procedure calls are `Stmt::SysCall` (statements, not nested) — `&mut self` for
+    procedures is safe. But procedures aren't lowered as `FlatFunc` (they need uplevel).
+  - Read-only uplevel works with `&self` (extra call arguments) — implemented in PR #564.
+  - Direct self-recursion compiles correctly for bounded cases but needs a runtime depth
+    guard (kernel has `max_fn_calls`, AOT has none) — reverted pending guard.
+- (this session) **PR #565: Phase 2.3 complete** — recursion depth guard (`fn_depth:
+  Cell<u64>` + `call_guard` helper, MAX_FN_DEPTH=10_000) enables direct self-recursion.
+  Bounded recursion bit-identical; unbounded recursion panics cleanly. `gen_call` now
+  wraps all calls as `self.call_guard(|| self.funcN(...))`.

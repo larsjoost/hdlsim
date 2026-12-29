@@ -48,6 +48,9 @@ const PASS_CASES: &[(&str, &str)] = &[
         "nested_forward_leaf.v",
         "PASS const func nested forward leaf",
     ),
+    // Direct self-recursion: admitted since the call_guard depth counter
+    // (Cell<u64> on Sim, MAX_FN_DEPTH=10_000) prevents stack overflow.
+    ("nested_recursion.v", "PASS const func nested recursion"),
     ("local.v", "PASS const func local"),
     ("local_reassign.v", "PASS const func local reassign"),
     ("local_partial.v", "PASS const func local partial"),
@@ -329,10 +332,6 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
         "PASS const func local uninit fallback",
     ),
     (
-        "nested_recursion_fallback.v",
-        "PASS const func nested recursion fallback",
-    ),
-    (
         "nested_unsupported_callee_fallback.v",
         "PASS const func nested unsupported callee fallback",
     ),
@@ -478,4 +477,25 @@ fn unproven_function_calls_use_interpreter_fallback() {
         assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
         assert_fallback(&compiled, "unsupported expr");
     }
+}
+
+#[test]
+fn unbounded_recursion_hits_depth_guard_not_stack_overflow() {
+    // A function with no base case recurses until the call_guard depth
+    // counter trips MAX_FN_DEPTH. The AOT binary must panic cleanly with
+    // the guard message rather than overflowing the native stack.
+    let compiled = run_fixture("unbounded_recursion.v", true);
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        !compiled.status.success(),
+        "unbounded recursion must not succeed\n{stderr}"
+    );
+    assert!(
+        stderr.contains("AOT runaway recursion"),
+        "depth guard panic message\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("stack overflow") && !stderr.contains("SIGSEGV"),
+        "clean panic, not a stack overflow\n{stderr}"
+    );
 }
