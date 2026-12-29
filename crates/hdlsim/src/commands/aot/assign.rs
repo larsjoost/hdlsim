@@ -305,6 +305,7 @@ impl Codegen<'_> {
         self.emit_edge_capture(sid, pad);
         writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
             .expect("write to String is infallible");
+        self.emit_sig_prev_x_snapshot(sid, pad);
         writeln!(self.out, "{pad}self.sig[{sid}] = {value};")
             .expect("write to String is infallible");
         if self.aot_4state() {

@@ -125,6 +125,7 @@ impl Codegen<'_> {
                 "                self.sig_prev[{sid}] = self.sig[{sid}];"
             )
             .expect("write to String is infallible");
+            self.emit_sig_prev_x_snapshot(*sid, "                ");
             writeln!(self.out, "                self.sig[{sid}] = v;")
                 .expect("write to String is infallible");
             if self.aot_4state() {
@@ -195,12 +196,13 @@ impl Codegen<'_> {
             .iter()
             .map(|e| {
                 let sid = e.sig;
+                let known = self.edge_x_known(&format!("{sid}"));
                 let base = match e.kind {
                     EdgeKind::Pos => {
-                        format!("(self.sig_prev[{sid}] == 0 && self.sig[{sid}] == 1)")
+                        format!("(self.sig_prev[{sid}] == 0 && self.sig[{sid}] == 1{known})")
                     }
                     EdgeKind::Neg => {
-                        format!("(self.sig_prev[{sid}] == 1 && self.sig[{sid}] == 0)")
+                        format!("(self.sig_prev[{sid}] == 1 && self.sig[{sid}] == 0{known})")
                     }
                     EdgeKind::Any => format!("(self.sig_prev[{sid}] != self.sig[{sid}])"),
                 };
@@ -293,14 +295,15 @@ impl Codegen<'_> {
     fn emit_edge_kind_match(&mut self) {
         writeln!(self.out, "                    let hit = match kind {{")
             .expect("write to String is infallible");
+        let known = self.edge_x_known("sid");
         writeln!(
             self.out,
-            "                        0 => self.sig_prev[sid] == 0 && self.sig[sid] == 1,"
+            "                        0 => self.sig_prev[sid] == 0 && self.sig[sid] == 1{known},"
         )
         .expect("write to String is infallible");
         writeln!(
             self.out,
-            "                        1 => self.sig_prev[sid] == 1 && self.sig[sid] == 0,"
+            "                        1 => self.sig_prev[sid] == 1 && self.sig[sid] == 0{known},"
         )
         .expect("write to String is infallible");
         writeln!(
@@ -326,6 +329,7 @@ impl Codegen<'_> {
                 "            self.sig_prev[{sid}] = self.sig[{sid}];"
             )
             .expect("write to String is infallible");
+            self.emit_sig_prev_x_snapshot(*sid, "            ");
         }
         writeln!(self.out).expect("write to String is infallible");
     }

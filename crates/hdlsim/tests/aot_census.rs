@@ -235,6 +235,15 @@ fn aot_4state_flag_emits_sv_struct() {
     );
 }
 
+/// Combined stdout+stderr of a run, for output-content assertions.
+fn out_text(out: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
 /// Read the single generated `.rs` the AOT cache stored under `cache`.
 fn read_cached_source(cache: &Path) -> String {
     let mut srcs: Vec<PathBuf> = std::fs::read_dir(cache.join("aot"))
@@ -367,5 +376,68 @@ fn aot_4state_fragment_x_masks() {
     assert!(
         src_on.contains("self.sig_x[2] = self.sig_nba_x[2].take().unwrap_or(0);"),
         "NBA commit moves the staged X mask\n{src_on}"
+    );
+}
+
+#[test]
+fn aot_4state_edge_noinit_matches_interpreter() {
+    // Goal B edge detection: under `--aot-4state` the run-loop edge
+    // conditions require cur and prev to be exact known states (sidecar
+    // X masks), matching the interpreter's eval_edge. A no-init clock's
+    // first toggle is U->1 (no edge) in the interpreter; 2-state AOT
+    // sees 0->1 (spurious edge). 4-state AOT matches the interpreter.
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aot_4state/edge_noinit.vhd");
+    let cache_off = aot4s_cache("edge_off");
+    let cache_on = aot4s_cache("edge_on");
+
+    // 2-state AOT: compiles, but counts the spurious t=0 edge (known
+    // divergence this flag-gated fix addresses).
+    let out = run_cached(&fixture, "aot_4state_edge_noinit", &cache_off, &[]);
+    assert!(out.status.success(), "2-state run succeeds");
+    let text = out_text(&out);
+    assert!(
+        text.contains("COUNT-IS-2"),
+        "2-state counts 2 edges\n{text}"
+    );
+
+    // 4-state AOT: counts 1 edge, matching the interpreter.
+    let out = run_cached(
+        &fixture,
+        "aot_4state_edge_noinit",
+        &cache_on,
+        &["--aot-4state"],
+    );
+    assert_cached_run(&out, "PASS 4state edge noinit");
+    let text = out_text(&out);
+    assert!(text.contains("COUNT-IS-1"), "4-state counts 1 edge\n{text}");
+    assert!(!text.contains("COUNT-IS-2"), "no spurious edge\n{text}");
+
+    // Interpreter: same count as 4-state AOT.
+    let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+        .arg("--no-cache")
+        .arg("--no-color")
+        .arg("run")
+        .arg("--no-aot")
+        .args(["--top", "aot_4state_edge_noinit", "--max-wall", "30s"])
+        .arg(&fixture)
+        .output()
+        .expect("hdlsim runs");
+    assert!(out.status.success(), "interpreter run succeeds");
+    let text = out_text(&out);
+    assert!(
+        text.contains("COUNT-IS-1") && !text.contains("COUNT-IS-2"),
+        "interpreter counts 1 edge\n{text}"
+    );
+
+    // Generated source: sig_prev_x storage + x-aware edge condition.
+    let src_on = read_cached_source(&cache_on);
+    assert!(
+        src_on.contains("sig_prev_x:"),
+        "sig_prev_x field emitted\n{src_on}"
+    );
+    assert!(
+        src_on.contains("self.sig_prev_x[0] == 0 && self.sig_x[0] == 0"),
+        "edge condition requires known cur and prev\n{src_on}"
     );
 }

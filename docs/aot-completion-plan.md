@@ -373,7 +373,30 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
         exact masks for continuous assigns / part-select RMW / proc
         copyback / delayed writes (currently zero-approximation),
         BNand/BNor/BXnor, Sel/Idx/Concat reads in the fragment.
-      - [ ] **Step 4 — Lift "read of never-written slot" guard** for simple cases.
+      - [x] **Step 4a — X-aware edge detection** (user chose edge first):
+        run-loop edge conditions (sensitivity activation `edge_conds` +
+        wait-edge `emit_edge_kind_match`) and expression-level `gen_edge`
+        now require cur and prev to be exact known states under
+        `--aot-4state`, matching the interpreter's `eval_edge`
+        (`cur == V1 && prev == V0` exactly; any metavalue blocks).
+        Storage: `sig_prev_x` (parallel to `sig_prev`, synced at all 11
+        snapshot sites via `emit_sig_prev_x_snapshot`) and
+        `sig_edge_prev_x` (parallel to `sig_edge_prev`, synced at both
+        capture sites). **Verified fix**: a no-init clock's first toggle
+        is U->1 (no edge) in the interpreter but 0->1 (spurious edge) in
+        2-state AOT — confirmed divergence on a compiling design;
+        4-state AOT now matches the interpreter (count 1 vs 2).
+        Initialized clocks unchanged in all modes. 3-way sweep
+        (interpreter / 2-state / 4-state) over edge, wait, and
+        suspension fixtures: 18 all-agree, 1 fixed, 0 mismatches.
+        **Not lifted yet**: "edge expression on partially written
+        signal" guard (part-select writes still stage zero-approx X;
+        lifting needs exact part-select X RMW merge). Any-edge
+        conditions stay val-only this step (x-aware Any = follow-up).
+        Test: `aot_4state_edge_noinit_matches_interpreter` (3-way:
+        2-state counts 2, 4-state and interpreter count 1) + source
+        inspection of `sig_prev_x` and the x-aware edge condition.
+      - [ ] **Step 4b — Lift "read of never-written slot" guard** for simple cases.
         **SOUNDNESS PREREQUISITE (verified this session): do not lift any
         Class B guard before the consumers of possibly-X values are
         x-aware.** Lifting a guard makes previously-falling-back designs
@@ -525,3 +548,25 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   `aot_census` 8/8, all ~63 AOT suites. **Next: Step 4 (lift
   never-written-slot guard for simple cases) or Step 5 (more fragment
   forms + sig_prev_x), per user priority.**
+- (this session) **PR #575 merged** (docs: Step 4 soundness
+  prerequisite). **User chose edge detection first. Step 4a implemented**
+  on branch `vibe/aot-4state-step4-58bbe9`: x-aware edge detection (see
+  Phase 5.4 Step 4a above). Key findings:
+  - The AOT lowers `process(clk) if rising_edge(clk)` into RUN-LOOP
+    edge activation (`edge_conds`), not expression-level `gen_edge` —
+    both mechanisms exist and both got x-aware conditions.
+  - Interpreter edge semantics (hdl-sim `eval_edge`): `cur == V1 &&
+    prev == V0` exactly, bit 0 only, plus an epoch rule; `prev` inits
+    as a clone of `vals` (metavalues included).
+  - **Confirmed pre-existing 2-state divergence**: no-init clock counts
+    2 edges in 2-state AOT vs 1 in the interpreter (spurious t=0 edge
+    from zero-initialized prev). 4-state AOT now matches the
+    interpreter. 2-state mode keeps the divergence (flag-gated fix;
+    fixing 2-state would need written-ness tracking there too).
+  - `sig_prev` is only updated for edge-detected signals in
+    `emit_run_update_prev`, plus the 11 snapshot sites — all synced.
+  All gates green: build, clippy `-D warnings`, fmt, standards ratchet,
+  `aot_census` 9/9, all ~62 AOT suites, 3-way edge sweep 18/1/0,
+  off-path generated code byte-identical. **Next: exact part-select X
+  RMW merge (lifts the partially-written-edge guard), then Step 4b
+  guard lifts behind x-aware consumers, or 'image/report.**

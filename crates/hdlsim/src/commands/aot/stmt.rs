@@ -78,6 +78,7 @@ impl Codegen<'_> {
                 } else if !self.emit_edge_blocking_write(*sid, &masked_rhs, pad) {
                     writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
                         .expect("write to String is infallible");
+                    self.emit_sig_prev_x_snapshot(*sid, pad);
                     writeln!(self.out, "{pad}self.sig[{sid}] = {masked_rhs};")
                         .expect("write to String is infallible");
                     self.emit_sig_x_write(*sid, rhs, width, pad);
