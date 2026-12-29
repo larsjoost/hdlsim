@@ -54,6 +54,11 @@ pub struct RunOptions {
     /// two-state AOT. Enforces "no capability fallbacks" in CI. See
     /// `docs/aot-completion-plan.md` Phase 4.
     pub aot_strict: bool,
+    /// `--aot-4state`: emit the 4-state `Sv { val, x_mask }` struct definition
+    /// in the generated code. Foundation for Goal B (Phase 5) — the struct is
+    /// defined but not yet used; signal storage and operations remain 2-state.
+    /// See `docs/aot-completion-plan.md` Phase 5.
+    pub aot_4state: bool,
     /// `--dump-maps`: wrap `hdlsim ir` output with lower-side diagnosis
     /// maps (per-module signal dims, per-entity signal maps, per-file
     /// object dims, cache provenance).
@@ -328,6 +333,10 @@ fn parse_cache_flag(a: &str, args: &[String], i: &mut usize, ro: &mut RunOptions
         }
         "--aot-strict" => {
             ro.aot_strict = true;
+            *i += 1;
+        }
+        "--aot-4state" => {
+            ro.aot_4state = true;
             *i += 1;
         }
         "--aot-census" => {

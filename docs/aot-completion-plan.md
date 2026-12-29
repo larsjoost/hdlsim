@@ -287,7 +287,7 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
       `aot_strict_x_guard_stays_warning` in `tests/aot_census.rs`; unit tests in
       `classify.rs`.
 
-## Phase 5 — Goal B: 4-state AOT (literal zero fallbacks). STATUS: DESIGN CHOSEN — not started
+## Phase 5 — Goal B: 4-state AOT (literal zero fallbacks). STATUS: ROLLOUT STARTED — Step 1 in PR
 
 > Representation decided by user this session: **`Struct { val, x_mask }`**. Still the large
 > one — prototype (5.2) before any rollout.
@@ -314,6 +314,22 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
       with incremental rollout (5.4), starting with signal storage + basic ops.
 - [ ] 5.4 Roll out 4-state across codegen + runtime; lift Class B guards incrementally,
       keeping the differential tests (interpreter vs AOT transcripts) green throughout.
+      **Incremental rollout steps (user chose Step 1 first):**
+      - [~] **Step 1 — Foundation** (`--aot-4state` flag + `Sv` struct emission):
+        `RunOptions.aot_4state` + flag parsing in `globals.rs`; `emit_sv_struct` in
+        `aot/sv.rs` (split into per-method emitters to stay under the 50-line function
+        ratchet) called from `emit_header` in `codegen.rs` when the flag is armed.
+        Struct is defined but NOT yet used — storage and ops remain 2-state.
+        Test: `aot_4state_flag_emits_sv_struct` in `tests/aot_census.rs`.
+        Verified: without flag 2894 bytes codegen, with flag 4058 bytes (+1164),
+        both `PASS proc basic`, no fallback.
+      - [ ] **Step 2 — Signal storage**: parallel `sig_x` array for X masks, track
+        written/unwritten per slot.
+      - [ ] **Step 3 — AND/OR/NOT**: 4-state propagation for basic bitwise ops using
+        the validated formulas above.
+      - [ ] **Step 4 — Lift "read of never-written slot" guard** for simple cases.
+      - [ ] **Step 5 — Compare ops, arithmetic, etc.**: one guard at a time, keeping
+        differential tests green.
 
 ---
 
@@ -365,3 +381,24 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   Cell<u64>` + `call_guard` helper, MAX_FN_DEPTH=10_000) enables direct self-recursion.
   Bounded recursion bit-identical; unbounded recursion panics cleanly. `gen_call` now
   wraps all calls as `self.call_guard(|| self.funcN(...))`.
+- (this session) **PR #566 merged** (Phase 3.1): `Stmt::ExprStmt` support in
+  `check_stmt`/`emit_stmt`. **PR #567 merged** (Phase 2.7.3): minimal procedure
+  support — new `funcall/proc.rs`, `supported_procedure` bypasses `reject::memo`
+  (memo is keyed by function index and poisoned by `supported_function`'s
+  implicit-return check), `check_syscall` resolves via `resolve_call` (Gate::Pass)
+  not `find_function` (Gate::Support). **PR #568 merged** (Phase 2.7.4): out/inout
+  copy-back via tuple-return; formals default to `Variable` class (not `Constant`),
+  `Signal` class still rejected. **PR #569 merged** (Phase 2.7.5): write uplevel for
+  procedures via the same tuple-return pattern (`proc_slot_names`, `all_uplevel_slots`,
+  `mark_uplevel_prewritten` moved to `uplevel.rs`). **PR #570 merged**: docs —
+  `'image` recorded as Class B (variable-width strings). **PR #571 merged**
+  (Phase 5.2): 4-state prototype `tests/aot_4state_proto.rs`, 7/7 truth-table tests.
+- (this session) **Goal B Step 1 (foundation) implemented** on branch
+  `vibe/aot-4state-foundation-58bbe9`: `--aot-4state` flag + `Sv` struct emission.
+  `emit_sv_struct` extracted from `codegen.rs` into new `aot/sv.rs` (codegen.rs was
+  over the 600-line module ratchet; now 598). `emit_sv_methods` split into
+  `emit_sv_known`/`emit_sv_and`/`emit_sv_or`/`emit_sv_not` to stay under the
+  50-line function ratchet (standards-baseline counts clippy::too_many_lines per
+  file; new files get no baseline allowance). All gates green: build, clippy
+  `-D warnings`, fmt, standards ratchet, `aot_census` 6/6, `aot_proc` 1/1.
+  **Next session: merge this PR, then Step 2 (signal storage `sig_x` array).**

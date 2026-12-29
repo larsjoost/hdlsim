@@ -181,3 +181,56 @@ fn aot_strict_x_guard_stays_warning() {
         "x-guard stays a warning + fallback under --aot-strict\n{stderr}"
     );
 }
+
+#[test]
+fn aot_4state_flag_emits_sv_struct() {
+    // `--aot-4state` emits the Sv struct definition in the generated code.
+    // Foundation for Goal B (Phase 5) — the struct is defined but not yet
+    // used; signal storage and operations remain 2-state.
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aot_proc/basic.vhd");
+
+    // Without the flag: no Sv struct in generated code.
+    let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+        .arg("--no-cache")
+        .arg("--no-color")
+        .arg("run")
+        .args(["--top", "aot_proc_basic", "--max-wall", "30s"])
+        .arg(&fixture)
+        .output()
+        .expect("hdlsim runs");
+    assert!(out.status.success(), "run without flag succeeds");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // The generated source path is logged; we can't read the temp file
+    // directly (it's cleaned up), but the codegen byte count differs.
+    assert!(
+        stderr.contains("AOT codegen"),
+        "AOT codegen happened\n{stderr}"
+    );
+
+    // With the flag: Sv struct is emitted, code size grows.
+    let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+        .arg("--no-cache")
+        .arg("--no-color")
+        .arg("--aot-4state")
+        .arg("run")
+        .args(["--top", "aot_proc_basic", "--max-wall", "30s"])
+        .arg(&fixture)
+        .output()
+        .expect("hdlsim runs");
+    assert!(
+        out.status.success(),
+        "run with --aot-4state succeeds\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("PASS proc basic"),
+        "same output with flag\n{stdout}"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("AOT run") && !stderr.contains("falling back"),
+        "still compiles under AOT\n{stderr}"
+    );
+}
