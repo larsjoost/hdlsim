@@ -111,9 +111,13 @@ fn supported_procedure_signature(flat: &Flat, f: &FlatFunc) -> bool {
         ),
         ("hidden_slots_ok", hidden_slots_ok(f)),
         ("dyn_locals_empty", f.dyn_locals.is_empty()),
-        ("uplevel_readonly", {
-            let ro = super::uplevel::read_only_uplevel(flat, f);
-            ro.len() == f.uplevel.len()
+        ("uplevel_not_real", {
+            // Write uplevel is admitted for procedures via tuple return
+            // (same mechanism as out/inout copy-back). Real-typed uplevel
+            // stays out — the raw-bits pass would miscompile f64 slots.
+            f.uplevel
+                .iter()
+                .all(|&(_, enclosing)| !super::super::real::sig_is_real(flat, enclosing))
         }),
         (
             "classes_not_signal",

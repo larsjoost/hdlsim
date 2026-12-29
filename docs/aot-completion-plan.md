@@ -231,10 +231,20 @@ needed. Most real-world VHDL functions only read globals (constants, config).
       the subset. Test: `aot_proc/out_param.vhd` (out formal, bit-identical).
 - [ ] 2.7.4 **`out`/`inout` copy-back** for procedures: emit copy-back code after the
       procedure call statement.
-- [ ] 2.7.5 **Write `uplevel`** for procedures: forward shadow slot writes back to flat
-      signals on return (requires `&mut self`, only safe for statement-level procedures).
-      The `tb_proc_uplevel_var` fixture (procedures writing enclosing process variables,
-      LRM 1076 8.4) is the target — currently falls back with "unsupported signature".
+- [x] 2.7.5 **Write `uplevel`** for procedures — DONE (this session).
+      Uses the same tuple-return pattern as out/inout copy-back (PR #568): write-uplevel
+      shadow slots are included in the method's return tuple, and the call site writes
+      them back to `self.sig[enclosing]`. No `&mut self` needed — procedures stay `&self`.
+      `proc.rs` rewritten with procedure-specific helpers (`proc_slot_names`,
+      `all_uplevel_slots`, `all_uplevel_pairs`, `write_uplevel_slots`) since procedures
+      pass ALL uplevel slots as extra params (unlike functions which only pass read-only).
+      `supported_body` marks all uplevel slots as pre-written for procedures (helper
+      `mark_uplevel_prewritten` moved to `uplevel.rs` to keep `body.rs` under 600 lines).
+      `supported_procedure_signature` replaces `uplevel_readonly` with `uplevel_not_real`
+      (real-typed uplevel still excluded). Write-uplevel params are `mut` in the method
+      signature. Test: `aot_proc/write_uplevel.vhd` (bit-identical). The
+      `tb_proc_uplevel_var` fixture now fails only on "dynamic report message"
+      (Phase 3.2) — procedure calls themselves are accepted.
 - [x] 2.7.6 **Tests:** basic procedure call fixture done (PR #567). Read-only uplevel
       fixtures, `out`/`inout` parameters, and write-uplevel fixtures pending 2.7.4/2.7.5.
 

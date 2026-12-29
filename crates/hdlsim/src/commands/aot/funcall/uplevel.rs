@@ -72,3 +72,32 @@ fn collect_lhs_slots(
         _ => {}
     }
 }
+
+/// Mark uplevel shadow slots as pre-written (seeded at call time from
+/// enclosing flat signals). For procedures, ALL uplevel slots are seeded
+/// (write uplevel uses tuple return for write-back); for functions, only
+/// read-only slots are seeded.
+pub(super) fn mark_uplevel_prewritten(
+    flat: Option<(&Flat, usize)>,
+    f: &FlatFunc,
+    is_procedure: bool,
+    written: &mut [u128],
+) {
+    let Some((flat, _)) = flat else {
+        return;
+    };
+    let slots: Vec<SigId> = if is_procedure {
+        f.uplevel.iter().map(|&(shadow, _)| shadow).collect()
+    } else {
+        read_only_uplevel(flat, f)
+            .iter()
+            .map(|&(shadow, _)| shadow)
+            .collect()
+    };
+    for shadow in slots {
+        let idx = shadow as usize;
+        if idx < written.len() {
+            written[idx] = u128::MAX;
+        }
+    }
+}
