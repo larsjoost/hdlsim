@@ -12,6 +12,26 @@ pub(super) fn is_current_time_call(name: &str, args: &[Expr]) -> bool {
     args.is_empty() && (name == FUNC_NOW || name == "time" || name == "realtime")
 }
 
+/// `$random` / `$urandom` — the `$` is stripped by the lowerer, so the IR
+/// name is bare `random`/`urandom`. Both draw from the same xorshift64*
+/// stream (hdl-sim `sim/rng.rs`); the AOT mirrors it in the generated Sim.
+pub(super) fn is_random_call(name: &str, args: &[Expr]) -> bool {
+    args.is_empty() && (name == "random" || name == "urandom")
+}
+
+/// `$clog2(n)` — ceiling log2, a pure function. The lowerer strips the `$`.
+/// Matches the kernel's `hdl_ir::math_real::clog2_ceil`: 0 for n <= 1,
+/// else `64 - (n-1).leading_zeros()`.
+pub(super) fn is_clog2_call(name: &str, args: &[Expr]) -> bool {
+    name == "clog2" && args.len() == 1
+}
+
+/// `$urandom_range(max)` / `$urandom_range(min, max)` — uniform in the
+/// inclusive range, rejection-sampled (hdl-sim `rand.rs::Rng::range`).
+pub(super) fn is_urandom_range_call(name: &str, args: &[Expr]) -> bool {
+    name == "urandom_range" && (args.len() == 1 || args.len() == 2)
+}
+
 /// Decode a string literal (ASCII bytes packed MSB-first) to a String.
 pub(super) fn lit_string(e: &Expr) -> Option<String> {
     let Expr::Lit(v) = e else {
@@ -70,6 +90,9 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
             None => 64,
         },
         Expr::Call { name, args, .. } if is_current_time_call(name, args) => 64,
+        Expr::Call { name, args, .. } if is_random_call(name, args) => 32,
+        Expr::Call { name, args, .. } if is_clog2_call(name, args) => 32,
+        Expr::Call { name, args, .. } if is_urandom_range_call(name, args) => 32,
         Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             super::const_mem::const_idx_width(args)
         }

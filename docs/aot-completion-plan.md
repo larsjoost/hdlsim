@@ -137,9 +137,19 @@ Top **Class B** (X-guard) reasons — these need Goal B (4-state AOT) to lift:
   memory-file unknown data, matching equality/relational with metavalues, multi-driven
   delayed assignment, partial-write edges. These need Goal B (4-state) to lift.
 
-## Phase 2 — Funcall subset gaps (highest frequency in real VHDL). STATUS: NOT STARTED
+## Phase 2 — Funcall subset gaps (highest frequency in real VHDL). STATUS: IN PROGRESS
 
 Function calls are where real designs most often fall back. Ordered by expected frequency:
+
+### 2.0 Builtin system functions (quick wins, done on `vibe/aot-phase2-58bbe9`)
+
+- [x] **`$random`/`$urandom`** — xorshift64* RNG mirrored in generated Sim
+      (`rng.rs`), bit-identical to kernel. Process-level only (funcall bodies
+      are `&self`, can't mutate RNG state).
+- [x] **`$clog2`** — inline ceiling-log2 matching `hdl_ir::math_real::clog2_ceil`.
+- [x] **`$urandom_range`** — rejection-sampled range matching `rand.rs::Rng::range`.
+
+### 2.1–2.6 Funcall signature and body gaps (not started)
 
 - [ ] 2.1 **`uplevel`** — functions reading/writing global (enclosing-architecture) signals.
       Hard gate `f.uplevel.is_empty()` at `funcall/check.rs:131`. Kernel seeds shadow cells
@@ -232,3 +242,8 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   compile time. 9 false positives identified and corrected (true compiled: 327/446 =
   73.3%). Most memfile FALLBACK_CASES are intentional Class B guards. Updated 6 test files
   referencing the old "AOT not supported" WARN text.
+- (this session) **PR #560 merged** (Phases 1 + 4). Branch `vibe/aot-phase2-58bbe9` created
+  for Phase 2 work. Implemented builtin system function support (Class A quick wins):
+  `$random`/`$urandom` (xorshift64* RNG, bit-identical to kernel), `$clog2` (inline
+  ceiling-log2), `$urandom_range` (rejection-sampled). All verified bit-identical
+  interpreter/AOT transcripts. Tests in `tests/aot_random.rs`.

@@ -46,15 +46,15 @@ impl Codegen<'_> {
             Expr::Lit(v) => return format!("{}{ty}", super::codegen::value_to_u128(v)),
             Expr::Sig(sid) => return self.gen_sig_ref(*sid),
             Expr::SigAttr { sig, attr } => return self.gen_sig_attr(*sig, attr),
-            Expr::Call { name, args, .. } if super::expr::is_current_time_call(name, args) => {
-                return format!("self.time as {ty}");
+            Expr::Call { name, args, shapes } => {
+                if let Some(code) = self.gen_builtin_call(name, args) {
+                    return code;
+                }
+                if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 {
+                    return self.gen_const_idx(args);
+                }
+                return self.gen_user_call(name, args, shapes);
             }
-            Expr::Call { name, args, .. }
-                if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 =>
-            {
-                return self.gen_const_idx(args);
-            }
-            Expr::Call { name, args, shapes } => return self.gen_user_call(name, args, shapes),
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
             Expr::Signed(e) => self.gen_expr(e),
@@ -62,28 +62,9 @@ impl Codegen<'_> {
             Expr::Rising(e) => self.gen_edge(e, true),
             Expr::Falling(e) => self.gen_edge(e, false),
             Expr::Prev(e) => self.gen_prev(e),
-            Expr::ToInt(e) => {
-                if self.expr_is_real(e) {
-                    // integer(r): round to the nearest integer, ties
-                    // away from zero (VHDL LRM) — the interpreter's
-                    // `eval_to_int` contract. The operand's gen_expr
-                    // is its u64 IEEE-754 pattern.
-                    format!(
-                        "((f64::from_bits(({}) as u64).round() as i64) as u64)",
-                        self.gen_operand_f64(e)
-                    )
-                } else {
-                    let signed = self.expr_signed(e);
-                    self.gen_resize(e, 32, signed)
-                }
-            }
+            Expr::ToInt(e) => self.gen_to_int(e),
             Expr::Resize { e, width, signed } => self.gen_resize(e, *width, *signed),
-            Expr::Cond { c, t, e } => {
-                let cond = self.gen_expr(c);
-                let then = self.gen_expr(t);
-                let els = self.gen_expr(e);
-                format!("if {cond} != 0 {{ {then} }} else {{ {els} }}")
-            }
+            Expr::Cond { c, t, e } => self.gen_cond(c, t, e),
             Expr::Concat(parts) => self.gen_concat(parts),
             Expr::Sel { e, msb, lsb } => self.gen_sel(e, msb, lsb),
             Expr::Idx { e, i } => self.gen_idx(e, i),
@@ -92,6 +73,67 @@ impl Codegen<'_> {
             _ => return format!("0{ty}"),
         };
         format!("({code})")
+    }
+
+    fn gen_to_int(&self, e: &Expr) -> String {
+        if self.expr_is_real(e) {
+            // integer(r): round to the nearest integer, ties away from zero
+            // (VHDL LRM) — the interpreter's `eval_to_int` contract. The
+            // operand's gen_expr is its u64 IEEE-754 pattern.
+            format!(
+                "((f64::from_bits(({}) as u64).round() as i64) as u64)",
+                self.gen_operand_f64(e)
+            )
+        } else {
+            let signed = self.expr_signed(e);
+            self.gen_resize(e, 32, signed)
+        }
+    }
+
+    fn gen_cond(&self, c: &Expr, t: &Expr, e: &Expr) -> String {
+        let cond = self.gen_expr(c);
+        let then = self.gen_expr(t);
+        let els = self.gen_expr(e);
+        format!("if {cond} != 0 {{ {then} }} else {{ {els} }}")
+    }
+
+    /// Generate code for a builtin system-function call. Returns `None` when
+    /// the call is not a recognized builtin (caller falls through to
+    /// user-function handling). Extracted from `gen_expr` to keep that
+    /// function under the 50-line split standard.
+    fn gen_builtin_call(&self, name: &str, args: &[Expr]) -> Option<String> {
+        let ty = self.ty;
+        if super::expr::is_current_time_call(name, args) {
+            return Some(format!("self.time as {ty}"));
+        }
+        if super::expr::is_random_call(name, args) {
+            self.uses_rng.set(true);
+            return Some(format!("self.next_random() as {ty}"));
+        }
+        if super::expr::is_clog2_call(name, args) {
+            let n = self.gen_expr(&args[0]);
+            return Some(format!(
+                "{{ let n = ({n}) as u64; if n <= 1 {{ 0{ty} }} else {{ (64 - (n - 1).leading_zeros()) as {ty} }} }}"
+            ));
+        }
+        if super::expr::is_urandom_range_call(name, args) {
+            self.uses_rng.set(true);
+            let (lo, hi) = if args.len() == 1 {
+                (
+                    "0i64".to_string(),
+                    format!("({}) as i64", self.gen_expr(&args[0])),
+                )
+            } else {
+                (
+                    format!("({}) as i64", self.gen_expr(&args[0])),
+                    format!("({}) as i64", self.gen_expr(&args[1])),
+                )
+            };
+            return Some(format!(
+                "(self.urandom_range({lo}, {hi}).unwrap_or(0) as u32) as {ty}"
+            ));
+        }
+        None
     }
 
     fn gen_concat(&self, parts: &[Expr]) -> String {
