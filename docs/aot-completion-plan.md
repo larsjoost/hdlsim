@@ -218,9 +218,14 @@ needed. Most real-world VHDL functions only read globals (constants, config).
 - [ ] 2.7.6 **Tests:** read-only uplevel fixtures, procedure call fixtures with
       `out`/`inout` parameters, bit-identical interpreter/AOT transcripts.
 
-## Phase 3 — Process-level gaps. STATUS: NOT STARTED
+## Phase 3 — Process-level gaps. STATUS: IN PROGRESS
 
-- [ ] 3.1 **`ExprStmt`** — bare expression statements (common in Verilog). Small codegen arm.
+- [x] 3.1 **`ExprStmt`** — bare expression statements (common in Verilog). DONE (PR #566).
+      Added `Stmt::ExprStmt(e) => check_expr(flat, e)` in `check_stmt` and
+      `Stmt::ExprStmt(e) => { let _ = self.gen_expr(e); }` in `emit_stmt`.
+      The interpreter evaluates the expression for side effects and discards the
+      result; AOT now does the same via `let _ = <code>;`. Test:
+      `tests/aot_expr_stmt.rs` + fixture `aot_expr_stmt/expr_stmt.v`.
 - [ ] 3.2 **Dynamic assert/report messages** — non-constant message expressions.
 - [ ] 3.3 **`case?`** (matching case) in process + funcall bodies.
 - [ ] 3.4 **Signed-binop / mixed-width bitwise gaps**; **wide arithmetic shift**.

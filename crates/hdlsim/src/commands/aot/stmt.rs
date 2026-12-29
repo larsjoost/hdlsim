@@ -40,6 +40,10 @@ impl Codegen<'_> {
             Stmt::Break { depth } => self.emit_loop_control(*depth, false, &pad),
             Stmt::Continue { depth } => self.emit_loop_control(*depth, true, &pad),
             Stmt::SysCall { name, args, .. } => self.emit_syscall(name, args, &pad),
+            Stmt::ExprStmt(e) => {
+                let code = self.gen_expr(e);
+                writeln!(self.out, "{pad}let _ = {code};").expect("write to String is infallible");
+            }
             Stmt::Return(e) => {
                 super::funcall::emit_func_return(self, e, &pad);
             }
