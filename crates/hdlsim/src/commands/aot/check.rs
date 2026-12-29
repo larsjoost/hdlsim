@@ -85,6 +85,7 @@ pub(super) fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
         Stmt::Break { depth } => check_loop_depth(*depth, "break"),
         Stmt::Continue { depth } => check_loop_depth(*depth, "continue"),
         Stmt::SysCall { name, args, .. } => check_syscall(flat, name, args),
+        Stmt::ExprStmt(e) => check_expr(flat, e),
         Stmt::Null => Ok(()),
         _ => Err("unsupported statement".into()),
     }
