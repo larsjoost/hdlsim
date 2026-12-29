@@ -39,7 +39,7 @@ impl Codegen<'_> {
             } => self.emit_for(init, cond, step, body, indent, &pad),
             Stmt::Break { depth } => self.emit_loop_control(*depth, false, &pad),
             Stmt::Continue { depth } => self.emit_loop_control(*depth, true, &pad),
-            Stmt::SysCall { name, args, .. } => self.emit_syscall(name, args, &pad),
+            Stmt::SysCall { name, args, shapes } => self.emit_syscall(name, args, shapes, &pad),
             Stmt::ExprStmt(e) => {
                 let code = self.gen_expr(e);
                 writeln!(self.out, "{pad}let _ = {code};").expect("write to String is infallible");
@@ -188,7 +188,7 @@ impl Codegen<'_> {
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
-    fn emit_syscall(&mut self, name: &str, args: &[Expr], pad: &str) {
+    fn emit_syscall(&mut self, name: &str, args: &[Expr], shapes: &[hdl_ir::ShapeBind], pad: &str) {
         match name {
             "finish" | "stop" => self.emit_finish(pad),
             "force" | "release" => self.emit_force_release(name, args, pad),
@@ -214,7 +214,18 @@ impl Codegen<'_> {
             _ if name == hdl_ir::internal_names::AOT_REPEAT_LOAD => {
                 self.emit_repeat_load(args, pad)
             }
-            _ => {}
+            _ => {
+                // User procedure call: resolve the name and emit the call.
+                let arg_real = |arg: &Expr| super::real::expr_is_real(self.flat, arg);
+                if let Some(idx) =
+                    super::funcall::lookup::resolve_call(self.flat, name, args, &arg_real)
+                {
+                    if super::funcall::supported_procedure(self.flat, idx) {
+                        let call = super::funcall::proc::gen_proc_call(self, idx, args, shapes);
+                        writeln!(self.out, "{pad}{call};").expect("write to String is infallible");
+                    }
+                }
+            }
         }
     }
 

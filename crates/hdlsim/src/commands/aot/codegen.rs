@@ -194,6 +194,7 @@ impl Codegen<'_> {
         self.emit_header(top_name);
         self.emit_struct();
         super::funcall::emit_functions(self);
+        super::funcall::proc::emit_procedures(self);
         self.emit_processes();
         let schedule = self.assign_schedule.clone();
         self.emit_assigns(&schedule);

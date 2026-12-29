@@ -16,7 +16,23 @@ pub(super) fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<()
         _ if name == FUNC_ENV_FINISH => {}
         "assert" => check_assert(flat, args)?,
         "report" => check_report(flat, args)?,
-        _ => return Err(format!("syscall '{name}'")),
+        _ => {
+            // User procedure call: resolve the name against flat.functions
+            // and validate the callee through the same capability check
+            // used for function calls. Procedures are statements (not
+            // nested expressions), so &mut self methods are safe — but the
+            // minimal subset supported here uses &self (all-In formals,
+            // read-only uplevel, no copy-back).
+            let arg_real = |arg: &Expr| super::real::expr_is_real(flat, arg);
+            match super::funcall::lookup::resolve_call(flat, name, args, &arg_real) {
+                Some(idx) => {
+                    if !super::funcall::supported_procedure(flat, idx) {
+                        return Err(format!("syscall '{name}'"));
+                    }
+                }
+                None => return Err(format!("syscall '{name}'")),
+            }
+        }
     }
     for a in args {
         super::funcall::wide::check_narrow_expr(flat, a)?;

@@ -206,17 +206,32 @@ needed. Most real-world VHDL functions only read globals (constants, config).
       slots that are never written in the body, pass their values as extra call
       arguments, map `Expr::Sig(shadow_slot)` to the extra parameter. Relaxes the
       `f.uplevel.is_empty()` gate for read-only cases.
-- [ ] 2.7.2 **Procedure lowering** as `FlatFunc` entries (requires 2.7.1 first, since
-      procedure bodies reference outer-scope names). Add a `kind` field or `ret_width=0`
-      sentinel to distinguish procedures from functions.
-- [ ] 2.7.3 **Procedure `&mut self` methods** in AOT: generate `&mut self` for procedures
-      (statements, no nesting issue), handle `Stmt::SysCall` for user procedures.
+- [x] 2.7.2 **Procedure lowering** as `FlatFunc` entries — ALREADY DONE in hdl-ir.
+      Process-local procedures are lowered via `register_local_fns` → `lower_function_node`
+      in `vhdl_lower/process.rs`. They share the `flat.functions` table with functions.
+      The call site (`Stmt::SysCall` vs `Expr::Call`) determines procedure vs function.
+- [x] 2.7.3 **Procedure methods** in AOT — DONE (PR #567, minimal subset).
+      Added `supported_procedure` (skips implicit-return check), `funcall/proc.rs`
+      (`emit_procedures`, `emit_procedure`, `gen_proc_call`, `collect_procedure_indices`).
+      `check_syscall` resolves unknown names against `flat.functions` via `resolve_call`
+      + `supported_procedure`. `emit_syscall` emits `self.proc{idx}(...)` calls.
+      Procedures use `&self` methods returning `()` — safe since procedure calls are
+      statements (not nested expressions). Minimal subset: all-In constant formals,
+      read-only uplevel, no copy-back. Test: `tests/aot_proc.rs` + fixture
+      `aot_proc/basic.vhd`, bit-identical to interpreter.
+      **Key finding:** memo collision between `supported_function` and
+      `supported_procedure` (shared `reject::memo` by index) — `supported_procedure`
+      bypasses the memo to avoid caching function results under procedure queries.
+- [ ] 2.7.4 **`out`/`inout` copy-back** for procedures: emit copy-back code after the
+      procedure call statement. Requires `&mut self` methods (safe for statements).
 - [ ] 2.7.4 **`out`/`inout` copy-back** for procedures: emit copy-back code after the
       procedure call statement.
 - [ ] 2.7.5 **Write `uplevel`** for procedures: forward shadow slot writes back to flat
       signals on return (requires `&mut self`, only safe for statement-level procedures).
-- [ ] 2.7.6 **Tests:** read-only uplevel fixtures, procedure call fixtures with
-      `out`/`inout` parameters, bit-identical interpreter/AOT transcripts.
+      The `tb_proc_uplevel_var` fixture (procedures writing enclosing process variables,
+      LRM 1076 8.4) is the target — currently falls back with "unsupported signature".
+- [x] 2.7.6 **Tests:** basic procedure call fixture done (PR #567). Read-only uplevel
+      fixtures, `out`/`inout` parameters, and write-uplevel fixtures pending 2.7.4/2.7.5.
 
 ## Phase 3 — Process-level gaps. STATUS: IN PROGRESS
 
