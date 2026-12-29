@@ -114,6 +114,9 @@ pub struct Codegen<'a> {
     /// Set when display formatting needs grouped, binary, or character helpers.
     pub uses_display_helpers: std::cell::Cell<bool>,
     pub uses_string: std::cell::Cell<bool>,
+    /// Set when a report message uses 'image — the generated binary
+    /// then carries the hdl_image runtime formatting helper.
+    pub uses_image: std::cell::Cell<bool>,
     /// Set when a dynamic part-select needs the runtime clamp/mask helper.
     pub uses_dynamic_sel: std::cell::Cell<bool>,
     /// Set when a dynamic part-select write needs the runtime RMW helper.
@@ -207,6 +210,7 @@ impl Codegen<'_> {
         self.emit_real_helpers();
         self.emit_display_helpers();
         self.emit_string_helper();
+        self.emit_image_helper();
         self.emit_dynamic_sel_helper();
         self.emit_dynamic_sel_write_helper();
         self.emit_stream_helper();

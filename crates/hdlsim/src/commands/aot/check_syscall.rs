@@ -6,6 +6,11 @@ use hdl_ir::internal_names::FUNC_ENV_FINISH;
 use hdl_ir::Expr;
 
 pub(super) fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
+    // Message args validated by message_supported skip check_narrow_expr:
+    // check_expr rejects multi-bit ToString via the restrictive
+    // tostring::check, but report context consumes the result as a
+    // runtime String (hdl_image helper), not a fixed-width value.
+    let mut message_arg: Option<usize> = None;
     match name {
         "display" | "write" | "monitor" | "error" | "fatal" | "warning" | "info" => {
             super::fmt::check_display(flat, args)?;
@@ -14,8 +19,24 @@ pub(super) fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<()
         "writememh" | "writememb" => super::memfile::check_syscall(flat, name, args)?,
         "sva_assert" if args.len() == 1 => {}
         _ if name == FUNC_ENV_FINISH => {}
-        "assert" => check_assert(flat, args)?,
-        "report" => check_report(flat, args)?,
+        "assert" => {
+            check_assert(flat, args)?;
+            if args
+                .get(1)
+                .is_some_and(|m| super::report::message_supported(flat, m))
+            {
+                message_arg = Some(1);
+            }
+        }
+        "report" => {
+            check_report(flat, args)?;
+            if args
+                .first()
+                .is_some_and(|m| super::report::message_supported(flat, m))
+            {
+                message_arg = Some(0);
+            }
+        }
         _ => {
             // User procedure call: resolve the name against flat.functions
             // and validate the callee through the same capability check
@@ -34,7 +55,10 @@ pub(super) fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<()
             }
         }
     }
-    for a in args {
+    for (i, a) in args.iter().enumerate() {
+        if Some(i) == message_arg {
+            continue;
+        }
         super::funcall::wide::check_narrow_expr(flat, a)?;
     }
     Ok(())
@@ -42,7 +66,7 @@ pub(super) fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<()
 
 fn check_assert(flat: &Flat, args: &[Expr]) -> Result<(), String> {
     if let Some(msg) = args.get(1) {
-        if super::expr::lit_string(msg).is_none() && super::fmt::string_width(flat, msg).is_none() {
+        if !super::report::message_supported(flat, msg) {
             return Err("dynamic assert message".into());
         }
     }
@@ -52,12 +76,13 @@ fn check_assert(flat: &Flat, args: &[Expr]) -> Result<(), String> {
 fn check_report(flat: &Flat, args: &[Expr]) -> Result<(), String> {
     // Zero arguments print an empty note and extra arguments are ignored,
     // exactly like the kernel's systask_report; the message may be any
-    // string-width expression (hdl_string handles partial top bytes) and
-    // the severity may be dynamic (matched at runtime, defaulting to note).
+    // supported string expression (literal, fixed-width value, or
+    // 'image/Concat tree) and the severity may be dynamic (matched at
+    // runtime, defaulting to note).
     let Some(msg) = args.first() else {
         return Ok(());
     };
-    if super::expr::lit_string(msg).is_none() && super::fmt::string_width(flat, msg).is_none() {
+    if !super::report::message_supported(flat, msg) {
         return Err("dynamic report message".into());
     }
     if let Some(severity) = args.get(1) {

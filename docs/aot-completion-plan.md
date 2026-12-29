@@ -570,3 +570,35 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   off-path generated code byte-identical. **Next: exact part-select X
   RMW merge (lifts the partially-written-edge guard), then Step 4b
   guard lifts behind x-aware consumers, or 'image/report.**
+- (this session) **Class A 'image support in report/assert context**
+  on branch `vibe/aot-image-report-58bbe9`. User directive: "select
+  options which are largest advances into completing aot support in
+  full." Census data showed 75/118 fallbacks are intentional `_fallback`
+  fixtures; the 'image/report gap is the largest real-world advance
+  (ubiquitous `report "count=" & integer'image(n)` testbench pattern).
+  Key insight: in report context the 'image result is consumed
+  immediately as a Rust String — no fixed-width Value needed — making
+  this Class A (capability gap), not Class B. Changes:
+  - NEW `aot/report.rs`: `hdl_image` runtime helper (mirrors
+    interpreter's `format_image` for 2-state values: boolean 1-bit
+    spells true/false, enum indices name literals, 1-bit spells
+    std_logic char, signed sign-extends, default unsigned decimal);
+    `report_message_code` builds Rust String expressions from
+    literal/ToString/Concat trees; `message_supported` validates.
+  - `check_syscall.rs`: report/assert message args validated by
+    `message_supported` skip `check_narrow_expr` (which rejects
+    multi-bit ToString via the restrictive `tostring::check`).
+  - `expr.rs` `max_syscall_width`: report/assert message args skip the
+    design-width scan (runtime Strings, not fixed-width values) — a
+    136-bit literal & integer'image(n) concat no longer trips the
+    128-bit limit. `expr_width` ToString default changed 64→8.
+  - `stmt.rs`: `emit_assert_message` uses `report_message_code`.
+  - `codegen.rs`/`factory.rs`: `uses_image` flag + helper wiring.
+  Verified bit-identical vs interpreter: integer'image (signed/unsigned),
+  boolean'image, std_logic'image (quote-wrapped), enum'image (literal
+  names), string concatenation with 'image parts, long-literal concats.
+  Pre-existing issues noted (not introduced by this change): `finish`
+  implicit-return width fallback; assert message formatting lacks
+  `[severity]` prefix and `at t=Nfs` timestamp vs interpreter.
+  All gates green: build, clippy `-D warnings`, fmt, standards ratchet,
+  `aot_census` 10/10, `aot_report` 15/15, 15 AOT suites pass.

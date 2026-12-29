@@ -279,14 +279,9 @@ impl Codegen<'_> {
         let msg = args.get(1).and_then(super::expr::lit_string);
         match (args.get(1), msg) {
             (Some(msg_expr), None) => {
-                let width = self.expr_width(msg_expr);
-                let value = self.gen_expr(msg_expr);
-                self.uses_string.set(true);
-                writeln!(
-                    self.out,
-                    "{inner}let msg = self.hdl_string(({value}) as u128, {width});"
-                )
-                .expect("write to String is infallible");
+                let code = self.report_message_code(msg_expr);
+                writeln!(self.out, "{inner}let msg = {code};")
+                    .expect("write to String is infallible");
                 writeln!(
                     self.out,
                     "{inner}if msg.is_empty() {{ eprintln!(\"assertion failed\"); }} else {{ eprintln!(\"assertion failed: {{}}\", msg); }}"
@@ -346,20 +341,6 @@ impl Codegen<'_> {
                     writeln!(self.out, "{pad}}}").expect("write to String is infallible");
                 }
             },
-        }
-    }
-
-    /// The report message as a Rust expression: a quoted literal or a
-    /// runtime hdl_string conversion of the evaluated value.
-    fn report_message_code(&mut self, msg_expr: &Expr) -> String {
-        match super::expr::lit_string(msg_expr) {
-            Some(msg) => format!("{msg:?}"),
-            None => {
-                let width = self.expr_width(msg_expr);
-                let value = self.gen_expr(msg_expr);
-                self.uses_string.set(true);
-                format!("self.hdl_string(({value}) as u128, {width})")
-            }
         }
     }
 

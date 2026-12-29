@@ -98,6 +98,7 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
         }
         Expr::Call { name, args, .. } => super::funcall::call_width(flat, name, args)
             .unwrap_or_else(|| super::tostring::expr_width(flat, e).unwrap_or(64)),
+        Expr::ToString { .. } => super::tostring::expr_width(flat, e).unwrap_or(8),
         _ => super::tostring::expr_width(flat, e).unwrap_or(64),
     }
 }
@@ -337,14 +338,26 @@ fn max_for_stmt_width(flat: &Flat, s: &hdl_ir::Stmt, max: &mut usize) {
 }
 
 fn max_syscall_width(flat: &Flat, s: &hdl_ir::Stmt, max: &mut usize) {
-    let hdl_ir::Stmt::SysCall { args, .. } = s else {
+    let hdl_ir::Stmt::SysCall { name, args, .. } = s else {
         return;
     };
-    for a in args {
+    for (i, a) in args.iter().enumerate() {
         if let Expr::Lit(v) = a {
             if v.width() > 64 {
                 continue;
             }
+        }
+        // Report/assert message args consumed as runtime Strings (hdl_image
+        // / hdl_string helpers) are not fixed-width values; skip them so a
+        // long literal & integer'image(n) concat does not trip the 128-bit
+        // design width limit.
+        let is_message = match name.as_str() {
+            "report" => i == 0,
+            "assert" => i == 1,
+            _ => false,
+        };
+        if is_message && super::report::message_supported(flat, a) {
+            continue;
         }
         max_expr_width(flat, a, max);
     }
