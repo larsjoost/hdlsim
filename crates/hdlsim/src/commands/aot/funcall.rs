@@ -17,7 +17,7 @@
 use super::codegen::Codegen;
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::value::BinOp;
-use hdl_ir::{Expr, SigId, Value};
+use hdl_ir::{Expr, ShapeBind, SigId, Value};
 use std::fmt::Write as _;
 
 pub(super) mod body;
@@ -52,15 +52,21 @@ fn emit_function(cg: &mut Codegen, idx: usize) {
     let f = &cg.flat.functions[idx];
     let ty = cg.ty;
     let names = slot_names(f);
+    let hidden = check::hidden_slot_ids(f);
     writeln!(cg.out, "impl Sim {{").expect("write to String is infallible");
     writeln!(cg.out, "    #[allow(unused_assignments)]").expect("write to String is infallible");
     write!(cg.out, "    fn func{idx}(&self").expect("write to String is infallible");
     for i in 0..f.arity {
         write!(cg.out, ", arg{i}: {ty}").expect("write to String is infallible");
     }
+    // Hidden shape slots ride as extra parameters, seeded from the call's
+    // shape binds (gen_call) — the interpreter's fill_hidden binding.
+    for &sid in &hidden {
+        write!(cg.out, ", {}: {ty}", names[sid as usize]).expect("write to String is infallible");
+    }
     writeln!(cg.out, ") -> {ty} {{").expect("write to String is infallible");
     for (slot, name) in names.iter().enumerate() {
-        if slot == 0 || slot > f.arity {
+        if slot == 0 || (slot > f.arity && !hidden.contains(&(slot as SigId))) {
             writeln!(cg.out, "        let mut {name}: {ty} = 0;")
                 .expect("write to String is infallible");
         }
@@ -79,14 +85,18 @@ fn emit_function(cg: &mut Codegen, idx: usize) {
 }
 
 /// Map each slot to a Rust variable name: slot 0 → `ret`, arguments →
-/// `arg{i}`, locals → `slot{n}`.
+/// `arg{i}`, hidden shape slots → `shape{slot}` (extra call parameters),
+/// other locals → `slot{n}`.
 fn slot_names(f: &FlatFunc) -> Vec<String> {
+    let hidden = check::hidden_slot_ids(f);
     (0..f.slots.len())
         .map(|slot| {
             if slot == 0 {
                 "ret".to_string()
             } else if slot <= f.arity {
                 format!("arg{}", slot - 1)
+            } else if hidden.contains(&(slot as SigId)) {
+                format!("shape{slot}")
             } else {
                 format!("slot{slot}")
             }
@@ -95,14 +105,20 @@ fn slot_names(f: &FlatFunc) -> Vec<String> {
 }
 
 /// Generate a call to a supported function, masking each argument to its
-/// formal width.
-pub(super) fn gen_call(cg: &Codegen, idx: usize, args: &[Expr]) -> String {
+/// formal width. Shape-bound formals pass the actual unmasked (the
+/// interpreter keeps the actual at its full width — the slot is a lower
+/// bound, never a truncation); the callee's hidden shape slots follow as
+/// extra arguments seeded from the call's shape binds (or the recorded
+/// fallback), mirroring the interpreter's `fill_hidden`.
+pub(super) fn gen_call(cg: &Codegen, idx: usize, args: &[Expr], shapes: &[ShapeBind]) -> String {
     let f = &cg.flat.functions[idx];
     let mut call = format!("self.func{idx}(");
+    let mut first = true;
     for i in 0..f.arity {
-        if i > 0 {
+        if !first {
             call.push_str(", ");
         }
+        first = false;
         // Omitted trailing actuals seed from the formals' interface
         // defaults (the interpreter's binding: the stored default,
         // resized to the slot — the check gates defaults to known
@@ -111,6 +127,10 @@ pub(super) fn gen_call(cg: &Codegen, idx: usize, args: &[Expr]) -> String {
             Some(arg) => cg.gen_expr(arg),
             None => default_seed(f.defaults.get(i)),
         };
+        if check::is_shape_bound(f, i) {
+            call.push_str(&code);
+            continue;
+        }
         let formal_width = f.slots[i + 1];
         if formal_width < 128 {
             let mask = (1u128 << formal_width) - 1;
@@ -119,8 +139,53 @@ pub(super) fn gen_call(cg: &Codegen, idx: usize, args: &[Expr]) -> String {
             call.push_str(&code);
         }
     }
+    // Hidden shape slots, in slot order, seeded from the call's binds.
+    for (_, expr) in hidden_slot_values(f, shapes) {
+        call.push_str(", ");
+        call.push_str(&cg.gen_expr(&expr));
+    }
     call.push(')');
     call
+}
+
+/// The (slot, value-expression) pairs for a callee's hidden shape slots
+/// at one call site, in ascending slot order. Each shape-bound formal
+/// contributes its lo/asc/per-dim slots; a missing bind (or a missing
+/// per-dim entry) takes the formal's recorded fallback, mirroring the
+/// interpreter's `fill_hidden`. Slots shared between lo and dims[0].lo
+/// are emitted once.
+fn hidden_slot_values(f: &FlatFunc, shapes: &[ShapeBind]) -> Vec<(SigId, Expr)> {
+    let mut values: Vec<(SigId, Expr)> = Vec::new();
+    fn push(sid: SigId, e: Expr, values: &mut Vec<(SigId, Expr)>) {
+        if !values.iter().any(|&(s, _)| s == sid) {
+            values.push((sid, e));
+        }
+    }
+    for h in &f.hidden {
+        let bind = shapes.iter().find(|b| b.formal == h.formal);
+        let fb_lo = || Expr::Lit(Value::from_u64(32, h.fb_lo.max(0) as u64));
+        push(
+            h.lo,
+            bind.map(|b| b.lo.clone()).unwrap_or_else(fb_lo),
+            &mut values,
+        );
+        push(
+            h.asc,
+            bind.map(|b| b.asc.clone())
+                .unwrap_or_else(|| Expr::Lit(Value::from_u64(32, h.fb_asc as u64))),
+            &mut values,
+        );
+        for (d, &(lod, nd)) in h.dims.iter().enumerate() {
+            let (lo_e, n_e) = match bind.and_then(|b| b.dims.get(d)) {
+                Some((lo, n)) => (lo.clone(), n.clone()),
+                None => (fb_lo(), Expr::Lit(Value::from_u64(32, 1))),
+            };
+            push(lod, lo_e, &mut values);
+            push(nd, n_e, &mut values);
+        }
+    }
+    values.sort_by_key(|&(sid, _)| sid);
+    values
 }
 
 /// Bits literal for an omitted actual's interface default; `0` is
@@ -339,7 +404,7 @@ impl Codegen<'_> {
     }
 
     /// Generate a user function call, or `0{ty}` when unsupported.
-    pub fn gen_user_call(&self, name: &str, args: &[Expr]) -> String {
+    pub fn gen_user_call(&self, name: &str, args: &[Expr], shapes: &[ShapeBind]) -> String {
         let arg_real = |arg: &Expr| self.expr_is_real(arg);
         let callee = if let Some(caller) = self.func_call_index {
             lookup::find_callee(self.flat, name, args, &arg_real, caller)
@@ -347,7 +412,7 @@ impl Codegen<'_> {
             find_function(self.flat, name, args, &arg_real)
         };
         match callee {
-            Some(idx) => gen_call(self, idx, args),
+            Some(idx) => gen_call(self, idx, args, shapes),
             None => format!("0{}", self.ty),
         }
     }

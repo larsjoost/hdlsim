@@ -185,12 +185,12 @@ impl Codegen<'_> {
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
         writeln!(
             self.out,
-            "    fn hdl_sel(&self, inner: {ty}, msb: {ty}, lsb: {ty}, inner_width: usize) -> {ty} {{"
+            "    fn hdl_sel(&self, inner: {ty}, msb: {ty}, lsb: {ty}, inner_width: {ty}) -> {ty} {{"
         )
         .expect("write to String is infallible");
         writeln!(
             self.out,
-            "        let max_idx = inner_width.saturating_sub(1) as u128;"
+            "        let max_idx = (inner_width as u128).saturating_sub(1);"
         )
         .expect("write to String is infallible");
         writeln!(

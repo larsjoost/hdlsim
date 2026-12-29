@@ -11,7 +11,7 @@
 use super::lookup::{display_name, find_callee};
 use super::reject;
 use hdl_ir::elab::{Flat, FlatFunc};
-use hdl_ir::{Expr, ShapeBind, Stmt};
+use hdl_ir::{Expr, ShapeBind, SigId, Stmt};
 pub(super) fn supported_body(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &FlatFunc) -> bool {
     // Definitely-written tracking at bit granularity: one mask per slot
     // (slots are ≤128 bits — `slots_ok`). A whole-slot write sets every
@@ -19,6 +19,15 @@ pub(super) fn supported_body(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &Flat
     // touch. Reads of never-written bits diverge (interpreter X, AOT 0).
     let mut written = vec![0u128; f.slots.len()];
     written[1..=f.arity].fill(u128::MAX);
+    // Hidden shape slots (unconstrained array formals' lo/asc/dims) are
+    // seeded at call time from the call's shape binds — treat them as
+    // pre-written like the formal parameters themselves.
+    for &sid in &super::check::hidden_slot_ids(f) {
+        let idx = sid as usize;
+        if idx < written.len() {
+            written[idx] = u128::MAX;
+        }
+    }
     if !body_ok(flat, stmt, f, &mut written) {
         return false;
     }
@@ -407,6 +416,26 @@ fn bounded_read_ok(
     }
 }
 
+/// A slot attribute ('length/'low/'high) on a frame slot resolves
+/// statically from the slot table: flat frame slots are 0-based, so 'low
+/// is 0, 'length is the slot width, 'high is width-1. These are
+/// compile-time constants that read no slot bits. A slot outside the
+/// frame is a package/enclosing-object read — rejected like any other
+/// out-of-frame read.
+fn sig_attr_ok(sig: SigId, attr: &str, f: &FlatFunc) -> bool {
+    let idx = sig as usize;
+    if idx >= f.slots.len() {
+        reject::note_detail(
+            display_name(&f.name),
+            format!(
+                "read of out-of-frame slot {idx} attribute '{attr} (package/enclosing-object read — outside the AOT function frame)"
+            ),
+        );
+        return false;
+    }
+    matches!(attr, "length" | "low" | "high")
+}
+
 /// Check that an expression only reads written slots and proven leaf calls.
 fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[u128]) -> bool {
     if !super::wide::expr_ok(flat, expr, f) {
@@ -417,6 +446,7 @@ fn expr_ok(flat: Option<(&Flat, usize)>, expr: &Expr, f: &FlatFunc, written: &[u
         // path — `gen_operand_f64` decodes them, `try_gen_expr_real`
         // encodes them at the assignment.
         Expr::Lit(_) | Expr::Real(_) => true,
+        Expr::SigAttr { sig, attr } => sig_attr_ok(*sig, attr, f),
         Expr::Sig(_) | Expr::Sel { .. } | Expr::Idx { .. } => {
             bounded_read_ok(flat, expr, f, written)
         }
@@ -489,27 +519,42 @@ fn call_ok(
         return false;
     };
     let f = &flat.functions[callee];
-    // A shape bind is observable only through the callee's hidden dim
-    // slots (`'length`/`'range` reads through the formal, seeded from the
-    // bind at call time) — a scalar formal has none, so its bind is inert
-    // IR the AOT never emits. A bind on a shape-observing formal stays
-    // unsupported: the dim slots are outside the AOT slot model.
-    if shapes
-        .iter()
-        .any(|b| f.hidden.iter().any(|h| h.formal == b.formal))
-    {
-        return false;
-    }
+    let context = Some((flat, caller_index));
+    // Shape binds on shape-bound formals are now supported: the bind
+    // expressions evaluate in the caller's context and seed the callee's
+    // hidden slots at codegen (gen_call passes them as extra arguments).
+    // A bind on a formal with no hidden slots is inert IR the AOT never
+    // emits — accepted without inspecting the bound expressions.
     for (index, arg) in args.iter().enumerate() {
         let Some(formal_width) = f.slots.get(index + 1).copied() else {
             return false;
         };
-        let context = Some((flat, caller_index));
         let arg_width = super::func_expr_width(arg, &caller.slots, context);
-        if !(arg_width > 0
-            && arg_width <= formal_width
+        // A shape-bound formal's slot width is the element-width
+        // placeholder, not the actual's width — the interpreter keeps the
+        // actual at its full width (the slot is a lower bound, never a
+        // truncation). Skip the static width fit for those formals; the
+        // codegen passes the actual unmasked.
+        let width_ok = if super::check::is_shape_bound(f, index) {
+            arg_width > 0 && arg_width <= 128
+        } else {
+            arg_width > 0 && arg_width <= formal_width
+        };
+        if !(width_ok
             && (formal_width <= 64 || super::wide::func_call_arg_ok(context, arg, caller))
             && expr_ok(context, arg, caller, written))
+        {
+            return false;
+        }
+    }
+    // Shape-bind bound expressions must themselves be supported in the
+    // caller's context — they are emitted as call arguments.
+    for b in shapes {
+        if !expr_ok(context, &b.lo, caller, written)
+            || !expr_ok(context, &b.asc, caller, written)
+            || b.dims.iter().any(|(lo, n)| {
+                !expr_ok(context, lo, caller, written) || !expr_ok(context, n, caller, written)
+            })
         {
             return false;
         }

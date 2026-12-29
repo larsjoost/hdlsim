@@ -54,7 +54,7 @@ impl Codegen<'_> {
             {
                 return self.gen_const_idx(args);
             }
-            Expr::Call { name, args, .. } => return self.gen_user_call(name, args),
+            Expr::Call { name, args, shapes } => return self.gen_user_call(name, args, shapes),
             Expr::Un { op, e } => self.gen_un(*op, e),
             Expr::Bin { op, l, r } => self.gen_bin(*op, l, r),
             Expr::Signed(e) => self.gen_expr(e),
@@ -120,6 +120,47 @@ impl Codegen<'_> {
         }
     }
 
+    /// Division/remainder codegen. A constant non-zero divisor cannot
+    /// fault — plain `/`/`%` matches the interpreter exactly and needs no
+    /// `&mut self` helper (function-body methods are `&self`, so the
+    /// faulting `hdl_div`/`hdl_rem` helpers are unreachable there).
+    pub(super) fn gen_divrem(&self, op: BinOp, r: &Expr, lhs: &str, rhs: &str) -> String {
+        let (p, h) = match op {
+            BinOp::Div => ("/", "hdl_div"),
+            _ => ("%", "hdl_rem"),
+        };
+        if self.const_eval(r).is_some_and(|d| d != 0) {
+            format!("({lhs} {p} {rhs})")
+        } else {
+            self.uses_divrem.set(true);
+            format!("self.{h}({lhs}, {rhs})")
+        }
+    }
+
+    /// The width expression a dynamic `hdl_sel` clamps against. A
+    /// shape-bound formal's value width is runtime-determined (hidden
+    /// size slot × element width) — emit the same expression
+    /// `gen_sig_attr` produces for 'length. Anything else keeps the
+    /// static width as a `{ty}` literal.
+    fn sel_base_width(&self, e: &Expr) -> String {
+        let ty = self.ty;
+        if self.func_slot_widths.is_some() {
+            if let Expr::Sig(sid) = e {
+                let idx = *sid as usize;
+                if let Some(fi) = self.func_call_index {
+                    let f = &self.flat.functions[fi];
+                    if idx >= 1 && idx <= f.arity {
+                        let formal = idx - 1;
+                        if super::funcall::check::is_shape_bound(f, formal) {
+                            return self.gen_sig_attr(*sid, "length");
+                        }
+                    }
+                }
+            }
+        }
+        format!("{}{ty}", self.expr_width(e))
+    }
+
     pub(super) fn gen_sel(&self, e: &Expr, msb: &Expr, lsb: &Expr) -> String {
         let ty = self.ty;
         // Signal-storage paths key on flat.signals; a function-body slot
@@ -150,9 +191,14 @@ impl Codegen<'_> {
             }
             _ => {
                 self.uses_dynamic_sel.set(true);
-                let inner_width = self.expr_width(e);
                 let msb = self.gen_expr(msb);
                 let lsb = self.gen_expr(lsb);
+                // A shape-bound formal's value width is runtime-determined
+                // (hidden size slot × element width) — pass the width
+                // expression so hdl_sel clamps against the actual's width,
+                // not the element-width placeholder. Anything else keeps
+                // the static width as a literal.
+                let inner_width = self.sel_base_width(e);
                 format!("self.hdl_sel({inner}, {msb}, {lsb}, {inner_width})")
             }
         }

@@ -408,19 +408,12 @@ fn site_node_ok(flat: &Flat, expr: &Expr) -> bool {
             super::super::wide::expr_sig_width(flat, *sid) <= 128
                 && !super::super::wide::is_wide(flat, *sid)
         }
-        Expr::Call { name, args, shapes } => {
+        Expr::Call { name, args, .. } => {
             let arg_real = |arg: &Expr| super::super::real::expr_is_real(flat, arg);
-            let Some(idx) = super::lookup::find_function(flat, name, args, &arg_real) else {
-                return false;
-            };
-            // Same rule as the body-level call_ok: a bind on a
-            // shape-observing (hidden) formal is out of subset; binds on
-            // formals with no dim slots are inert IR the AOT never
-            // emits, so their bound expressions need no admission.
-            let f = &flat.functions[idx];
-            !shapes
-                .iter()
-                .any(|b| f.hidden.iter().any(|h| h.formal == b.formal))
+            // Shape binds on shape-bound formals are supported (the bind
+            // expressions seed the callee's hidden slots at codegen); a
+            // bind on a formal with no hidden slots is inert IR.
+            super::lookup::find_function(flat, name, args, &arg_real).is_some()
         }
         Expr::Bin {
             op: BinOp::Shl | BinOp::Shr | BinOp::Sar,
