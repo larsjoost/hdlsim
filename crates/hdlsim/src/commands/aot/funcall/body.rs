@@ -12,6 +12,7 @@ use super::lookup::{display_name, find_callee};
 use super::reject;
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::{Expr, ShapeBind, SigId, Stmt};
+
 pub(super) fn supported_body(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &FlatFunc) -> bool {
     // Definitely-written tracking at bit granularity: one mask per slot
     // (slots are ≤128 bits — `slots_ok`). A whole-slot write sets every
@@ -26,6 +27,18 @@ pub(super) fn supported_body(flat: Option<(&Flat, usize)>, stmt: &Stmt, f: &Flat
         let idx = sid as usize;
         if idx < written.len() {
             written[idx] = u128::MAX;
+        }
+    }
+    // Read-only uplevel shadow slots are seeded at call time from the
+    // enclosing flat signals (passed as extra call arguments) — treat them
+    // as pre-written too, so reads of them don't trip the never-written
+    // guard.
+    if let Some((flat, _)) = flat {
+        for &(shadow, _) in &super::uplevel::read_only_uplevel(flat, f) {
+            let idx = shadow as usize;
+            if idx < written.len() {
+                written[idx] = u128::MAX;
+            }
         }
     }
     if !body_ok(flat, stmt, f, &mut written) {
@@ -59,7 +72,7 @@ fn has_explicit_return(stmt: &Stmt) -> bool {
     found
 }
 
-fn walk_stmts<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
+pub(super) fn walk_stmts<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
     f(stmt);
     match stmt {
         Stmt::Spanned { inner, .. } => walk_stmts(inner, f),
