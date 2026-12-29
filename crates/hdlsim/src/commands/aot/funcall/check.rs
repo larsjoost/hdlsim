@@ -37,7 +37,7 @@ pub(in super::super) fn supported_function(flat: &Flat, index: usize) -> bool {
             return false;
         };
         reject::push_stack(index);
-        let sig = supported_signature(f);
+        let sig = supported_signature(flat, f);
         let body = sig && supported_body(Some((flat, index)), &f.body, f);
         reject::pop_stack();
         if !(sig && body) {
@@ -69,8 +69,8 @@ fn default_ok(v: &Value, formal_width: usize) -> bool {
             .is_some_and(|val| formal_width >= 64 || val < (1u64 << formal_width))
 }
 
-fn supported_signature(f: &FlatFunc) -> bool {
-    supported_signature_clauses(f)
+fn supported_signature(flat: &Flat, f: &FlatFunc) -> bool {
+    supported_signature_clauses(flat, f)
 }
 
 /// All SigIds a function's hidden shape slots occupy (lo/asc/per-dim
@@ -113,7 +113,7 @@ fn hidden_slots_ok(f: &FlatFunc) -> bool {
     })
 }
 
-fn supported_signature_clauses(f: &FlatFunc) -> bool {
+fn supported_signature_clauses(flat: &Flat, f: &FlatFunc) -> bool {
     f.ret_width > 0
         && f.slots.len() > f.arity
         && f.slots.first() == Some(&f.ret_width)
@@ -128,7 +128,15 @@ fn supported_signature_clauses(f: &FlatFunc) -> bool {
         })
         && hidden_slots_ok(f)
         && f.dyn_locals.is_empty()
-        && f.uplevel.is_empty()
+        // Uplevel references are admitted only when every shadow slot is
+        // read-only in the body (read_only_uplevel returns the full list).
+        // Read-only uplevel is seeded as extra call arguments — no write-back
+        // needed, so `&self` function methods can support it. Write uplevel
+        // requires `&mut self` and stays out of the subset.
+        && {
+            let ro = super::uplevel::read_only_uplevel(flat, f);
+            ro.len() == f.uplevel.len()
+        }
         && f.modes.iter().all(|mode| *mode == ArgMode::In)
         && f.classes
             .iter()

@@ -149,24 +149,67 @@ Function calls are where real designs most often fall back. Ordered by expected 
 - [x] **`$clog2`** — inline ceiling-log2 matching `hdl_ir::math_real::clog2_ceil`.
 - [x] **`$urandom_range`** — rejection-sampled range matching `rand.rs::Rng::range`.
 
-### 2.1–2.6 Funcall signature and body gaps (not started)
+### 2.1–2.6 Funcall signature and body gaps
 
 - [ ] 2.1 **`uplevel`** — functions reading/writing global (enclosing-architecture) signals.
       Hard gate `f.uplevel.is_empty()` at `funcall/check.rs:131`. Kernel seeds shadow cells
       at call time + forwards writes back; AOT needs the same (shadow-slot params seeded
       from `self.sig[...]`, write-back on return). *Most common real-design fallback.*
+      **Blocker:** requires `&mut self` funcall methods (write-back mutates state).
 - [ ] 2.2 **`dyn_locals`** — locals whose width reads a formal (`variable x : string(1 to size)`).
       Gate at `funcall/check.rs:130`. Requires re-folding the width expr per call at the
-      call site (kernel does this; AOT must emit the fold inline).
+      call site (kernel does this; AOT must emit the fold inline). Partially supported
+      for default-value case; full support needs dynamic frames.
 - [ ] 2.3 **Direct self-recursion** — rejected at `callee_supported` (`index == caller`).
       Mutual cycles admitted in PR #559; direct recursion needs the same provisional-admit
-      + a runtime depth guard (kernel has `max_fn_calls`; AOT has none).
+      + a runtime depth guard (kernel has `max_fn_calls`; AOT has none). **Does NOT need
+      `&mut self`** — tractable within the current architecture.
 - [ ] 2.4 **Non-`In` modes / non-`Constant` classes** — `out`/`inout` copy-back and
       signal-class formals. Requires emitting copy-back on return.
-- [ ] 2.5 **Missing `Expr` arms in function bodies**: `Prev` (`'last_value`), `Rising`/
-      `Falling`, `ToString` (`'image`), `Stream`, `Hier`.
-- [ ] 2.6 **Missing `Stmt` arms in function bodies**: `report` syscall, `case?`.
-      (`wait`/timing in functions likely stays out.)
+      **Blocker:** procedures are not `FlatFunc` entries (lowered as `Stmt::SysCall`).
+      See "Procedure support" below.
+- [x] 2.5 **Missing `Expr` arms in function bodies**: `Stream` done (PR #562).
+      `Prev`/`Rising`/`Falling` need prev-value history (Class B). `ToString` needs
+      string support. `Hier` should be resolved at elaboration.
+- [x] 2.6 **Missing `Stmt` arms in function bodies**: `report` done (PR #563, non-failure
+      severity only). `case?` mostly Class B (matching operators involve X/Z).
+
+### 2.7 Procedure support (long-running, multi-crate) — REVISED APPROACH
+
+**Architectural finding (this session):** Funcall methods are `&self` (pure functions).
+Changing ALL to `&mut self` breaks nested calls (`self.helper(self.func(...))` — borrow
+checker rejects simultaneous borrows). The only fix is let-normalization of all nested
+call codegen (multi-day, high risk).
+
+**Key insight 1:** Procedure calls are `Stmt::SysCall` (statements), NOT `Expr::Call`
+(expressions). They are NOT nested, so `&mut self` methods for procedures don't hit the
+borrow checker issue.
+
+**Key insight 2:** The VHDL lowerer deliberately does NOT lower procedures as `FlatFunc`:
+"Process-local procedures are not lowered: their bodies reference outer-scope names
+(ports, process aliases) that the subprogram slot space does not see." This is the
+`uplevel` problem — procedures are tightly coupled with Phase 2.1.
+
+**Key insight 3:** Read-only `uplevel` (functions that READ global signals but don't
+write them) works with `&self` — seed shadow slots as extra call arguments, no write-back
+needed. Most real-world VHDL functions only read globals (constants, config).
+
+**Revised plan — incremental:**
+- [ ] 2.7.1 **Read-only `uplevel`** for functions (`&self` compatible): detect uplevel
+      slots that are never written in the body, pass their values as extra call
+      arguments, map `Expr::Sig(shadow_slot)` to the extra parameter. Relaxes the
+      `f.uplevel.is_empty()` gate for read-only cases.
+- [ ] 2.7.2 **Procedure lowering** as `FlatFunc` entries (requires 2.7.1 first, since
+      procedure bodies reference outer-scope names). Add a `kind` field or `ret_width=0`
+      sentinel to distinguish procedures from functions.
+- [ ] 2.7.3 **Procedure `&mut self` methods** in AOT: generate `&mut self` for procedures
+      (statements, no nesting issue), handle `Stmt::SysCall` for user procedures.
+- [ ] 2.7.4 **`out`/`inout` copy-back** for procedures: emit copy-back code after the
+      procedure call statement.
+- [ ] 2.7.5 **Write `uplevel`** for procedures: forward shadow slot writes back to flat
+      signals on return (requires `&mut self`, only safe for statement-level procedures).
+- [ ] 2.7.6 **Tests:** read-only uplevel fixtures, procedure call fixtures with
+      `out`/`inout` parameters, bit-identical interpreter/AOT transcripts.
 
 ## Phase 3 — Process-level gaps. STATUS: NOT STARTED
 
