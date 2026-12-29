@@ -32,16 +32,31 @@ Two classes of fallback:
 
 ---
 
-## Phase 1 — Measure (census). STATUS: NOT STARTED
+## Decisions (user, this session)
+
+- **Goal B representation: `Struct { val, x_mask }`** — named struct with helper methods.
+  Recorded for Phase 5. User accepted the verbosity/optimization tradeoff.
+- **Phase 1 approved to start immediately.**
+
+## Phase 1 — Measure (census). STATUS: IN PROGRESS (1.1 done)
 
 Cannot drive fallbacks to zero without knowing their source. Today the reason is only a
 WARN string; the data is collected (`funcall::reject::Cause`) but not aggregated.
 
-- [ ] 1.1 Add `--aot-census <file>` flag: record every reject reason (normalized
-      `cause:` detail) with counts, written at end of run. Reuse `funcall::reject` plumbing.
-- [ ] 1.2 Add a corpus census mode: run across the existing corpus + user designs to
-      produce a ranked `reason → count → example` table.
+- [x] 1.1 Add `--aot-census <file>` flag: append one JSON line per design run
+      (`{"top":..,"aot":bool,"reason":..,"cause":..}`). Lands in `globals.rs` (flag) +
+      `aot.rs` (`census_record`, `json_str`). Test: `tests/aot_census.rs`.
+      **Design note:** the capability check aborts on first error, so each design
+      contributes its *first blocking reason* (matches the all-or-nothing fallback model).
+      Aggregated across a corpus this yields the first-reason distribution. A deeper
+      "collect ALL reject sites per design" mode (convert `check_caps` from `?`-abort to
+      collect-and-continue) is a follow-up — see 1.4.
+- [ ] 1.2 Add a corpus census runner: script/mode that runs `--aot-census` across the
+      existing corpus + user designs and aggregates the JSONL into a ranked table.
 - [ ] 1.3 Commit the ranked table here as the priority queue for Phases 2–4.
+- [ ] 1.4 (follow-up) Collect-all reject sites per design, so fixing reason #1 doesn't
+      just reveal reason #2 invisibly. Invasive: `check_caps`/`check_stmt`/`check_expr`
+      currently `?`-abort on first error.
 
 **Deliverable:** ranked fallback-reason table. Phases 2–4 are ordered by it.
 
@@ -88,14 +103,12 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
 - [ ] 4.2 **`--aot-strict`**: turn any Class A fallback into a hard error (fail CI); Class B
       stays a warning. Makes "no capability fallbacks" enforceable per-design in CI.
 
-## Phase 5 — Goal B: 4-state AOT (literal zero fallbacks). STATUS: BLOCKED — needs design sign-off
+## Phase 5 — Goal B: 4-state AOT (literal zero fallbacks). STATUS: DESIGN CHOSEN — not started
 
-> Do NOT start without user sign-off on the representation. This is the large one.
+> Representation decided by user this session: **`Struct { val, x_mask }`**. Still the large
+> one — prototype (5.2) before any rollout.
 
-- [ ] 5.1 **Design decision**: how to represent 4-state in generated Rust. Options:
-      (a) every value = `(bits: u128, known: u128)` pair; (b) struct `{ val, x_mask }`;
-      (c) keep 2-state fast path + 4-state slow path, dispatch per-signal. Each has different
-      perf/code-size tradeoffs. **Requires user decision.**
+- [x] 5.1 **Design decision**: representation = `Struct { val, x_mask }` (chosen by user).
 - [ ] 5.2 Prototype the representation on ONE op (e.g. `and`) + ONE guard (`read of
       never-written slot`), measure perf/code-size delta vs 2-state.
 - [ ] 5.3 Decide go/no-go based on 5.2 measurements, then scope the full rollout.
@@ -114,4 +127,8 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
 ## Progress log
 
 - (session start) Plan written. PR #559 already merged to main (`cb70a8bf`). Branch
-  `vibe/aot-completion` created from main. No phases started yet.
+  `vibe/aot-completion` created from main.
+- (this session) User decided: pursue BOTH Goal A and Goal B; Goal B representation =
+  `Struct { val, x_mask }`. Phase 1.1 implemented + tested (`--aot-census` flag, JSONL
+  record per design, `tests/aot_census.rs`). clippy/fmt/ratchet clean; AOT funcall tests
+  green. Next: Phase 1.2 corpus census runner.

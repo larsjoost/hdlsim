@@ -84,15 +84,14 @@ pub fn run_aot(
             // The abort site (reason) can sit frames away from the true
             // cause; the capability check records the deepest failing
             // function, construct, and source span (see funcall::reject).
-            match funcall::take_cause() {
-                Some(cause) => {
-                    log::warn!(
-                        "hdlsim: AOT not supported: {reason} — cause: {}",
-                        cause.render(db)
-                    )
+            let cause = funcall::take_cause().map(|c| c.render(db));
+            match &cause {
+                Some(rendered) => {
+                    log::warn!("hdlsim: AOT not supported: {reason} — cause: {}", rendered)
                 }
                 None => log::warn!("hdlsim: AOT not supported: {reason}"),
             }
+            census_record(top_name, false, Some(&reason), cause.as_deref());
             log::warn!("hdlsim: falling back to interpreter (--no-aot to disable AOT)");
             if run_options().aot_check_only {
                 // The capability answer is the deliverable: no
@@ -102,6 +101,7 @@ pub fn run_aot(
             return Ok(None);
         }
     };
+    census_record(top_name, true, None, None);
     if run_options().aot_check_only {
         eprintln!("hdlsim: AOT check: supported");
         return Ok(Some(0));
@@ -110,6 +110,53 @@ pub fn run_aot(
         Some(cache) => run_cached(&cache, &code, top_name).map(Some),
         None => run_uncached(&code).map(Some),
     }
+}
+
+/// Append one JSON line to the `--aot-census` file (when armed), recording
+/// whether this design compiled under the AOT or fell back, with the reject
+/// reason and deepest cause. One line per design; aggregate across a corpus
+/// for the ranked fallback-reason distribution (docs/aot-completion-plan.md
+/// Phase 1). Silent no-op when the flag is absent or the write fails — the
+/// census must never break a run.
+fn census_record(top_name: &str, aot: bool, reason: Option<&str>, cause: Option<&str>) {
+    let Some(path) = run_options().aot_census.clone() else {
+        return;
+    };
+    let mut line = format!("{{\"top\":{},\"aot\":{aot}", json_str(top_name));
+    if let Some(r) = reason {
+        line.push_str(&format!(",\"reason\":{}", json_str(r)));
+    }
+    if let Some(c) = cause {
+        line.push_str(&format!(",\"cause\":{}", json_str(c)));
+    }
+    line.push_str("}\n");
+    use std::io::Write as _;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// Quote a string as a JSON string literal (std-only; no serde in this crate).
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Cache path: hit → run the stored binary; miss → compile, store both
