@@ -12,6 +12,11 @@ const PASS_CASES: &[(&str, &str, &str)] = &[
     ("basic.v", "aot_random_basic", "PASS random basic"),
     ("expr.v", "aot_random_expr", "PASS random expr"),
     ("clog2.v", "aot_clog2_basic", "PASS clog2 basic"),
+    (
+        "urandom_range.v",
+        "aot_urandom_range_basic",
+        "PASS urandom_range basic",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[(

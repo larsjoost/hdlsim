@@ -59,6 +59,21 @@ impl Codegen<'_> {
                     "{{ let n = ({n}) as u64; if n <= 1 {{ 0{ty} }} else {{ (64 - (n - 1).leading_zeros()) as {ty} }} }}"
                 );
             }
+            Expr::Call { name, args, .. } if super::expr::is_urandom_range_call(name, args) => {
+                self.uses_rng.set(true);
+                let (lo, hi) = if args.len() == 1 {
+                    (
+                        "0i64".to_string(),
+                        format!("({}) as i64", self.gen_expr(&args[0])),
+                    )
+                } else {
+                    (
+                        format!("({}) as i64", self.gen_expr(&args[0])),
+                        format!("({}) as i64", self.gen_expr(&args[1])),
+                    )
+                };
+                return format!("(self.urandom_range({lo}, {hi}).unwrap_or(0) as u32) as {ty}");
+            }
             Expr::Call { name, args, .. }
                 if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 =>
             {

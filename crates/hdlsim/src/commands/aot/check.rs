@@ -341,6 +341,12 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Call { name, args, .. } if super::expr::is_clog2_call(name, args) => {
             check_expr(flat, &args[0])
         }
+        Expr::Call { name, args, .. } if super::expr::is_urandom_range_call(name, args) => {
+            for a in args {
+                check_expr(flat, a)?;
+            }
+            Ok(())
+        }
         Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             super::const_mem::check_const_idx_args(args)?;
             super::const_mem::check_const_idx_base_width(args)?;

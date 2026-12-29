@@ -26,6 +26,12 @@ pub(super) fn is_clog2_call(name: &str, args: &[Expr]) -> bool {
     name == "clog2" && args.len() == 1
 }
 
+/// `$urandom_range(max)` / `$urandom_range(min, max)` — uniform in the
+/// inclusive range, rejection-sampled (hdl-sim `rand.rs::Rng::range`).
+pub(super) fn is_urandom_range_call(name: &str, args: &[Expr]) -> bool {
+    name == "urandom_range" && (args.len() == 1 || args.len() == 2)
+}
+
 /// Decode a string literal (ASCII bytes packed MSB-first) to a String.
 pub(super) fn lit_string(e: &Expr) -> Option<String> {
     let Expr::Lit(v) = e else {
@@ -86,6 +92,7 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
         Expr::Call { name, args, .. } if is_current_time_call(name, args) => 64,
         Expr::Call { name, args, .. } if is_random_call(name, args) => 32,
         Expr::Call { name, args, .. } if is_clog2_call(name, args) => 32,
+        Expr::Call { name, args, .. } if is_urandom_range_call(name, args) => 32,
         Expr::Call { name, args, .. } if name == FUNC_CONST_IDX && args.len() == 3 => {
             super::const_mem::const_idx_width(args)
         }
