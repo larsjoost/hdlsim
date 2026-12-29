@@ -441,3 +441,43 @@ fn aot_4state_edge_noinit_matches_interpreter() {
         "edge condition requires known cur and prev\n{src_on}"
     );
 }
+
+#[test]
+fn aot_image_report_matches_interpreter() {
+    // Class A 'image support in report/assert context: the message is
+    // consumed as a runtime String (hdl_image helper), not a fixed-width
+    // value, so integer'image/boolean'image/enum'image/std_logic'image
+    // and string concatenation with 'image parts all compile under AOT.
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aot_image/report_image.vhd");
+    let cache = aot4s_cache("image_report");
+
+    let out = run_cached(&fixture, "aot_image_report", &cache, &[]);
+    assert_cached_run(&out, "PASS image report");
+    let text = out_text(&out);
+
+    // Bit-identical 'image renderings vs the interpreter.
+    for expected in [
+        "count=42",
+        "neg=-7",
+        "zero=0",
+        "flag=false",
+        "sl='1'",
+        "state=idle",
+        "expected 10, got 42",
+    ] {
+        assert!(
+            text.contains(expected),
+            "missing {expected:?}
+{text}"
+        );
+    }
+
+    // Generated source carries the hdl_image helper.
+    let src = read_cached_source(&cache);
+    assert!(
+        src.contains("fn hdl_image"),
+        "hdl_image helper emitted
+{src}"
+    );
+}
