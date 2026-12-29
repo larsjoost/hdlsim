@@ -24,7 +24,7 @@ fn fallback_notices_are_logged_with_their_origin() {
         "fixture must pass through the interpreter fallback\n{stdout}{stderr}"
     );
     assert!(
-        stderr.contains("WARN hdlsim::commands::aot: hdlsim: AOT not supported: "),
+        stderr.contains("WARN hdlsim::commands::aot: hdlsim: AOT X-guard: "),
         "fallback reason must carry its log origin\n{stderr}"
     );
     assert!(

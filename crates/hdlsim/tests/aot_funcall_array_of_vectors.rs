@@ -13,7 +13,7 @@
 //! and the interpreter transcript pins them.
 //!
 //! Current wrong output (AOT):
-//!   WARN ... AOT not supported: process 0: unsupported expr: function
+//!   WARN ... AOT capability gap: process 0: unsupported expr: function
 //!   'row_from_bits' (at aot_array_of_vectors_func.vhd:45:9) — cause:
 //!   row_from_bits: unsupported expression (expression) (at
 //!   aot_array_of_vectors_func.vhd:25:13)
@@ -72,7 +72,6 @@ fn array_of_vectors_function_compiles_and_runs_with_aot() {
         compiled.status.success()
             && stdout.contains(PASS)
             && stderr.contains("AOT run")
-            && !stderr.contains("AOT not supported")
             && !stderr.contains("falling back to interpreter"),
         "fixture {FIXTURE} must compile and run with AOT, no fallback\n{stdout}{stderr}"
     );

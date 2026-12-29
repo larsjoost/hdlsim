@@ -148,16 +148,23 @@ Function calls are where real designs most often fall back. Ordered by expected 
       force/release partial writes, delayed-assignment storage limits, signal attrs on
       unproven vectors.
 
-## Phase 4 — Redefine "done" for the X-guards (Goal A UX). STATUS: NOT STARTED
+## Phase 4 — Redefine "done" for the X-guards (Goal A UX). STATUS: COMPLETE (4.1–4.2 done)
 
 Even after 2–3, designs reading uninitialized values still fall back — correctly. Make the
 UX honest so "no surprising fallbacks" is achievable and enforceable:
 
-- [ ] 4.1 **Split the WARN into two classes**: `AOT capability gap: <reason>` (hdlsim bug,
-      fixable) vs `AOT X-guard: <reason>` (design reads X; fallback is correct). Different
-      log targets so users can filter.
-- [ ] 4.2 **`--aot-strict`**: turn any Class A fallback into a hard error (fail CI); Class B
-      stays a warning. Makes "no capability fallbacks" enforceable per-design in CI.
+- [x] 4.1 **Split the WARN into two classes**: `AOT capability gap: <reason>` (hdlsim bug,
+      fixable) vs `AOT X-guard: <reason>` (design reads X; fallback is correct). Implemented
+      in `crates/hdlsim/src/commands/aot/classify.rs` — `classify_reason(reason, cause)`
+      checks the deepest cause first (a generic wrapper reason like "unsupported expr:
+      function '...'" can hide an X-guard cause like "read of never-written slot"). Census
+      records now carry a `"class":"capability"|"x-guard"` field.
+- [x] 4.2 **`--aot-strict`**: turn any Class A fallback into a hard error (exit 2); Class B
+      stays a warning + interpreter fallback. Makes "no capability fallbacks" enforceable
+      per-design in CI. Flag parsed in `globals.rs` (`parse_cache_flag`), enforced in
+      `run_aot`. Tests: `aot_strict_capability_gap_is_hard_error`,
+      `aot_strict_x_guard_stays_warning` in `tests/aot_census.rs`; unit tests in
+      `classify.rs`.
 
 ## Phase 5 — Goal B: 4-state AOT (literal zero fallbacks). STATUS: DESIGN CHOSEN — not started
 
@@ -195,3 +202,12 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   memory-file tasks (~46), constant-folder 64-bit cap (pow/abs/replicate), tostring,
   display float, PCA, case?. Class B X-guards are a significant fraction. Next: Phase 2
   targeting highest-value Class A gaps.
+- (this session) **Phase 4 complete** (done before Phase 2–3 since it provides the
+  classification infrastructure). Added `classify.rs` (Class A capability vs Class B
+  X-guard), split WARN into `AOT capability gap:` / `AOT X-guard:`, added `--aot-strict`
+  flag (Class A → exit 2, Class B → warning). Census records now carry `"class"` field.
+  **Census caveat discovered:** the memfile READ_CASES showed false fallbacks because the
+  census runner doesn't set up input `.txt` files — `memfile_read.rs` reads files at
+  compile time. 9 false positives identified and corrected (true compiled: 327/446 =
+  73.3%). Most memfile FALLBACK_CASES are intentional Class B guards. Updated 6 test files
+  referencing the old "AOT not supported" WARN text.

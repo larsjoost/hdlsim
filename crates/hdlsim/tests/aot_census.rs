@@ -95,3 +95,89 @@ fn census_absent_flag_writes_nothing() {
         .expect("hdlsim runs");
     assert!(out.status.success(), "run without census flag succeeds");
 }
+
+#[test]
+fn census_records_fallback_class() {
+    let census = census_path("class");
+    let _ = std::fs::remove_file(&census);
+
+    // A Class A (capability gap) fallback: direct self-recursion.
+    let fb = run_census(
+        "aot_const_func/nested_recursion_fallback.v",
+        "aot_const_func_nested_recursion_fallback",
+        &census,
+    );
+    assert!(fb.status.success(), "fallback design still runs");
+
+    let text = std::fs::read_to_string(&census).expect("census file written");
+    assert!(
+        text.contains("\"class\":\"capability\""),
+        "capability fallback records class=capability\n{text}"
+    );
+
+    let _ = std::fs::remove_file(&census);
+}
+
+#[test]
+fn aot_strict_capability_gap_is_hard_error() {
+    // A Class A fallback under --aot-strict exits with a hard error (code 2)
+    // instead of falling back to the interpreter.
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_const_func/nested_recursion_fallback.v");
+    let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+        .arg("--no-cache")
+        .arg("--no-color")
+        .arg("--aot-strict")
+        .arg("run")
+        .args([
+            "--top",
+            "aot_const_func_nested_recursion_fallback",
+            "--max-wall",
+            "30s",
+        ])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "--aot-strict capability gap exits 2\n{stderr}"
+    );
+    assert!(
+        stderr.contains("AOT capability gap") && stderr.contains("--aot-strict"),
+        "strict error names the class and flag\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("falling back to interpreter"),
+        "strict mode does not fall back\n{stderr}"
+    );
+}
+
+#[test]
+fn aot_strict_x_guard_stays_warning() {
+    // A Class B (X-guard) fallback under --aot-strict stays a warning and
+    // still falls back to the interpreter (the fallback is correct for a
+    // two-state AOT).
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aot_log_origin/fallback.v");
+    let out = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+        .arg("--no-cache")
+        .arg("--no-color")
+        .arg("--aot-strict")
+        .arg("run")
+        .args(["--top", "aot_log_origin_fallback", "--max-wall", "30s"])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("PASS log origin fallback"),
+        "x-guard fallback still runs the interpreter\n{stdout}{stderr}"
+    );
+    assert!(
+        stderr.contains("AOT X-guard") && stderr.contains("falling back to interpreter"),
+        "x-guard stays a warning + fallback under --aot-strict\n{stderr}"
+    );
+}

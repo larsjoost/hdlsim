@@ -9,7 +9,7 @@
 //!   # ** Note: PASS cycle dead backedge
 //!
 //! Current wrong output (AOT):
-//!   WARN ... AOT not supported: process 0: unsupported expr: function
+//!   WARN ... AOT capability gap: process 0: unsupported expr: function
 //!   'total_cost' (at aot_cycle_dead_backedge.vhd:54:9) — cause:
 //!   step_cost: no resolvable callee 'total_cost' (ambiguous or
 //!   missing) (at aot_cycle_dead_backedge.vhd:25:13)
@@ -66,7 +66,7 @@ fn statically_cyclic_dead_backedge_call_graph_compiles_with_aot() {
         compiled.status.success()
             && stdout.contains(PASS)
             && stderr.contains("AOT run")
-            && !stderr.contains("AOT not supported")
+            && !stderr.contains("falling back to interpreter")
             && !stderr.contains("falling back to interpreter"),
         "fixture {FIXTURE} must compile and run with AOT, no fallback\n{stdout}{stderr}"
     );

@@ -32,7 +32,7 @@ fn concurrent_assign_fallback_reason_carries_file_line() {
         "fixture must pass through the interpreter fallback\n{stdout}{stderr}"
     );
     assert!(
-        stderr.contains("AOT not supported: unsupported expr: function 'scaled' (at ")
+        stderr.contains("AOT capability gap: unsupported expr: function 'scaled' (at ")
             && stderr.contains("assign_loc.vhd:14:5)"),
         "fallback reason must carry the assign's file:line:col\n{stderr}"
     );

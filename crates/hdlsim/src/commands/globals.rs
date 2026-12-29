@@ -48,6 +48,12 @@ pub struct RunOptions {
     /// fallback-reason distribution that prioritizes subset work. See
     /// `docs/aot-completion-plan.md` Phase 1.
     pub aot_census: Option<PathBuf>,
+    /// `--aot-strict`: turn a Class A (capability-gap) AOT fallback into a
+    /// hard error (exit 2) instead of a warning + interpreter fallback.
+    /// Class B (X-guard) fallbacks stay warnings — they are correct for a
+    /// two-state AOT. Enforces "no capability fallbacks" in CI. See
+    /// `docs/aot-completion-plan.md` Phase 4.
+    pub aot_strict: bool,
     /// `--dump-maps`: wrap `hdlsim ir` output with lower-side diagnosis
     /// maps (per-module signal dims, per-entity signal maps, per-file
     /// object dims, cache provenance).
@@ -318,6 +324,10 @@ fn parse_cache_flag(a: &str, args: &[String], i: &mut usize, ro: &mut RunOptions
         }
         "--aot-check-only" => {
             ro.aot_check_only = true;
+            *i += 1;
+        }
+        "--aot-strict" => {
+            ro.aot_strict = true;
             *i += 1;
         }
         "--aot-census" => {

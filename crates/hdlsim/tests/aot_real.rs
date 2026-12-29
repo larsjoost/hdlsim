@@ -56,7 +56,7 @@ fn real_signals_compile_and_run_with_aot() {
                 && !compiled_out.contains("FAIL")
                 && compiled_err.contains("AOT run")
                 && !compiled_err.contains("falling back to interpreter")
-                && !compiled_err.contains("AOT not supported"),
+                && !compiled_err.contains("falling back to interpreter"),
             "fixture {file} must compile and run with AOT\n{compiled_out}{compiled_err}"
         );
     }
