@@ -28,10 +28,7 @@ impl Operand {
 }
 
 pub(super) fn fold(e: &Expr) -> Option<u128> {
-    // The interpreter's Value::abs always interprets the low bits as
-    // two's complement signed, regardless of the declared type — so the
-    // constant folder must too (allow_unsigned: true). This matches the
-    // runtime gen_abs which checks the sign bit unconditionally.
+    // Value::abs always reads two's complement signed, matching gen_abs.
     abs(eval(e)?, true).map(|operand| operand.value)
 }
 

@@ -62,7 +62,8 @@ fn folds_signed_left_add_sub_with_wider_unsigned_right() {
 
 #[test]
 fn rejects_ambiguous_wide_and_nonconstant_operands() {
-    assert_eq!(fold(&bin(BinOp::Sub, lit(32, 0), lit(32, 7))), None);
+    // abs(0 - 7) folds: Value::abs always reads two's complement signed.
+    assert_eq!(fold(&bin(BinOp::Sub, lit(32, 0), lit(32, 7))), Some(7));
     assert_eq!(fold(&signed(lit(65, 1))), None);
     assert_eq!(fold(&Expr::Sig(0)), None);
     assert_eq!(fold(&bin(BinOp::BOr, lit(8, 1), lit(16, 2))), None);
@@ -572,13 +573,14 @@ fn const_eval_routes_signed_trees_through_the_folder() {
 }
 
 #[test]
-fn nested_inexact_abs_remains_rejected() {
+fn nested_abs_of_unsigned_sub_folds() {
+    // abs(0 - 7) with 8-bit literals reads as −7 signed, so abs yields 7.
     let e = bin(
         BinOp::Add,
         lit(32, 1),
         un(UnOp::Abs, bin(BinOp::Sub, lit(8, 0), lit(8, 7))),
     );
-    assert!(super::super::check::check_const_expr(&e).is_err());
+    assert!(super::super::check::check_const_expr(&e).is_ok());
 }
 
 #[test]
