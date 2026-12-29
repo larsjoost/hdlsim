@@ -164,6 +164,12 @@ Function calls are where real designs most often fall back. Ordered by expected 
       Mutual cycles admitted in PR #559; direct recursion needs the same provisional-admit
       + a runtime depth guard (kernel has `max_fn_calls`; AOT has none). **Does NOT need
       `&mut self`** — tractable within the current architecture.
+      **Investigation (this session):** Removing `index != caller` compiles and produces
+      correct output for bounded recursion (verified: `countdown(3)` = 0, bit-identical
+      to interpreter). But the AOT emits no runtime depth guard — unbounded recursion
+      would stack-overflow. Enabling requires adding a depth counter to the generated
+      Sim (mirroring the kernel's `max_fn_calls`), incremented on call, checked against
+      a limit, decremented on return. Reverted pending the depth guard implementation.
 - [ ] 2.4 **Non-`In` modes / non-`Constant` classes** — `out`/`inout` copy-back and
       signal-class formals. Requires emitting copy-back on return.
       **Blocker:** procedures are not `FlatFunc` entries (lowered as `Stmt::SysCall`).
@@ -285,8 +291,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   compile time. 9 false positives identified and corrected (true compiled: 327/446 =
   73.3%). Most memfile FALLBACK_CASES are intentional Class B guards. Updated 6 test files
   referencing the old "AOT not supported" WARN text.
-- (this session) **PR #560 merged** (Phases 1 + 4). Branch `vibe/aot-phase2-58bbe9` created
-  for Phase 2 work. Implemented builtin system function support (Class A quick wins):
-  `$random`/`$urandom` (xorshift64* RNG, bit-identical to kernel), `$clog2` (inline
-  ceiling-log2), `$urandom_range` (rejection-sampled). All verified bit-identical
-  interpreter/AOT transcripts. Tests in `tests/aot_random.rs`.
+- (this session) **PR #560 merged** (Phases 1 + 4). **PR #561 merged** (`$random`,
+  `$clog2`, `$urandom_range` — bit-identical to kernel). **PR #562 merged** (Stream
+  operator in function bodies). **PR #563 merged** (`report` syscall in function bodies,
+  non-failure severity). **PR #564 merged** (read-only uplevel — functions reading
+  enclosing signals compile under AOT via extra call arguments).
+- (this session) **Architectural findings documented:**
+  - `&mut self` for all funcall methods breaks nested calls (borrow checker) — would
+    need let-normalization of all nested call codegen (multi-day, high risk).
+  - Procedure calls are `Stmt::SysCall` (statements, not nested) — `&mut self` for
+    procedures is safe. But procedures aren't lowered as `FlatFunc` (they need uplevel).
+  - Read-only uplevel works with `&self` (extra call arguments) — implemented in PR #564.
+  - Direct self-recursion compiles correctly for bounded cases but needs a runtime depth
+    guard (kernel has `max_fn_calls`, AOT has none) — reverted pending guard.
