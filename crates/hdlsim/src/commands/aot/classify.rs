@@ -71,6 +71,7 @@ fn is_x_guard(text: &str) -> bool {
         "delayed assignment on multi-driven signal",
         "edge expression on partially written signal",
         "read of never-written slot",
+        "signed shift amount extension",
         "syscall 'readmemh'",
         "syscall 'readmemb'",
     ]
@@ -93,7 +94,6 @@ mod tests {
             "process 0: unsupported expr: function 'foo' (at foo.v:9:11)",
             "process 0: expression width 130 (>128) (at foo.v:10:11)",
             "process 0: dynamic report message (at foo.v:11:11)",
-            "process 0: signed shift amount extension (at foo.v:12:11)",
             "process 0: wide arithmetic shift (at foo.v:13:11)",
         ] {
             assert_eq!(
@@ -114,6 +114,7 @@ mod tests {
             "process 0: matching relational metavalue choice (at foo.v:8:12)",
             "process 0: delayed assignment on multi-driven signal 's' (at foo.v:9:12)",
             "process 0: edge expression on partially written signal (at foo.v:10:12)",
+            "process 0: signed shift amount extension (at foo.v:12:11)",
             "process 0: syscall 'readmemh' (at foo.v:11:12)",
         ] {
             assert_eq!(
