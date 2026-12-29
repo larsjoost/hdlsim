@@ -26,6 +26,7 @@ pub(super) mod dynlocal;
 pub(super) mod lookup;
 pub(super) mod real;
 pub(super) mod reject;
+pub(super) mod syscall_ok;
 pub(super) mod wide;
 pub(super) mod write;
 
