@@ -214,6 +214,10 @@ impl Codegen<'_> {
             "{pad}if let Some(v) = self.sig_nba[{sid}].take() {{"
         )
         .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "{pad}    let _ = self.sig_nba_x[{sid}].take();")
+                .expect("write to String is infallible");
+        }
         let inner = format!("{pad}    ");
         writeln!(self.out, "{inner}if self.forced[{sid}].is_none() {{")
             .expect("write to String is infallible");
@@ -232,6 +236,10 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "{inner}self.sig[{sid}] = {value};")
             .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "{inner}self.sig_x[{sid}] = 0;")
+                .expect("write to String is infallible");
+        }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 

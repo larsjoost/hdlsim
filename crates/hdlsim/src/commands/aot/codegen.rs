@@ -378,6 +378,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         if self.aot_4state() {
             self.emit_sig_x_field(n_sig);
+            self.emit_sig_nba_x_field(n_sig);
         }
         self.emit_force_fields(n_sig);
         self.emit_assign_prev_field();
@@ -424,6 +425,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         if self.aot_4state() {
             self.emit_sig_x_entry();
+            self.emit_sig_nba_x_entry(n_sig);
         }
         self.emit_force_ctor(n_sig);
         self.emit_assign_prev_ctor();

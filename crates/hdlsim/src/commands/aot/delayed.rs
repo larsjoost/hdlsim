@@ -350,6 +350,10 @@ impl Codegen<'_> {
         .expect("write to String is infallible");
         writeln!(self.out, "{inner}self.sig_nba[{sid}] = Some(new_val);")
             .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "{inner}self.sig_nba_x[{sid}] = Some(0);")
+                .expect("write to String is infallible");
+        }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
@@ -373,6 +377,10 @@ impl Codegen<'_> {
         if t == 0 {
             writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({value});")
                 .expect("write to String is infallible");
+            if self.aot_4state() {
+                writeln!(self.out, "{pad}self.sig_nba_x[{sid}] = Some(0);")
+                    .expect("write to String is infallible");
+            }
         } else {
             writeln!(
                 self.out,
@@ -407,6 +415,10 @@ impl Codegen<'_> {
             "{pad}        self.sig_nba[{sid}] = Some(delayed_value);"
         )
         .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "{pad}        self.sig_nba_x[{sid}] = Some(0);")
+                .expect("write to String is infallible");
+        }
         writeln!(self.out, "{pad}    }} else {{").expect("write to String is infallible");
         writeln!(
             self.out,
@@ -463,6 +475,13 @@ impl Codegen<'_> {
             "                                    self.sig[sid] = value;"
         )
         .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(
+                self.out,
+                "                                    self.sig_x[sid] = 0;"
+            )
+            .expect("write to String is infallible");
+        }
         writeln!(self.out, "                                }}")
             .expect("write to String is infallible");
         self.emit_delayed_target_event();
@@ -493,6 +512,13 @@ impl Codegen<'_> {
             "                                            self.sig[sid] = new_val;"
         )
         .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(
+                self.out,
+                "                                            self.sig_x[sid] = 0;"
+            )
+            .expect("write to String is infallible");
+        }
         writeln!(self.out, "                                        }}")
             .expect("write to String is infallible");
         writeln!(self.out, "                                    }}")

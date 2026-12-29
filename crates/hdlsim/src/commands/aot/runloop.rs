@@ -127,6 +127,13 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
             writeln!(self.out, "                self.sig[{sid}] = v;")
                 .expect("write to String is infallible");
+            if self.aot_4state() {
+                writeln!(
+                    self.out,
+                    "                self.sig_x[{sid}] = self.sig_nba_x[{sid}].take().unwrap_or(0);"
+                )
+                .expect("write to String is infallible");
+            }
             writeln!(self.out, "            }}").expect("write to String is infallible");
         }
         writeln!(self.out).expect("write to String is infallible");

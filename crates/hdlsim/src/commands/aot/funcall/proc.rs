@@ -344,6 +344,9 @@ fn emit_return_writeback(
         };
         writeln!(cg.out, "{pad}self.sig[{sid}] = {masked};")
             .expect("write to String is infallible");
+        if cg.aot_4state() {
+            writeln!(cg.out, "{pad}self.sig_x[{sid}] = 0;").expect("write to String is infallible");
+        }
     }
 
     // Write-uplevel write-back: write to the enclosing flat signal.
@@ -358,5 +361,9 @@ fn emit_return_writeback(
         };
         writeln!(cg.out, "{pad}self.sig[{enclosing}] = {masked};")
             .expect("write to String is infallible");
+        if cg.aot_4state() {
+            writeln!(cg.out, "{pad}self.sig_x[{enclosing}] = 0;")
+                .expect("write to String is infallible");
+        }
     }
 }

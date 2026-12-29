@@ -307,6 +307,10 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "{pad}self.sig[{sid}] = {value};")
             .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "{pad}self.sig_x[{sid}] = 0;")
+                .expect("write to String is infallible");
+        }
         writeln!(self.out, "{pad}changed = true;").expect("write to String is infallible");
     }
 

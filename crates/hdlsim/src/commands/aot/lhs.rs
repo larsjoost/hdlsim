@@ -135,7 +135,6 @@ impl Codegen<'_> {
         if super::funcall::write::slot_sel(self, e, msb, lsb, rhs_code, nba, pad) {
             return;
         }
-        let ty = self.ty;
         if let Expr::Sig(sid) = e {
             if self.emit_wide_sel_const(*sid, msb, lsb, rhs_code, pad) {
                 return;
@@ -168,6 +167,21 @@ impl Codegen<'_> {
             writeln!(self.out, "{pad}// sel lhs too wide").expect("write to String is infallible");
             return;
         }
+        self.emit_sel_write_const(sid, rhs_code, offset, width, nba, pad);
+    }
+
+    /// Const part-select write: read-modify-write of the flat slot with
+    /// the shifted mask. `offset`/`width` come from `clamp_sel_write`.
+    fn emit_sel_write_const(
+        &mut self,
+        sid: u32,
+        rhs_code: &str,
+        offset: u128,
+        width: u128,
+        nba: bool,
+        pad: &str,
+    ) {
+        let ty = self.ty;
         let mask = (1u128 << width) - 1;
         let shifted_mask = mask << offset;
         if nba {
@@ -177,6 +191,7 @@ impl Codegen<'_> {
                 "{pad}self.sig_nba[{sid}] = Some((old & !{shifted_mask}{ty}) | (({rhs_code} & {mask}{ty}) << {offset}));"
             )
             .expect("write to String is infallible");
+            self.emit_nba_x_zero(sid, pad);
         } else {
             self.emit_blocking_read_prev(sid, pad);
             writeln!(
@@ -184,6 +199,7 @@ impl Codegen<'_> {
                 "{pad}self.sig[{sid}] = (self.sig[{sid}] & !{shifted_mask}{ty}) | (({rhs_code} & {mask}{ty}) << {offset});"
             )
             .expect("write to String is infallible");
+            self.emit_sig_x_zero(sid, pad);
         }
     }
 
@@ -214,11 +230,13 @@ impl Codegen<'_> {
         if nba {
             writeln!(self.out, "{pad}    self.sig_nba[{sid}] = Some(new_val);")
                 .expect("write to String is infallible");
+            self.emit_nba_x_zero(sid, pad);
         } else {
             writeln!(self.out, "{pad}    self.sig_prev[{sid}] = old;")
                 .expect("write to String is infallible");
             writeln!(self.out, "{pad}    self.sig[{sid}] = new_val;")
                 .expect("write to String is infallible");
+            self.emit_sig_x_zero(sid, pad);
         }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
@@ -302,6 +320,7 @@ impl Codegen<'_> {
                 "{pad}self.sig_nba[{sid}] = Some((old & !{shifted_mask}{ty}) | (({rhs_code} & {mask}) << {shift}));"
             )
             .expect("write to String is infallible");
+            self.emit_nba_x_zero(sid, pad);
         } else {
             self.emit_blocking_read_prev(sid, pad);
             writeln!(
@@ -309,6 +328,7 @@ impl Codegen<'_> {
                 "{pad}self.sig[{sid}] = (self.sig[{sid}] & !{shifted_mask}{ty}) | (({rhs_code} & {mask}) << {shift});"
             )
             .expect("write to String is infallible");
+            self.emit_sig_x_zero(sid, pad);
         }
     }
 
@@ -342,6 +362,7 @@ impl Codegen<'_> {
                 "{inner}self.sig_nba[{sid}] = Some((old & !(({mask}) << mshift)) | (({rhs_code} & {mask}) << mshift));"
             )
             .expect("write to String is infallible");
+            self.emit_nba_x_zero(sid, &inner);
         } else {
             self.emit_blocking_read_prev(sid, &inner);
             writeln!(
@@ -349,6 +370,7 @@ impl Codegen<'_> {
                 "{inner}self.sig[{sid}] = (self.sig[{sid}] & !(({mask}) << mshift)) | (({rhs_code} & {mask}) << mshift);"
             )
             .expect("write to String is infallible");
+            self.emit_sig_x_zero(sid, &inner);
         }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
@@ -380,6 +402,7 @@ impl Codegen<'_> {
                 "{pad}self.sig_nba[{sid}] = Some((old & !{bit_mask}{ty}) | (({rhs_code} & 1{ty}) << {offset}));"
             )
             .expect("write to String is infallible");
+            self.emit_nba_x_zero(sid, pad);
         } else {
             self.emit_blocking_read_prev(sid, pad);
             writeln!(
@@ -387,6 +410,7 @@ impl Codegen<'_> {
                 "{pad}self.sig[{sid}] = (self.sig[{sid}] & !{bit_mask}{ty}) | (({rhs_code} & 1{ty}) << {offset});"
             )
             .expect("write to String is infallible");
+            self.emit_sig_x_zero(sid, pad);
         }
     }
 
@@ -418,6 +442,7 @@ impl Codegen<'_> {
                 "{inner}self.sig_nba[{sid}] = Some((old & !({ty}::from(1u8) << idx)) | (({rhs_code} & 1{ty}) << idx));"
             )
             .expect("write to String is infallible");
+            self.emit_nba_x_zero(sid, &inner);
         } else {
             self.emit_blocking_read_prev(sid, &inner);
             writeln!(
@@ -425,6 +450,7 @@ impl Codegen<'_> {
                 "{inner}self.sig[{sid}] = (self.sig[{sid}] & !({ty}::from(1u8) << idx)) | (({rhs_code} & 1{ty}) << idx);"
             )
             .expect("write to String is infallible");
+            self.emit_sig_x_zero(sid, &inner);
         }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
@@ -468,10 +494,12 @@ impl Codegen<'_> {
                 if nba {
                     writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({rhs_code});")
                         .expect("write to String is infallible");
+                    self.emit_nba_x_zero(*sid, pad);
                 } else {
                     self.emit_blocking_read_prev(*sid, pad);
                     writeln!(self.out, "{pad}self.sig[{sid}] = {rhs_code};")
                         .expect("write to String is infallible");
+                    self.emit_sig_x_zero(*sid, pad);
                 }
             }
             Expr::Sel { e, msb, lsb } => {
