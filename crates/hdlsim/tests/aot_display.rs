@@ -101,6 +101,12 @@ fn display_arguments_match_interpreter_through_aot() {
              child=aot_display_scope.uut value=9\n\
              PASS display scope\n",
         ),
+        // Direct self-recursion admitted since PR #565 (call_guard depth counter).
+        (
+            "recursive_call.v",
+            "aot_display_recursive_call",
+            "bad=0.000000\nPASS display recursive call",
+        ),
     ] {
         check_aot_case(file, top, expected);
     }
@@ -133,12 +139,6 @@ fn unsupported_display_forms_use_interpreter_fallback() {
             "unknown_call_fallback.v",
             "aot_display_unknown_call_fallback",
             "bad=x\nPASS display unknown call fallback",
-            "display float argument",
-        ),
-        (
-            "recursive_call_fallback.v",
-            "aot_display_recursive_call_fallback",
-            "bad=0.000000\nPASS display recursive call fallback",
             "display float argument",
         ),
         (
