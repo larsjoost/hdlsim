@@ -74,11 +74,13 @@ impl Codegen<'_> {
                 } else if nba {
                     writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({masked_rhs});")
                         .expect("write to String is infallible");
+                    self.emit_nba_x_stage(*sid, rhs, width, pad);
                 } else if !self.emit_edge_blocking_write(*sid, &masked_rhs, pad) {
                     writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
                         .expect("write to String is infallible");
                     writeln!(self.out, "{pad}self.sig[{sid}] = {masked_rhs};")
                         .expect("write to String is infallible");
+                    self.emit_sig_x_write(*sid, rhs, width, pad);
                 }
             }
             Expr::Sel { e, msb, lsb } => {

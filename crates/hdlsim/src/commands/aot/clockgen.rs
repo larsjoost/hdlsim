@@ -170,6 +170,10 @@ impl Codegen<'_> {
                 c.clk_sig
             )
             .expect("write to String is infallible");
+            if self.aot_4state() {
+                writeln!(self.out, "            self.sig_x[{}] = 0;", c.clk_sig)
+                    .expect("write to String is infallible");
+            }
         }
     }
 
@@ -218,8 +222,19 @@ impl Codegen<'_> {
                 "        if let Some(v) = self.sig_nba[{sid}].take() {{"
             )
             .expect("write to String is infallible");
+            if self.aot_4state() {
+                writeln!(
+                    self.out,
+                    "            let _ = self.sig_nba_x[{sid}].take();"
+                )
+                .expect("write to String is infallible");
+            }
             writeln!(self.out, "            self.sig[{sid}] = v;")
                 .expect("write to String is infallible");
+            if self.aot_4state() {
+                writeln!(self.out, "            self.sig_x[{sid}] = 0;")
+                    .expect("write to String is infallible");
+            }
             writeln!(self.out, "        }}").expect("write to String is infallible");
         }
     }

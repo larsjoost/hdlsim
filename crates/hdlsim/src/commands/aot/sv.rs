@@ -3,8 +3,17 @@
 //! The struct is defined in generated code when `--aot-4state` is armed,
 //! but not yet used — signal storage and operations remain 2-state.
 //! Subsequent phases convert storage and operations incrementally.
+//!
+//! Step 3 adds the sidecar X-mask machinery: `sig_x` (Step 2) plus
+//! `sig_nba_x` staging, synced at every write site, and `gen_expr_x`
+//! computing exact X masks for the bitwise fragment (BAnd/BOr/BXor/BNot
+//! over whole-signal reads and literals). Value code (`gen_expr`) is
+//! deliberately untouched — the X mask is a pure sidecar, so 4-state
+//! mode is value-identical to 2-state mode by construction.
 
 use super::codegen::Codegen;
+use hdl_ir::value::{BinOp, UnOp};
+use hdl_ir::{Expr, Value};
 use std::fmt::Write as _;
 
 impl Codegen<'_> {
@@ -99,6 +108,157 @@ impl Codegen<'_> {
     pub(super) fn emit_sig_x_entry(&mut self) {
         writeln!(self.out, "            sig_x,").expect("write to String is infallible");
     }
+
+    /// Emit the `sig_nba_x` field: X masks staged alongside `sig_nba`.
+    pub(super) fn emit_sig_nba_x_field(&mut self, n_sig: usize) {
+        let ty = self.ty;
+        writeln!(self.out, "    #[allow(dead_code)]").expect("write to String is infallible");
+        writeln!(self.out, "    sig_nba_x: [Option<{ty}>; {n_sig}],")
+            .expect("write to String is infallible");
+    }
+
+    /// Emit the `sig_nba_x` entry in the `Sim` struct literal.
+    pub(super) fn emit_sig_nba_x_entry(&mut self, n_sig: usize) {
+        writeln!(self.out, "            sig_nba_x: [None; {n_sig}],")
+            .expect("write to String is infallible");
+    }
+
+    /// Stage a zero X mask alongside an NBA write at a non-fragment site
+    /// (part-select, delayed, memory writes). No-op unless `--aot-4state`
+    /// is armed. Staging zero (not leaving the slot stale) keeps the mask
+    /// consistent with the staged value.
+    pub(super) fn emit_nba_x_zero(&mut self, sid: u32, pad: &str) {
+        if !self.aot_4state() {
+            return;
+        }
+        writeln!(self.out, "{pad}self.sig_nba_x[{sid}] = Some(0);")
+            .expect("write to String is infallible");
+    }
+
+    /// Write a zero X mask at a direct (non-NBA) signal write site.
+    /// No-op unless `--aot-4state` is armed. Zero is the known-side
+    /// approximation: value code is untouched, so this never corrupts
+    /// 2-state values, only loses X-fidelity until later steps convert
+    /// more write forms.
+    pub(super) fn emit_sig_x_zero(&mut self, sid: u32, pad: &str) {
+        if !self.aot_4state() {
+            return;
+        }
+        writeln!(self.out, "{pad}self.sig_x[{sid}] = 0;").expect("write to String is infallible");
+    }
+
+    /// Stage the exact fragment X mask for a whole-signal NBA write.
+    /// No-op unless `--aot-4state` is armed.
+    pub(super) fn emit_nba_x_stage(&mut self, sid: u32, rhs: &Expr, width: usize, pad: &str) {
+        if !self.aot_4state() {
+            return;
+        }
+        let x = self.gen_expr_x_masked(rhs, width);
+        writeln!(self.out, "{pad}self.sig_nba_x[{sid}] = Some({x});")
+            .expect("write to String is infallible");
+    }
+
+    /// Write the exact fragment X mask at a whole-signal blocking write.
+    /// No-op unless `--aot-4state` is armed.
+    pub(super) fn emit_sig_x_write(&mut self, sid: u32, rhs: &Expr, width: usize, pad: &str) {
+        if !self.aot_4state() {
+            return;
+        }
+        let x = self.gen_expr_x_masked(rhs, width);
+        writeln!(self.out, "{pad}self.sig_x[{sid}] = {x};").expect("write to String is infallible");
+    }
+
+    /// X-mask code for expression `e`: exact for the bitwise fragment
+    /// (BAnd/BOr/BXor/BNot over whole-signal reads and literals), `0{ty}`
+    /// for everything else (known-side approximation — value code is
+    /// untouched, so this can never corrupt 2-state values, only lose
+    /// X-fidelity until later steps convert more expression forms).
+    pub(super) fn gen_expr_x(&self, e: &Expr) -> String {
+        self.fragment_x(e)
+            .unwrap_or_else(|| format!("0{}", self.ty))
+    }
+
+    /// `gen_expr_x` masked to `width` bits, mirroring the value masking
+    /// at write sites. Required because the OR formula's `!` terms set
+    /// bits above the expression width.
+    pub(super) fn gen_expr_x_masked(&self, e: &Expr, width: usize) -> String {
+        let x = self.gen_expr_x(e);
+        if width < 128 {
+            let mask = (1u128 << width) - 1;
+            format!("({x}) & {mask}")
+        } else {
+            x
+        }
+    }
+
+    /// Exact X-mask code for fragment expressions; `None` when `e` is
+    /// outside the fragment. The formulas are the validated ones from
+    /// the Phase 5.2 prototype; value codes come from `gen_expr`.
+    fn fragment_x(&self, e: &Expr) -> Option<String> {
+        match e {
+            Expr::Lit(v) => Some(format!("{}{}", lit_x_mask(v), self.ty)),
+            Expr::Sig(sid) => {
+                if super::const_mem::is_const_mem(self.flat, *sid)
+                    || super::wide::is_wide(self.flat, *sid)
+                {
+                    None
+                } else {
+                    Some(format!("self.sig_x[{sid}]"))
+                }
+            }
+            Expr::Signed(e) => self.fragment_x(e),
+            Expr::Un { op: UnOp::BNot, e } => self.fragment_x(e),
+            Expr::Bin {
+                op: BinOp::BAnd,
+                l,
+                r,
+            } => {
+                let va = self.gen_expr(l);
+                let xa = self.fragment_x(l)?;
+                let vb = self.gen_expr(r);
+                let xb = self.fragment_x(r)?;
+                Some(format!(
+                    "((({xa}) | ({xb})) & (({va}) | ({xa})) & (({vb}) | ({xb})))"
+                ))
+            }
+            Expr::Bin {
+                op: BinOp::BOr,
+                l,
+                r,
+            } => {
+                let va = self.gen_expr(l);
+                let xa = self.fragment_x(l)?;
+                let vb = self.gen_expr(r);
+                let xb = self.fragment_x(r)?;
+                Some(format!(
+                    "((({xa}) | ({xb})) & !((({va}) & !({xa}))) & !((({vb}) & !({xb}))))"
+                ))
+            }
+            Expr::Bin {
+                op: BinOp::BXor,
+                l,
+                r,
+            } => {
+                let xa = self.fragment_x(l)?;
+                let xb = self.fragment_x(r)?;
+                Some(format!("((({xa}) | ({xb})))"))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Metavalue mask of a literal: 1-bits where the literal's bits are not
+/// known 0/1 (U/X/Z/W/L/H/-). Literals are compile-time known, so their
+/// X mask is exact.
+fn lit_x_mask(v: &Value) -> u128 {
+    let mut mask = 0u128;
+    for (b, bit) in v.bits().iter().enumerate().take(128) {
+        if !hdl_ir::value::is_known(*bit) {
+            mask |= 1u128 << b;
+        }
+    }
+    mask
 }
 
 fn emit_sv_methods(out: &mut String, ty: &str) {

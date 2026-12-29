@@ -481,6 +481,10 @@ impl Codegen<'_> {
         .expect("write to String is infallible");
         writeln!(self.out, "            self.sig[{sid}] = {value};")
             .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "            self.sig_x[{sid}] = 0;")
+                .expect("write to String is infallible");
+        }
         writeln!(self.out, "            changed = true;").expect("write to String is infallible");
         writeln!(self.out, "        }}").expect("write to String is infallible");
     }
@@ -500,6 +504,10 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "{inner}self.sig[{sid}] = pca_rhs;")
             .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "{inner}self.sig_x[{sid}] = 0;")
+                .expect("write to String is infallible");
+        }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
@@ -511,6 +519,10 @@ impl Codegen<'_> {
             "{pad}if let Some(v) = self.sig_nba[{sid}].take() {{"
         )
         .expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "{pad}    let _ = self.sig_nba_x[{sid}].take();")
+                .expect("write to String is infallible");
+        }
         let inner = format!("{pad}    ");
         writeln!(self.out, "{inner}if !self.pca_on[{sid}] {{")
             .expect("write to String is infallible");
@@ -522,6 +534,10 @@ impl Codegen<'_> {
         writeln!(self.out, "{body}self.sig_prev[{sid}] = self.sig[{sid}];")
             .expect("write to String is infallible");
         writeln!(self.out, "{body}self.sig[{sid}] = v;").expect("write to String is infallible");
+        if self.aot_4state() {
+            writeln!(self.out, "{body}self.sig_x[{sid}] = 0;")
+                .expect("write to String is infallible");
+        }
         writeln!(self.out, "{write_pad}}}").expect("write to String is infallible");
         writeln!(self.out, "{inner}}}").expect("write to String is infallible");
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");

@@ -258,58 +258,69 @@ fn sig_x_masks(src: &str) -> Vec<u128> {
         .filter_map(|s| s.trim().parse::<u128>().ok())
         .collect()
 }
+/// Fresh per-test AOT cache dir (removed before use so the generated
+/// source on disk is always from this run).
+fn aot4s_cache(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hdlsim_aot4s_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
 
-#[test]
-fn aot_4state_sig_x_storage() {
-    // Goal B Step 2 (Phase 5.4): `--aot-4state` emits the `sig_x` X-mask
-    // array parallel to `sig`, initialized from each signal's init value.
-    // Known 0/1 init bits start known; metavalue init bits ('U' here) and
-    // never-written signals (no init value) start X. Storage only —
-    // dynamic write-tracking and expression reads arrive in later steps.
-    let fixture =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aot_4state/sig_storage.vhd");
-    let cache_off = std::env::temp_dir().join(format!("hdlsim_aot4s_off_{}", std::process::id()));
-    let cache_on = std::env::temp_dir().join(format!("hdlsim_aot4s_on_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&cache_off);
-    let _ = std::fs::remove_dir_all(&cache_on);
+/// Run a fixture under AOT with `--cache-dir` so the generated source
+/// stays on disk for inspection.
+fn run_cached(fixture: &Path, top: &str, cache: &Path, extra: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+        .arg("--no-color")
+        .arg("--cache-dir")
+        .arg(cache)
+        .args(extra)
+        .arg("run")
+        .args(["--top", top, "--max-wall", "30s"])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs")
+}
 
-    let run = |cache: &PathBuf, extra: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_hdlsim"))
-            .arg("--no-color")
-            .arg("--cache-dir")
-            .arg(cache)
-            .args(extra)
-            .arg("run")
-            .args(["--top", "aot_4state_sig_storage", "--max-wall", "30s"])
-            .arg(&fixture)
-            .output()
-            .expect("hdlsim runs")
-    };
-
-    // Without the flag: no sig_x anywhere in the generated source.
-    let out = run(&cache_off, &[]);
-    assert!(out.status.success(), "run without flag succeeds");
-    let src_off = read_cached_source(&cache_off);
-    assert!(!src_off.contains("sig_x"), "no sig_x without the flag");
-
-    // With the flag: sig_x field + ctor emitted; output unchanged.
-    let out = run(&cache_on, &["--aot-4state"]);
+/// Assert a cached run succeeded, printed `pass_msg`, and did not fall
+/// back to the interpreter.
+fn assert_cached_run(out: &std::process::Output, pass_msg: &str) {
     assert!(
         out.status.success(),
-        "run with --aot-4state succeeds\n{}",
+        "run succeeds\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("PASS 4state sig storage"),
-        "same output with flag\n{stdout}"
-    );
+    assert!(stdout.contains(pass_msg), "expected output\n{stdout}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("AOT run") && !stderr.contains("falling back"),
         "still compiles under AOT\n{stderr}"
     );
+}
 
+#[test]
+fn aot_4state_sig_x_storage() {
+    // Goal B Step 2 (Phase 5.4): `--aot-4state` emits the `sig_x` X-mask
+    // array parallel to `sig`, initialized from each signal's init value.
+    // Known 0/1 init bits start known; metavalue init bits ('U' here)
+    // and never-written signals (no init value) start X.
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aot_4state/sig_storage.vhd");
+    let cache_off = aot4s_cache("storage_off");
+    let cache_on = aot4s_cache("storage_on");
+
+    let out = run_cached(&fixture, "aot_4state_sig_storage", &cache_off, &[]);
+    assert!(out.status.success(), "run without flag succeeds");
+    let src_off = read_cached_source(&cache_off);
+    assert!(!src_off.contains("sig_x"), "no sig_x without the flag");
+
+    let out = run_cached(
+        &fixture,
+        "aot_4state_sig_storage",
+        &cache_on,
+        &["--aot-4state"],
+    );
+    assert_cached_run(&out, "PASS 4state sig storage");
     let src_on = read_cached_source(&cache_on);
     assert!(src_on.contains("sig_x: ["), "sig_x field emitted\n{src_on}");
     // Fixture masks, order-independent: with_init ('0') and vec_init
@@ -318,7 +329,43 @@ fn aot_4state_sig_x_storage() {
     let mut masks = sig_x_masks(&src_on);
     masks.sort_unstable();
     assert_eq!(masks, vec![0, 0, 1, 15], "init X masks\n{src_on}");
+}
 
-    let _ = std::fs::remove_dir_all(&cache_off);
-    let _ = std::fs::remove_dir_all(&cache_on);
+#[test]
+fn aot_4state_fragment_x_masks() {
+    // Goal B Step 3: with `--aot-4state`, whole-signal NBA writes stage
+    // an exact X mask for the bitwise fragment (BAnd/BOr/BXor/BNot over
+    // whole-signal reads and literals) into `sig_nba_x`; the NBA commit
+    // moves it into `sig_x`. Value code is untouched, so output is
+    // identical to 2-state mode.
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aot_4state/fragment.vhd");
+    let cache_off = aot4s_cache("fragment_off");
+    let cache_on = aot4s_cache("fragment_on");
+
+    let out = run_cached(&fixture, "aot_4state_fragment", &cache_off, &[]);
+    assert!(out.status.success(), "run without flag succeeds");
+    let src_off = read_cached_source(&cache_off);
+    assert!(!src_off.contains("sig_nba_x") && !src_off.contains("sig_x["));
+
+    let out = run_cached(
+        &fixture,
+        "aot_4state_fragment",
+        &cache_on,
+        &["--aot-4state"],
+    );
+    assert_cached_run(&out, "PASS 4state fragment");
+    let src_on = read_cached_source(&cache_on);
+    // Staging: the AND fragment formula (xa|xb) & (va|xa) & (vb|xb)
+    // over the signal X masks, masked to the 4-bit signal width.
+    assert!(
+        src_on.contains("self.sig_nba_x[2] = Some(") && src_on.contains("self.sig_x[0]"),
+        "fragment X mask staged from signal X masks\n{src_on}"
+    );
+    assert!(src_on.contains("& 15)"), "X mask masked to width\n{src_on}");
+    // Commit: the staged mask moves into sig_x.
+    assert!(
+        src_on.contains("self.sig_x[2] = self.sig_nba_x[2].take().unwrap_or(0);"),
+        "NBA commit moves the staged X mask\n{src_on}"
+    );
 }

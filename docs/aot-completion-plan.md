@@ -342,17 +342,37 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
         (`emit_wait_fields`/`emit_wait_ctor`, following the per-feature-module
         pattern of edge.rs/force.rs/pca.rs/monitor.rs); generated output
         verified byte-identical pre/post refactor, all ~60 AOT suites green.
-      - [ ] **Step 3 — AND/OR/NOT + dynamic write-tracking**: 4-state propagation
-        for basic bitwise ops using the validated formulas above, wired together
-        with the write paths. **Deferred from Step 2 (do all of these together):**
-        - NBA staging masks: `sig_nba_x` parallel to `sig_nba` so partial-write
-          read-modify-write merges carry per-bit X masks (a plain
-          `sig_x[sid] = 0` at commit would be wrong for part-select writes to
-          no-init signals — unwritten bits must stay X)
-        - `sig_prev_x` parallel to `sig_prev` for edge detection
-        - all direct `self.sig[sid] = ...` write sites (continuous assigns,
-          clockgen, edge capture, force/release, PCA, lhs immediate writes)
-        - expression reads consume `sig_x` (signal reads become `Sv`)
+      - [x] **Step 3 — Bitwise fragment X masks + dynamic write-tracking**:
+        sidecar X-mask machinery, value code untouched (4-state mode is
+        value-identical to 2-state by construction). `sig_nba_x` storage
+        (`[Option<ty>; n]`, inlined `[None; n]` ctor entry) parallel to
+        `sig_nba`; every NBA staging site stages a mask (exact fragment mask
+        at whole-signal writes via `gen_expr_x_masked`, `Some(0)` at
+        part-select/delayed/mem sites — staging zero, not leaving stale,
+        keeps masks consistent with staged values); every commit path takes
+        `sig_nba_x` in parallel (plain commit moves it into `sig_x`,
+        forced/PCA/clockgen paths discard); every direct write site sets
+        `sig_x[sid] = 0` (known-side approximation — never corrupts values,
+        only loses X-fidelity). Fragment codegen `gen_expr_x`/`fragment_x`
+        in `aot/sv.rs`: BAnd `(xa|xb)&(va|xa)&(vb|xb)`, BOr
+        `(xa|xb)&!(va&!xa)&!(vb&!xb)`, BXor `xa|xb`, BNot passthrough,
+        literals exact via metavalue mask, signal reads `self.sig_x[sid]`
+        (plain signals only; wide/const-mem excluded). Self-gating emit
+        helpers (`emit_nba_x_zero`/`emit_sig_x_zero`/`emit_nba_x_stage`/
+        `emit_sig_x_write`) keep call sites one line for the ratchet.
+        Ratchet-driven refactor: const part-select write block extracted
+        from `emit_assign_sel` into `emit_sel_write_const` (lhs.rs).
+        **Verified**: all ~63 AOT suites green; 87-fixture sweep comparing
+        2-state vs 4-state outputs — 0 differences; generated source
+        byte-identical pre/post refactors; interpreter agrees on the
+        fragment fixture. Test: `aot_4state_fragment_x_masks` (fixture
+        `tests/fixtures/aot_4state/fragment.vhd`) inspects the staged
+        formula + commit move in cached generated source; census helpers
+        (`aot4s_cache`/`run_cached`/`assert_cached_run`) shared with Step 2.
+        **Deferred to Step 5**: `sig_prev_x` (edge detection stays 2-state),
+        exact masks for continuous assigns / part-select RMW / proc
+        copyback / delayed writes (currently zero-approximation),
+        BNand/BNor/BXnor, Sel/Idx/Concat reads in the fragment.
       - [ ] **Step 4 — Lift "read of never-written slot" guard** for simple cases.
       - [ ] **Step 5 — Compare ops, arithmetic, etc.**: one guard at a time, keeping
         differential tests green.
@@ -449,3 +469,30 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   All gates green: build, clippy `-D warnings`, fmt, standards ratchet,
   `aot_census` 7/7, all ~60 AOT suites, generated output byte-identical
   pre/post wait_edges refactor. **Next: Step 3 (AND/OR/NOT + write-tracking).**
+- (this session) **PR #573 merged** (Goal B Step 2). **Goal B Step 3
+  implemented** on branch `vibe/aot-4state-propagate-58bbe9`: sidecar
+  X-mask machinery + bitwise fragment (see Phase 5.4 Step 3 above). Key
+  findings this step:
+  - Sidecar design: value code (`gen_expr`) deliberately untouched — the
+    X mask never feeds values, so 4-state mode is value-identical to
+    2-state by construction. This removed the val-corruption risk that
+    forced the earlier "complete site sweep before any read" analysis;
+    site coverage now only affects X-fidelity, not values.
+  - Process-level reads of never-written signals compile under AOT
+    today with no guard (verified empirically) — the never-written
+    guards are function-frame (funcall/body.rs) and edge-specific only.
+  - hdlsim's equality with metavalues is lenient (both simulators
+    treated `"UUUU" = "0000"` as true in probes), so X-divergence is
+    only observable through X-sensitive consumers ('image, edges,
+    case?) — which is what Steps 4-5 convert.
+  - Every `sig_nba` take() site must parallel-take `sig_nba_x`, and
+    every staging site must stage (zero counts) — otherwise stale
+    staged masks attach to later values.
+  - Site-coverage sweep script (grep for write emissions without a
+    sig_x companion in the following lines) caught one missed site:
+    clockgen's `emit_clock_toggles` uses positional `{}` format.
+  - 87-fixture 2-state vs 4-state output sweep: 0 differences.
+  All gates green: build, clippy `-D warnings`, fmt, standards ratchet,
+  `aot_census` 8/8, all ~63 AOT suites. **Next: Step 4 (lift
+  never-written-slot guard for simple cases) or Step 5 (more fragment
+  forms + sig_prev_x), per user priority.**
