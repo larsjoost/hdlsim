@@ -457,6 +457,7 @@ impl Codegen<'_> {
         let lhs = self.gen_expr(l);
         let rhs = self.gen_expr(r);
         let ty = self.ty;
+        let rhs = self.resize_shift_amount(l, r, &rhs);
         // A huge shift amount must not truncate when cast to u32.
         let amount_rhs = if ty == "u128" {
             format!("({rhs}) as u64")
