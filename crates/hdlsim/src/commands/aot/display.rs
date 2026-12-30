@@ -172,7 +172,10 @@ impl Codegen<'_> {
     fn display_x_mask(&self, e: &Expr) -> String {
         match e {
             Expr::Sig(sid) => format!("(self.sig_x[{sid}] as u128)"),
-            Expr::Call { args, .. } => {
+            Expr::Call { name, args, .. } => {
+                if let Some(code) = super::sv_call::call_fragment_x(self, name, args) {
+                    return format!("(({code}) as u128)");
+                }
                 let masks: Vec<String> = args.iter().map(|a| self.display_x_mask(a)).collect();
                 if masks.is_empty() {
                     format!("0{}", self.ty)

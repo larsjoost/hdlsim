@@ -541,7 +541,7 @@ impl Codegen<'_> {
 /// Metavalue mask of a literal: 1-bits where the literal's bits are not
 /// known 0/1 (U/X/Z/W/L/H/-). Literals are compile-time known, so their
 /// X mask is exact.
-fn lit_x_mask(v: &Value) -> u128 {
+pub(super) fn lit_x_mask(v: &Value) -> u128 {
     let mut mask = 0u128;
     for (b, bit) in v.bits().iter().enumerate().take(128) {
         if !hdl_ir::value::is_known(*bit) {
