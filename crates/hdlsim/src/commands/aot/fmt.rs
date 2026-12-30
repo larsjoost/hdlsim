@@ -191,10 +191,20 @@ pub(super) fn known_call_free_arg(flat: &Flat, e: &Expr) -> bool {
     }
 }
 
+fn literal_fits_u128(e: &Expr) -> bool {
+    let Expr::Lit(v) = e else {
+        return false;
+    };
+    if !v.is_known() {
+        return false;
+    }
+    (128..v.width()).all(|i| v.bit(i) == hdl_ir::value::V0)
+}
+
 pub(super) fn check_display(flat: &Flat, args: &[Expr]) -> Result<(), String> {
     let (parts, offset) = format_parts(args)?;
     for e in &args[offset..] {
-        if super::expr::expr_width(flat, e) > 128 {
+        if super::expr::expr_width(flat, e) > 128 && !literal_fits_u128(e) {
             return Err("display argument width".into());
         }
     }

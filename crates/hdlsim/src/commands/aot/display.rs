@@ -225,7 +225,7 @@ impl Codegen<'_> {
                 let index = group * bits + offset;
                 if index >= width {
                     unknown = true;
-                } else if (value >> index) & 1 != 0 {
+                } else if index < 128 && (value >> index) & 1 != 0 {
                     digit |= 1 << offset;
                 }
             }
@@ -246,7 +246,7 @@ impl Codegen<'_> {
             r#"    fn hdl_binary(&self, value: u128, width: usize) -> String {
         (0..width)
             .rev()
-            .map(|index| if (value >> index) & 1 != 0 { '1' } else { '0' })
+            .map(|index| if index < 128 && (value >> index) & 1 != 0 { '1' } else { '0' })
             .collect()
     }
 "#,
@@ -265,9 +265,9 @@ impl Codegen<'_> {
                 let index = group * bits + offset;
                 if index >= width {
                     unknown = true;
-                } else if (x_mask >> index) & 1 != 0 {
+                } else if index < 128 && (x_mask >> index) & 1 != 0 {
                     unknown = true;
-                } else if (value >> index) & 1 != 0 {
+                } else if index < 128 && (value >> index) & 1 != 0 {
                     digit |= 1 << offset;
                 }
             }
@@ -289,9 +289,9 @@ impl Codegen<'_> {
         (0..width)
             .rev()
             .map(|index| {
-                if (x_mask >> index) & 1 != 0 {
+                if index < 128 && (x_mask >> index) & 1 != 0 {
                     'x'
-                } else if (value >> index) & 1 != 0 {
+                } else if index < 128 && (value >> index) & 1 != 0 {
                     '1'
                 } else {
                     '0'

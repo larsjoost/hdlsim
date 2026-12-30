@@ -171,15 +171,30 @@ fn unsupported_display_forms_use_interpreter_fallback() {
             "bad=\nPASS display short unknown fallback",
             "display string argument",
         ),
-        (
-            "unsupported_wide.v",
-            "aot_display_wide_fallback",
-            "PASS display wide fallback",
-            "display argument width",
-        ),
     ] {
         check_fallback_case(file, top, expected, diagnostic);
     }
+}
+
+#[test]
+fn display_wide_literal_matches_interpreter_through_aot() {
+    let file = "unsupported_wide.v";
+    let top = "aot_display_wide_fallback";
+    let expected = "wide=x00000000000000000000000000000001\nPASS display wide fallback";
+    let interpreted = run_fixture(file, top, false);
+    let compiled = run_fixture(file, top, true);
+    assert_output(&interpreted, expected);
+    assert_output(&compiled, expected);
+    assert_eq!(
+        output_lines(&interpreted),
+        output_lines(&compiled),
+        "fixture {file}"
+    );
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
+        "fixture {file} must execute through AOT\n{stderr}"
+    );
 }
 
 #[test]
