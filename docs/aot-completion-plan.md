@@ -655,3 +655,20 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   features (PCA, force/release, runtime bound attributes, edge on
   complex expressions), intentional _fallback canaries, deliberate
   limits.
+- (this session, continued) **PR #594 merged** (PCA fixes in 4-state
+  mode — 7 of 10 PCA fixtures compile: X-literal RHS, width-mismatch
+  function args, externally-driven wire RHS, force/release on PCA
+  targets; codegen fixes for X-mask write and write-condition
+  comparison). **PR #595 merged** (runtime $readmemh/$readmemb support
+  — new memfile_read_rt.rs with hdl_readmem runtime helper + embedded
+  file contents; hdl_parse_mem_word matches interpreter's
+  parse_int_literal semantics; sv.rs Expr::Idx arm in fragment_x for
+  memory word X-mask reads; 23 fixtures compile bit-identical: 13
+  2-state + 10 4-state). **PR #596** (4-state writememh with X-aware
+  output + dynamic ranges — memfile_known guards lifted in 4-state;
+  emit_writemem_word uses hdl_grouped_x/hdl_binary_x; X-valued range
+  args treated as None; lhs.rs memory word writes update only written
+  word's X bits; 12 fixtures compile bit-identical including output
+  files). Memfile category: 35 of 37 fallback fixtures fixed (remaining:
+  name_fallback non-literal filename, target_fallback non-signal target,
+  read_observer_fallback sensitivity semantics).
