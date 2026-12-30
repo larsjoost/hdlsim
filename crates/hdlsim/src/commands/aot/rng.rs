@@ -7,9 +7,9 @@
 //! algorithm in the generated Sim so `$random`/`$urandom` draws match the
 //! interpreter bit-for-bit for a given seed.
 //!
-//! Scope: process-level and continuous-assign codegen only (`&mut self`
-//! contexts). Function bodies are `&self` methods and cannot mutate the RNG
-//! state; the funcall `expr_ok` rejects `random`/`urandom` calls there.
+//! Scope: all codegen contexts. The RNG state is a `Cell<u64>` so the
+//! helpers take `&self` — function bodies are `&self` methods and can draw
+//! from the same stream as process-level code.
 
 use super::codegen::Codegen;
 
@@ -23,20 +23,20 @@ impl Codegen<'_> {
         }
         self.out.push_str("impl Sim {\n");
         self.out.push_str(
-            r#"    fn next_u64(&mut self) -> u64 {
-        let mut x = self.rng_state;
+            r#"    fn next_u64(&self) -> u64 {
+        let mut x = self.rng_state.get();
         x ^= x >> 12;
         x ^= x << 25;
         x ^= x >> 27;
-        self.rng_state = x;
+        self.rng_state.set(x);
         x
     }
 
-    fn next_random(&mut self) -> u32 {
+    fn next_random(&self) -> u32 {
         (self.next_u64().wrapping_mul(0x2545F4914F6CDD1D) >> 32) as u32
     }
 
-    fn rng_below(&mut self, n: u64) -> u64 {
+    fn rng_below(&self, n: u64) -> u64 {
         if n <= 1 {
             return 0;
         }
@@ -49,7 +49,7 @@ impl Codegen<'_> {
         }
     }
 
-    fn urandom_range(&mut self, lo: i64, hi: i64) -> Option<i64> {
+    fn urandom_range(&self, lo: i64, hi: i64) -> Option<i64> {
         if hi < lo {
             return None;
         }

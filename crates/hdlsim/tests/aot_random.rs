@@ -1,9 +1,8 @@
 //! `$random`/`$urandom`/`$clog2` AOT support: the generated Sim embeds the
 //! same xorshift64* stream as the kernel (hdl-sim `sim/rng.rs`), so draws
 //! match the interpreter bit-for-bit. `$clog2` generates inline ceiling-log2
-//! code matching `hdl_ir::math_real::clog2_ceil`. Function bodies are `&self`
-//! methods and cannot mutate the RNG state, so `$random` inside a function
-//! body keeps its interpreter fallback.
+//! code matching `hdl_ir::math_real::clog2_ceil`. The RNG state is a
+//! `Cell<u64>` so `$random` works inside `&self` function bodies too.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -17,14 +16,12 @@ const PASS_CASES: &[(&str, &str, &str)] = &[
         "aot_urandom_range_basic",
         "PASS urandom_range basic",
     ),
+    (
+        "func_fallback.v",
+        "aot_random_func_fallback",
+        "PASS random func fallback",
+    ),
 ];
-
-const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[(
-    "func_fallback.v",
-    "aot_random_func_fallback",
-    "PASS random func fallback",
-    "no resolvable callee 'random'",
-)];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -80,33 +77,6 @@ fn random_matches_interpreter_through_aot() {
         assert!(
             compiled_err.contains("AOT run") && !compiled_err.contains("falling back"),
             "{file}: must execute through AOT\n{compiled_err}"
-        );
-    }
-}
-
-#[test]
-fn random_in_function_body_falls_back() {
-    for &(file, top, pass, diagnostic) in FALLBACK_CASES {
-        let interpreted = run_fixture(file, top, false);
-        let compiled = run_fixture(file, top, true);
-        let (interpreted_out, _) = text(&interpreted);
-        let (compiled_out, compiled_err) = text(&compiled);
-        assert!(
-            interpreted.status.success() && interpreted_out.contains(pass),
-            "interpreter must pass {file}\n{interpreted_out}"
-        );
-        assert!(
-            compiled.status.success() && compiled_out.contains(pass),
-            "fallback must still pass {file}\n{compiled_out}{compiled_err}"
-        );
-        assert_eq!(
-            transcript(&interpreted),
-            transcript(&compiled),
-            "{file}: fallback transcript must match interpreter"
-        );
-        assert!(
-            compiled_err.contains(diagnostic) && compiled_err.contains("falling back"),
-            "{file}: must fall back with '{diagnostic}'\n{compiled_err}"
         );
     }
 }

@@ -8,6 +8,9 @@
 //! interpreter. Statement forms merge branch masks; call sites resolve
 //! through the frame-aware callee lookup (`call_ok`).
 
+use super::super::expr::{
+    is_clog2_call, is_current_time_call, is_random_call, is_urandom_range_call,
+};
 use super::lookup::{display_name, find_callee};
 use super::reject;
 use hdl_ir::elab::{Flat, FlatFunc};
@@ -477,6 +480,12 @@ pub(super) fn expr_ok(
             // over the package constant's slot) is rejected by expr_ok's
             // frame check when it lies outside the function frame.
             if name == hdl_ir::internal_names::FUNC_CONST_IDX && args.len() == 3 {
+                return shapes.is_empty() && args.iter().all(|a| expr_ok(flat, a, f, written));
+            }
+            if is_current_time_call(name, args) || is_random_call(name, args) {
+                return shapes.is_empty();
+            }
+            if is_clog2_call(name, args) || is_urandom_range_call(name, args) {
                 return shapes.is_empty() && args.iter().all(|a| expr_ok(flat, a, f, written));
             }
             call_ok(flat, f, name, args, shapes, written)
