@@ -730,3 +730,30 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   are all zero; display.rs hdl_grouped/hdl_grouped_x/hdl_binary/
   hdl_binary_x gain index < 128 guards preventing u128 shift overflow;
   1 fixture compiles bit-identical in both 2-state and 4-state modes).
+- (this session, continued) **PR #614 merged** (docs update for
+  #610-#613). **PR #615 merged** (complex edge operands in 4-state —
+  non-Sig rising/falling operands emit the interpreter's X result;
+  2-state and Prev retain their strict guards). **PR #616 merged**
+  (edge detection on flat memories — the storage guard now rejects only
+  wide storage; 1 fixture compiles bit-identical in both modes).
+  **PR #617 merged** (delayed writes on explicitly sensitive flat
+  memories — 3 fixtures compile in both modes; Sens::All retains its
+  fallback after differential probing). **PR #618 merged** (readmem
+  observer wakeups — runtime reads snapshot sig_prev for explicit
+  sensitivity lists and event waits; 1 fixture compiles in both modes,
+  while edge-history expressions retain their guard). **PR #619 merged**
+  (4-state AOT transcript coverage for all 7 mixed-width bitwise
+  fixtures). **PR #620 merged** (Verilog real function calls — explicit
+  real return/formal/local metadata enables the existing real runtime;
+  display float calls mirror the interpreter's raw-bit formatting; the
+  original fixture plus a new real-local fixture compile in both modes).
+  **PR #621 merged** (constant out-of-bounds delayed memory writes are
+  rejected in 4-state instead of diverging; dynamic in-bounds indices
+  still execute through AOT).
+  Final census: **380/458 designs compile in 2-state mode (83.0%)**, with
+  78 fallbacks. The final 4-state sweep compiles **52 of those 78**
+  bit-identically, leaves **26** unsupported, and finds **no transcript
+  mismatches**. Remaining gaps are widths above 128 bits, dynamic-length
+  strings and real'image, partial-target/cyclic PCA, uplevel writes and
+  dynamic locals, truly multi-driven transport, sensitivity-all waits,
+  and deliberate constant-pow/out-of-bounds storage limits.
