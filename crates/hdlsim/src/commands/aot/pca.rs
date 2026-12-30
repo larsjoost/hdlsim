@@ -172,8 +172,9 @@ fn partial_drive(stmt: &Stmt, sid: SigId) -> bool {
 }
 
 fn exact_expr(flat: &Flat, e: &Expr) -> bool {
+    let four_state = crate::commands::run_options().aot_4state;
     match e {
-        Expr::Lit(value) => value.is_known() && !value.real,
+        Expr::Lit(value) => (four_state || value.is_known()) && !value.real,
         Expr::Real(_)
         | Expr::Hier(_)
         | Expr::Rising(_)
@@ -181,6 +182,14 @@ fn exact_expr(flat: &Flat, e: &Expr) -> bool {
         | Expr::Prev(_)
         | Expr::ToString { .. } => false,
         Expr::Call { name, args, shapes } => {
+            if four_state
+                && (super::expr::is_current_time_call(name, args)
+                    || super::expr::is_random_call(name, args)
+                    || super::expr::is_clog2_call(name, args)
+                    || super::expr::is_urandom_range_call(name, args))
+            {
+                return shapes.is_empty() && args.iter().all(|a| exact_expr(flat, a));
+            }
             let arg_real = |arg: &Expr| super::real::expr_is_real(flat, arg);
             shapes.is_empty()
                 && super::funcall::find_function(flat, name, args, &arg_real).is_some()
@@ -468,11 +477,13 @@ impl Codegen<'_> {
             rhs
         };
         let sid = entry.sid;
-        writeln!(
-            self.out,
-            "        if self.pca_active[{index}] && self.sig[{sid}] != {value} {{"
-        )
-        .expect("write to String is infallible");
+        let condition = if self.aot_4state() {
+            let x_code = self.gen_expr_x_masked(entry.rhs, width);
+            format!("self.pca_active[{index}] && (self.sig[{sid}] != {value} || self.sig_x[{sid}] != ({x_code}))")
+        } else {
+            format!("self.pca_active[{index}] && self.sig[{sid}] != {value}")
+        };
+        writeln!(self.out, "        if {condition} {{").expect("write to String is infallible");
         self.emit_edge_capture(sid, "            ");
         writeln!(
             self.out,
@@ -482,23 +493,21 @@ impl Codegen<'_> {
         self.emit_sig_prev_x_snapshot(sid, "            ");
         writeln!(self.out, "            self.sig[{sid}] = {value};")
             .expect("write to String is infallible");
-        if self.aot_4state() {
-            writeln!(self.out, "            self.sig_x[{sid}] = 0;")
-                .expect("write to String is infallible");
-        }
+        self.emit_sig_x_write(sid, entry.rhs, width, "            ");
         writeln!(self.out, "            changed = true;").expect("write to String is infallible");
         writeln!(self.out, "        }}").expect("write to String is infallible");
     }
 
     /// Blocking write to a procedural-continuous-assign target: the
     /// kernel drops the write while any assign on the target is active.
-    pub(super) fn emit_pca_blocking(&mut self, sid: SigId, rhs: &str, pad: &str) {
+    pub(super) fn emit_pca_blocking(&mut self, sid: SigId, rhs: &str, x_code: &str, pad: &str) {
         writeln!(self.out, "{pad}let pca_rhs = {rhs};").expect("write to String is infallible");
-        writeln!(
-            self.out,
-            "{pad}if !self.pca_on[{sid}] && self.sig[{sid}] != pca_rhs {{"
-        )
-        .expect("write to String is infallible");
+        let condition = if self.aot_4state() {
+            format!("!self.pca_on[{sid}] && (self.sig[{sid}] != pca_rhs || self.sig_x[{sid}] != {x_code})")
+        } else {
+            format!("!self.pca_on[{sid}] && self.sig[{sid}] != pca_rhs")
+        };
+        writeln!(self.out, "{pad}if {condition} {{").expect("write to String is infallible");
         let inner = format!("{pad}    ");
         self.emit_edge_capture(sid, &inner);
         writeln!(self.out, "{inner}self.sig_prev[{sid}] = self.sig[{sid}];")
@@ -507,7 +516,7 @@ impl Codegen<'_> {
         writeln!(self.out, "{inner}self.sig[{sid}] = pca_rhs;")
             .expect("write to String is infallible");
         if self.aot_4state() {
-            writeln!(self.out, "{inner}self.sig_x[{sid}] = 0;")
+            writeln!(self.out, "{inner}self.sig_x[{sid}] = {x_code};")
                 .expect("write to String is infallible");
         }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
