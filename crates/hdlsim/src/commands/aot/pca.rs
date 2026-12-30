@@ -225,12 +225,14 @@ fn check_independent(flat: &Flat, sid: SigId, rhs: &Expr) -> Result<(), String> 
     rhs.collect_sigs(&mut inputs);
     inputs.sort_unstable();
     inputs.dedup();
-    let externally_driven = inputs.iter().any(|input| {
-        flat.assigns
-            .iter()
-            .any(|assign| drives(&assign.lhs, *input))
-            || pca.entries.iter().any(|entry| entry.sid == *input)
-    });
+    let four_state = crate::commands::run_options().aot_4state;
+    let externally_driven = !four_state
+        && inputs.iter().any(|input| {
+            flat.assigns
+                .iter()
+                .any(|assign| drives(&assign.lhs, *input))
+                || pca.entries.iter().any(|entry| entry.sid == *input)
+        });
     if externally_driven {
         return Err("procedural continuous assignment dependency".into());
     }
