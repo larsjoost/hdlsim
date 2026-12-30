@@ -38,23 +38,28 @@ pub(super) fn check_eq(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
 }
 
 fn check_rel(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
-    let Expr::Lit(choice) = r else {
-        return Err("matching relational runtime choice".into());
+    let four_state = crate::commands::run_options().aot_4state;
+    let right_width = match r {
+        Expr::Lit(choice) => {
+            if choice.real || matches!(l, Expr::Lit(v) if v.real) {
+                return Err("matching relational on real literals".into());
+            }
+            if !four_state && !known_bits(choice) {
+                return Err("matching relational metavalue choice".into());
+            }
+            choice.width()
+        }
+        _ if four_state => super::expr::expr_width(flat, r).max(1),
+        _ => return Err("matching relational runtime choice".into()),
     };
-    if choice.real || matches!(l, Expr::Lit(v) if v.real) {
-        return Err("matching relational on real literals".into());
-    }
-    if !known_bits(choice) {
-        return Err("matching relational metavalue choice".into());
-    }
     let width = super::expr::expr_width(flat, l)
         .max(1)
-        .max(choice.width())
+        .max(right_width)
         .max(1);
     if width > 128 {
         return Err("wide matching relational".into());
     }
-    if contains_meta(flat, l) {
+    if !four_state && contains_meta(flat, l) {
         return Err("matching relational metavalue operand".into());
     }
     Ok(())
