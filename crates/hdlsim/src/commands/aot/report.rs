@@ -26,6 +26,18 @@ pub(super) fn message_supported(flat: &Flat, e: &Expr) -> bool {
         Expr::ToString { e: inner, .. } => operand_supported(flat, inner),
         Expr::Concat(parts) => parts.iter().all(|p| message_supported(flat, p)),
         Expr::Signed(inner) => message_supported(flat, inner),
+        // Dynamic string slice: msg(i to j) with runtime bounds. The
+        // result width is dynamic, consumed as a runtime String via
+        // hdl_sel_string.
+        Expr::Sel { e: base, msb, lsb } => {
+            let base_width = super::expr::expr_width(flat, base);
+            base_width > 0
+                && base_width <= 128
+                && base_width % 8 == 0
+                && super::check::check_expr(flat, base).is_ok()
+                && super::check::check_expr(flat, msb).is_ok()
+                && super::check::check_expr(flat, lsb).is_ok()
+        }
         _ => false,
     }
 }
@@ -89,6 +101,17 @@ impl Codegen<'_> {
                 format!("format!(\"{placeholders}\", {})", codes.join(", "))
             }
             Expr::Signed(inner) => self.report_message_code(inner),
+            Expr::Sel { e: base, msb, lsb } => {
+                let value = self.gen_expr(base);
+                let msb_code = self.gen_expr(msb);
+                let lsb_code = self.gen_expr(lsb);
+                let width = self.expr_width(base);
+                self.uses_string.set(true);
+                self.uses_sel_string.set(true);
+                format!(
+                    "self.hdl_sel_string(({value}) as u128, ({msb_code}) as u128, ({lsb_code}) as u128, {width})"
+                )
+            }
             _ => {
                 let width = self.expr_width(msg_expr);
                 let value = self.gen_expr(msg_expr);

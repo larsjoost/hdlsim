@@ -123,6 +123,9 @@ pub struct Codegen<'a> {
     /// Set when display formatting needs grouped, binary, or character helpers.
     pub uses_display_helpers: std::cell::Cell<bool>,
     pub uses_string: std::cell::Cell<bool>,
+    /// Set when a report message uses a dynamic string slice — the
+    /// generated binary then carries the hdl_sel_string helper.
+    pub uses_sel_string: std::cell::Cell<bool>,
     /// Set when a report message uses 'image — the generated binary
     /// then carries the hdl_image runtime formatting helper.
     pub uses_image: std::cell::Cell<bool>,

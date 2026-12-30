@@ -64,6 +64,7 @@ pub(super) fn build<'a>(
         uses_divrem: std::cell::Cell::new(false),
         uses_display_helpers: std::cell::Cell::new(false),
         uses_string: std::cell::Cell::new(false),
+        uses_sel_string: std::cell::Cell::new(false),
         uses_image: std::cell::Cell::new(false),
         uses_dynamic_sel: std::cell::Cell::new(false),
         uses_dynamic_sel_write: std::cell::Cell::new(false),
