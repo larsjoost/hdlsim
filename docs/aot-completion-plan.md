@@ -614,3 +614,29 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   (variable slice report). Remaining Class B gaps (mixed-width bitwise
   ×7, zero replicate count ×4, matching metavalue ×5, signed shift
   amount ×2) need 4-state X-semantics work.
+- (this session, continued) **PR #581 merged** (file:line prefix in
+  report/assert messages, interpreter-matching assert formatting and
+  hdl_time, variable slice report messages, flatten Spanned fix for
+  Break/Continue). **PR #582 merged** (builtin syscalls — $random,
+  $time, $clog2, $urandom_range — now work inside function bodies;
+  RNG state changed to Cell<u64> so helpers take &self, matching the
+  fn_depth call_guard pattern; funcall expr_ok accepts the four
+  builtins that gen_builtin_call already emits). **PR #583 merged**
+  (Goal B Step 4b: 4-state X-aware display — hdl_grouped_x/hdl_binary_x
+  helpers render 'x' from the sidecar X mask; mixed-width bitwise guard
+  lifted for 4-state mode with operand_x X-extension, sel_x part-select
+  X masks, binop_x extracted arms; all 7 bitwise_widths fixtures compile
+  bit-identical under --aot-4state). **PR #584 merged** (Goal B Step 4c:
+  zero replicate count in 4-state mode — replicate_x returns {ty}::MAX
+  for zero count, replicates inner X mask for non-zero; fixes
+  replicate_zero_count, replicate_overflow_count, signed_zero_count).
+  **PR #585 merged** (Goal B Step 4d: stream short top chunk in 4-state
+  mode — hdl_stream uses div_ceil, new hdl_stream_x helper sets missing
+  bits to 1 before chunk reversal; fixes aot_stream_short). Census
+  (2-state default): 345/459 (75.2%). In --aot-4state mode, 11
+  additional designs compile bit-identical: 7 mixed-width bitwise + 3
+  zero replicate + 1 stream short. Known 4-state gap: comparison
+  operators (===, !==, ==?, !=?) are not yet X-aware — they compare
+  only the 2-state value, not the X mask. Remaining 2-state gaps:
+  2 inexact replicate count (needs const folder mixed-width support),
+  plus deliberate limits and intentional _fallback canaries.
