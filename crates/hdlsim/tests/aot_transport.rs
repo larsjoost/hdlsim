@@ -313,3 +313,45 @@ fn unsupported_delayed_assignments_use_interpreter_fallback() {
         );
     }
 }
+
+#[test]
+fn delayed_mem_dynamic_index_matches_interpreter_through_aot_4state() {
+    let file = "mem_dynamic_fallback.vhd";
+    let top = "aot_delayed_mem_dynamic_fallback";
+    let expected = "PASS delayed mem dynamic fallback";
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_transport")
+        .join(file);
+    let run = |aot: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+        command.arg("--no-cache").arg("run");
+        if aot {
+            command.arg("--aot-4state");
+        } else {
+            command.arg("--no-aot");
+        }
+        command
+            .args(["--top", top, "--max-wall", "30s"])
+            .arg(&fixture)
+            .output()
+            .expect("hdlsim runs")
+    };
+    let interpreted = run(false);
+    let compiled = run(true);
+    let (interpreted_out, _) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains(expected),
+        "interpreter fixture failed\n{interpreted_out}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains(expected)
+            && !compiled_out.contains("FAIL"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "delayed mem dynamic must execute through AOT in 4-state mode\n{compiled_err}"
+    );
+}
