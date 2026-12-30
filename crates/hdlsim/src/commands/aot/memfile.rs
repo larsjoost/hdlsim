@@ -9,10 +9,36 @@ pub(super) fn literal_filename(args: &[Expr]) -> bool {
     matches!(args.first(), Some(Expr::Lit(v)) if !v.real && v.is_known())
 }
 
+/// When the writemem target is a signal but not a read-write memory, the
+/// interpreter's `write_mem_file` iterates an empty word list and creates
+/// an empty file. Returns the filename and signal id for that case.
+pub(super) fn non_memory_target(flat: &Flat, args: &[Expr]) -> Option<(String, SigId)> {
+    let Expr::Lit(value) = args.first()? else {
+        return None;
+    };
+    if value.real || !value.is_known() {
+        return None;
+    }
+    let Expr::Sig(sid) = args.get(1)? else {
+        return None;
+    };
+    if super::const_mem::is_rw_mem(flat, *sid) {
+        return None;
+    }
+    let sig = flat.signals.get(*sid as usize)?;
+    if sig.mem.is_some() {
+        return None;
+    }
+    Some((super::fmt::string_of(value), *sid))
+}
+
 pub(super) fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     match name {
         "writememh" | "writememb" => {
             if !literal_filename(args) {
+                return Ok(());
+            }
+            if non_memory_target(flat, args).is_some() {
                 return Ok(());
             }
             WriteSpec::new(flat, args, name == "writememb").map(|_| ())
@@ -85,6 +111,26 @@ impl Codegen<'_> {
                 "{pad}// writemem with dynamic filename ignored (matches interpreter)"
             )
             .expect("write to String is infallible");
+            return;
+        }
+        if let Some((fname, _sid)) = non_memory_target(self.flat, args) {
+            let fname_const = format!("{:?}", fname);
+            let scope = if self.current_scope.is_empty() {
+                String::new()
+            } else {
+                format!(" (at {})", self.current_scope)
+            };
+            writeln!(
+                self.out,
+                "{pad}if let Err(mem_error) = std::fs::write({fname_const}, \"\") {{"
+            )
+            .expect("write to String is infallible");
+            let message = format!(
+                "print!(\"[error] cannot write memory file '{{}}': {{}}{{}}\", {}, mem_error, {:?});",
+                fname_const, scope
+            );
+            writeln!(self.out, "{pad}    {message}").expect("write to String is infallible");
+            writeln!(self.out, "{pad}}}").expect("write to String is infallible");
             return;
         }
         let spec = WriteSpec::new(self.flat, args, binary)

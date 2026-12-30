@@ -376,13 +376,6 @@ const FALLBACK_CASES: &[FallbackCase] = &[
         None,
     ),
     (
-        "target_fallback.v",
-        "aot_memfile_target_fallback",
-        "PASS memfile target fallback",
-        "memory file task memory",
-        None,
-    ),
-    (
         "range_unknown_fallback.v",
         "aot_memfile_range_unknown_fallback",
         "PASS memfile range unknown fallback",
@@ -764,6 +757,22 @@ fn dynamic_filename_match_interpreter_through_aot() {
     let file = "name_fallback.v";
     let top = "aot_memfile_name_fallback";
     let pass = "PASS memfile name fallback";
+    let interpreted = run_fixture(file, top, false);
+    let compiled = run_fixture(file, top, true);
+    assert_success(&interpreted, pass);
+    assert_success(&compiled, pass);
+    assert_eq!(
+        transcript(&interpreted.output),
+        transcript(&compiled.output)
+    );
+    assert_aot(&compiled);
+}
+
+#[test]
+fn non_memory_target_match_interpreter_through_aot() {
+    let file = "target_fallback.v";
+    let top = "aot_memfile_target_fallback";
+    let pass = "PASS memfile target fallback";
     let interpreted = run_fixture(file, top, false);
     let compiled = run_fixture(file, top, true);
     assert_success(&interpreted, pass);
