@@ -18,6 +18,9 @@ pub(super) fn check_readmem(flat: &Flat, name: &str, args: &[Expr]) -> Result<()
     if !super::memfile::literal_filename(args) {
         return Ok(());
     }
+    if super::memfile::non_memory_target(flat, args).is_some() {
+        return Ok(());
+    }
     ReadSpec::new(flat, args, name == "readmemb").map(|_| ())
 }
 
@@ -131,6 +134,14 @@ impl Codegen<'_> {
             writeln!(
                 self.out,
                 "{pad}// readmem with dynamic filename ignored (matches interpreter)"
+            )
+            .expect("write to String is infallible");
+            return;
+        }
+        if super::memfile::non_memory_target(self.flat, args).is_some() {
+            writeln!(
+                self.out,
+                "{pad}// readmem on non-memory target ignored (matches interpreter)"
             )
             .expect("write to String is infallible");
             return;
