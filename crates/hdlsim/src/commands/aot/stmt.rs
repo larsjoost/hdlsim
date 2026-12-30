@@ -81,7 +81,12 @@ impl Codegen<'_> {
                 if !nba && self.force_sigs.contains(sid) {
                     self.emit_forced_blocking(*sid, &masked_rhs, pad);
                 } else if !nba && self.pca.has_target(*sid) {
-                    self.emit_pca_blocking(*sid, &masked_rhs, pad);
+                    let x_code = if self.aot_4state() {
+                        self.gen_expr_x_masked(rhs, width)
+                    } else {
+                        "0".to_string()
+                    };
+                    self.emit_pca_blocking(*sid, &masked_rhs, &x_code, pad);
                 } else if nba {
                     writeln!(self.out, "{pad}self.sig_nba[{sid}] = Some({masked_rhs});")
                         .expect("write to String is infallible");

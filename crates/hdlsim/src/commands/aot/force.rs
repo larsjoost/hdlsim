@@ -24,6 +24,9 @@ pub(super) fn collect_targets(flat: &Flat) -> Vec<SigId> {
 }
 
 pub(super) fn check_flat(flat: &Flat) -> Result<(), String> {
+    if crate::commands::run_options().aot_4state {
+        return Ok(());
+    }
     let targets = collect_targets(flat);
     for proc in &flat.procs {
         let mut result = Ok(());
