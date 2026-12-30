@@ -362,6 +362,26 @@ impl Codegen<'_> {
         }
     }
 
+    /// Matching relational (<?, <=?, >?, >=?) dispatch. In 4-state mode
+    /// the interpreter's compare_ord_m propagates X identically to regular
+    /// relational, so route through gen_compare_x. Otherwise use the
+    /// literal-choice matching path.
+    fn gen_matching_rel_x(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        if self.aot_4state() {
+            let regular = match op {
+                BinOp::LtM => BinOp::Lt,
+                BinOp::LeM => BinOp::Le,
+                BinOp::GtM => BinOp::Gt,
+                BinOp::GeM => BinOp::Ge,
+                _ => unreachable!(),
+            };
+            let lhs = self.gen_expr(l);
+            let rhs = self.gen_expr(r);
+            return self.gen_compare_x(regular, l, r, &lhs, &rhs);
+        }
+        self.gen_matching_rel(op, l, r)
+    }
+
     fn gen_bin(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
         if let Some(code) = self.try_gen_bin_real_compare(op, l, r) {
             return code;
@@ -370,7 +390,7 @@ impl Codegen<'_> {
             return self.gen_matching_eq(op, l, r);
         }
         if matches!(op, BinOp::LtM | BinOp::LeM | BinOp::GtM | BinOp::GeM) {
-            return self.gen_matching_rel(op, l, r);
+            return self.gen_matching_rel_x(op, l, r);
         }
         if matches!(op, BinOp::LogAnd | BinOp::LogOr) {
             return self.gen_bin_compare(op, l, r);

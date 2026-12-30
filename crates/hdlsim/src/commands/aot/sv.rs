@@ -301,7 +301,16 @@ impl Codegen<'_> {
         }
         if matches!(
             op,
-            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+            BinOp::Eq
+                | BinOp::Ne
+                | BinOp::Lt
+                | BinOp::Le
+                | BinOp::Gt
+                | BinOp::Ge
+                | BinOp::LtM
+                | BinOp::LeM
+                | BinOp::GtM
+                | BinOp::GeM
         ) {
             let xa = self.fragment_x(l)?;
             let xb = self.fragment_x(r)?;
