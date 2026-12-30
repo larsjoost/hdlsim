@@ -229,7 +229,7 @@ pub(super) fn check_display(flat: &Flat, args: &[Expr]) -> Result<(), String> {
 
 impl Codegen<'_> {
     pub(super) fn emit_string_helper(&mut self) {
-        if !self.uses_string.get() {
+        if !self.uses_string.get() && !self.uses_sel_string.get() {
             return;
         }
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
@@ -263,6 +263,59 @@ impl Codegen<'_> {
         )
         .expect("write to String is infallible");
         writeln!(self.out, "    }}").expect("write to String is infallible");
+        if self.uses_sel_string.get() {
+            self.emit_sel_string_helper();
+        }
         writeln!(self.out, "}}").expect("write to String is infallible");
+    }
+
+    /// Emit the hdl_sel_string helper (dynamic string slice for report
+    /// messages). Called from emit_string_helper inside the impl block.
+    fn emit_sel_string_helper(&mut self) {
+        writeln!(self.out).expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "    /// Dynamic string slice: extract bits [lsb..=msb] from"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "    /// `inner` (clamped to `inner_width`) and render as a String."
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "    fn hdl_sel_string(&self, inner: u128, msb: u128, lsb: u128, inner_width: usize) -> String {{"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        let max_idx = inner_width.saturating_sub(1);"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        let m = (msb.min(max_idx as u128)) as u32;"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        let l = (lsb.min(m as u128)) as u32;")
+            .expect("write to String is infallible");
+        writeln!(self.out, "        let len = (m - l + 1) as usize;")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        let shifted = inner.checked_shr(l).unwrap_or(0);"
+        )
+        .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        let mask = if len >= 128 {{ u128::MAX }} else {{ (1u128 << len) - 1 }};"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "        let value = shifted & mask;")
+            .expect("write to String is infallible");
+        writeln!(self.out, "        self.hdl_string(value, len)")
+            .expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
     }
 }

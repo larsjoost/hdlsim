@@ -62,6 +62,7 @@ pub fn generate(flat: &Flat, top_name: &str, db: &SourceDb) -> Result<String, St
         has_wait_until,
         has_delayed,
         wait_iff,
+        db,
     );
     cg.gen(top_name);
     cg.monitors.finish()?;
@@ -101,6 +102,14 @@ pub struct Codegen<'a> {
     pub pca: super::pca::Pca<'a>,
     pub monitors: super::monitor::Monitors<'a>,
     pub current_scope: String,
+    /// Source database for resolving statement spans to `file:line: `
+    /// prefixes in generated message output (matches the interpreter's
+    /// transcript format).
+    pub db: &'a hdl_syntax::source::SourceDb,
+    /// Resolved `file:line: ` prefix for the statement currently being
+    /// emitted (empty when the statement has no span). Set by
+    /// `emit_stmt` on `Stmt::Spanned`, prepended to message output.
+    pub current_loc: String,
     /// Stack of (outer_label, body_label) for nested For loops.
     /// Used to emit correct break/continue targets.
     pub loop_labels: Vec<(String, String)>,
@@ -114,6 +123,9 @@ pub struct Codegen<'a> {
     /// Set when display formatting needs grouped, binary, or character helpers.
     pub uses_display_helpers: std::cell::Cell<bool>,
     pub uses_string: std::cell::Cell<bool>,
+    /// Set when a report message uses a dynamic string slice — the
+    /// generated binary then carries the hdl_sel_string helper.
+    pub uses_sel_string: std::cell::Cell<bool>,
     /// Set when a report message uses 'image — the generated binary
     /// then carries the hdl_image runtime formatting helper.
     pub uses_image: std::cell::Cell<bool>,

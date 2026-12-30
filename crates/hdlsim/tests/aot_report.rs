@@ -130,7 +130,7 @@ fn dynamic_assert_message_executes_through_aot() {
     );
     assert!(
         compiled.status.success()
-            && compiled_err.contains("assertion failed: dynamic")
+            && compiled_out.contains("[note] dynamic")
             && compiled_out.contains("PASS assert dynamic"),
         "AOT fixture failed\n{compiled_out}{compiled_err}"
     );
@@ -152,7 +152,7 @@ fn resized_literal_assert_message_executes_through_aot() {
     );
     assert!(
         compiled.status.success()
-            && compiled_err.contains("assertion failed: literal")
+            && compiled_out.contains("[note] literal")
             && compiled_out.contains("PASS assert literal resize"),
         "AOT fixture failed\n{compiled_out}{compiled_err}"
     );
@@ -177,7 +177,7 @@ fn dynamic_concat_assert_message_executes_through_aot() {
     );
     assert!(
         compiled.status.success()
-            && compiled_err.contains("assertion failed: dynamic!")
+            && compiled_out.contains("[note] dynamic!")
             && compiled_out.contains(expected),
         "AOT fixture failed\n{compiled_out}{compiled_err}"
     );
@@ -219,7 +219,7 @@ fn dynamic_slice_assert_message_executes_through_aot() {
     );
     assert!(
         compiled.status.success()
-            && compiled_err.contains("assertion failed: yna")
+            && compiled_out.contains("[note] yna")
             && compiled_out.contains("PASS assert dynamic slice"),
         "AOT fixture failed\n{compiled_out}{compiled_err}"
     );
@@ -230,7 +230,7 @@ fn dynamic_slice_assert_message_executes_through_aot() {
 }
 
 #[test]
-fn variable_slice_message_uses_interpreter_fallback() {
+fn variable_slice_message_executes_through_aot() {
     let interpreted = run_fixture("report_variable_slice.vhd", "report_variable_slice", false);
     let compiled = run_fixture("report_variable_slice.vhd", "report_variable_slice", true);
     let (interpreted_out, interpreted_err) = text(&interpreted);
@@ -242,10 +242,9 @@ fn variable_slice_message_uses_interpreter_fallback() {
     assert!(
         compiled.status.success()
             && compiled_out.contains("yna")
-            && compiled_err.contains("dynamic report message")
-            && compiled_err.contains("falling back to interpreter")
-            && !compiled_err.contains("AOT run"),
-        "variable-width slice must fall back\n{compiled_out}{compiled_err}"
+            && compiled_err.contains("AOT run")
+            && !compiled_err.contains("falling back to interpreter"),
+        "variable-width slice must execute through AOT\n{compiled_out}{compiled_err}"
     );
 }
 
@@ -267,7 +266,7 @@ fn long_literal_messages_execute_through_aot() {
     assert!(
         compiled.status.success()
             && compiled_out.contains(REPORT)
-            && compiled_err.contains(ASSERT)
+            && compiled_out.contains(ASSERT)
             && compiled_err.contains("AOT run")
             && !compiled_err.contains("falling back to interpreter"),
         "long literals must execute through AOT\n{compiled_out}{compiled_err}"

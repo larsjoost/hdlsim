@@ -333,7 +333,9 @@ impl Codegen<'_> {
             return;
         }
         match s {
-            Stmt::Spanned { inner, .. } => self.flatten_into(inner, segments, current, repeat_idx),
+            Stmt::Spanned { inner, .. } => {
+                self.flatten_spanned(s, inner, segments, current, repeat_idx)
+            }
             Stmt::Null => {}
             Stmt::Block(ss) => {
                 for s in ss {
@@ -358,6 +360,41 @@ impl Codegen<'_> {
                 self.flatten_repeat(count, body, segments, current, repeat_idx);
             }
             other => current.push(other.clone()),
+        }
+    }
+
+    /// Handle a Spanned statement during flattening. Structural statements
+    /// (Null, Block, Delay, Wait, WaitUntil, Repeat, Break, Continue) and
+    /// control flow with suspension (If/Case/For) are unwrapped so
+    /// flattening processes them correctly. Leaf statements keep their
+    /// Spanned wrapper so emit_stmt can resolve the file:line prefix.
+    fn flatten_spanned(
+        &self,
+        s: &Stmt,
+        inner: &Stmt,
+        segments: &mut Vec<Segment>,
+        current: &mut Vec<Stmt>,
+        repeat_idx: &mut usize,
+    ) {
+        let is_structural = matches!(
+            inner,
+            Stmt::Null
+                | Stmt::Block(_)
+                | Stmt::Delay { .. }
+                | Stmt::Wait { .. }
+                | Stmt::WaitUntil { .. }
+                | Stmt::Repeat { .. }
+                | Stmt::Break { .. }
+                | Stmt::Continue { .. }
+        );
+        let is_active_control = matches!(
+            inner,
+            Stmt::If { .. } | Stmt::Case { .. } | Stmt::For { .. }
+        ) && (has_suspension(inner) || has_loop_control(inner));
+        if is_structural || is_active_control {
+            self.flatten_into(inner, segments, current, repeat_idx);
+        } else {
+            current.push(s.clone());
         }
     }
 
