@@ -376,13 +376,6 @@ const FALLBACK_CASES: &[FallbackCase] = &[
         None,
     ),
     (
-        "name_fallback.v",
-        "aot_memfile_name_fallback",
-        "PASS memfile name fallback",
-        "memory file task filename",
-        None,
-    ),
-    (
         "target_fallback.v",
         "aot_memfile_target_fallback",
         "PASS memfile target fallback",
@@ -764,4 +757,20 @@ fn readmem_cache_tracks_input_contents() {
         third_err.contains("AOT cache hit"),
         "unchanged input must reuse the binary\n{third_err}"
     );
+}
+
+#[test]
+fn dynamic_filename_match_interpreter_through_aot() {
+    let file = "name_fallback.v";
+    let top = "aot_memfile_name_fallback";
+    let pass = "PASS memfile name fallback";
+    let interpreted = run_fixture(file, top, false);
+    let compiled = run_fixture(file, top, true);
+    assert_success(&interpreted, pass);
+    assert_success(&compiled, pass);
+    assert_eq!(
+        transcript(&interpreted.output),
+        transcript(&compiled.output)
+    );
+    assert_aot(&compiled);
 }

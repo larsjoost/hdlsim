@@ -5,9 +5,18 @@ use hdl_ir::elab::Flat;
 use hdl_ir::{Expr, SigId};
 use std::fmt::Write as _;
 
+pub(super) fn literal_filename(args: &[Expr]) -> bool {
+    matches!(args.first(), Some(Expr::Lit(v)) if !v.real && v.is_known())
+}
+
 pub(super) fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     match name {
-        "writememh" | "writememb" => WriteSpec::new(flat, args, name == "writememb").map(|_| ()),
+        "writememh" | "writememb" => {
+            if !literal_filename(args) {
+                return Ok(());
+            }
+            WriteSpec::new(flat, args, name == "writememb").map(|_| ())
+        }
         _ => Err(format!("syscall '{name}'")),
     }
 }
@@ -70,6 +79,14 @@ fn known_range_args(args: &[Expr]) -> bool {
 
 impl Codegen<'_> {
     pub(super) fn emit_writemem(&mut self, args: &[Expr], binary: bool, pad: &str) {
+        if !literal_filename(args) {
+            writeln!(
+                self.out,
+                "{pad}// writemem with dynamic filename ignored (matches interpreter)"
+            )
+            .expect("write to String is infallible");
+            return;
+        }
         let spec = WriteSpec::new(self.flat, args, binary)
             .expect("writemem arguments validated by check_caps");
         self.uses_display_helpers.set(true);

@@ -15,6 +15,9 @@ use hdl_ir::{Expr, SigId};
 use std::fmt::Write as _;
 
 pub(super) fn check_readmem(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
+    if !super::memfile::literal_filename(args) {
+        return Ok(());
+    }
     ReadSpec::new(flat, args, name == "readmemb").map(|_| ())
 }
 
@@ -124,6 +127,14 @@ impl<'a> ReadSpec<'a> {
 
 impl Codegen<'_> {
     pub(super) fn emit_readmem(&mut self, args: &[Expr], binary: bool, pad: &str) {
+        if !super::memfile::literal_filename(args) {
+            writeln!(
+                self.out,
+                "{pad}// readmem with dynamic filename ignored (matches interpreter)"
+            )
+            .expect("write to String is infallible");
+            return;
+        }
         let spec = ReadSpec::new(self.flat, args, binary)
             .expect("readmem arguments validated by check_caps");
         self.uses_readmem_helper.set(true);
