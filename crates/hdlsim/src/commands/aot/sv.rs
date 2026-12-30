@@ -299,7 +299,10 @@ impl Codegen<'_> {
         ) {
             return Some(format!("0{}", self.ty));
         }
-        if matches!(op, BinOp::Eq | BinOp::Ne) {
+        if matches!(
+            op,
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+        ) {
             let xa = self.fragment_x(l)?;
             let xb = self.fragment_x(r)?;
             let ty = self.ty;
@@ -354,22 +357,30 @@ impl Codegen<'_> {
         }
     }
 
-    /// X-aware propagating equality (== / !=) for 4-state mode. When
-    /// either operand has any X bit the result is X (val=0); otherwise
-    /// the 2-state comparison. Falls back to 2-state when either operand
-    /// lacks a fragment X mask.
-    pub(super) fn gen_eq_x(&self, op: BinOp, l: &Expr, r: &Expr, lhs: &str, rhs: &str) -> String {
+    /// X-aware propagating comparison (==, !=, <, <=, >, >=) for 4-state
+    /// mode. When either operand has any X bit the result is X (val=0);
+    /// otherwise the 2-state comparison. Falls back to 2-state when either
+    /// operand lacks a fragment X mask.
+    pub(super) fn gen_compare_x(
+        &self,
+        op: BinOp,
+        l: &Expr,
+        r: &Expr,
+        lhs: &str,
+        rhs: &str,
+    ) -> String {
         let ty = self.ty;
-        let (Some(xl), Some(xr)) = (self.fragment_x(l), self.fragment_x(r)) else {
-            return match op {
-                BinOp::Eq => format!("{ty}::from({lhs} == {rhs})"),
-                _ => format!("{ty}::from({lhs} != {rhs})"),
-            };
+        let cmp = match op {
+            BinOp::Eq => format!("{lhs} == {rhs}"),
+            BinOp::Ne => format!("{lhs} != {rhs}"),
+            BinOp::Lt => format!("{lhs} < {rhs}"),
+            BinOp::Le => format!("{lhs} <= {rhs}"),
+            BinOp::Gt => format!("{lhs} > {rhs}"),
+            BinOp::Ge => format!("{lhs} >= {rhs}"),
+            _ => unreachable!("not a propagating comparison: {op:?}"),
         };
-        let cmp = if op == BinOp::Eq {
-            format!("{lhs} == {rhs}")
-        } else {
-            format!("{lhs} != {rhs}")
+        let (Some(xl), Some(xr)) = (self.fragment_x(l), self.fragment_x(r)) else {
+            return format!("{ty}::from({cmp})");
         };
         format!("{ty}::from(((({xl}) | ({xr})) == 0) && ({cmp}))")
     }

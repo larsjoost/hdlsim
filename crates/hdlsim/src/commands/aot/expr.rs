@@ -562,7 +562,11 @@ impl Codegen<'_> {
             BinOp::EqStrict | BinOp::NeStrict if self.aot_4state() => {
                 self.gen_strict_compare_x(op, l, r, &lhs, &rhs)
             }
-            BinOp::Eq | BinOp::Ne if self.aot_4state() => self.gen_eq_x(op, l, r, &lhs, &rhs),
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+                if self.aot_4state() =>
+            {
+                self.gen_compare_x(op, l, r, &lhs, &rhs)
+            }
             BinOp::Eq | BinOp::EqStrict => format!("{ty}::from({lhs} == {rhs})"),
             BinOp::Ne | BinOp::NeStrict => format!("{ty}::from({lhs} != {rhs})"),
             BinOp::Lt => format!("{ty}::from({lhs} < {rhs})"),
