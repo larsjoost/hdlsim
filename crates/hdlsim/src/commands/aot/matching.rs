@@ -14,17 +14,21 @@ pub(super) fn check_eq(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
             Ok(())
         };
     }
-    let Expr::Lit(choice) = r else {
-        return Err("matching equality runtime choice".into());
+    let right_width = match r {
+        Expr::Lit(choice) => {
+            if choice.real {
+                return Err("matching equality on a real choice".into());
+            }
+            if !four_state && !supported_choice(choice) {
+                return Err("matching equality metavalue choice".into());
+            }
+            choice.width()
+        }
+        _ if four_state => super::expr::expr_width(flat, r).max(1),
+        _ => return Err("matching equality runtime choice".into()),
     };
-    if choice.real {
-        return Err("matching equality on a real choice".into());
-    }
-    if !four_state && !supported_choice(choice) {
-        return Err("matching equality metavalue choice".into());
-    }
     let left_width = super::expr::expr_width(flat, l).max(1);
-    if left_width.max(choice.width()) > 128 {
+    if left_width.max(right_width) > 128 {
         return Err("wide matching equality".into());
     }
     if !four_state && contains_meta(flat, l) {
@@ -158,6 +162,9 @@ impl Codegen<'_> {
             return format!("{}{ty}", u128::from(result));
         }
         let Expr::Lit(choice) = r else {
+            if self.aot_4state() {
+                return self.gen_matching_eq_runtime(op, l, r);
+            }
             unreachable!("matching equality choice rejected by check_caps")
         };
         let width = self.expr_width(l).max(1).max(choice.width()).max(1);
@@ -177,6 +184,32 @@ impl Codegen<'_> {
         let masked = format!("(({xor}) & {care}{ty} & !({x_left}))");
         let cmp = if op == BinOp::NeM { "!=" } else { "==" };
         format!("{ty}::from(({masked}) {cmp} 0{ty})")
+    }
+
+    /// Two-sided matching equality for runtime choices (both operands are
+    /// signals/expressions). Each bit matches when either X mask is set
+    /// (wildcard) or the value bits are equal. 4-state mode only.
+    fn gen_matching_eq_runtime(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        let ty = self.ty;
+        let width = self.expr_width(l).max(1).max(self.expr_width(r).max(1));
+        let mask = if width >= 128 {
+            format!("{ty}::MAX")
+        } else if ty == "u64" {
+            format!("{}u64", (1u128 << width) - 1)
+        } else {
+            format!("{}u128", (1u128 << width) - 1)
+        };
+        let l_signed = self.expr_signed(l);
+        let r_signed = self.expr_signed(r);
+        let vl = self.gen_resize(l, width, l_signed);
+        let vr = self.gen_resize(r, width, r_signed);
+        let xl = self.operand_x(l, width).unwrap_or_else(|| format!("0{ty}"));
+        let xr = self.operand_x(r, width).unwrap_or_else(|| format!("0{ty}"));
+        let xor = format!("(({vl}) ^ ({vr}))");
+        let wild = format!("((({xl}) | ({xr})) | !({xor}))");
+        let masked = format!("(({wild}) & {mask})");
+        let cmp = if op == BinOp::NeM { "!=" } else { "==" };
+        format!("{ty}::from(({masked}) {cmp} {mask})")
     }
 
     pub(super) fn gen_matching_rel(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
