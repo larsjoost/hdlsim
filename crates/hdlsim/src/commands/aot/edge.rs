@@ -186,6 +186,9 @@ fn collect_edges(edges: &[hdl_ir::Edge], out: &mut BTreeSet<SigId>) {
 
 pub(super) fn check_operand(flat: &Flat, e: &Expr) -> Result<(), String> {
     let Expr::Sig(sid) = e else {
+        if crate::commands::run_options().aot_4state {
+            return super::check::check_expr(flat, e);
+        }
         return Err("edge expression on complex operand".into());
     };
     let signal = flat
@@ -385,7 +388,7 @@ impl Codegen<'_> {
 
     pub(super) fn gen_edge(&self, e: &Expr, rising: bool) -> String {
         let Expr::Sig(sid) = e else {
-            unreachable!("edge operand rejected by check_caps")
+            return format!("0{}", self.ty);
         };
         let (prev, cur) = if rising { (0, 1) } else { (1, 0) };
         // Interpreter semantics (hdl-sim signal.rs eval_edge): an edge
