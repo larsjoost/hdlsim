@@ -12,8 +12,24 @@ use hdl_ir::Expr;
 /// folds to zero (the interpreter yields X, which the AOT subset cannot
 /// represent) keeps the explicit interpreter fallback instead of emitting a
 /// wrong value.
+/// Effective replicate count: the 2-state const_eval result, or in
+/// 4-state mode the X-aware evaluation — a constant expression whose
+/// value has X bits yields count 0 (the interpreter's to_u64() returns
+/// None and unwrap_or(0) applies); a known value yields that value.
+pub(super) fn effective_count(count: &Expr) -> Option<u128> {
+    if let Some(n) = super::expr::const_eval(count) {
+        return Some(n);
+    }
+    if crate::commands::run_options().aot_4state {
+        if let Some((val, x_mask)) = super::const_x::const_eval_x(count) {
+            return Some(if x_mask == 0 { val } else { 0 });
+        }
+    }
+    None
+}
+
 pub(super) fn check_replicate_count(flat: &Flat, count: &Expr, inner: &Expr) -> Result<(), String> {
-    let Some(n) = super::expr::const_eval(count) else {
+    let Some(n) = effective_count(count) else {
         return Err("inexact replicate count".into());
     };
     let four_state = crate::commands::run_options().aot_4state;
@@ -278,7 +294,7 @@ impl Codegen<'_> {
         let ty = self.ty;
         let inner = self.gen_expr(e);
         let w = self.expr_width(e);
-        match self.const_eval(count) {
+        match effective_count(count) {
             Some(n) if n > 0 && w > 0 => {
                 let n = n as usize;
                 let mut result = format!("({inner})");

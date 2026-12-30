@@ -271,7 +271,7 @@ impl Codegen<'_> {
     /// fills the target with X); non-zero count replicates the inner X
     /// mask at intervals of the inner width, mirroring `gen_replicate`.
     fn replicate_x(&self, count: &Expr, e: &Expr) -> Option<String> {
-        let n = self.const_eval(count)?;
+        let n = super::expr_gen::effective_count(count)?;
         let ty = self.ty;
         if n == 0 {
             return Some(format!("{ty}::MAX"));
