@@ -7,7 +7,7 @@ use hdl_ir::SigId;
 pub(super) fn vector_attr(flat: &Flat, sig: SigId, attr: &str) -> Result<usize, String> {
     match attr {
         "length" => vector_length(flat, sig),
-        "high" | "low" => vector_bound(flat, sig, attr),
+        "high" | "low" | "left" | "right" => vector_bound(flat, sig, attr),
         _ => Err(format!("signal attribute '{attr}'")),
     }
 }
@@ -32,19 +32,13 @@ fn vector_bound(flat: &Flat, sig: SigId, attr: &str) -> Result<usize, String> {
         .signals
         .get(sig as usize)
         .ok_or_else(|| "signal attribute id".to_string())?;
-    if signal.mem.is_some() || signal.dims.len() != 1 {
+    if signal.mem.is_some() {
         return Err("signal bound attribute on unproven vector".into());
     }
-    let Some(&(low, count)) = signal.dims.first() else {
-        return Err("signal bound attribute on unproven vector".into());
-    };
-    if low != 0 || count == 0 || count != signal.width {
-        return Err("signal bound attribute on unproven vector".into());
-    }
-    Ok(if attr == "high" {
-        count.saturating_sub(1)
-    } else {
-        0
+    let n = signal.width.max(1);
+    Ok(match attr {
+        "high" | "left" => n.saturating_sub(1),
+        _ => 0,
     })
 }
 
