@@ -33,6 +33,11 @@ pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> R
 fn check_memory_target(flat: &Flat, lhs: &Expr, sid: SigId) -> Result<(), String> {
     let supported = match lhs {
         Expr::Sig(_) => super::const_mem::is_rw_mem(flat, sid),
+        Expr::Idx { .. } => {
+            super::const_mem::is_rw_mem(flat, sid)
+                && (memory_element_bounds(flat, lhs, sid).is_some()
+                    || crate::commands::run_options().aot_4state)
+        }
         _ => memory_element_bounds(flat, lhs, sid).is_some(),
     };
     if flat.signals[sid as usize].mem.is_some() && (!supported || memory_sensitive(flat, sid)) {
@@ -275,7 +280,17 @@ impl Codegen<'_> {
                         self.sig_total_width(*sid),
                     );
                 }
-                (*sid, self.gen_expr(i), None, self.sig_total_width(*sid))
+                if !super::const_mem::is_rw_mem(self.flat, *sid) {
+                    return (*sid, self.gen_expr(i), None, self.sig_total_width(*sid));
+                }
+                let sig = &self.flat.signals[*sid as usize];
+                let depth = sig.mem.unwrap_or(1).max(1);
+                let elem_w = sig.width.max(1);
+                let ty = self.ty;
+                let idx = self.gen_expr(i);
+                let offset = format!("(({depth}{ty} - 1 - ({idx})) * {elem_w}{ty})");
+                let msb = format!("({offset} + {elem_w}{ty} - 1{ty})");
+                (*sid, msb, Some(offset), self.sig_total_width(*sid))
             }
             Expr::Sel { e, msb, lsb } => {
                 let Expr::Sig(sid) = e.as_ref() else {
