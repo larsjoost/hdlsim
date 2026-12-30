@@ -33,6 +33,7 @@ mod const_x;
 mod control;
 mod delayed;
 mod display;
+mod driven_bits;
 mod edge;
 mod expr;
 mod expr_gen;

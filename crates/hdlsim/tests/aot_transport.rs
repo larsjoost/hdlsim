@@ -178,6 +178,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS delayed mem reversal",
         "1 assertion(s) evaluated",
     ),
+    (
+        "multi_target_fallback.vhd",
+        "aot_delayed_multi_target_fallback",
+        "PASS delayed multi target fallback",
+        "1 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -185,12 +191,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "multi_fallback.vhd",
         "aot_transport_multi_fallback",
         "PASS transport multi fallback",
-        "delayed assignment on multi-driven signal",
-    ),
-    (
-        "multi_target_fallback.vhd",
-        "aot_delayed_multi_target_fallback",
-        "PASS delayed multi target fallback",
         "delayed assignment on multi-driven signal",
     ),
     (

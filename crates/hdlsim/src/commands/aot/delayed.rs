@@ -3,7 +3,6 @@
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
 use hdl_ir::{Expr, Sens, SigId, Stmt};
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> Result<(), String> {
@@ -91,40 +90,43 @@ fn memory_sensitive(flat: &Flat, sid: SigId) -> bool {
 }
 
 pub(super) fn check_process(flat: &Flat, pid: usize, body: &Stmt) -> Result<(), String> {
-    let mut targets = BTreeSet::new();
+    let mut targets = Vec::new();
     walk_stmt(body, &mut |s| {
         if let Stmt::AssignDelayed { lhs, .. } = s {
-            let mut driven = Vec::new();
-            lhs.collect_driven(&mut driven);
-            targets.extend(driven);
+            super::driven_bits::expr_driven_ranges(flat, lhs, &mut targets);
         }
     });
-    for sid in targets {
-        if multi_driver(flat, pid, sid) {
+    for target in &targets {
+        if multi_driver_overlap(flat, pid, target) {
             return Err(format!(
                 "delayed assignment on multi-driven signal '{}'",
-                flat.signals[sid as usize].name
+                flat.signals[target.0 as usize].name
             ));
         }
     }
     Ok(())
 }
 
-fn multi_driver(flat: &Flat, pid: usize, sid: SigId) -> bool {
+fn multi_driver_overlap(flat: &Flat, pid: usize, target: &(SigId, u32, u32)) -> bool {
     for (other, proc) in flat.procs.iter().enumerate() {
         if other == pid {
             continue;
         }
         let mut driven = Vec::new();
-        proc.body.collect_driven(&mut driven);
-        if driven.contains(&sid) {
+        super::driven_bits::stmt_driven_ranges(flat, &proc.body, &mut driven);
+        if driven
+            .iter()
+            .any(|d| super::driven_bits::ranges_overlap(target, d))
+        {
             return true;
         }
     }
     flat.assigns.iter().any(|a| {
         let mut driven = Vec::new();
-        a.lhs.collect_driven(&mut driven);
-        driven.contains(&sid)
+        super::driven_bits::expr_driven_ranges(flat, &a.lhs, &mut driven);
+        driven
+            .iter()
+            .any(|d| super::driven_bits::ranges_overlap(target, d))
     })
 }
 
@@ -156,7 +158,7 @@ fn has_delayed_stmt(body: &Stmt) -> bool {
     found
 }
 
-fn walk_stmt(s: &Stmt, f: &mut impl FnMut(&Stmt)) {
+pub(super) fn walk_stmt(s: &Stmt, f: &mut impl FnMut(&Stmt)) {
     f(s);
     match s {
         Stmt::Spanned { inner, .. } => walk_stmt(inner, f),
