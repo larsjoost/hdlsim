@@ -252,8 +252,31 @@ impl Codegen<'_> {
             Expr::Un { op: UnOp::BNot, e } => self.fragment_x(e),
             Expr::Sel { e, msb, lsb } => self.sel_x(e, msb, lsb),
             Expr::Bin { op, l, r } => self.binop_x(*op, l, r),
+            Expr::Replicate { count, e } => self.replicate_x(count, e),
             _ => None,
         }
+    }
+
+    /// X-mask for a replicate: zero count yields all-X (the interpreter
+    /// fills the target with X); non-zero count replicates the inner X
+    /// mask at intervals of the inner width, mirroring `gen_replicate`.
+    fn replicate_x(&self, count: &Expr, e: &Expr) -> Option<String> {
+        let n = self.const_eval(count)?;
+        let ty = self.ty;
+        if n == 0 {
+            return Some(format!("{ty}::MAX"));
+        }
+        let inner_x = self.fragment_x(e)?;
+        let w = self.expr_width(e);
+        if w == 0 {
+            return None;
+        }
+        let n = n as usize;
+        let mut result = format!("({inner_x})");
+        for i in 1..n {
+            result = format!("{result} | (({inner_x}) << {})", i * w);
+        }
+        Some(result)
     }
 
     /// X-mask for bitwise binary operations (BAnd/BOr/BXor) with

@@ -16,7 +16,8 @@ pub(super) fn check_replicate_count(flat: &Flat, count: &Expr, inner: &Expr) -> 
     let Some(n) = super::expr::const_eval(count) else {
         return Err("inexact replicate count".into());
     };
-    if n == 0 || super::expr::expr_width(flat, inner) == 0 {
+    let four_state = crate::commands::run_options().aot_4state;
+    if (n == 0 && !four_state) || super::expr::expr_width(flat, inner) == 0 {
         return Err("zero replicate count".into());
     }
     let w = super::expr::expr_width(flat, count);
