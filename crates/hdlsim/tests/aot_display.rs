@@ -19,6 +19,24 @@ fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
         .expect("hdlsim runs")
 }
 
+fn run_fixture_4state(file: &str, top: &str, aot: bool) -> Output {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_display")
+        .join(file);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+    command.arg("--no-cache").arg("run");
+    if aot {
+        command.arg("--aot-4state");
+    } else {
+        command.arg("--no-aot");
+    }
+    command
+        .args(["--top", top, "--max-wall", "30s"])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs")
+}
+
 fn text(output: &Output) -> String {
     format!(
         "{}{}",
@@ -161,5 +179,36 @@ fn unsupported_display_forms_use_interpreter_fallback() {
         ),
     ] {
         check_fallback_case(file, top, expected, diagnostic);
+    }
+}
+
+#[test]
+fn display_float_x_args_match_interpreter_through_aot_4state() {
+    for (file, top, expected) in [
+        (
+            "float_unknown_fallback.v",
+            "aot_display_float_unknown_fallback",
+            "bad=x\nPASS display float unknown fallback",
+        ),
+        (
+            "unknown_call_fallback.v",
+            "aot_display_unknown_call_fallback",
+            "bad=x\nPASS display unknown call fallback",
+        ),
+    ] {
+        let interpreted = run_fixture_4state(file, top, false);
+        let compiled = run_fixture_4state(file, top, true);
+        assert_output(&interpreted, expected);
+        assert_output(&compiled, expected);
+        assert_eq!(
+            output_lines(&interpreted),
+            output_lines(&compiled),
+            "fixture {file}"
+        );
+        let stderr = String::from_utf8_lossy(&compiled.stderr);
+        assert!(
+            stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
+            "fixture {file} must execute through AOT\n{stderr}"
+        );
     }
 }

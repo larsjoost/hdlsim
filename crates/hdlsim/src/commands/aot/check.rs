@@ -410,7 +410,10 @@ pub(super) fn check_const_expr(e: &Expr) -> Result<(), String> {
 }
 
 fn check_lhs_offset(flat: &Flat, e: &Expr) -> Result<(), String> {
-    if super::const_abs::contains_abs(e) && super::expr::expr_width(flat, e) > 64 {
+    if !crate::commands::run_options().aot_4state
+        && super::const_abs::contains_abs(e)
+        && super::expr::expr_width(flat, e) > 64
+    {
         return Err("wide abs in lhs".into());
     }
     Ok(())
