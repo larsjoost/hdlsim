@@ -120,7 +120,8 @@ fn plain_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
     let Expr::Lit(value) = choice else {
         return None;
     };
-    if value.real || !value.is_known() {
+    let four_state = crate::commands::run_options().aot_4state;
+    if value.real || (!value.is_known() && !four_state) {
         return None;
     }
     let width = super::expr::expr_width(flat, expr)
@@ -129,7 +130,12 @@ fn plain_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
     if width > 128 {
         return None;
     }
-    Some(bin(BinOp::Eq, resized(expr, width), resized(choice, width)))
+    let op = if four_state {
+        BinOp::EqStrict
+    } else {
+        BinOp::Eq
+    };
+    Some(bin(op, resized(expr, width), resized(choice, width)))
 }
 
 fn range_args(e: &Expr) -> Option<&[Expr]> {
@@ -280,7 +286,7 @@ fn wildcard_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
 
 fn resized(expr: &Expr, width: usize) -> Expr {
     Expr::Resize {
-        e: Box::new(Expr::Concat(vec![expr.clone()])),
+        e: Box::new(expr.clone()),
         width,
         signed: false,
     }

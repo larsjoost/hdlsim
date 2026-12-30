@@ -42,7 +42,7 @@ impl Codegen<'_> {
         writeln!(out).expect("write to String is infallible");
         writeln!(out, "#[allow(dead_code)]").expect("write to String is infallible");
         writeln!(out, "impl Sv {{").expect("write to String is infallible");
-        emit_sv_methods(out, ty);
+        super::sv_emit::emit_sv_methods(out, ty);
         writeln!(out, "}}").expect("write to String is infallible");
         writeln!(out).expect("write to String is infallible");
     }
@@ -251,6 +251,7 @@ impl Codegen<'_> {
             }
             Expr::Signed(e) => self.fragment_x(e),
             Expr::Un { op: UnOp::BNot, e } => self.fragment_x(e),
+            Expr::Resize { e, width, signed } => self.resize_x(e, *width, *signed),
             Expr::Sel { e, msb, lsb } => self.sel_x(e, msb, lsb),
             Expr::Idx { e, i } => self.idx_x(e, i),
             Expr::Bin { op, l, r } => self.binop_x(*op, l, r),
@@ -265,6 +266,30 @@ impl Codegen<'_> {
                 ))
             }
             _ => None,
+        }
+    }
+
+    fn resize_x(&self, e: &Expr, width: usize, signed: bool) -> Option<String> {
+        let inner_x = self.fragment_x(e)?;
+        let from = self.expr_width(e);
+        let ty = self.ty;
+        if width >= from {
+            if signed && from > 0 {
+                let sign_x = format!("(({inner_x}) >> {}) & 1", from - 1);
+                let ext_bits = width - from;
+                let ext_mask = if ext_bits >= 128 {
+                    format!("{ty}::MAX << {from}")
+                } else {
+                    format!("((({ty}::from(1u8) << {ext_bits}) - 1) << {from})")
+                };
+                Some(format!("({inner_x} | (({sign_x}) * {ext_mask}))"))
+            } else {
+                Some(inner_x)
+            }
+        } else if width >= 128 {
+            Some(inner_x)
+        } else {
+            Some(format!("({inner_x}) & (({ty}::from(1u8) << {width}) - 1)"))
         }
     }
 
@@ -523,78 +548,4 @@ fn lit_x_mask(v: &Value) -> u128 {
         }
     }
     mask
-}
-
-fn emit_sv_methods(out: &mut String, ty: &str) {
-    emit_sv_known(out, ty);
-    emit_sv_and(out);
-    emit_sv_or(out);
-    emit_sv_not(out);
-}
-
-fn emit_sv_known(out: &mut String, ty: &str) {
-    writeln!(out, "    const fn known(v: {ty}) -> Self {{").expect("write to String is infallible");
-    writeln!(out, "        Self {{ val: v, x_mask: 0 }}").expect("write to String is infallible");
-    writeln!(out, "    }}").expect("write to String is infallible");
-    writeln!(out).expect("write to String is infallible");
-}
-
-fn emit_sv_and(out: &mut String) {
-    writeln!(
-        out,
-        "    /// 4-state AND: X propagates unless the other operand"
-    )
-    .expect("write to String is infallible");
-    writeln!(
-        out,
-        "    /// is known 0. `x = (xa|xb) & (va|xa) & (vb|xb)`."
-    )
-    .expect("write to String is infallible");
-    writeln!(out, "    fn and(self, rhs: Self) -> Self {{").expect("write to String is infallible");
-    writeln!(
-        out,
-        "        let x = (self.x_mask | rhs.x_mask) & (self.val | self.x_mask) & (rhs.val | rhs.x_mask);"
-    )
-    .expect("write to String is infallible");
-    writeln!(out, "        let val = self.val & rhs.val & !x;")
-        .expect("write to String is infallible");
-    writeln!(out, "        Self {{ val, x_mask: x }}").expect("write to String is infallible");
-    writeln!(out, "    }}").expect("write to String is infallible");
-    writeln!(out).expect("write to String is infallible");
-}
-
-fn emit_sv_or(out: &mut String) {
-    writeln!(
-        out,
-        "    /// 4-state OR: X propagates unless the other operand"
-    )
-    .expect("write to String is infallible");
-    writeln!(
-        out,
-        "    /// is known 1. `x = (xa|xb) & !(va&!xa) & !(vb&!xb)`."
-    )
-    .expect("write to String is infallible");
-    writeln!(out, "    fn or(self, rhs: Self) -> Self {{").expect("write to String is infallible");
-    writeln!(
-        out,
-        "        let x = (self.x_mask | rhs.x_mask) & !(self.val & !self.x_mask) & !(rhs.val & !rhs.x_mask);"
-    )
-    .expect("write to String is infallible");
-    writeln!(out, "        let val = (self.val | rhs.val) & !x;")
-        .expect("write to String is infallible");
-    writeln!(out, "        Self {{ val, x_mask: x }}").expect("write to String is infallible");
-    writeln!(out, "    }}").expect("write to String is infallible");
-    writeln!(out).expect("write to String is infallible");
-}
-
-fn emit_sv_not(out: &mut String) {
-    writeln!(out, "    /// 4-state NOT: X stays X, known bits flip.")
-        .expect("write to String is infallible");
-    writeln!(out, "    fn not(self) -> Self {{").expect("write to String is infallible");
-    writeln!(
-        out,
-        "        Self {{ val: !self.val & !self.x_mask, x_mask: self.x_mask }}"
-    )
-    .expect("write to String is infallible");
-    writeln!(out, "    }}").expect("write to String is infallible");
 }
