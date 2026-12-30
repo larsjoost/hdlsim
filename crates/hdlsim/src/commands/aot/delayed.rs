@@ -39,7 +39,11 @@ fn check_memory_target(flat: &Flat, lhs: &Expr, sid: SigId) -> Result<(), String
         }
         _ => memory_element_bounds(flat, lhs, sid).is_some(),
     };
-    if flat.signals[sid as usize].mem.is_some() && (!supported || memory_sensitive(flat, sid)) {
+    let sensitivity_all = flat
+        .procs
+        .iter()
+        .any(|proc| matches!(&proc.sens, Sens::All));
+    if flat.signals[sid as usize].mem.is_some() && (!supported || sensitivity_all) {
         return Err("delayed assignment on unsupported storage".into());
     }
     Ok(())
@@ -68,25 +72,6 @@ fn memory_element_bounds(flat: &Flat, lhs: &Expr, sid: SigId) -> Option<(u128, u
     let elem_width = signal.width.max(1) as u128;
     let offset = (depth as u128 - 1 - index) * elem_width;
     Some((offset + elem_width - 1, offset))
-}
-
-fn memory_sensitive(flat: &Flat, sid: SigId) -> bool {
-    flat.procs.iter().any(|proc| {
-        let declared = match &proc.sens {
-            Sens::All => true,
-            Sens::List(edges) => edges.iter().any(|edge| edge.sig == sid),
-        };
-        if declared {
-            return true;
-        }
-        let mut found = false;
-        walk_stmt(&proc.body, &mut |s| {
-            if let Stmt::Wait { sens, .. } | Stmt::WaitUntil { sens, .. } = s {
-                found |= sens.iter().any(|edge| edge.sig == sid);
-            }
-        });
-        found
-    })
 }
 
 pub(super) fn check_process(flat: &Flat, pid: usize, body: &Stmt) -> Result<(), String> {
