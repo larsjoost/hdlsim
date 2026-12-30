@@ -21,13 +21,23 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    let flag = (!aot).then_some("--no-aot");
+    run_fixture_flag(file, top, flag)
+}
+
+fn run_fixture_4state(file: &str, top: &str, aot: bool) -> Output {
+    let flag = if aot { "--aot-4state" } else { "--no-aot" };
+    run_fixture_flag(file, top, Some(flag))
+}
+
+fn run_fixture_flag(file: &str, top: &str, flag: Option<&str>) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_bitwise_widths")
         .join(file);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     command.arg("--no-cache").arg("run");
-    if !aot {
-        command.arg("--no-aot");
+    if let Some(flag) = flag {
+        command.arg(flag);
     }
     command
         .args(["--top", top, "--max-wall", "30s"])
@@ -101,5 +111,31 @@ fn mixed_width_bitwise_uses_interpreter_fallback() {
             "fixture {file} must use the interpreter\n{compiled_out}{compiled_err}"
         );
         assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+    }
+}
+
+#[test]
+fn mixed_width_bitwise_matches_interpreter_through_aot_4state() {
+    for &(file, top) in FALLBACK_CASES {
+        let interpreted = run_fixture_4state(file, top, false);
+        let compiled = run_fixture_4state(file, top, true);
+        let (interpreted_out, interpreted_err) = text(&interpreted);
+        let (compiled_out, compiled_err) = text(&compiled);
+        assert!(
+            interpreted.status.success() && !interpreted_out.contains("FAIL"),
+            "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
+        );
+        assert!(
+            compiled.status.success()
+                && !compiled_out.contains("FAIL")
+                && !compiled_err.contains("FAIL"),
+            "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
+        );
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+        assert!(
+            compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "fixture {file} must execute through AOT in 4-state mode\n{compiled_err}"
+        );
     }
 }
