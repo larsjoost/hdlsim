@@ -137,9 +137,16 @@ impl Codegen<'_> {
     fn display_strength(&self, e: &Expr) -> String {
         if self.expr_width(e) == 1 {
             let value = self.display_value(e);
-            return format!(
+            let known = format!(
                 "if ({value}) as u64 & 1 != 0 {{ \"St1\".to_string() }} else {{ \"St0\".to_string() }}"
             );
+            if self.aot_4state() {
+                let x_mask = self.display_x_mask(e);
+                return format!(
+                    "if ({x_mask}) & 1 != 0 {{ \"StX\".to_string() }} else {{ {known} }}"
+                );
+            }
+            return known;
         }
         format!("format!(\"St{{}}\", {})", self.display_grouped(e, 4, 16))
     }
