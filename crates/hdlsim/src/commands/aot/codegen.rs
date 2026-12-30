@@ -142,6 +142,8 @@ pub struct Codegen<'a> {
     pub uses_wide_const_idx: std::cell::Cell<bool>,
     /// Set when any real-typed expression needs the FTZ helper.
     pub uses_real: std::cell::Cell<bool>,
+    /// Set when a $readmemh/$readmemb call needs the runtime file-parse helper.
+    pub uses_readmem_helper: std::cell::Cell<bool>,
     pub uses_sva: bool,
     /// Read-only materialized-constant memories (`__const_<name>`), emitted
     /// as plain Rust arrays initialized once at construction:
@@ -229,6 +231,7 @@ impl Codegen<'_> {
         self.emit_rng_helper();
         self.emit_wide_helpers();
         self.emit_wide_const_idx_helper();
+        self.emit_readmem_helper();
         self.emit_delayed_helper();
         self.emit_sva_helper();
         self.emit_main();

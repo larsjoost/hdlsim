@@ -17,6 +17,7 @@ pub(super) fn check_syscall(flat: &Flat, name: &str, args: &[Expr]) -> Result<()
         }
         "finish" | "stop" | "force" | "release" => {}
         "writememh" | "writememb" => super::memfile::check_syscall(flat, name, args)?,
+        "readmemh" | "readmemb" => super::memfile_read_rt::check_readmem(flat, name, args)?,
         "sva_assert" if args.len() == 1 => {}
         _ if name == FUNC_ENV_FINISH => {}
         "assert" => {

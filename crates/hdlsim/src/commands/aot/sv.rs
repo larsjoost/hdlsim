@@ -13,7 +13,7 @@
 
 use super::codegen::Codegen;
 use hdl_ir::value::{BinOp, UnOp};
-use hdl_ir::{Expr, Value};
+use hdl_ir::{Expr, SigId, Value};
 use std::fmt::Write as _;
 
 impl Codegen<'_> {
@@ -252,6 +252,7 @@ impl Codegen<'_> {
             Expr::Signed(e) => self.fragment_x(e),
             Expr::Un { op: UnOp::BNot, e } => self.fragment_x(e),
             Expr::Sel { e, msb, lsb } => self.sel_x(e, msb, lsb),
+            Expr::Idx { e, i } => self.idx_x(e, i),
             Expr::Bin { op, l, r } => self.binop_x(*op, l, r),
             Expr::Replicate { count, e } => self.replicate_x(count, e),
             Expr::Stream { e, slice } => {
@@ -437,6 +438,77 @@ impl Codegen<'_> {
         };
         let ty = self.ty;
         Some(format!("((({inner_x}) >> {l}) & {mask}{ty})"))
+    }
+
+    /// X-mask for an index read: dispatches to memory-word or bit-select.
+    fn idx_x(&self, e: &Expr, i: &Expr) -> Option<String> {
+        if self.func_slot_widths.is_none() {
+            if let Expr::Sig(sid) = e {
+                if super::const_mem::is_const_mem(self.flat, *sid) {
+                    return Some(format!("0{}", self.ty));
+                }
+                if super::const_mem::is_rw_mem(self.flat, *sid) {
+                    return self.idx_x_mem(*sid, i);
+                }
+            }
+        }
+        self.idx_x_bit(e, i)
+    }
+
+    /// X-mask for a word read on a read-write memory: extract the word's
+    /// X mask from `self.sig_x[sid]` (element `k` is MSB-first at shift
+    /// `(depth - 1 - k) * elem_width`); out-of-range reads return all-X.
+    fn idx_x_mem(&self, sid: SigId, i: &Expr) -> Option<String> {
+        let ty = self.ty;
+        let sig = &self.flat.signals[sid as usize];
+        let elem_w = sig.width.max(1);
+        let depth = sig.mem.unwrap_or(0).max(1);
+        let mask = super::const_mem::mem_elem_mask(ty, elem_w);
+        match self.const_eval(i) {
+            Some(idx) => {
+                let idx = idx as usize;
+                if idx >= depth {
+                    Some(mask)
+                } else {
+                    let shift = (depth - 1 - idx) * elem_w;
+                    Some(if shift == 0 {
+                        format!("(self.sig_x[{sid}] & {mask})")
+                    } else {
+                        format!("((self.sig_x[{sid}] >> {shift}) & {mask})")
+                    })
+                }
+            }
+            None => {
+                let idx_code = self.gen_expr(i);
+                Some(format!(
+                    "(if ({idx_code}) < {depth}{ty} {{ ((self.sig_x[{sid}] >> (({depth}{ty} - 1 - ({idx_code})) * {elem_w}{ty})) & {mask}) }} else {{ {mask} }})"
+                ))
+            }
+        }
+    }
+
+    /// X-mask for a bit-select on a non-memory expression: shift the
+    /// inner X mask right by the index; out-of-range reads return 1 (X).
+    fn idx_x_bit(&self, e: &Expr, i: &Expr) -> Option<String> {
+        let inner_x = self.fragment_x(e)?;
+        let ty = self.ty;
+        let bits = if ty == "u64" { 64 } else { 128 };
+        let width = self.expr_width(e).min(bits).max(1) as u128;
+        match self.const_eval(i) {
+            Some(idx) => {
+                if idx >= width {
+                    Some(format!("1{ty}"))
+                } else {
+                    Some(format!("((({inner_x}) >> {idx}) & 1{ty})"))
+                }
+            }
+            None => {
+                let idx_code = self.gen_expr(i);
+                Some(format!(
+                    "(if ({idx_code}) < {width}{ty} {{ ((({inner_x}) >> ({idx_code})) & 1{ty}) }} else {{ 1{ty} }})"
+                ))
+            }
+        }
     }
 }
 
