@@ -216,7 +216,11 @@ pub(super) fn check_display(flat: &Flat, args: &[Expr]) -> Result<(), String> {
             {
                 return Err("display float argument".into());
             }
-            FormatArg::Strength if !known_call_free_arg(flat, e) => {
+            FormatArg::Strength
+                if !known_call_free_arg(flat, e)
+                    && !(crate::commands::run_options().aot_4state
+                        && matches!(e, Expr::Sig(_) | Expr::Call { .. })) =>
+            {
                 return Err("display strength argument".into());
             }
             FormatArg::String if display_string_width(flat, e).is_none() => {
