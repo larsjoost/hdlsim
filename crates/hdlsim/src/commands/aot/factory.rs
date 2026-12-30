@@ -19,6 +19,7 @@ fn needs_assign_prev(flat: &Flat, force_sigs: &[SigId], pca: &super::pca::Pca<'_
         .any(|a| matches!(&a.lhs, hdl_ir::Expr::Sig(s) if pca.has_target(*s)))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build<'a>(
     flat: &'a Flat,
     schedule: Vec<usize>,
@@ -27,6 +28,7 @@ pub(super) fn build<'a>(
     has_wait_until: bool,
     has_delayed: bool,
     wait_iff: bool,
+    db: &'a hdl_syntax::source::SourceDb,
 ) -> Codegen<'a> {
     let pca = super::pca::Pca::new(flat);
     let monitors = super::monitor::Monitors::new(flat);
@@ -55,6 +57,8 @@ pub(super) fn build<'a>(
         pca,
         monitors,
         current_scope: String::new(),
+        db,
+        current_loc: String::new(),
         loop_labels: Vec::new(),
         loop_counter: 0,
         uses_divrem: std::cell::Cell::new(false),

@@ -333,7 +333,33 @@ impl Codegen<'_> {
             return;
         }
         match s {
-            Stmt::Spanned { inner, .. } => self.flatten_into(inner, segments, current, repeat_idx),
+            Stmt::Spanned { inner, .. } => {
+                // Only preserve Spanned for leaf statements that would
+                // otherwise be pushed to current. Structural statements
+                // (Null, Block, Delay, Wait, WaitUntil, Repeat) and
+                // control flow with suspension (If/Case/For) must be
+                // unwrapped so flattening processes them correctly.
+                // If/Case/For WITHOUT suspension are leaf statements.
+                let is_structural = matches!(
+                    inner.as_ref(),
+                    Stmt::Null
+                        | Stmt::Block(_)
+                        | Stmt::Delay { .. }
+                        | Stmt::Wait { .. }
+                        | Stmt::WaitUntil { .. }
+                        | Stmt::Repeat { .. }
+                );
+                let is_active_control = matches!(
+                    inner.as_ref(),
+                    Stmt::If { .. } | Stmt::Case { .. } | Stmt::For { .. }
+                ) && (super::check::has_suspension(inner)
+                    || super::check::has_loop_control(inner));
+                if is_structural || is_active_control {
+                    self.flatten_into(inner, segments, current, repeat_idx);
+                } else {
+                    current.push(s.clone());
+                }
+            }
             Stmt::Null => {}
             Stmt::Block(ss) => {
                 for s in ss {

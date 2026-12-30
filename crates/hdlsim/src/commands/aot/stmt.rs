@@ -5,10 +5,21 @@ use hdl_ir::{Expr, Stmt};
 use std::fmt::Write as _;
 
 impl Codegen<'_> {
+    /// Emit a spanned statement: resolve the span to a `file:line: `
+    /// prefix, emit the inner statement, then restore the previous prefix.
+    fn emit_spanned(&mut self, inner: &Stmt, span: hdl_syntax::source::Span, indent: usize) {
+        let saved_loc = std::mem::replace(
+            &mut self.current_loc,
+            format!("{}: ", crate::commands::span_loc(self.db, span)),
+        );
+        self.emit_stmt(inner, indent);
+        self.current_loc = saved_loc;
+    }
+
     pub fn emit_stmt(&mut self, s: &Stmt, indent: usize) {
         let pad = "    ".repeat(indent);
         match s {
-            Stmt::Spanned { inner, .. } => self.emit_stmt(inner, indent),
+            Stmt::Spanned { inner, span } => self.emit_spanned(inner, *span, indent),
             Stmt::Null => {}
             Stmt::Block(ss) => {
                 for s in ss {
@@ -308,21 +319,25 @@ impl Codegen<'_> {
     }
 
     fn emit_report(&mut self, args: &[Expr], pad: &str) {
+        let loc = self.current_loc.clone();
         let Some(msg_expr) = args.first() else {
-            writeln!(self.out, "{pad}println!(\"[note]\");")
+            let format = format!("{loc}[note]");
+            writeln!(self.out, "{pad}println!({format:?});")
                 .expect("write to String is infallible");
             return;
         };
         let msg = self.report_message_code(msg_expr);
         match args.get(1) {
             None => {
-                writeln!(self.out, "{pad}println!(\"[note] {{}}\", {msg});")
+                let format = format!("{loc}[note] {{}}");
+                writeln!(self.out, "{pad}println!({format:?}, {msg});")
                     .expect("write to String is infallible");
             }
             Some(sev_expr) => match super::expr::lit_string(sev_expr) {
                 Some(severity) => {
                     let severity = severity.to_ascii_lowercase();
-                    writeln!(self.out, "{pad}println!(\"[{severity}] {{}}\", {msg});")
+                    let format = format!("{loc}[{severity}] {{}}");
+                    writeln!(self.out, "{pad}println!({format:?}, {msg});")
                         .expect("write to String is infallible");
                     if severity == "failure" {
                         self.emit_report_failure(pad);
@@ -330,11 +345,9 @@ impl Codegen<'_> {
                 }
                 None => {
                     let severity = self.emit_dynamic_severity(sev_expr, pad);
-                    writeln!(
-                        self.out,
-                        "{pad}println!(\"[{{}}] {{}}\", {severity}, {msg});"
-                    )
-                    .expect("write to String is infallible");
+                    let format = format!("{loc}[{{}}] {{}}");
+                    writeln!(self.out, "{pad}println!({format:?}, {severity}, {msg});")
+                        .expect("write to String is infallible");
                     writeln!(self.out, "{pad}if {severity} == \"failure\" {{")
                         .expect("write to String is infallible");
                     self.emit_report_failure(&format!("{pad}    "));
