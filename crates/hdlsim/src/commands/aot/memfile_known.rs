@@ -4,6 +4,9 @@ use hdl_ir::elab::Flat;
 use hdl_ir::{Expr, SigId, Stmt, Value};
 
 pub(super) fn check_flat(flat: &Flat) -> Result<(), String> {
+    if crate::commands::run_options().aot_4state {
+        return Ok(());
+    }
     let drivers = flat
         .procs
         .iter()

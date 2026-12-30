@@ -242,7 +242,15 @@ impl Codegen<'_> {
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
-    pub fn emit_assign_idx(&mut self, e: &Expr, i: &Expr, rhs_code: &str, nba: bool, pad: &str) {
+    pub fn emit_assign_idx(
+        &mut self,
+        e: &Expr,
+        i: &Expr,
+        rhs: &Expr,
+        rhs_code: &str,
+        nba: bool,
+        pad: &str,
+    ) {
         if super::funcall::write::slot_idx(self, e, i, rhs_code, nba, pad) {
             return;
         }
@@ -258,7 +266,7 @@ impl Codegen<'_> {
                 }
             }
             if super::const_mem::is_rw_mem(self.flat, *sid) {
-                self.emit_assign_mem_idx(*sid, i, rhs_code, nba, pad);
+                self.emit_assign_mem_idx(*sid, i, rhs, rhs_code, nba, pad);
                 return;
             }
         }
@@ -283,10 +291,18 @@ impl Codegen<'_> {
     /// flat `self.sig[sid]` value. Element `k` (MSB-first) sits at bit
     /// offset `(depth - 1 - k) * elem_width` with an `elem_width`-bit
     /// mask.
-    fn emit_assign_mem_idx(&mut self, sid: u32, i: &Expr, rhs_code: &str, nba: bool, pad: &str) {
+    fn emit_assign_mem_idx(
+        &mut self,
+        sid: u32,
+        i: &Expr,
+        rhs: &Expr,
+        rhs_code: &str,
+        nba: bool,
+        pad: &str,
+    ) {
         match self.const_eval(i) {
-            Some(idx) => self.emit_assign_mem_idx_const(sid, idx as usize, rhs_code, nba, pad),
-            None => self.emit_assign_mem_idx_dynamic(sid, i, rhs_code, nba, pad),
+            Some(idx) => self.emit_assign_mem_idx_const(sid, idx as usize, rhs, rhs_code, nba, pad),
+            None => self.emit_assign_mem_idx_dynamic(sid, i, rhs, rhs_code, nba, pad),
         }
     }
 
@@ -294,6 +310,7 @@ impl Codegen<'_> {
         &mut self,
         sid: u32,
         idx: usize,
+        rhs: &Expr,
         rhs_code: &str,
         nba: bool,
         pad: &str,
@@ -321,7 +338,14 @@ impl Codegen<'_> {
                 "{pad}self.sig_nba[{sid}] = Some((old & !{shifted_mask}{ty}) | (({rhs_code} & {mask}) << {shift}));"
             )
             .expect("write to String is infallible");
-            self.emit_nba_x_zero(sid, pad);
+            if self.aot_4state() {
+                let rhs_x = self.gen_expr_x_masked(rhs, elem_w);
+                writeln!(
+                    self.out,
+                    "{pad}self.sig_nba_x[{sid}] = Some((self.sig_nba_x[{sid}].unwrap_or(0) & !{shifted_mask}{ty}) | (({rhs_x} & {mask}) << {shift}));"
+                )
+                .expect("write to String is infallible");
+            }
         } else {
             self.emit_blocking_read_prev(sid, pad);
             writeln!(
@@ -329,7 +353,14 @@ impl Codegen<'_> {
                 "{pad}self.sig[{sid}] = (self.sig[{sid}] & !{shifted_mask}{ty}) | (({rhs_code} & {mask}) << {shift});"
             )
             .expect("write to String is infallible");
-            self.emit_sig_x_zero(sid, pad);
+            if self.aot_4state() {
+                let rhs_x = self.gen_expr_x_masked(rhs, elem_w);
+                writeln!(
+                    self.out,
+                    "{pad}self.sig_x[{sid}] = (self.sig_x[{sid}] & !{shifted_mask}{ty}) | (({rhs_x} & {mask}) << {shift});"
+                )
+                .expect("write to String is infallible");
+            }
         }
     }
 
@@ -337,6 +368,7 @@ impl Codegen<'_> {
         &mut self,
         sid: u32,
         i: &Expr,
+        rhs: &Expr,
         rhs_code: &str,
         nba: bool,
         pad: &str,
@@ -363,7 +395,14 @@ impl Codegen<'_> {
                 "{inner}self.sig_nba[{sid}] = Some((old & !(({mask}) << mshift)) | (({rhs_code} & {mask}) << mshift));"
             )
             .expect("write to String is infallible");
-            self.emit_nba_x_zero(sid, &inner);
+            if self.aot_4state() {
+                let rhs_x = self.gen_expr_x_masked(rhs, elem_w);
+                writeln!(
+                    self.out,
+                    "{inner}self.sig_nba_x[{sid}] = Some((self.sig_nba_x[{sid}].unwrap_or(0) & !(({mask}) << mshift)) | (({rhs_x} & {mask}) << mshift));"
+                )
+                .expect("write to String is infallible");
+            }
         } else {
             self.emit_blocking_read_prev(sid, &inner);
             writeln!(
@@ -371,7 +410,14 @@ impl Codegen<'_> {
                 "{inner}self.sig[{sid}] = (self.sig[{sid}] & !(({mask}) << mshift)) | (({rhs_code} & {mask}) << mshift);"
             )
             .expect("write to String is infallible");
-            self.emit_sig_x_zero(sid, &inner);
+            if self.aot_4state() {
+                let rhs_x = self.gen_expr_x_masked(rhs, elem_w);
+                writeln!(
+                    self.out,
+                    "{inner}self.sig_x[{sid}] = (self.sig_x[{sid}] & !(({mask}) << mshift)) | (({rhs_x} & {mask}) << mshift);"
+                )
+                .expect("write to String is infallible");
+            }
         }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
@@ -456,7 +502,14 @@ impl Codegen<'_> {
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
-    pub fn emit_assign_concat(&mut self, parts: &[Expr], rhs_code: &str, nba: bool, pad: &str) {
+    pub fn emit_assign_concat(
+        &mut self,
+        parts: &[Expr],
+        rhs: &Expr,
+        rhs_code: &str,
+        nba: bool,
+        pad: &str,
+    ) {
         let ty = self.ty;
         let widths: Vec<usize> = parts.iter().map(|p| self.expr_width(p)).collect();
         let total: usize = widths.iter().sum();
@@ -478,13 +531,20 @@ impl Codegen<'_> {
                 format!("{}{ty}", (1u128 << w) - 1)
             };
             let masked_rhs = format!("({part_rhs} & {mask})");
-            self.emit_assign_expr_str(part, &masked_rhs, nba, &inner_pad);
+            self.emit_assign_expr_str(part, rhs, &masked_rhs, nba, &inner_pad);
         }
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
     /// Emit an assignment where the RHS is already a code string.
-    pub fn emit_assign_expr_str(&mut self, lhs: &Expr, rhs_code: &str, nba: bool, pad: &str) {
+    pub fn emit_assign_expr_str(
+        &mut self,
+        lhs: &Expr,
+        rhs: &Expr,
+        rhs_code: &str,
+        nba: bool,
+        pad: &str,
+    ) {
         match lhs {
             Expr::Sig(sid) => {
                 if self.wide_index(*sid).is_some() {
@@ -507,7 +567,7 @@ impl Codegen<'_> {
                 self.emit_assign_sel(e, msb, lsb, rhs_code, nba, pad);
             }
             Expr::Idx { e, i } => {
-                self.emit_assign_idx(e, i, rhs_code, nba, pad);
+                self.emit_assign_idx(e, i, rhs, rhs_code, nba, pad);
             }
             _ => {
                 writeln!(self.out, "{pad}// unsupported concat part lhs")
@@ -536,27 +596,5 @@ impl Codegen<'_> {
         writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
             .expect("write to String is infallible");
         self.emit_sig_prev_x_snapshot(sid, pad);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::clamp_sel_write;
-
-    #[test]
-    fn clamp_sel_write_mirrors_the_kernel() {
-        // (sig_w, msb, lsb) -> (offset, width), like clamp_slice_bounds
-        assert_eq!(clamp_sel_write(64, 8, 5), Some((5, 4)));
-        assert_eq!(clamp_sel_write(64, 103, 100), None);
-        assert_eq!(clamp_sel_write(64, 64, 64), None);
-        assert_eq!(clamp_sel_write(64, 65, 62), Some((62, 2)));
-        assert_eq!(clamp_sel_write(64, 63, 0), Some((0, 64)));
-        assert_eq!(clamp_sel_write(0, 0, 0), None);
-        // reversed ranges collapse to one bit at the clamped msb and are
-        // never dropped, exactly like the kernel
-        assert_eq!(clamp_sel_write(64, 0, 3), Some((0, 1)));
-        assert_eq!(clamp_sel_write(64, 0, 100), Some((0, 1)));
-        assert_eq!(clamp_sel_write(4, 7, 4), None);
-        assert_eq!(clamp_sel_write(4, 3, 0), Some((0, 4)));
     }
 }

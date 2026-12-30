@@ -205,6 +205,83 @@ const READ_4STATE_CASES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+type WriteImageCase = (&'static str, &'static str, &'static str, Option<Image>);
+
+const WRITEMEM_4STATE_CASES: &[WriteImageCase] = &[
+    (
+        "unknown_fallback.v",
+        "aot_memfile_unknown_fallback",
+        "PASS memfile unknown fallback",
+        Some(("unknown.txt", "xx xx ")),
+    ),
+    (
+        "multidriver_fallback.v",
+        "aot_memfile_multidriver_fallback",
+        "PASS memfile multidriver fallback",
+        None,
+    ),
+    (
+        "partial_fallback.v",
+        "aot_memfile_partial_fallback",
+        "PASS memfile partial fallback",
+        Some(("partial.txt", "56 xx ")),
+    ),
+    (
+        "nba_immediate_fallback.v",
+        "aot_memfile_nba_immediate_fallback",
+        "PASS memfile nba immediate fallback",
+        Some(("nba_immediate.txt", "xx xx ")),
+    ),
+    (
+        "loop_fallback.v",
+        "aot_memfile_loop_fallback",
+        "PASS memfile loop fallback",
+        None,
+    ),
+    (
+        "literal_unknown_fallback.v",
+        "aot_memfile_literal_unknown_fallback",
+        "PASS memfile literal unknown fallback",
+        None,
+    ),
+    (
+        "range_unknown_fallback.v",
+        "aot_memfile_range_unknown_fallback",
+        "PASS memfile range unknown fallback",
+        Some(("unknown_range.txt", "12 34 ")),
+    ),
+    (
+        "range_expr_fallback.v",
+        "aot_memfile_range_expr_fallback",
+        "PASS memfile range expr fallback",
+        None,
+    ),
+    (
+        "range_nba_fallback.v",
+        "aot_memfile_range_nba_fallback",
+        "PASS memfile range nba fallback",
+        None,
+    ),
+    (
+        "range_multidriver_fallback.v",
+        "aot_memfile_range_multidriver_fallback",
+        "PASS memfile range multidriver fallback",
+        None,
+    ),
+    (
+        "range_cross_fallback.v",
+        "aot_memfile_range_cross_fallback",
+        "PASS memfile range cross fallback",
+        None,
+    ),
+    (
+        "range_control_fallback.v",
+        "aot_memfile_range_control_fallback",
+        "PASS memfile range control fallback",
+        None,
+    ),
+];
+
 const IMAGE_CASES: &[ImageCase] = &[
     (
         "write.v",
@@ -627,6 +704,29 @@ fn known_memory_reads_4state_match_interpreter_through_aot() {
             transcript(&compiled.output)
         );
         assert_aot(&compiled);
+    }
+}
+
+#[test]
+fn writemem_4state_match_interpreter_through_aot() {
+    for &(file, top, pass, expected_image) in WRITEMEM_4STATE_CASES {
+        let interpreted = run_fixture_4state(file, top, false);
+        let compiled = run_fixture_4state(file, top, true);
+        assert_success(&interpreted, pass);
+        assert_success(&compiled, pass);
+        assert_eq!(
+            transcript(&interpreted.output),
+            transcript(&compiled.output)
+        );
+        assert_aot(&compiled);
+        if let Some((name, expected)) = expected_image {
+            assert_eq!(
+                image(&interpreted, name),
+                expected.as_bytes(),
+                "{file}:{name}"
+            );
+            assert_eq!(image(&compiled, name), expected.as_bytes(), "{file}:{name}");
+        }
     }
 }
 

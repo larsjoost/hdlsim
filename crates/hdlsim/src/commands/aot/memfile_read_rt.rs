@@ -255,3 +255,21 @@ impl Codegen<'_> {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn clamp_sel_write_mirrors_the_kernel() {
+        let f = super::super::lhs::clamp_sel_write;
+        assert_eq!(f(64, 8, 5), Some((5, 4)));
+        assert_eq!(f(64, 103, 100), None);
+        assert_eq!(f(64, 64, 64), None);
+        assert_eq!(f(64, 65, 62), Some((62, 2)));
+        assert_eq!(f(64, 63, 0), Some((0, 64)));
+        assert_eq!(f(0, 0, 0), None);
+        assert_eq!(f(64, 0, 3), Some((0, 1)));
+        assert_eq!(f(64, 0, 100), Some((0, 1)));
+        assert_eq!(f(4, 7, 4), None);
+        assert_eq!(f(4, 3, 0), Some((0, 4)));
+    }
+}
