@@ -30,6 +30,15 @@ impl<'a> Lower<'a> {
         env: &HashMap<String, Value>,
     ) -> FuncIr {
         let kids = real_children(f);
+        let header_end = kids
+            .iter()
+            .position(|k| k.kind() == SyntaxKind::Name)
+            .unwrap_or(kids.len());
+        let ret_ty = if self.nodes_real(&kids[..header_end]) {
+            "real".to_string()
+        } else {
+            String::new()
+        };
         let (name, ret_width, arg_nodes, param_nodes, local_nodes, body_nodes) =
             self.split_function_items(&kids, env);
         // Slot 0 is the function name (the return value); args follow.
@@ -46,7 +55,7 @@ impl<'a> Lower<'a> {
         FuncIr {
             name,
             ret_width,
-            ret_ty: String::new(),
+            ret_ty,
             // Verilog task formals record no directions today — all `in`.
             modes: vec![ArgMode::In; args.len()],
             classes: vec![FormalClass::Constant; args.len()],
@@ -61,6 +70,12 @@ impl<'a> Lower<'a> {
             body,
             hidden: Vec::new(),
         }
+    }
+
+    fn nodes_real(&self, nodes: &[SyntaxNode]) -> bool {
+        nodes
+            .iter()
+            .any(|k| k.kind() == SyntaxKind::Ident && self.text(k) == "real")
     }
 
     /// Formal widths: `args` as `(name, width, mode)` triples (Verilog
@@ -177,7 +192,8 @@ impl<'a> Lower<'a> {
                         .find_map(|k| type_kw_width(&self.text(k)))
                 })
                 .unwrap_or(1);
-            args.push((aname.clone(), aw, String::new()));
+            let aty = if self.nodes_real(&ak) { "real" } else { "" };
+            args.push((aname.clone(), aw, aty.to_string()));
             slots.push((aname, aw));
         }
         args
@@ -203,13 +219,18 @@ impl<'a> Lower<'a> {
                         .find_map(|k| type_kw_width(&self.text(k)))
                 })
                 .unwrap_or(1);
+            let kind = if self.nodes_real(&dk) {
+                SigKind::Real
+            } else {
+                SigKind::Reg
+            };
             for k in &dk {
                 if k.kind() == SyntaxKind::Name {
                     let n = self.text(k);
                     locals.push(SignalIr {
                         name: n.clone(),
                         width,
-                        kind: SigKind::Reg,
+                        kind,
                         init: None,
                         mem: None,
                         signed: false,
