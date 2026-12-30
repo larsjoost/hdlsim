@@ -58,6 +58,9 @@ impl<'a> WriteSpec<'a> {
 }
 
 fn known_range_args(args: &[Expr]) -> bool {
+    if crate::commands::run_options().aot_4state {
+        return true;
+    }
     args.iter().skip(2).all(|arg| match arg {
         Expr::Lit(value) => !value.real && value.is_known(),
         Expr::Sig(_) => true,
@@ -83,11 +86,21 @@ impl Codegen<'_> {
         for (name, index) in [("mem_start", 2), ("mem_finish", 3)] {
             if let Some(expr) = spec.args.get(index) {
                 let code = self.gen_expr(expr);
-                writeln!(
-                    self.out,
-                    "{pad}let {name}: Option<u64> = Some(({code}) as u64);"
-                )
-                .expect("write to String is infallible");
+                if self.aot_4state() {
+                    let x_code = self.gen_expr_x_masked(expr, 64);
+                    let ty = self.ty;
+                    writeln!(
+                        self.out,
+                        "{pad}let {name}: Option<u64> = if ({x_code}) != 0{ty} {{ None }} else {{ Some(({code}) as u64) }};"
+                    )
+                    .expect("write to String is infallible");
+                } else {
+                    writeln!(
+                        self.out,
+                        "{pad}let {name}: Option<u64> = Some(({code}) as u64);"
+                    )
+                    .expect("write to String is infallible");
+                }
             } else {
                 writeln!(self.out, "{pad}let {name}: Option<u64> = None;")
                     .expect("write to String is infallible");
@@ -158,7 +171,18 @@ impl Codegen<'_> {
             "{pad}let mem_word: {ty} = (self.sig[{sid}] >> mem_shift) & {mask};"
         )
         .expect("write to String is infallible");
-        let formatted = if spec.binary {
+        let formatted = if self.aot_4state() {
+            writeln!(
+                self.out,
+                "{pad}let mem_xword: {ty} = (self.sig_x[{sid}] >> mem_shift) & {mask};"
+            )
+            .expect("write to String is infallible");
+            if spec.binary {
+                format!("self.hdl_binary_x(mem_word as u128, mem_xword as u128, {elem_w})")
+            } else {
+                format!("self.hdl_grouped_x(mem_word as u128, mem_xword as u128, {elem_w}, 4, 16)")
+            }
+        } else if spec.binary {
             format!("self.hdl_binary(mem_word as u128, {elem_w})")
         } else {
             format!("self.hdl_grouped(mem_word as u128, {elem_w}, 4, 16)")

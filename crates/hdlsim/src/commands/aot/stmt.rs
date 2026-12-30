@@ -104,10 +104,10 @@ impl Codegen<'_> {
                 self.emit_assign_sel(e, msb, lsb, &rhs_code, nba, pad);
             }
             Expr::Idx { e, i } => {
-                self.emit_assign_idx(e, i, &rhs_code, nba, pad);
+                self.emit_assign_idx(e, i, rhs, &rhs_code, nba, pad);
             }
             Expr::Concat(parts) => {
-                self.emit_assign_concat(parts, &rhs_code, nba, pad);
+                self.emit_assign_concat(parts, rhs, &rhs_code, nba, pad);
             }
             _ => {
                 writeln!(self.out, "{pad}// unsupported lhs")
