@@ -261,8 +261,12 @@ impl Codegen<'_> {
 
     /// Emit a VHDL assert: fires when the condition is definitely false.
     /// Arg layout mirrors the interpreter (systask_assert): [cond, msg,
-    /// severity]. Severity "failure" stops the sim with exit code 1;
-    /// anything else only prints (LRM 10.2 note/warning/error continue).
+    /// severity]. Matches the interpreter's transcript format:
+    /// error/failure print `{loc}[{sev}] assertion failed at t={time}: {msg}`;
+    /// warning/note print `{loc}[{sev}] {msg}` (no "assertion failed").
+    /// Severity "failure" stops the sim with exit code 1; anything else
+    /// only prints (LRM 10.2 note/warning/error continue). All output goes
+    /// to stdout like the interpreter's transcript observer.
     fn emit_assert(&mut self, args: &[Expr], pad: &str) {
         let Some(cond) = args.first() else {
             return;
@@ -275,7 +279,7 @@ impl Codegen<'_> {
             .to_ascii_lowercase();
         let inner = format!("{pad}    ");
         writeln!(self.out, "{pad}if ({cond_code}) == 0 {{").expect("write to String is infallible");
-        self.emit_assert_message(args, &inner);
+        self.emit_assert_message(args, &severity, &inner);
         if severity == "failure" {
             writeln!(self.out, "{inner}self.exit_code = 1;")
                 .expect("write to String is infallible");
@@ -286,35 +290,58 @@ impl Codegen<'_> {
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
     }
 
-    fn emit_assert_message(&mut self, args: &[Expr], inner: &str) {
+    fn emit_assert_message(&mut self, args: &[Expr], severity: &str, inner: &str) {
+        let loc = self.current_loc.clone();
+        let sev = if severity.is_empty() {
+            "note"
+        } else {
+            severity
+        };
+        let is_error = matches!(sev, "error" | "failure");
+        self.uses_sva = true;
         let msg = args.get(1).and_then(super::expr::lit_string);
         match (args.get(1), msg) {
             (Some(msg_expr), None) => {
                 let code = self.report_message_code(msg_expr);
                 writeln!(self.out, "{inner}let msg = {code};")
                     .expect("write to String is infallible");
-                writeln!(
-                    self.out,
-                    "{inner}if msg.is_empty() {{ eprintln!(\"assertion failed\"); }} else {{ eprintln!(\"assertion failed: {{}}\", msg); }}"
-                )
-                .expect("write to String is infallible");
+                self.emit_assert_print(inner, &loc, sev, is_error, "msg");
             }
             (_, Some(msg)) if msg.is_empty() => {
-                writeln!(self.out, "{inner}eprintln!(\"assertion failed\");")
-                    .expect("write to String is infallible");
+                self.emit_assert_print(inner, &loc, sev, is_error, "\"\"");
             }
             (_, Some(msg)) => {
                 let escaped = msg.replace('\\', "\\\\").replace('"', "\\\"");
-                writeln!(
-                    self.out,
-                    "{inner}eprintln!(\"assertion failed: {{}}\", \"{escaped}\");"
-                )
-                .expect("write to String is infallible");
+                self.emit_assert_print(inner, &loc, sev, is_error, &format!("\"{escaped}\""));
             }
             _ => {
-                writeln!(self.out, "{inner}eprintln!(\"assertion failed\");")
-                    .expect("write to String is infallible");
+                self.emit_assert_print(inner, &loc, sev, is_error, "\"\"");
             }
+        }
+    }
+
+    /// Emit the println! for an assert message. Error/failure severities
+    /// include the "assertion failed at t={time}: " prefix; warning/note
+    /// print just the message (matching the interpreter's systask_assert).
+    fn emit_assert_print(
+        &mut self,
+        inner: &str,
+        loc: &str,
+        sev: &str,
+        is_error: bool,
+        msg_code: &str,
+    ) {
+        if is_error {
+            let format = format!("{loc}[{sev}] assertion failed at t={{}}: {{}}");
+            writeln!(
+                self.out,
+                "{inner}println!({format:?}, Self::hdl_time(self.time), {msg_code});"
+            )
+            .expect("write to String is infallible");
+        } else {
+            let format = format!("{loc}[{sev}] {{}}");
+            writeln!(self.out, "{inner}println!({format:?}, {msg_code});")
+                .expect("write to String is infallible");
         }
     }
 

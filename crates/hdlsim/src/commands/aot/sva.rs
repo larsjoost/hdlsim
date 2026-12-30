@@ -16,7 +16,8 @@ impl Codegen<'_> {
         } else {
             format!(" (at {})", self.current_scope)
         };
-        let format = "[error] assertion failed at t={}: {}{}";
+        let loc = self.current_loc.clone();
+        let format = format!("{loc}[error] assertion failed at t={{}}: {{}}{{}}");
         self.uses_sva = true;
         writeln!(self.out, "{pad}if ({condition}) == 0 {{").expect("write to String is infallible");
         let inner = format!("{pad}    ");
@@ -36,28 +37,20 @@ impl Codegen<'_> {
         self.out.push_str(
             r#"impl Sim {
     fn hdl_time(fs: u64) -> String {
-        let units = [
-            (1_000_000_000_000_000, "s"),
-            (1_000_000_000_000, "ms"),
-            (1_000_000_000, "us"),
-            (1_000_000, "ns"),
-            (1_000, "ps"),
-        ];
-        for (div, unit) in units {
-            if fs >= div {
-                let mut value = format!("{:.3}", fs as f64 / div as f64);
-                if value.contains('.') {
-                    while value.ends_with('0') {
-                        value.pop();
-                    }
-                    if value.ends_with('.') {
-                        value.pop();
-                    }
-                }
-                return format!("{value}{unit}");
-            }
+        // Matches the interpreter's fmt_time (hdl-sim debug.rs): integer
+        // division only, exact multiples pick the largest unit, anything
+        // else stays in raw femtoseconds.
+        if fs % 1_000_000_000_000_000 == 0 && fs >= 1_000_000_000_000_000 {
+            format!("{}s", fs / 1_000_000_000_000_000)
+        } else if fs % 1_000_000_000_000 == 0 && fs >= 1_000_000_000_000 {
+            format!("{}ms", fs / 1_000_000_000_000)
+        } else if fs % 1_000_000_000 == 0 && fs >= 1_000_000_000 {
+            format!("{}us", fs / 1_000_000_000)
+        } else if fs % 1_000_000 == 0 && fs >= 1_000_000 {
+            format!("{}ns", fs / 1_000_000)
+        } else {
+            format!("{fs}fs")
         }
-        format!("{fs}fs")
     }
 }
 

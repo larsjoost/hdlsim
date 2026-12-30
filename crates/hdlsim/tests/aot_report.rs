@@ -130,7 +130,7 @@ fn dynamic_assert_message_executes_through_aot() {
     );
     assert!(
         compiled.status.success()
-            && compiled_err.contains("assertion failed: dynamic")
+            && compiled_out.contains("[note] dynamic")
             && compiled_out.contains("PASS assert dynamic"),
         "AOT fixture failed\n{compiled_out}{compiled_err}"
     );
@@ -152,7 +152,7 @@ fn resized_literal_assert_message_executes_through_aot() {
     );
     assert!(
         compiled.status.success()
-            && compiled_err.contains("assertion failed: literal")
+            && compiled_out.contains("[note] literal")
             && compiled_out.contains("PASS assert literal resize"),
         "AOT fixture failed\n{compiled_out}{compiled_err}"
     );
@@ -177,7 +177,7 @@ fn dynamic_concat_assert_message_executes_through_aot() {
     );
     assert!(
         compiled.status.success()
-            && compiled_err.contains("assertion failed: dynamic!")
+            && compiled_out.contains("[note] dynamic!")
             && compiled_out.contains(expected),
         "AOT fixture failed\n{compiled_out}{compiled_err}"
     );
@@ -219,7 +219,7 @@ fn dynamic_slice_assert_message_executes_through_aot() {
     );
     assert!(
         compiled.status.success()
-            && compiled_err.contains("assertion failed: yna")
+            && compiled_out.contains("[note] yna")
             && compiled_out.contains("PASS assert dynamic slice"),
         "AOT fixture failed\n{compiled_out}{compiled_err}"
     );
@@ -267,7 +267,7 @@ fn long_literal_messages_execute_through_aot() {
     assert!(
         compiled.status.success()
             && compiled_out.contains(REPORT)
-            && compiled_err.contains(ASSERT)
+            && compiled_out.contains(ASSERT)
             && compiled_err.contains("AOT run")
             && !compiled_err.contains("falling back to interpreter"),
         "long literals must execute through AOT\n{compiled_out}{compiled_err}"
