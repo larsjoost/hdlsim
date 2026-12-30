@@ -29,6 +29,7 @@ mod const_abs;
 mod const_mem;
 mod const_pow;
 mod const_shift;
+mod const_x;
 mod control;
 mod delayed;
 mod display;
