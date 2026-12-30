@@ -212,3 +212,24 @@ fn display_float_x_args_match_interpreter_through_aot_4state() {
         );
     }
 }
+
+#[test]
+fn display_string_x_args_match_interpreter_through_aot_4state() {
+    let file = "short_unknown_fallback.v";
+    let top = "aot_display_short_unknown_fallback";
+    let expected = "bad=\nPASS display short unknown fallback";
+    let interpreted = run_fixture_4state(file, top, false);
+    let compiled = run_fixture_4state(file, top, true);
+    assert_output(&interpreted, expected);
+    assert_output(&compiled, expected);
+    assert_eq!(
+        output_lines(&interpreted),
+        output_lines(&compiled),
+        "fixture {file}"
+    );
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        stderr.contains("AOT run") && !stderr.contains("falling back to interpreter"),
+        "fixture {file} must execute through AOT\n{stderr}"
+    );
+}

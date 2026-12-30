@@ -99,11 +99,14 @@ impl Codegen<'_> {
             }
             FormatArg::String => {
                 self.uses_string.set(true);
-                format!(
-                    "self.hdl_string({}, {})",
-                    self.display_value(e),
-                    self.expr_width(e)
-                )
+                let value = self.display_value(e);
+                let value = if self.aot_4state() {
+                    let x_mask = self.display_x_mask(e);
+                    format!("({value}) & !({x_mask})")
+                } else {
+                    value
+                };
+                format!("self.hdl_string({}, {})", value, self.expr_width(e))
             }
             FormatArg::Time => format!(
                 "((({}) as u64) / {}).to_string()",

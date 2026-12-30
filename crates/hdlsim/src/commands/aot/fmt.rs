@@ -219,7 +219,12 @@ pub(super) fn check_display(flat: &Flat, args: &[Expr]) -> Result<(), String> {
             FormatArg::Strength if !known_call_free_arg(flat, e) => {
                 return Err("display strength argument".into());
             }
-            FormatArg::String if display_string_width(flat, e).is_none() => {
+            FormatArg::String
+                if display_string_width(flat, e).is_none()
+                    && !(crate::commands::run_options().aot_4state
+                        && string_width(flat, e).is_some()
+                        && matches!(e, Expr::Sig(_) | Expr::Call { .. })) =>
+            {
                 return Err("display string argument".into());
             }
             FormatArg::Time if flat.time_precision_fs == 0 => {
