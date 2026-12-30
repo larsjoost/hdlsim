@@ -30,9 +30,6 @@ pub fn check_caps(flat: &Flat, db: &hdl_syntax::source::SourceDb) -> Result<(), 
         if let hdl_ir::Sens::List(edges) = &proc.sens {
             check_edge_conds(flat, edges).map_err(|r| format!("process {i}: {r}"))?;
         }
-        if has_wait_until(&proc.body) && matches!(proc.sens, hdl_ir::Sens::All) {
-            return Err(format!("process {i}: wait until with sensitivity all"));
-        }
         super::delayed::check_process(flat, i, &proc.body)
             .and_then(|()| check_stmt(flat, &proc.body))
             .map_err(|r| super::locate::annotate_process(flat, db, i, &proc.body, r))?;
