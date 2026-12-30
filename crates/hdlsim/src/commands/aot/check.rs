@@ -262,11 +262,13 @@ fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), Stri
         op,
         BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BNand | BinOp::BNor | BinOp::BXnor
     ) && super::expr::expr_width(flat, l) != super::expr::expr_width(flat, r)
+        && !crate::commands::run_options().aot_4state
     {
         // The kernel's per-bit tables read a narrower operand's missing
         // bits as X, which the two-state codegen cannot represent (it
         // zero-extends instead); the constant folder rejects the same
         // shapes, so mixed-width bitwise operands keep the fallback.
+        // In 4-state mode the sidecar X mask represents the X-extension.
         return Err("mixed-width bitwise operand extension".into());
     }
     check_binop(op)?;
