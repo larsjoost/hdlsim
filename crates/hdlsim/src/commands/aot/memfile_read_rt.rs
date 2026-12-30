@@ -25,10 +25,9 @@ pub(super) fn check_readmem(flat: &Flat, name: &str, args: &[Expr]) -> Result<()
 }
 
 /// True when any process sensitivity list or wait edge references the
-/// memory signal. Runtime `$readmemh` writes bypass the normal signal
-/// write path, so edge detection on the memory would not fire — the
-/// interpreter's dirty-mark propagation differs from AOT's generated
-/// edge checks for word-level sensitivity.
+/// memory signal. Runtime `$readmemh` writes snapshot `sig_prev` after
+/// updating storage so these observers stay asleep, matching the
+/// interpreter's dirty-mark propagation.
 fn memory_in_sensitivity(flat: &Flat, sid: SigId) -> bool {
     for proc in &flat.procs {
         if let hdl_ir::Sens::List(edges) = &proc.sens {
@@ -114,7 +113,7 @@ impl<'a> ReadSpec<'a> {
         if flat_w > 128 {
             return Err("memory file task memory".into());
         }
-        if memory_in_sensitivity(flat, *sid) {
+        if memory_in_sensitivity(flat, *sid) && super::edge::collect_signals(flat).contains(sid) {
             return Err("memory file task memory".into());
         }
         Ok(Self {
@@ -176,7 +175,17 @@ impl Codegen<'_> {
             "{inner}self.hdl_readmem({data_const}, {fname_const}, {sid}, {depth}, {elem_w}, {binary_flag}, mem_start, mem_finish);"
         )
         .expect("write to String is infallible");
+        self.emit_readmem_prev_snapshot(sid, &inner);
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    fn emit_readmem_prev_snapshot(&mut self, sid: SigId, pad: &str) {
+        if !memory_in_sensitivity(self.flat, sid) {
+            return;
+        }
+        writeln!(self.out, "{pad}self.sig_prev[{sid}] = self.sig[{sid}];")
+            .expect("write to String is infallible");
+        self.emit_sig_prev_x_snapshot(sid, pad);
     }
 
     pub(super) fn emit_readmem_helper(&mut self) {

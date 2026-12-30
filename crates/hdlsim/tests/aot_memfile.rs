@@ -150,6 +150,11 @@ const READ_CASES: &[(&str, &str, &str)] = &[
         "aot_memfile_read_repeated_fallback",
         "PASS memfile read repeated fallback",
     ),
+    (
+        "read_observer_fallback.v",
+        "aot_memfile_read_observer_fallback",
+        "PASS memfile read observer fallback",
+    ),
 ];
 
 const READ_4STATE_CASES: &[(&str, &str, &str)] = &[
@@ -202,6 +207,11 @@ const READ_4STATE_CASES: &[(&str, &str, &str)] = &[
         "read_empty_fallback.v",
         "aot_memfile_read_empty_fallback",
         "PASS memfile read empty fallback",
+    ),
+    (
+        "read_observer_fallback.v",
+        "aot_memfile_read_observer_fallback",
+        "PASS memfile read observer fallback",
     ),
 ];
 
@@ -368,13 +378,6 @@ const ERROR_CASES: &[ErrorCase] = &[
 ];
 
 const FALLBACK_CASES: &[FallbackCase] = &[
-    (
-        "read_observer_fallback.v",
-        "aot_memfile_read_observer_fallback",
-        "PASS memfile read observer fallback",
-        "memory file task memory",
-        None,
-    ),
     (
         "range_unknown_fallback.v",
         "aot_memfile_range_unknown_fallback",
