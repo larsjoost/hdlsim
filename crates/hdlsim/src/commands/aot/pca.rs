@@ -94,7 +94,9 @@ pub(super) fn check_assign(flat: &Flat, lhs: &Expr, rhs: &Expr) -> Result<(), St
     if !exact_expr(flat, rhs) {
         return Err("procedural continuous assignment RHS".into());
     }
-    super::check::check_expr(flat, rhs)?;
+    if !crate::commands::run_options().aot_4state {
+        super::check::check_expr(flat, rhs)?;
+    }
     check_independent(flat, sid, rhs)
 }
 
@@ -191,9 +193,12 @@ fn exact_expr(flat: &Flat, e: &Expr) -> bool {
                 return shapes.is_empty() && args.iter().all(|a| exact_expr(flat, a));
             }
             let arg_real = |arg: &Expr| super::real::expr_is_real(flat, arg);
-            shapes.is_empty()
-                && super::funcall::find_function(flat, name, args, &arg_real).is_some()
-                && args.iter().all(|arg| exact_expr(flat, arg))
+            let found = if four_state {
+                super::funcall::lookup::resolve_call(flat, name, args, &arg_real).is_some()
+            } else {
+                super::funcall::find_function(flat, name, args, &arg_real).is_some()
+            };
+            shapes.is_empty() && found && args.iter().all(|arg| exact_expr(flat, arg))
         }
         Expr::Sig(sid) => non_real_signal(flat, *sid),
         Expr::SigAttr { sig, .. } => non_real_signal(flat, *sig),
