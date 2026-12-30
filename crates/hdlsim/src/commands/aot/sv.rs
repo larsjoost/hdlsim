@@ -253,6 +253,15 @@ impl Codegen<'_> {
             Expr::Sel { e, msb, lsb } => self.sel_x(e, msb, lsb),
             Expr::Bin { op, l, r } => self.binop_x(*op, l, r),
             Expr::Replicate { count, e } => self.replicate_x(count, e),
+            Expr::Stream { e, slice } => {
+                let inner_x = self.fragment_x(e)?;
+                let width = self.expr_width(e);
+                let ty = self.ty;
+                Some(format!(
+                    "(self.hdl_stream_x(({inner_x}) as u128, {width}, {}) as {ty})",
+                    (*slice).max(1)
+                ))
+            }
             _ => None,
         }
     }
