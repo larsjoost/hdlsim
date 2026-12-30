@@ -158,6 +158,11 @@ impl Codegen<'_> {
             BinOp::BNor => trunc(format!("!(({le}) | ({re}))")),
             BinOp::BXor => trunc(format!("({le}) ^ ({re})")),
             BinOp::BXnor => trunc(format!("!(({le}) ^ ({re}))")),
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne
+                if self.aot_4state() =>
+            {
+                self.gen_compare_x(op, l, r, &le, &re)
+            }
             BinOp::Lt => format!("{ty}::from({le} < {re})"),
             BinOp::Le => format!("{ty}::from({le} <= {re})"),
             BinOp::Gt => format!("{ty}::from({le} > {re})"),

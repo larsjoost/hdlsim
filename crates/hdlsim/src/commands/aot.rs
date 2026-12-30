@@ -61,6 +61,7 @@ mod select;
 mod stmt;
 mod stream;
 mod sv;
+mod sv_emit;
 mod sva;
 mod tostring;
 mod wait_edges;

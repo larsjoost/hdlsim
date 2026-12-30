@@ -17,6 +17,24 @@ fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
         .expect("hdlsim runs")
 }
 
+fn run_fixture_4state(file: &str, top: &str, aot: bool) -> Output {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_case_ranges")
+        .join(file);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+    command.arg("--no-cache").arg("run");
+    if aot {
+        command.arg("--aot-4state");
+    } else {
+        command.arg("--no-aot");
+    }
+    command
+        .args(["--top", top, "--max-wall", "30s"])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs")
+}
+
 fn text(output: &Output) -> (String, String) {
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -120,6 +138,39 @@ fn mixed_metavalue_choices_use_interpreter_fallback() {
             && compiled_err.contains("falling back to interpreter")
             && !compiled_err.contains("AOT run"),
         "mixed metavalue case must use the interpreter\n{compiled_out}{compiled_err}"
+    );
+    assert_eq!(transcript(&interpreted), transcript(&compiled));
+}
+
+#[test]
+fn mixed_metavalue_choices_match_interpreter_through_aot_4state() {
+    let interpreted = run_fixture_4state(
+        "case_range_meta_fallback.vhd",
+        "aot_case_range_meta_fallback",
+        false,
+    );
+    let compiled = run_fixture_4state(
+        "case_range_meta_fallback.vhd",
+        "aot_case_range_meta_fallback",
+        true,
+    );
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains("PASS case range meta fallback")
+            && !interpreted_out.contains("FAIL")
+            && !interpreted_err.contains("FAIL"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains("PASS case range meta fallback")
+            && !compiled_out.contains("FAIL")
+            && !compiled_err.contains("FAIL")
+            && compiled_err.contains("AOT run")
+            && !compiled_err.contains("falling back to interpreter"),
+        "mixed metavalue case must execute through AOT in 4-state mode\n{compiled_out}{compiled_err}"
     );
     assert_eq!(transcript(&interpreted), transcript(&compiled));
 }
