@@ -83,11 +83,14 @@ impl Codegen<'_> {
             FormatArg::Strength => self.display_strength(e),
             FormatArg::Binary => {
                 self.uses_display_helpers.set(true);
-                format!(
-                    "self.hdl_binary({}, {})",
-                    self.display_value(e),
-                    self.expr_width(e)
-                )
+                let value = self.display_value(e);
+                let width = self.expr_width(e);
+                if self.aot_4state() {
+                    let x_mask = self.display_x_mask(e);
+                    format!("self.hdl_binary_x({value}, {x_mask}, {width})")
+                } else {
+                    format!("self.hdl_binary({value}, {width})")
+                }
             }
             FormatArg::Octal => self.display_grouped(e, 3, 8),
             FormatArg::Char => {
@@ -137,11 +140,27 @@ impl Codegen<'_> {
 
     fn display_grouped(&self, e: &Expr, bits: usize, base: u32) -> String {
         self.uses_display_helpers.set(true);
-        format!(
-            "self.hdl_grouped({}, {}, {bits}, {base})",
-            self.display_value(e),
-            self.expr_width(e)
-        )
+        let value = self.display_value(e);
+        let width = self.expr_width(e);
+        if self.aot_4state() {
+            let x_mask = self.display_x_mask(e);
+            format!("self.hdl_grouped_x({value}, {x_mask}, {width}, {bits}, {base})")
+        } else {
+            format!("self.hdl_grouped({value}, {width}, {bits}, {base})")
+        }
+    }
+
+    /// X-mask expression for a display argument in 4-state mode. Bare
+    /// signal reads use the stored `sig_x` sidecar; compound expressions
+    /// use `gen_expr_x` (the bitwise fragment); everything else is known.
+    fn display_x_mask(&self, e: &Expr) -> String {
+        match e {
+            Expr::Sig(sid) => format!("(self.sig_x[{sid}] as u128)"),
+            _ => {
+                let x = self.gen_expr_x(e);
+                format!("(({x}) as u128)")
+            }
+        }
     }
 
     fn display_value(&self, e: &Expr) -> String {
@@ -156,8 +175,13 @@ impl Codegen<'_> {
             return;
         }
         self.out.push_str("impl Sim {\n");
-        self.emit_grouped_helper();
-        self.emit_binary_helper();
+        if self.aot_4state() {
+            self.emit_grouped_x_helper();
+            self.emit_binary_x_helper();
+        } else {
+            self.emit_grouped_helper();
+            self.emit_binary_helper();
+        }
         self.emit_char_helper();
         self.out.push_str("}\n\n");
     }
@@ -196,6 +220,56 @@ impl Codegen<'_> {
         (0..width)
             .rev()
             .map(|index| if (value >> index) & 1 != 0 { '1' } else { '0' })
+            .collect()
+    }
+"#,
+        );
+    }
+
+    fn emit_grouped_x_helper(&mut self) {
+        self.out.push_str(
+            r#"    fn hdl_grouped_x(&self, value: u128, x_mask: u128, width: usize, bits: usize, base: u32) -> String {
+        let mut out = String::new();
+        let groups = width.div_ceil(bits);
+        for group in (0..groups).rev() {
+            let mut digit = 0u8;
+            let mut unknown = false;
+            for offset in 0..bits {
+                let index = group * bits + offset;
+                if index >= width {
+                    unknown = true;
+                } else if (x_mask >> index) & 1 != 0 {
+                    unknown = true;
+                } else if (value >> index) & 1 != 0 {
+                    digit |= 1 << offset;
+                }
+            }
+            if unknown {
+                out.push('x');
+            } else {
+                out.push(char::from_digit(digit as u32, base).unwrap_or('?'));
+            }
+        }
+        out
+    }
+"#,
+        );
+    }
+
+    fn emit_binary_x_helper(&mut self) {
+        self.out.push_str(
+            r#"    fn hdl_binary_x(&self, value: u128, x_mask: u128, width: usize) -> String {
+        (0..width)
+            .rev()
+            .map(|index| {
+                if (x_mask >> index) & 1 != 0 {
+                    'x'
+                } else if (value >> index) & 1 != 0 {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
             .collect()
     }
 "#,

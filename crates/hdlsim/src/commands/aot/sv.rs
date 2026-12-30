@@ -250,43 +250,81 @@ impl Codegen<'_> {
             }
             Expr::Signed(e) => self.fragment_x(e),
             Expr::Un { op: UnOp::BNot, e } => self.fragment_x(e),
-            Expr::Bin {
-                op: BinOp::BAnd,
-                l,
-                r,
-            } => {
+            Expr::Sel { e, msb, lsb } => self.sel_x(e, msb, lsb),
+            Expr::Bin { op, l, r } => self.binop_x(*op, l, r),
+            _ => None,
+        }
+    }
+
+    /// X-mask for bitwise binary operations (BAnd/BOr/BXor) with
+    /// mixed-width X-extension. Returns `None` for non-bitwise ops.
+    fn binop_x(&self, op: BinOp, l: &Expr, r: &Expr) -> Option<String> {
+        let w = self.expr_width(l).max(self.expr_width(r));
+        let xa = self.operand_x(l, w)?;
+        let xb = self.operand_x(r, w)?;
+        match op {
+            BinOp::BAnd => {
                 let va = self.gen_expr(l);
-                let xa = self.fragment_x(l)?;
                 let vb = self.gen_expr(r);
-                let xb = self.fragment_x(r)?;
                 Some(format!(
                     "((({xa}) | ({xb})) & (({va}) | ({xa})) & (({vb}) | ({xb})))"
                 ))
             }
-            Expr::Bin {
-                op: BinOp::BOr,
-                l,
-                r,
-            } => {
+            BinOp::BOr => {
                 let va = self.gen_expr(l);
-                let xa = self.fragment_x(l)?;
                 let vb = self.gen_expr(r);
-                let xb = self.fragment_x(r)?;
                 Some(format!(
                     "((({xa}) | ({xb})) & !((({va}) & !({xa}))) & !((({vb}) & !({xb}))))"
                 ))
             }
-            Expr::Bin {
-                op: BinOp::BXor,
-                l,
-                r,
-            } => {
-                let xa = self.fragment_x(l)?;
-                let xb = self.fragment_x(r)?;
-                Some(format!("((({xa}) | ({xb})))"))
-            }
+            BinOp::BXor => Some(format!("((({xa}) | ({xb})))")),
             _ => None,
         }
+    }
+
+    /// X-extension mask: bits at or above `narrow` up to `wide` set to 1.
+    /// The kernel reads a narrower operand's missing bits as X, so the
+    /// sidecar X mask marks them unknown.
+    fn x_extend_mask(&self, narrow: usize, wide: usize) -> String {
+        if narrow >= wide || wide > 128 {
+            return format!("0{}", self.ty);
+        }
+        let mask = ((1u128 << wide) - 1) ^ ((1u128 << narrow) - 1);
+        format!("{}{}", mask, self.ty)
+    }
+
+    /// X-mask for a bitwise operand, X-extended to `target_width` when
+    /// the operand is narrower than its sibling.
+    fn operand_x(&self, e: &Expr, target_width: usize) -> Option<String> {
+        let x = self.fragment_x(e)?;
+        let w = self.expr_width(e);
+        if w < target_width {
+            let ext = self.x_extend_mask(w, target_width);
+            Some(format!("(({x}) | ({ext}))"))
+        } else {
+            Some(x)
+        }
+    }
+
+    /// X-mask for a constant-bound part-select: shift the inner X mask
+    /// right by `lsb` and mask to the select width, mirroring `gen_sel`'s
+    /// clamping. Returns `None` for dynamic bounds (outside the fragment).
+    fn sel_x(&self, e: &Expr, msb: &Expr, lsb: &Expr) -> Option<String> {
+        let inner_x = self.fragment_x(e)?;
+        let m = self.const_eval(msb)?;
+        let l = self.const_eval(lsb)?;
+        let bits = if self.ty == "u64" { 64 } else { 128 };
+        let w = self.expr_width(e).min(bits).max(1) as u128;
+        let m = m.min(w - 1);
+        let l = l.min(m);
+        let width = m - l + 1;
+        let mask = if width >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << width) - 1
+        };
+        let ty = self.ty;
+        Some(format!("((({inner_x}) >> {l}) & {mask}{ty})"))
     }
 }
 
