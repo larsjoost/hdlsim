@@ -255,12 +255,33 @@ fn care_bits(v: &Value, width: usize) -> (Vec<u8>, Vec<u8>, bool) {
 }
 
 fn wildcard_condition(flat: &Flat, expr: &Expr, choice: &Expr) -> Option<Expr> {
-    let v = choice_value(flat, choice)?;
+    let Some(v) = choice_value(flat, choice) else {
+        // Non-literal choice in a matching case: the lowerer passes
+        // non-literal items through unchanged (no VDASH conversion), so
+        // the kernel's matches_case compares with exact equality — VDASH
+        // never appears. In 4-state mode, EqStrict compares both val and
+        // x_mask, matching the kernel's raw-nibble equality. In 2-state
+        // mode the choice could carry X/Z the model cannot represent.
+        if !crate::commands::run_options().aot_4state {
+            return None;
+        }
+        let width = super::expr::expr_width(flat, expr)
+            .max(super::expr::expr_width(flat, choice))
+            .max(1);
+        if width > 128 {
+            return None;
+        }
+        return Some(bin(
+            BinOp::EqStrict,
+            resized(expr, width),
+            resized(choice, width),
+        ));
+    };
     if v.real {
         return None;
     }
     let selector_width = super::expr::expr_width(flat, expr).max(1);
-    if selector_width > v.width() && v.has_meta() {
+    if selector_width > v.width() && v.has_meta() && !crate::commands::run_options().aot_4state {
         return known_selector(flat, expr).then(|| never_match(expr));
     }
     let width = selector_width.max(v.width());
