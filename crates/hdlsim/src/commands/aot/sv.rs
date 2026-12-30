@@ -255,6 +255,7 @@ impl Codegen<'_> {
             Expr::Sel { e, msb, lsb } => self.sel_x(e, msb, lsb),
             Expr::Idx { e, i } => self.idx_x(e, i),
             Expr::Bin { op, l, r } => self.binop_x(*op, l, r),
+            Expr::Call { name, args, .. } => super::sv_call::call_fragment_x(self, name, args),
             Expr::Replicate { count, e } => self.replicate_x(count, e),
             Expr::Stream { e, slice } => {
                 let inner_x = self.fragment_x(e)?;

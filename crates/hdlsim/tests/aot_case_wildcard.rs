@@ -202,3 +202,48 @@ fn non_literal_wildcard_choice_match_interpreter_through_aot_4state() {
     );
     assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
 }
+
+#[test]
+fn pass_through_call_selector_match_interpreter_through_aot_4state() {
+    let file = "case_width_unknown_call_fallback.v";
+    let top = "aot_case_width_unknown_call_fallback";
+    let expected = "PASS case width unknown call fallback default";
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_case_wildcard")
+        .join(file);
+    let run = |aot: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+        command.arg("--no-cache").arg("run");
+        if aot {
+            command.arg("--aot-4state");
+        } else {
+            command.arg("--no-aot");
+        }
+        command
+            .args(["--top", top, "--max-wall", "30s"])
+            .arg(&fixture)
+            .output()
+            .expect("hdlsim runs")
+    };
+    let interpreted = run(false);
+    let compiled = run(true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains(expected)
+            && !interpreted_out.contains("FAIL")
+            && !interpreted_err.contains("FAIL"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains(expected)
+            && !compiled_out.contains("FAIL")
+            && !compiled_err.contains("FAIL")
+            && compiled_err.contains("AOT run")
+            && !compiled_err.contains("falling back to interpreter"),
+        "fixture must execute through AOT in 4-state mode\n{compiled_out}{compiled_err}"
+    );
+    assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+}
