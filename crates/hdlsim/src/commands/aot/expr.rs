@@ -559,6 +559,9 @@ impl Codegen<'_> {
         let rhs = self.gen_expr(r);
         let ty = self.ty;
         match op {
+            BinOp::EqStrict | BinOp::NeStrict if self.aot_4state() => {
+                self.gen_strict_compare_x(op, l, r, &lhs, &rhs)
+            }
             BinOp::Eq | BinOp::EqStrict => format!("{ty}::from({lhs} == {rhs})"),
             BinOp::Ne | BinOp::NeStrict => format!("{ty}::from({lhs} != {rhs})"),
             BinOp::Lt => format!("{ty}::from({lhs} < {rhs})"),

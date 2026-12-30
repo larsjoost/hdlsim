@@ -236,7 +236,7 @@ impl Codegen<'_> {
     /// Exact X-mask code for fragment expressions; `None` when `e` is
     /// outside the fragment. The formulas are the validated ones from
     /// the Phase 5.2 prototype; value codes come from `gen_expr`.
-    fn fragment_x(&self, e: &Expr) -> Option<String> {
+    pub(super) fn fragment_x(&self, e: &Expr) -> Option<String> {
         match e {
             Expr::Lit(v) => Some(format!("{}{}", lit_x_mask(v), self.ty)),
             Expr::Sig(sid) => {
@@ -289,8 +289,12 @@ impl Codegen<'_> {
     }
 
     /// X-mask for bitwise binary operations (BAnd/BOr/BXor) with
-    /// mixed-width X-extension. Returns `None` for non-bitwise ops.
+    /// mixed-width X-extension. Strict comparisons (===/!==) never
+    /// produce X. Returns `None` for other ops.
     fn binop_x(&self, op: BinOp, l: &Expr, r: &Expr) -> Option<String> {
+        if matches!(op, BinOp::EqStrict | BinOp::NeStrict) {
+            return Some(format!("0{}", self.ty));
+        }
         let w = self.expr_width(l).max(self.expr_width(r));
         let xa = self.operand_x(l, w)?;
         let xb = self.operand_x(r, w)?;
@@ -311,6 +315,32 @@ impl Codegen<'_> {
             }
             BinOp::BXor => Some(format!("((({xa}) | ({xb})))")),
             _ => None,
+        }
+    }
+
+    /// X-aware strict comparison (=== / !==) for 4-state mode. Both
+    /// operands must have fragment X masks; otherwise falls back to the
+    /// 2-state comparison. Strict equality compares value AND X mask.
+    pub(super) fn gen_strict_compare_x(
+        &self,
+        op: BinOp,
+        l: &Expr,
+        r: &Expr,
+        lhs: &str,
+        rhs: &str,
+    ) -> String {
+        let ty = self.ty;
+        let (Some(xl), Some(xr)) = (self.fragment_x(l), self.fragment_x(r)) else {
+            return match op {
+                BinOp::EqStrict => format!("{ty}::from({lhs} == {rhs})"),
+                _ => format!("{ty}::from({lhs} != {rhs})"),
+            };
+        };
+        match op {
+            BinOp::EqStrict => {
+                format!("{ty}::from(({lhs} == {rhs}) && (({xl}) == ({xr})))")
+            }
+            _ => format!("{ty}::from(({lhs} != {rhs}) || (({xl}) != ({xr})))"),
         }
     }
 
