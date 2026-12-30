@@ -640,3 +640,18 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   only the 2-state value, not the X mask. Remaining 2-state gaps:
   2 inexact replicate count (needs const folder mixed-width support),
   plus deliberate limits and intentional _fallback canaries.
+- (this session, continued) **PR #587 merged** (Goal B Step 4e: X-aware
+  strict comparison ===/!== — compares both value and X mask).
+  **PR #588 merged** (Goal B Step 4f: X-aware propagating equality
+  ==/!= — result is X when either operand has any X bit).
+  **PR #589 merged** (Goal B Steps 4g+4h: X-aware matching equality
+  ==?/!=? for literal choices and runtime operands; fixed pre-existing
+  panic in fragment_x function-body context). **PR #590 merged**
+  (Goal B Step 4i: X-aware propagating relational </<=/>/>=).
+  **PR #591** (Goal B Step 4j: X-aware matching relational
+  <?/<=?>/>=? — pending). The 4-state mode now handles all six
+  comparison operator families with correct X semantics. Remaining:
+  2 inexact replicate count (needs 4-state const folder), major Class A
+  features (PCA, force/release, runtime bound attributes, edge on
+  complex expressions), intentional _fallback canaries, deliberate
+  limits.
