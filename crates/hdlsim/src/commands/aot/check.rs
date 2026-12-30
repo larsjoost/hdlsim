@@ -305,6 +305,13 @@ fn check_builtin_call(flat: &Flat, name: &str, args: &[Expr]) -> Option<Result<(
     None
 }
 
+fn check_prev_operand(flat: &Flat, e: &Expr) -> Result<(), String> {
+    if !matches!(e, Expr::Sig(_)) {
+        return Err("edge expression on complex operand".into());
+    }
+    super::edge::check_operand(flat, e)
+}
+
 pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
     super::funcall::wide::check_context(flat, e)?;
     if let Some(r) = super::real::check_real_expr(flat, e)
@@ -327,7 +334,8 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Un { op, e } => check_unexpr(flat, *op, e),
         Expr::Bin { op, l, r } => check_bin_expr(flat, *op, l, r),
         Expr::Signed(e) | Expr::ToInt(e) | Expr::Resize { e, .. } => check_expr(flat, e),
-        Expr::Rising(e) | Expr::Falling(e) | Expr::Prev(e) => super::edge::check_operand(flat, e),
+        Expr::Rising(e) | Expr::Falling(e) => super::edge::check_operand(flat, e),
+        Expr::Prev(e) => check_prev_operand(flat, e),
         Expr::Cond { c, t, e } => {
             check_expr(flat, c)?;
             check_expr(flat, t)?;

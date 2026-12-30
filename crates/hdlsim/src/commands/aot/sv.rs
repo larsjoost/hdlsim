@@ -256,6 +256,13 @@ impl Codegen<'_> {
             Expr::Idx { e, i } => self.idx_x(e, i),
             Expr::Bin { op, l, r } => self.binop_x(*op, l, r),
             Expr::Call { name, args, .. } => super::sv_call::call_fragment_x(self, name, args),
+            Expr::Rising(inner) | Expr::Falling(inner) => {
+                if matches!(inner.as_ref(), Expr::Sig(_)) {
+                    None
+                } else {
+                    Some(format!("1{}", self.ty))
+                }
+            }
             Expr::Replicate { count, e } => self.replicate_x(count, e),
             Expr::Stream { e, slice } => {
                 let inner_x = self.fragment_x(e)?;
