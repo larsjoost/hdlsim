@@ -714,3 +714,19 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   fixture covering all six patterns bit-identical to interpreter).
   4-state sweep: 39 of 90 census fallbacks now compile (up from 30 at
   session start). Remaining 28 are all hard architectural limits.
+- (this session, continued) **PR #610 merged** (docs update for
+  #606-#609). **PR #611 merged** (bit-precise multi-driver check for
+  delayed assignments — new driven_bits.rs module collects
+  (SigId, lsb, width) ranges from assignment targets, handling constant
+  Sel/Idx expressions with whole-signal fallback for dynamic selects;
+  processes driving disjoint bit ranges no longer trigger the
+  multi-driven fallback; 1 fixture compiles). **PR #612 merged**
+  ('left'/'right' signal attributes + relaxed bound checks — attrs.rs
+  vector_attr gains 'left'/'right'; vector_bound matches interpreter's
+  width-based model: 'high'/'left' = width-1, 'low'/'right' = 0;
+  removes dims.len()==1 and low==0 requirements; 2 fixtures compile).
+  **PR #613** (wide literal display arguments — fmt.rs literal_fits_u128
+  helper allows literal display args with width > 128 when upper bits
+  are all zero; display.rs hdl_grouped/hdl_grouped_x/hdl_binary/
+  hdl_binary_x gain index < 128 guards preventing u128 shift overflow;
+  1 fixture compiles bit-identical in both 2-state and 4-state modes).
