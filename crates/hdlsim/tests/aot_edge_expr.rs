@@ -38,6 +38,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS edge stateful",
         "2 assertion(s) evaluated",
     ),
+    (
+        "mem_fallback.vhd",
+        "aot_edge_mem_fallback",
+        "PASS edge mem fallback",
+        "1 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -58,12 +64,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_edge_partial_cont_fallback",
         "PASS edge partial cont fallback",
         "edge expression on partially written signal",
-    ),
-    (
-        "mem_fallback.vhd",
-        "aot_edge_mem_fallback",
-        "PASS edge mem fallback",
-        "edge expression on unsupported storage",
     ),
     (
         "wide_fallback.vhd",

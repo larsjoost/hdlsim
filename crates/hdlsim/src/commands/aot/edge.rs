@@ -195,7 +195,7 @@ pub(super) fn check_operand(flat: &Flat, e: &Expr) -> Result<(), String> {
         .signals
         .get(*sid as usize)
         .ok_or_else(|| "edge expression signal id".to_string())?;
-    if signal.mem.is_some() || super::wide::is_wide(flat, *sid) {
+    if super::wide::is_wide(flat, *sid) {
         return Err("edge expression on unsupported storage".into());
     }
     if signal.kind == hdl_ir::SigKind::Real {
