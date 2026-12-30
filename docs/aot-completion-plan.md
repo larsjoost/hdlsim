@@ -672,3 +672,26 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   files). Memfile category: 35 of 37 fallback fixtures fixed (remaining:
   name_fallback non-literal filename, target_fallback non-signal target,
   read_observer_fallback sensitivity semantics).
+- (this session, continued) **PR #597 merged** (docs update for
+  #594-#596). **PR #598 merged** (display float X args + wide abs lhs —
+  fmt.rs lifts known_call_free_arg guard for Float args in 4-state;
+  display.rs display_float outputs "x" for X mask; 3 fixtures compile).
+  **PR #599 merged** (signed shift amount resize — expr_gen.rs
+  resize_shift_amount helper matches interpreter's eval_bin_signed;
+  2 fixtures compile). **PR #600 merged** (delayed memory write with
+  dynamic index — delayed.rs delayed_target_parts computes bit offsets
+  for dynamic memory indices; 1 fixture compiles). **PR #601 merged**
+  (display strength argument in 4-state — fmt.rs lifts guard for
+  Sig/Call args; display.rs display_strength emits StX for X bits;
+  1 fixture compiles). **PR #602 merged** (display string argument +
+  case range metavalue choice in 4-state — display.rs zeroes X bits
+  before hdl_string matching interpreter's string_of; casefold.rs
+  plain_condition accepts metavalue literals using BinOp::EqStrict;
+  sv.rs fragment_x gained Expr::Resize support; expr.rs gen_bin_signed
+  comparisons route through gen_compare_x; sv_emit.rs extracted from
+  sv.rs for line limit; 2 fixtures compile). **PR #603** (memfile
+  dynamic filename — AOT emits no-op matching interpreter's silent
+  ignore for non-literal filenames in readmem/writemem; 1 fixture
+  compiles in both 2-state and 4-state). **PR #604** (edge on partial
+  write in 4-state — guard lifted since runloop NBA commit path
+  handles edge capture via emit_edge_capture_if; 2 fixtures compile).
