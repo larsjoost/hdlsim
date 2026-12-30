@@ -295,6 +295,12 @@ impl Codegen<'_> {
         if matches!(op, BinOp::EqStrict | BinOp::NeStrict) {
             return Some(format!("0{}", self.ty));
         }
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            let xa = self.fragment_x(l)?;
+            let xb = self.fragment_x(r)?;
+            let ty = self.ty;
+            return Some(format!("{ty}::from((({xa}) != 0) || (({xb}) != 0))"));
+        }
         let w = self.expr_width(l).max(self.expr_width(r));
         let xa = self.operand_x(l, w)?;
         let xb = self.operand_x(r, w)?;
@@ -342,6 +348,26 @@ impl Codegen<'_> {
             }
             _ => format!("{ty}::from(({lhs} != {rhs}) || (({xl}) != ({xr})))"),
         }
+    }
+
+    /// X-aware propagating equality (== / !=) for 4-state mode. When
+    /// either operand has any X bit the result is X (val=0); otherwise
+    /// the 2-state comparison. Falls back to 2-state when either operand
+    /// lacks a fragment X mask.
+    pub(super) fn gen_eq_x(&self, op: BinOp, l: &Expr, r: &Expr, lhs: &str, rhs: &str) -> String {
+        let ty = self.ty;
+        let (Some(xl), Some(xr)) = (self.fragment_x(l), self.fragment_x(r)) else {
+            return match op {
+                BinOp::Eq => format!("{ty}::from({lhs} == {rhs})"),
+                _ => format!("{ty}::from({lhs} != {rhs})"),
+            };
+        };
+        let cmp = if op == BinOp::Eq {
+            format!("{lhs} == {rhs}")
+        } else {
+            format!("{lhs} != {rhs}")
+        };
+        format!("{ty}::from(((({xl}) | ({xr})) == 0) && ({cmp}))")
     }
 
     /// X-extension mask: bits at or above `narrow` up to `wide` set to 1.
