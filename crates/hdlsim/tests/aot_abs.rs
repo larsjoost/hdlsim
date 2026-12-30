@@ -230,3 +230,45 @@ fn unsupported_abs_forms_use_interpreter_fallback() {
         );
     }
 }
+
+#[test]
+fn wide_abs_lhs_matches_interpreter_through_aot_4state() {
+    let file = "abs_lhs_wide_fallback.vhd";
+    let top = "abs_lhs_wide_fallback";
+    let expected = "PASS abs lhs wide fallback";
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_abs")
+        .join(file);
+    let run = |aot: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+        command.arg("--no-cache").arg("run");
+        if aot {
+            command.arg("--aot-4state");
+        } else {
+            command.arg("--no-aot");
+        }
+        command
+            .args(["--top", top, "--max-wall", "30s"])
+            .arg(&fixture)
+            .output()
+            .expect("hdlsim runs")
+    };
+    let interpreted = run(false);
+    let compiled = run(true);
+    let (interpreted_out, _) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && interpreted_out.contains(expected),
+        "interpreter fixture failed\n{interpreted_out}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains(expected)
+            && !compiled_out.contains("FAIL"),
+        "AOT fixture failed\n{compiled_out}{compiled_err}"
+    );
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "wide abs lhs must execute through AOT in 4-state mode\n{compiled_err}"
+    );
+}
