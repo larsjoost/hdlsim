@@ -408,7 +408,7 @@ impl Codegen<'_> {
         writeln!(self.out, "    pc: [usize; {n_proc}],").expect("write to String is infallible");
         self.emit_wait_fields(n_proc);
         writeln!(self.out, "    cur_gen: u64,").expect("write to String is infallible");
-        writeln!(self.out, "    rng_state: u64,").expect("write to String is infallible");
+        writeln!(self.out, "    rng_state: Cell<u64>,").expect("write to String is infallible");
         writeln!(self.out, "    fn_depth: Cell<u64>,").expect("write to String is infallible");
         writeln!(self.out, "    repeat_counts: [{ty}; {n_repeats}],")
             .expect("write to String is infallible");
@@ -466,7 +466,7 @@ impl Codegen<'_> {
         writeln!(self.out, "            cur_gen: 1,").expect("write to String is infallible");
         writeln!(
             self.out,
-            "            rng_state: {},",
+            "            rng_state: Cell::new({}),",
             super::rng::DEFAULT_RNG_SEED
         )
         .expect("write to String is infallible");
