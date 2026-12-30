@@ -695,3 +695,22 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   compiles in both 2-state and 4-state). **PR #604** (edge on partial
   write in 4-state — guard lifted since runloop NBA commit path
   handles edge capture via emit_edge_capture_if; 2 fixtures compile).
+- (this session, continued) **PR #606 merged** (memfile non-memory
+  target — AOT creates empty file matching interpreter's
+  write_mem_file behavior for non-memory signals; non_memory_target
+  helper; 1 fixture compiles in both modes). **PR #607 merged**
+  (matching case non-literal choices in 4-state — casefold.rs
+  wildcard_condition generates EqStrict for non-literal choices since
+  the lowerer passes them through unchanged without VDASH conversion;
+  width-mismatch early return skipped in 4-state; 1 fixture compiles).
+  **PR #608 merged** (pass-through function X-propagation — new
+  sv_call.rs detects functions whose body is a single assignment of a
+  formal to the return slot; output X = argument X; fragment_x gained
+  Expr::Call arm; 1 fixture compiles). **PR #609 merged** (extended
+  function X-propagation — sv_call.rs now supports constant returns,
+  unary BNot, and bitwise BAnd/BOr/BXor on formals/literals;
+  display.rs display_x_mask Call arm uses exact propagation with
+  OR-of-args fallback; new aot_funcall_x test suite with simple_ops.v
+  fixture covering all six patterns bit-identical to interpreter).
+  4-state sweep: 39 of 90 census fallbacks now compile (up from 30 at
+  session start). Remaining 28 are all hard architectural limits.
