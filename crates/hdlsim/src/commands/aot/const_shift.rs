@@ -134,6 +134,9 @@ pub(super) fn check_amount(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result
     if !is_shift(op) {
         return Ok(());
     }
+    if crate::commands::run_options().aot_4state {
+        return Ok(());
+    }
     let ls = super::check::expr_signed(flat, l);
     let rs = super::check::expr_signed(flat, r);
     if !ls && !rs {

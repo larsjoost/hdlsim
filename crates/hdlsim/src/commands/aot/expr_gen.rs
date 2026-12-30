@@ -449,4 +449,36 @@ impl Codegen<'_> {
             _ => unreachable!("binop rejected by check_binop: {op:?}"),
         }
     }
+
+    /// Resize a shift amount to the left operand's width, matching the
+    /// interpreter's `eval_bin_signed`: when either operand is signed,
+    /// both are resized to the result width (left width for shifts)
+    /// before the binop — the shift amount is sign-extended (signed) or
+    /// zero-extended/truncated (unsigned) to the left width.
+    pub(super) fn resize_shift_amount(&self, l: &Expr, r: &Expr, rhs: &str) -> String {
+        let l_signed = self.expr_signed(l);
+        let r_signed = self.expr_signed(r);
+        if !l_signed && !r_signed {
+            return rhs.to_string();
+        }
+        let ty = self.ty;
+        let lhs_w = self.expr_width(l).max(1);
+        let rhs_w = self.expr_width(r).max(1);
+        let mask = if lhs_w >= 128 {
+            format!("{ty}::MAX")
+        } else {
+            format!("{}{ty}", (1u128 << lhs_w) - 1)
+        };
+        if r_signed && rhs_w < lhs_w {
+            let sign_bit = format!("(({rhs}) >> {}) & 1{ty}", rhs_w - 1);
+            let fill = if lhs_w >= 128 {
+                format!("{ty}::MAX")
+            } else {
+                format!("{}{ty}", ((1u128 << lhs_w) - 1) ^ ((1u128 << rhs_w) - 1))
+            };
+            format!("((({rhs}) & {mask}) | (({sign_bit}) * {fill}))")
+        } else {
+            format!("(({rhs}) & {mask})")
+        }
+    }
 }
