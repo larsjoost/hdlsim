@@ -159,3 +159,57 @@ fn unsupported_edge_expressions_use_interpreter_fallback() {
         check_fallback_case(file, top, expected, diagnostic);
     }
 }
+
+#[test]
+fn partial_write_edge_expressions_match_interpreter_through_aot_4state() {
+    for (file, top, expected) in [
+        (
+            "partial_fallback.vhd",
+            "aot_edge_partial_fallback",
+            "PASS edge partial fallback",
+        ),
+        (
+            "partial_cont_fallback.vhd",
+            "aot_edge_partial_cont_fallback",
+            "PASS edge partial cont fallback",
+        ),
+    ] {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/aot_edge_expr")
+            .join(file);
+        let run = |aot: bool| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+            command.arg("--no-cache").arg("run");
+            if aot {
+                command.arg("--aot-4state");
+            } else {
+                command.arg("--no-aot");
+            }
+            command
+                .args(["--top", top, "--max-wall", "30s"])
+                .arg(&fixture)
+                .output()
+                .expect("hdlsim runs")
+        };
+        let interpreted = run(false);
+        let compiled = run(true);
+        let (interpreted_out, interpreted_err) = text(&interpreted);
+        let (compiled_out, compiled_err) = text(&compiled);
+        assert!(
+            interpreted.status.success()
+                && interpreted_out.contains(expected)
+                && !interpreted_out.contains("FAIL")
+                && !interpreted_err.contains("FAIL"),
+            "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
+        );
+        assert!(
+            compiled.status.success()
+                && compiled_out.contains(expected)
+                && !compiled_out.contains("FAIL")
+                && !compiled_err.contains("FAIL")
+                && compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "fixture {file} must execute through AOT in 4-state mode\n{compiled_out}{compiled_err}"
+        );
+    }
+}

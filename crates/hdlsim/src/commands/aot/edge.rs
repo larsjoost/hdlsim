@@ -260,10 +260,14 @@ fn check_lhs_writes(lhs: &Expr, edge_sigs: &[SigId]) -> Result<(), String> {
     let mut roots = Vec::new();
     lhs.collect_driven(&mut roots);
     if roots.iter().any(|sid| edge_sigs.contains(sid)) {
-        Err("edge expression on partially written signal".into())
-    } else {
-        Ok(())
+        // Partial writes on edge signals: NBA writes are captured at commit
+        // time in the runloop. Blocking writes need capture at the write site.
+        if crate::commands::run_options().aot_4state {
+            return Ok(());
+        }
+        return Err("edge expression on partially written signal".into());
     }
+    Ok(())
 }
 
 impl Codegen<'_> {
