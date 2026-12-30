@@ -130,6 +130,24 @@ fn display_arguments_match_interpreter_through_aot() {
     }
 }
 
+#[test]
+fn display_real_calls_match_interpreter_through_aot() {
+    for (file, top, expected) in [
+        (
+            "real_call_fallback.v",
+            "aot_display_real_call_fallback",
+            "bad=4609434218613702656.000000\nPASS display real call fallback\n",
+        ),
+        (
+            "real_call_locals.v",
+            "aot_display_real_call_locals",
+            "call=4613937818241073152.000000\nPASS display real call locals\n",
+        ),
+    ] {
+        check_aot_case(file, top, expected);
+    }
+}
+
 fn check_fallback_case(file: &str, top: &str, expected: &str, diagnostic: &str) {
     let interpreted = run_fixture(file, top, false);
     let compiled = run_fixture(file, top, true);
@@ -157,12 +175,6 @@ fn unsupported_display_forms_use_interpreter_fallback() {
             "unknown_call_fallback.v",
             "aot_display_unknown_call_fallback",
             "bad=x\nPASS display unknown call fallback",
-            "display float argument",
-        ),
-        (
-            "real_call_fallback.v",
-            "aot_display_real_call_fallback",
-            "bad=4609434218613702656.000000\nPASS display real call fallback",
             "display float argument",
         ),
         (
@@ -198,7 +210,7 @@ fn display_wide_literal_matches_interpreter_through_aot() {
 }
 
 #[test]
-fn display_float_x_args_match_interpreter_through_aot_4state() {
+fn display_float_args_match_interpreter_through_aot_4state() {
     for (file, top, expected) in [
         (
             "float_unknown_fallback.v",
@@ -209,6 +221,16 @@ fn display_float_x_args_match_interpreter_through_aot_4state() {
             "unknown_call_fallback.v",
             "aot_display_unknown_call_fallback",
             "bad=x\nPASS display unknown call fallback",
+        ),
+        (
+            "real_call_fallback.v",
+            "aot_display_real_call_fallback",
+            "bad=4609434218613702656.000000\nPASS display real call fallback",
+        ),
+        (
+            "real_call_locals.v",
+            "aot_display_real_call_locals",
+            "call=4613937818241073152.000000\nPASS display real call locals",
         ),
     ] {
         let interpreted = run_fixture_4state(file, top, false);

@@ -118,7 +118,7 @@ impl Codegen<'_> {
 
     fn display_float(&self, e: &Expr, spec: char) -> String {
         let value = self.display_value(e);
-        let float = if self.expr_is_real(e) {
+        let float = if self.expr_is_real(e) && !matches!(e, Expr::Call { .. }) {
             format!("f64::from_bits(({value}) as u64)")
         } else {
             format!("(({value}) as u64) as f64")
