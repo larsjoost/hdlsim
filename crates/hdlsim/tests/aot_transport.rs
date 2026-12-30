@@ -232,13 +232,23 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    let flag = (!aot).then_some("--no-aot");
+    run_fixture_flag(file, top, flag)
+}
+
+fn run_fixture_4state(file: &str, top: &str, aot: bool) -> Output {
+    let flag = if aot { "--aot-4state" } else { "--no-aot" };
+    run_fixture_flag(file, top, Some(flag))
+}
+
+fn run_fixture_flag(file: &str, top: &str, flag: Option<&str>) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_transport")
         .join(file);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     command.arg("--no-cache").arg("run");
-    if !aot {
-        command.arg("--no-aot");
+    if let Some(flag) = flag {
+        command.arg(flag);
     }
     command
         .args(["--top", top, "--max-wall", "30s"])
@@ -319,25 +329,8 @@ fn delayed_mem_dynamic_index_matches_interpreter_through_aot_4state() {
     let file = "mem_dynamic_fallback.vhd";
     let top = "aot_delayed_mem_dynamic_fallback";
     let expected = "PASS delayed mem dynamic fallback";
-    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/aot_transport")
-        .join(file);
-    let run = |aot: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
-        command.arg("--no-cache").arg("run");
-        if aot {
-            command.arg("--aot-4state");
-        } else {
-            command.arg("--no-aot");
-        }
-        command
-            .args(["--top", top, "--max-wall", "30s"])
-            .arg(&fixture)
-            .output()
-            .expect("hdlsim runs")
-    };
-    let interpreted = run(false);
-    let compiled = run(true);
+    let interpreted = run_fixture_4state(file, top, false);
+    let compiled = run_fixture_4state(file, top, true);
     let (interpreted_out, _) = text(&interpreted);
     let (compiled_out, compiled_err) = text(&compiled);
     assert!(
@@ -354,4 +347,30 @@ fn delayed_mem_dynamic_index_matches_interpreter_through_aot_4state() {
         compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
         "delayed mem dynamic must execute through AOT in 4-state mode\n{compiled_err}"
     );
+}
+
+#[test]
+fn delayed_mem_oob_uses_interpreter_fallback_4state() {
+    let file = "mem_oob_fallback.vhd";
+    let top = "aot_delayed_mem_oob_fallback";
+    let expected = "PASS delayed mem oob fallback";
+    let interpreted = run_fixture_4state(file, top, false);
+    let compiled = run_fixture_4state(file, top, true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains(expected)
+            && !interpreted_err.contains("FAIL"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains(expected)
+            && compiled_err.contains("delayed assignment on unsupported storage")
+            && compiled_err.contains("falling back to interpreter")
+            && !compiled_err.contains("AOT run"),
+        "constant OOB memory growth must use the interpreter\n{compiled_out}{compiled_err}"
+    );
+    assert_eq!(interpreted_out, compiled_out);
 }

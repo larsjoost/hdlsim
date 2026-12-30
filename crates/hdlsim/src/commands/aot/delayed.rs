@@ -32,10 +32,11 @@ pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> R
 fn check_memory_target(flat: &Flat, lhs: &Expr, sid: SigId) -> Result<(), String> {
     let supported = match lhs {
         Expr::Sig(_) => super::const_mem::is_rw_mem(flat, sid),
-        Expr::Idx { .. } => {
+        Expr::Idx { i, .. } => {
             super::const_mem::is_rw_mem(flat, sid)
                 && (memory_element_bounds(flat, lhs, sid).is_some()
-                    || crate::commands::run_options().aot_4state)
+                    || (crate::commands::run_options().aot_4state
+                        && super::expr::const_eval(i).is_none()))
         }
         _ => memory_element_bounds(flat, lhs, sid).is_some(),
     };
