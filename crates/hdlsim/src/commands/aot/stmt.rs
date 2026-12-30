@@ -220,6 +220,8 @@ impl Codegen<'_> {
             "monitor" => self.emit_monitor(pad),
             "writememh" => self.emit_writemem(args, false, pad),
             "writememb" => self.emit_writemem(args, true, pad),
+            "readmemh" => self.emit_readmem(args, false, pad),
+            "readmemb" => self.emit_readmem(args, true, pad),
             "error" => self.emit_display(args, true, true, pad),
             "fatal" => {
                 self.emit_display(args, true, true, pad);

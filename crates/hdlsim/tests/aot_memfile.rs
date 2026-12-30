@@ -85,6 +85,124 @@ const READ_CASES: &[(&str, &str, &str)] = &[
         "aot_memfile_read_wide128",
         "PASS memfile read wide128",
     ),
+    (
+        "read_oob_directive_fallback.v",
+        "aot_memfile_read_oob_directive_fallback",
+        "PASS memfile read oob directive fallback",
+    ),
+    (
+        "read_window_oob_fallback.v",
+        "aot_memfile_read_window_oob_fallback",
+        "PASS memfile read window oob fallback",
+    ),
+    (
+        "read_window_bad_directive_fallback.v",
+        "aot_memfile_read_window_bad_directive_fallback",
+        "PASS memfile read window bad directive fallback",
+    ),
+    (
+        "read_window_extra_fallback.v",
+        "aot_memfile_read_window_extra_fallback",
+        "PASS memfile read window extra fallback",
+    ),
+    (
+        "read_bad_directive_fallback.v",
+        "aot_memfile_read_bad_directive_fallback",
+        "PASS memfile read bad directive fallback",
+    ),
+    (
+        "read_range_expr_fallback.v",
+        "aot_memfile_read_range_expr_fallback",
+        "PASS memfile read range expr fallback",
+    ),
+    (
+        "read_range_oob_fallback.v",
+        "aot_memfile_read_range_oob_fallback",
+        "PASS memfile read range oob fallback",
+    ),
+    (
+        "read_unknown_fallback.v",
+        "aot_memfile_read_unknown_fallback",
+        "PASS memfile read unknown fallback",
+    ),
+    (
+        "read_sign_fallback.v",
+        "aot_memfile_read_sign_fallback",
+        "PASS memfile read sign fallback",
+    ),
+    (
+        "read_fit_fallback.v",
+        "aot_memfile_read_fit_fallback",
+        "PASS memfile read fit fallback",
+    ),
+    (
+        "read_multidriver_fallback.v",
+        "aot_memfile_read_multidriver_fallback",
+        "PASS memfile read multidriver fallback",
+    ),
+    (
+        "read_continuous_fallback.v",
+        "aot_memfile_read_continuous_fallback",
+        "PASS memfile read continuous fallback",
+    ),
+    (
+        "read_repeated_fallback.v",
+        "aot_memfile_read_repeated_fallback",
+        "PASS memfile read repeated fallback",
+    ),
+];
+
+const READ_4STATE_CASES: &[(&str, &str, &str)] = &[
+    (
+        "read_range_window_fallback.v",
+        "aot_memfile_read_range_window_fallback",
+        "PASS memfile read range window fallback",
+    ),
+    (
+        "read_window_sparse_fallback.v",
+        "aot_memfile_read_window_sparse_fallback",
+        "PASS memfile read window sparse fallback",
+    ),
+    (
+        "read_window_binary_fallback.v",
+        "aot_memfile_read_window_binary_fallback",
+        "PASS memfile read window binary fallback",
+    ),
+    (
+        "read_short_fallback.v",
+        "aot_memfile_read_short_fallback",
+        "PASS memfile read short fallback",
+    ),
+    (
+        "read_window_short_fallback.v",
+        "aot_memfile_read_window_short_fallback",
+        "PASS memfile read window short fallback",
+    ),
+    (
+        "read_sparse_partial_fallback.v",
+        "aot_memfile_read_sparse_partial_fallback",
+        "PASS memfile read sparse partial fallback",
+    ),
+    (
+        "read_binary_partial_fallback.v",
+        "aot_memfile_read_binary_partial_fallback",
+        "PASS memfile read binary partial fallback",
+    ),
+    (
+        "read_duplicate_directive_fallback.v",
+        "aot_memfile_read_duplicate_directive_fallback",
+        "PASS memfile read duplicate directive fallback",
+    ),
+    (
+        "read_window_duplicate_fallback.v",
+        "aot_memfile_read_window_duplicate_fallback",
+        "PASS memfile read window duplicate fallback",
+    ),
+    (
+        "read_empty_fallback.v",
+        "aot_memfile_read_empty_fallback",
+        "PASS memfile read empty fallback",
+    ),
 ];
 
 const IMAGE_CASES: &[ImageCase] = &[
@@ -174,171 +292,10 @@ const ERROR_CASES: &[ErrorCase] = &[
 
 const FALLBACK_CASES: &[FallbackCase] = &[
     (
-        "read_range_window_fallback.v",
-        "aot_memfile_read_range_window_fallback",
-        "PASS memfile read range window fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_window_sparse_fallback.v",
-        "aot_memfile_read_window_sparse_fallback",
-        "PASS memfile read window sparse fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_window_binary_fallback.v",
-        "aot_memfile_read_window_binary_fallback",
-        "PASS memfile read window binary fallback",
-        "syscall 'readmemb'",
-        None,
-    ),
-    (
-        "read_short_fallback.v",
-        "aot_memfile_read_short_fallback",
-        "PASS memfile read short fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_window_short_fallback.v",
-        "aot_memfile_read_window_short_fallback",
-        "PASS memfile read window short fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_sparse_partial_fallback.v",
-        "aot_memfile_read_sparse_partial_fallback",
-        "PASS memfile read sparse partial fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_binary_partial_fallback.v",
-        "aot_memfile_read_binary_partial_fallback",
-        "PASS memfile read binary partial fallback",
-        "syscall 'readmemb'",
-        None,
-    ),
-    (
-        "read_duplicate_directive_fallback.v",
-        "aot_memfile_read_duplicate_directive_fallback",
-        "PASS memfile read duplicate directive fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_oob_directive_fallback.v",
-        "aot_memfile_read_oob_directive_fallback",
-        "PASS memfile read oob directive fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_window_oob_fallback.v",
-        "aot_memfile_read_window_oob_fallback",
-        "PASS memfile read window oob fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_window_duplicate_fallback.v",
-        "aot_memfile_read_window_duplicate_fallback",
-        "PASS memfile read window duplicate fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_window_bad_directive_fallback.v",
-        "aot_memfile_read_window_bad_directive_fallback",
-        "PASS memfile read window bad directive fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_window_extra_fallback.v",
-        "aot_memfile_read_window_extra_fallback",
-        "PASS memfile read window extra fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_bad_directive_fallback.v",
-        "aot_memfile_read_bad_directive_fallback",
-        "PASS memfile read bad directive fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_range_expr_fallback.v",
-        "aot_memfile_read_range_expr_fallback",
-        "PASS memfile read range expr fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_range_oob_fallback.v",
-        "aot_memfile_read_range_oob_fallback",
-        "PASS memfile read range oob fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_unknown_fallback.v",
-        "aot_memfile_read_unknown_fallback",
-        "PASS memfile read unknown fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_sign_fallback.v",
-        "aot_memfile_read_sign_fallback",
-        "PASS memfile read sign fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_empty_fallback.v",
-        "aot_memfile_read_empty_fallback",
-        "PASS memfile read empty fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_multidriver_fallback.v",
-        "aot_memfile_read_multidriver_fallback",
-        "PASS memfile read multidriver fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
         "read_observer_fallback.v",
         "aot_memfile_read_observer_fallback",
         "PASS memfile read observer fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_continuous_fallback.v",
-        "aot_memfile_read_continuous_fallback",
-        "PASS memfile read continuous fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_repeated_fallback.v",
-        "aot_memfile_read_repeated_fallback",
-        "PASS memfile read repeated fallback",
-        "syscall 'readmemh'",
-        None,
-    ),
-    (
-        "read_fit_fallback.v",
-        "aot_memfile_read_fit_fallback",
-        "PASS memfile read fit fallback",
-        "syscall 'readmemh'",
+        "memory file task memory",
         None,
     ),
     (
@@ -472,6 +429,33 @@ fn run_fixture(file: &str, top: &str, aot: bool) -> Run {
         .arg("run")
         .current_dir(&dir);
     if !aot {
+        command.arg("--no-aot");
+    }
+    let output = command
+        .args(["--top", top, "--max-wall", "30s"])
+        .arg(fixture)
+        .output()
+        .expect("hdlsim runs");
+    Run { output, dir }
+}
+
+fn run_fixture_4state(file: &str, top: &str, aot: bool) -> Run {
+    let dir = scratch_dir();
+    for &(name, contents) in INPUT_FILES {
+        std::fs::write(dir.join(name), contents).expect("writes memory-file input");
+    }
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/aot_memfile")
+        .join(file);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+    command
+        .arg("--no-cache")
+        .arg("--no-color")
+        .arg("run")
+        .current_dir(&dir);
+    if aot {
+        command.arg("--aot-4state");
+    } else {
         command.arg("--no-aot");
     }
     let output = command
@@ -621,6 +605,21 @@ fn known_memory_reads_match_interpreter_through_aot() {
     for &(file, top, pass) in READ_CASES {
         let interpreted = run_fixture(file, top, false);
         let compiled = run_fixture(file, top, true);
+        assert_success(&interpreted, pass);
+        assert_success(&compiled, pass);
+        assert_eq!(
+            transcript(&interpreted.output),
+            transcript(&compiled.output)
+        );
+        assert_aot(&compiled);
+    }
+}
+
+#[test]
+fn known_memory_reads_4state_match_interpreter_through_aot() {
+    for &(file, top, pass) in READ_4STATE_CASES {
+        let interpreted = run_fixture_4state(file, top, false);
+        let compiled = run_fixture_4state(file, top, true);
         assert_success(&interpreted, pass);
         assert_success(&compiled, pass);
         assert_eq!(
