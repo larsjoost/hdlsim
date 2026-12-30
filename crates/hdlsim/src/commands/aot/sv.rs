@@ -240,7 +240,8 @@ impl Codegen<'_> {
         match e {
             Expr::Lit(v) => Some(format!("{}{}", lit_x_mask(v), self.ty)),
             Expr::Sig(sid) => {
-                if super::const_mem::is_const_mem(self.flat, *sid)
+                if self.func_slot_widths.is_some()
+                    || super::const_mem::is_const_mem(self.flat, *sid)
                     || super::wide::is_wide(self.flat, *sid)
                 {
                     None
@@ -292,7 +293,10 @@ impl Codegen<'_> {
     /// mixed-width X-extension. Strict comparisons (===/!==) never
     /// produce X. Returns `None` for other ops.
     fn binop_x(&self, op: BinOp, l: &Expr, r: &Expr) -> Option<String> {
-        if matches!(op, BinOp::EqStrict | BinOp::NeStrict) {
+        if matches!(
+            op,
+            BinOp::EqStrict | BinOp::NeStrict | BinOp::EqM | BinOp::NeM
+        ) {
             return Some(format!("0{}", self.ty));
         }
         if matches!(op, BinOp::Eq | BinOp::Ne) {
@@ -383,7 +387,7 @@ impl Codegen<'_> {
 
     /// X-mask for a bitwise operand, X-extended to `target_width` when
     /// the operand is narrower than its sibling.
-    fn operand_x(&self, e: &Expr, target_width: usize) -> Option<String> {
+    pub(super) fn operand_x(&self, e: &Expr, target_width: usize) -> Option<String> {
         let x = self.fragment_x(e)?;
         let w = self.expr_width(e);
         if w < target_width {

@@ -6,6 +6,7 @@ use hdl_ir::value::{BinOp, V0, V1, VDASH};
 use hdl_ir::{Expr, Value};
 
 pub(super) fn check_eq(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
+    let four_state = crate::commands::run_options().aot_4state;
     if let (Expr::Lit(a), Expr::Lit(b)) = (l, r) {
         return if a.real || b.real {
             Err("matching equality on real literals".into())
@@ -19,14 +20,14 @@ pub(super) fn check_eq(flat: &Flat, l: &Expr, r: &Expr) -> Result<(), String> {
     if choice.real {
         return Err("matching equality on a real choice".into());
     }
-    if !supported_choice(choice) {
+    if !four_state && !supported_choice(choice) {
         return Err("matching equality metavalue choice".into());
     }
     let left_width = super::expr::expr_width(flat, l).max(1);
     if left_width.max(choice.width()) > 128 {
         return Err("wide matching equality".into());
     }
-    if contains_meta(flat, l) {
+    if !four_state && contains_meta(flat, l) {
         return Err("matching equality metavalue operand".into());
     }
     Ok(())
@@ -168,7 +169,12 @@ impl Codegen<'_> {
         let signed = self.expr_signed(l);
         let left = self.gen_resize(l, width, signed);
         let xor = format!("(({left}) ^ {value}{ty})");
-        let masked = format!("(({xor}) & {care}{ty})");
+        let x_left = if self.aot_4state() {
+            self.operand_x(l, width).unwrap_or_else(|| format!("0{ty}"))
+        } else {
+            format!("0{ty}")
+        };
+        let masked = format!("(({xor}) & {care}{ty} & !({x_left}))");
         let cmp = if op == BinOp::NeM { "!=" } else { "==" };
         format!("{ty}::from(({masked}) {cmp} 0{ty})")
     }
@@ -207,13 +213,12 @@ fn literal_mask(choice: &Value, width: usize) -> (u128, u128) {
             V0
         };
         match bit {
-            VDASH => {}
             V0 => care |= 1u128 << i,
             V1 => {
                 value |= 1u128 << i;
                 care |= 1u128 << i;
             }
-            _ => unreachable!("matching equality metavalue rejected by check_caps"),
+            _ => {}
         }
     }
     (value, care)
