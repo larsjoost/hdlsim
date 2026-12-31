@@ -41,6 +41,7 @@ fn check_memory_target(flat: &Flat, lhs: &Expr, sid: SigId) -> Result<(), String
         Expr::Idx { i, .. } => {
             super::const_mem::is_rw_mem(flat, sid)
                 && (memory_element_bounds(flat, lhs, sid).is_some()
+                    || super::delayed_index::proven_in_bounds(flat, i, sid)
                     || (crate::commands::run_options().aot_4state
                         && super::expr::const_eval(i).is_none()))
         }
