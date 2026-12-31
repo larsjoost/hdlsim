@@ -24,8 +24,14 @@ pub(super) fn message_supported(flat: &Flat, e: &Expr) -> bool {
     }
     match e {
         Expr::ToString { e: inner, .. } => operand_supported(flat, inner),
+        Expr::Call { name, args, .. } => {
+            super::tostring::check_image_call(flat, name, args).is_ok()
+        }
         Expr::Concat(parts) => parts.iter().all(|p| message_supported(flat, p)),
         Expr::Signed(inner) => message_supported(flat, inner),
+        Expr::Resize { e: inner, .. } if super::tostring::string_shape(inner) => {
+            message_supported(flat, inner)
+        }
         // Dynamic string slice: msg(i to j) with runtime bounds. The
         // result width is dynamic, consumed as a runtime String via
         // hdl_sel_string.
@@ -58,17 +64,22 @@ impl Codegen<'_> {
         if !self.uses_image.get() {
             return;
         }
-        let helper = r#"impl Sim {
-    fn hdl_image(&self, value: u128, width: usize, signed: bool, boolean: bool, enum_lits: &[&str]) -> String {
+        self.out.push_str(
+            r#"impl Sim {
+    fn hdl_image(&self, value: u128, width: usize, signed: bool, boolean: bool, enum_lits: &[&str], x_mask: u128) -> String {
         if !enum_lits.is_empty() {
+            if x_mask != 0 { return "x".to_string(); }
             return enum_lits.get(value as usize).map(|s| s.to_string()).unwrap_or_else(|| "x".to_string());
         }
         if boolean && width == 1 {
+            if x_mask & 1 != 0 { return "x".to_string(); }
             return if value & 1 == 1 { "true" } else { "false" }.to_string();
         }
         if width == 1 {
+            if x_mask & 1 != 0 { return "X".to_string(); }
             return if value & 1 == 1 { "1" } else { "0" }.to_string();
         }
+        if x_mask != 0 { return "x".to_string(); }
         if signed {
             let shift = 128 - width.min(128);
             let extended = ((value << shift) as i128) >> shift;
@@ -77,14 +88,37 @@ impl Codegen<'_> {
         (value as u64).to_string()
     }
 }
-"#;
-        self.out.push_str(helper);
+"#,
+        );
+        self.emit_real_image_helper();
+    }
+
+    fn emit_real_image_helper(&mut self) {
+        self.out.push_str(
+            r#"impl Sim {
+    fn hdl_real_image(&self, value: u128, x_mask: u128) -> String {
+        if x_mask != 0 { return "x".to_string(); }
+        let f = f64::from_bits(value as u64);
+        if f == 0.0 { return "0.000000e+00".to_string(); }
+        let s = format!("{f:.6e}");
+        match s.split_once('e') {
+            Some((mant, exp)) => {
+                let e = exp.parse::<i32>().unwrap_or(0);
+                let sign = if e < 0 { "-" } else { "+" };
+                format!("{mant}e{sign}{:02}", e.unsigned_abs())
+            }
+            None => s,
+        }
+    }
+}
+"#,
+        );
     }
 
     /// Build a Rust expression evaluating to a String for a report
     /// message. Handles literal strings, ToString ('image) nodes, and
     /// Concat trees mixing literals, 'image, and fixed-width values.
-    pub(super) fn report_message_code(&mut self, msg_expr: &Expr) -> String {
+    pub(super) fn report_message_code(&self, msg_expr: &Expr) -> String {
         if let Some(msg) = super::expr::lit_string(msg_expr) {
             return format!("{msg:?}");
         }
@@ -94,6 +128,9 @@ impl Codegen<'_> {
                 boolean,
                 enum_lits,
             } => self.gen_image_call(e, *boolean, enum_lits),
+            Expr::Call { name, args, .. } if super::tostring::is_image_call(name) => {
+                self.gen_real_image_call(args)
+            }
             Expr::Concat(parts) => {
                 let codes: Vec<String> =
                     parts.iter().map(|p| self.report_message_code(p)).collect();
@@ -101,6 +138,9 @@ impl Codegen<'_> {
                 format!("format!(\"{placeholders}\", {})", codes.join(", "))
             }
             Expr::Signed(inner) => self.report_message_code(inner),
+            Expr::Resize { e: inner, .. } if super::tostring::string_shape(inner) => {
+                self.report_message_code(inner)
+            }
             Expr::Sel { e: base, msb, lsb } => {
                 let value = self.gen_expr(base);
                 let msb_code = self.gen_expr(msb);
@@ -124,17 +164,22 @@ impl Codegen<'_> {
     /// Generate a `self.hdl_image(...)` call for a ToString operand.
     /// Detects the Signed wrapper (integer'image lowers to
     /// ToString(Signed(n))) and the operand width.
-    fn gen_image_call(&mut self, e: &Expr, boolean: bool, enum_lits: &[String]) -> String {
+    fn gen_image_call(&self, e: &Expr, boolean: bool, enum_lits: &[String]) -> String {
         let (operand, signed) = match e {
             Expr::Signed(inner) => (inner.as_ref(), true),
             _ => (e, self.expr_signed(e)),
         };
         let value = self.gen_expr(operand);
         let width = self.expr_width(operand);
+        let x_mask = if self.aot_4state() {
+            self.gen_expr_x(operand)
+        } else {
+            format!("0{}", self.ty)
+        };
         let lits: Vec<String> = enum_lits.iter().map(|l| format!("{l:?}")).collect();
         self.uses_image.set(true);
         format!(
-            "self.hdl_image(({value}) as u128, {width}, {signed}, {boolean}, &[{}])",
+            "self.hdl_image(({value}) as u128, {width}, {signed}, {boolean}, &[{}], ({x_mask}) as u128)",
             lits.join(", ")
         )
     }

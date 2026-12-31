@@ -8,6 +8,10 @@ begin
         wait for 1 ns;
         assert integer'image(i) = "7" report "FAIL integer image" severity failure;
         report "int=" & integer'image(i);
+        i <= -7;
+        wait for 1 ns;
+        assert integer'image(i) = "-7" report "FAIL negative integer image" severity failure;
+        report "int_negative=" & integer'image(i);
         report "PASS tostring integer fallback";
         finish;
     end process;

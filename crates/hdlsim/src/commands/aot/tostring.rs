@@ -1,6 +1,8 @@
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
-use hdl_ir::Expr;
+use hdl_ir::internal_names::FUNC_REAL_IMAGE;
+use hdl_ir::value::{BinOp, UnOp};
+use hdl_ir::{Expr, Stmt};
 
 fn fixed_width(flat: &Flat, e: &Expr, boolean: bool, enum_lits: &[String]) -> Option<usize> {
     if boolean || !enum_lits.is_empty() || super::expr::expr_width(flat, e) != 1 {
@@ -36,10 +38,233 @@ pub(super) fn check(flat: &Flat, e: &Expr) -> Result<(), String> {
     super::check::check_expr(flat, e)
 }
 
+pub(super) fn is_image_call(name: &str) -> bool {
+    name == FUNC_REAL_IMAGE
+}
+
+pub(super) fn string_shape(e: &Expr) -> bool {
+    match e {
+        Expr::Lit(_) => super::expr::lit_string(e).is_some(),
+        Expr::ToString { .. } => true,
+        Expr::Call { name, .. } => is_image_call(name),
+        Expr::Concat(parts) => parts.iter().all(string_shape),
+        Expr::Signed(inner) | Expr::Resize { e: inner, .. } => string_shape(inner),
+        Expr::Sel { .. } => true,
+        _ => false,
+    }
+}
+
+fn dynamic_image(flat: &Flat, e: &Expr) -> bool {
+    match e {
+        Expr::ToString {
+            e: inner,
+            boolean,
+            enum_lits,
+        } => fixed_width(flat, inner, *boolean, enum_lits).is_none(),
+        Expr::Call { name, .. } => is_image_call(name),
+        Expr::Signed(inner) | Expr::Resize { e: inner, .. } => dynamic_image(flat, inner),
+        Expr::Concat(parts) => parts.iter().any(|part| dynamic_image(flat, part)),
+        _ => false,
+    }
+}
+
+fn dynamic_comparison(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> bool {
+    matches!(
+        op,
+        BinOp::Eq | BinOp::Ne | BinOp::EqStrict | BinOp::NeStrict
+    ) && (dynamic_image(flat, l) || dynamic_image(flat, r))
+}
+
+fn exact_x_operand(flat: &Flat, e: &Expr) -> bool {
+    if !crate::commands::run_options().aot_4state {
+        return true;
+    }
+    match e {
+        Expr::Lit(v) => v.width() <= 128,
+        Expr::Sig(sid) => {
+            !super::wide::is_wide(flat, *sid) && !super::const_mem::is_const_mem(flat, *sid)
+        }
+        Expr::Signed(inner) | Expr::Resize { e: inner, .. } | Expr::Stream { e: inner, .. } => {
+            exact_x_operand(flat, inner)
+        }
+        Expr::Sel { e, msb, lsb } => {
+            exact_x_operand(flat, e) && exact_x_operand(flat, msb) && exact_x_operand(flat, lsb)
+        }
+        Expr::Idx { e, i } => exact_x_operand(flat, e) && exact_x_operand(flat, i),
+        Expr::Un { op: UnOp::BNot, e } => exact_x_operand(flat, e),
+        Expr::Bin { op, l, r } => match op {
+            BinOp::EqStrict | BinOp::NeStrict | BinOp::EqM | BinOp::NeM => true,
+            BinOp::Eq
+            | BinOp::Ne
+            | BinOp::Lt
+            | BinOp::Le
+            | BinOp::Gt
+            | BinOp::Ge
+            | BinOp::BAnd
+            | BinOp::BOr
+            | BinOp::BXor => exact_x_operand(flat, l) && exact_x_operand(flat, r),
+            _ => false,
+        },
+        Expr::Replicate { count, e } => {
+            super::expr::const_eval(count).is_some() && exact_x_operand(flat, e)
+        }
+        _ => false,
+    }
+}
+
+fn known_rhs(flat: &Flat, e: &Expr) -> bool {
+    match e {
+        Expr::Real(_) => true,
+        Expr::Lit(v) => v.is_known(),
+        Expr::Un {
+            op: UnOp::Neg | UnOp::Pos | UnOp::Abs,
+            e: inner,
+        } if super::real::expr_is_real(flat, inner) => known_rhs(flat, inner),
+        Expr::Signed(inner) | Expr::Resize { e: inner, .. }
+            if super::real::expr_is_real(flat, inner) =>
+        {
+            known_rhs(flat, inner)
+        }
+        _ => super::const_x::const_eval_x(e).is_some_and(|(_, x_mask)| x_mask == 0),
+    }
+}
+
+fn known_2state_design(flat: &Flat) -> bool {
+    if crate::commands::run_options().aot_4state {
+        return true;
+    }
+    if !flat
+        .signals
+        .iter()
+        .all(|sig| sig.init.as_ref().is_some_and(|v| v.is_known()))
+    {
+        return false;
+    }
+    let mut known = true;
+    let mut check_stmt = |stmt: &Stmt| {
+        if let Stmt::Assign { rhs, .. }
+        | Stmt::AssignDelayed { rhs, .. }
+        | Stmt::ProcContAssign { rhs, .. } = stmt
+        {
+            known &= known_rhs(flat, rhs);
+        }
+    };
+    for proc in &flat.procs {
+        super::delayed::walk_stmt(&proc.body, &mut check_stmt);
+    }
+    for function in flat.functions.iter().filter(|f| !f.uplevel.is_empty()) {
+        super::delayed::walk_stmt(&function.body, &mut check_stmt);
+    }
+    for assign in &flat.assigns {
+        known &= known_rhs(flat, &assign.rhs);
+    }
+    known
+}
+
+fn known_2state_operand(flat: &Flat, e: &Expr) -> bool {
+    if crate::commands::run_options().aot_4state {
+        return true;
+    }
+    match e {
+        Expr::Sig(_) => known_2state_design(flat),
+        Expr::Signed(inner) | Expr::Resize { e: inner, .. } | Expr::Stream { e: inner, .. } => {
+            known_2state_operand(flat, inner)
+        }
+        _ => known_rhs(flat, e),
+    }
+}
+
+fn image_operand(flat: &Flat, e: &Expr, boolean: bool, enum_lits: &[String]) -> Result<(), String> {
+    let width = super::expr::expr_width(flat, e);
+    if width == 0 || width > 128 {
+        return Err("unsupported tostring expr".into());
+    }
+    if crate::commands::run_options().aot_4state && width == 1 && !boolean && enum_lits.is_empty() {
+        return Err("unsupported tostring expr".into());
+    }
+    super::check::check_expr(flat, e)?;
+    if exact_x_operand(flat, e) && known_2state_operand(flat, e) {
+        Ok(())
+    } else {
+        Err("unsupported tostring expr".into())
+    }
+}
+
+pub(super) fn check_image_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
+    if !is_image_call(name) || args.len() != 1 {
+        return Err("unsupported tostring expr".into());
+    }
+    let arg = &args[0];
+    let width = super::expr::expr_width(flat, arg);
+    if width == 0 || width > 128 {
+        return Err("unsupported tostring expr".into());
+    }
+    super::check::check_expr(flat, arg)?;
+    if exact_x_operand(flat, arg) && known_2state_operand(flat, arg) {
+        Ok(())
+    } else {
+        Err("unsupported tostring expr".into())
+    }
+}
+
+fn string_operand(flat: &Flat, e: &Expr) -> Result<(), String> {
+    match e {
+        Expr::Lit(_) if super::expr::lit_string(e).is_some() => Ok(()),
+        Expr::ToString {
+            e: inner,
+            boolean,
+            enum_lits,
+        } => image_operand(flat, inner, *boolean, enum_lits),
+        Expr::Call { name, args, .. } => check_image_call(flat, name, args),
+        Expr::Concat(parts) => parts.iter().try_for_each(|part| string_operand(flat, part)),
+        Expr::Signed(inner) | Expr::Resize { e: inner, .. } => string_operand(flat, inner),
+        _ => Err("unsupported tostring expr".into()),
+    }
+}
+
+pub(super) fn check_string_comparison(
+    flat: &Flat,
+    op: BinOp,
+    l: &Expr,
+    r: &Expr,
+) -> Option<Result<(), String>> {
+    dynamic_comparison(flat, op, l, r)
+        .then(|| string_operand(flat, l).and_then(|()| string_operand(flat, r)))
+}
+
 impl Codegen<'_> {
     pub(super) fn gen_tostring_char(&self, e: &Expr) -> String {
         let value = self.gen_expr(e);
         let ty = self.ty;
         format!("({ty}::from(0x30u8) + (({value}) & 1))")
+    }
+
+    pub(super) fn gen_string_comparison(&self, op: BinOp, l: &Expr, r: &Expr) -> Option<String> {
+        if !dynamic_comparison(self.flat, op, l, r) {
+            return None;
+        }
+        let lhs = self.report_message_code(l);
+        let rhs = self.report_message_code(r);
+        let ty = self.ty;
+        let code = match op {
+            BinOp::Eq | BinOp::EqStrict => format!("{ty}::from({lhs} == {rhs})"),
+            BinOp::Ne | BinOp::NeStrict => format!("{ty}::from({lhs} != {rhs})"),
+            _ => return None,
+        };
+        Some(code)
+    }
+
+    pub(super) fn gen_real_image_call(&self, args: &[Expr]) -> String {
+        let Some(arg) = args.first() else {
+            return "\"x\".to_string()".to_string();
+        };
+        let value = self.gen_expr(arg);
+        let x_mask = if self.aot_4state() {
+            self.gen_expr_x(arg)
+        } else {
+            format!("0{}", self.ty)
+        };
+        self.uses_image.set(true);
+        format!("self.hdl_real_image(({value}) as u128, ({x_mask}) as u128)")
     }
 }
