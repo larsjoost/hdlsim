@@ -44,6 +44,9 @@ pub fn normalize(flat: &Flat) -> Option<Flat> {
     if super::casefold::normalize_flat(&mut out) {
         changed = true;
     }
+    if super::wide_lhs_const::normalize_flat(&mut out) {
+        changed = true;
+    }
     if super::blockconst::normalize_flat(&mut out) {
         changed = true;
     }

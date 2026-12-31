@@ -1,13 +1,6 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[(
-    "abs_lhs_wide_fallback.vhd",
-    "abs_lhs_wide_fallback",
-    "PASS abs lhs wide fallback",
-    "wide abs in lhs",
-)];
-
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_abs")
@@ -177,6 +170,11 @@ fn proven_abs_forms_match_interpreter_through_aot() {
             "abs_lhs_dynamic_sel",
             "PASS abs lhs dynamic select",
         ),
+        (
+            "abs_lhs_wide_fallback.vhd",
+            "abs_lhs_wide_fallback",
+            "PASS abs lhs wide fallback",
+        ),
     ] {
         let interpreted = run_fixture(file, top, false);
         let compiled = run_fixture(file, top, true);
@@ -201,32 +199,6 @@ fn proven_abs_forms_match_interpreter_through_aot() {
             compiled_err.contains("AOT run")
                 && !compiled_err.contains("falling back to interpreter"),
             "proven abs forms must execute through AOT\n{compiled_err}"
-        );
-    }
-}
-
-#[test]
-fn unsupported_abs_forms_use_interpreter_fallback() {
-    for &(file, top, expected, diagnostic) in FALLBACK_CASES {
-        let interpreted = run_fixture(file, top, false);
-        let compiled = run_fixture(file, top, true);
-        let (interpreted_out, interpreted_err) = text(&interpreted);
-        let (compiled_out, compiled_err) = text(&compiled);
-        assert!(
-            interpreted.status.success()
-                && interpreted_out.contains(expected)
-                && !interpreted_out.contains("FAIL")
-                && !interpreted_err.contains("FAIL"),
-            "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
-        );
-        assert!(
-            compiled.status.success()
-                && compiled_out.contains(expected)
-                && !compiled_out.contains("FAIL")
-                && compiled_err.contains(diagnostic)
-                && compiled_err.contains("falling back to interpreter")
-                && !compiled_err.contains("AOT run"),
-            "fixture {file} must use the interpreter\n{compiled_out}{compiled_err}"
         );
     }
 }
@@ -271,4 +243,5 @@ fn wide_abs_lhs_matches_interpreter_through_aot_4state() {
         compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
         "wide abs lhs must execute through AOT in 4-state mode\n{compiled_err}"
     );
+    assert_eq!(transcript(&interpreted), transcript(&compiled));
 }
