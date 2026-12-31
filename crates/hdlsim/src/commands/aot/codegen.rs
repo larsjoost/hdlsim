@@ -91,6 +91,7 @@ pub struct Codegen<'a> {
     /// the forced value until the computed value changes again (the
     /// kernel re-evaluates assigns on input change, not on release).
     pub assign_prev: bool,
+    pub uplevel_guards: Vec<super::uplevel_assign::InputGuard>,
     /// Whether any dynamic wait has an edge qualifier.
     pub has_wait_iff: bool,
     /// Expressions referenced by qualified dynamic wait edges.
@@ -404,6 +405,7 @@ impl Codegen<'_> {
         }
         self.emit_force_fields(n_sig);
         self.emit_assign_prev_field();
+        super::uplevel_assign::emit_fields(self);
         self.emit_edge_fields();
         self.emit_pca_fields();
         self.emit_monitor_fields();
@@ -454,6 +456,7 @@ impl Codegen<'_> {
         }
         self.emit_force_ctor(n_sig);
         self.emit_assign_prev_ctor();
+        super::uplevel_assign::emit_ctor(self);
         self.emit_edge_ctor();
         self.emit_pca_ctor();
         self.emit_monitor_ctor();
