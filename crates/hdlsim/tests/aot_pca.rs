@@ -316,3 +316,30 @@ fn inexact_procedural_continuous_assigns_use_interpreter_fallback() {
         );
     }
 }
+
+#[test]
+fn volatile_pca_call_argument_falls_back_in_both_modes() {
+    let file = "call_arg_fallback.v";
+    let top = "aot_pca_call_arg_fallback";
+    for four_state in [false, true] {
+        let (interpreted, compiled) = if four_state {
+            (
+                run_fixture_flags(file, top, &["--no-aot", "--aot-4state"]),
+                run_fixture_4state(file, top),
+            )
+        } else {
+            (run_fixture(file, top, false), run_fixture(file, top, true))
+        };
+        assert_passing(&interpreted, "PASS pca call argument fallback");
+        assert_passing(&compiled, "PASS pca call argument fallback");
+        assert_eq!(transcript(&interpreted), transcript(&compiled));
+        let (stdout, stderr) = text(&compiled);
+        assert!(stdout.contains("value=00"), "{stdout}{stderr}");
+        assert!(
+            stderr.contains("procedural continuous assignment RHS")
+                && stderr.contains("falling back to interpreter")
+                && !stderr.contains("AOT run"),
+            "volatile PCA must fall back explicitly\n{stderr}"
+        );
+    }
+}

@@ -6,6 +6,7 @@ module aot_pca_call_arg_fallback;
     endfunction
     initial begin
         #1 assign y = identity($random);
+        #1 $display("value=%b", y);
         #1 deassign y;
         $display("PASS pca call argument fallback");
         $finish;
