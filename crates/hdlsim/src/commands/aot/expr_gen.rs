@@ -399,6 +399,13 @@ impl Codegen<'_> {
     }
 
     fn gen_bin(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
+        if let Some(code) = self.gen_string_comparison(op, l, r) {
+            return code;
+        }
+        self.gen_bin_numeric(op, l, r)
+    }
+
+    fn gen_bin_numeric(&self, op: BinOp, l: &Expr, r: &Expr) -> String {
         if let Some(code) = self.try_gen_bin_real_compare(op, l, r) {
             return code;
         }

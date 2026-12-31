@@ -249,6 +249,9 @@ fn check_unexpr(flat: &Flat, op: UnOp, e: &Expr) -> Result<(), String> {
 }
 
 fn check_bin_expr(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> Result<(), String> {
+    if let Some(result) = super::tostring::check_string_comparison(flat, op, l, r) {
+        return result;
+    }
     if matches!(
         op,
         BinOp::EqM | BinOp::NeM | BinOp::LtM | BinOp::LeM | BinOp::GtM | BinOp::GeM
