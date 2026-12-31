@@ -125,7 +125,14 @@ impl Codegen<'_> {
 
     fn emit_if(&mut self, cond: &Expr, then: &Stmt, els: Option<&Stmt>, indent: usize, pad: &str) {
         let cond_code = self.gen_expr(cond);
-        writeln!(self.out, "{pad}if {cond_code} != 0 {{").expect("write to String is infallible");
+        if self.aot_4state() {
+            let x_code = self.gen_expr_x_masked(cond, self.expr_width(cond));
+            writeln!(self.out, "{pad}if ({x_code}) == 0 && ({cond_code}) != 0 {{")
+                .expect("write to String is infallible");
+        } else {
+            writeln!(self.out, "{pad}if {cond_code} != 0 {{")
+                .expect("write to String is infallible");
+        }
         self.emit_stmt(then, indent + 1);
         if let Some(e) = els {
             writeln!(self.out, "{pad}}} else {{").expect("write to String is infallible");
