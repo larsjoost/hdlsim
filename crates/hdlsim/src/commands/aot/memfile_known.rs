@@ -91,6 +91,20 @@ fn check_range_driver(flat: &Flat, sid: SigId, drivers: &[Vec<SigId>]) -> Result
     {
         return Err(range_error());
     }
+    if flat
+        .functions
+        .iter()
+        .any(|function| function.uplevel.iter().any(|(_, flat_id)| *flat_id == sid))
+    {
+        return Err(range_error());
+    }
+    if flat
+        .procs
+        .iter()
+        .any(|proc| has_force_target(&proc.body, sid))
+    {
+        return Err(range_error());
+    }
     let pids = drivers
         .iter()
         .enumerate()
@@ -105,7 +119,14 @@ fn check_range_driver(flat: &Flat, sid: SigId, drivers: &[Vec<SigId>]) -> Result
                 }
             }
             let mut known = initial_known_scalar(sig);
-            check_range_stmt(flat, &flat.procs[*pid].body, sid, &mut known)
+            let mut nba_known = false;
+            check_range_stmt(
+                flat,
+                &flat.procs[*pid].body,
+                sid,
+                &mut known,
+                &mut nba_known,
+            )
         }
         _ => Err(range_error()),
     }
@@ -172,28 +193,34 @@ fn has_force_target(stmt: &Stmt, sid: SigId) -> bool {
     found
 }
 
-fn check_range_stmt(flat: &Flat, stmt: &Stmt, sid: SigId, known: &mut bool) -> Result<(), String> {
+fn check_range_stmt(
+    flat: &Flat,
+    stmt: &Stmt,
+    sid: SigId,
+    known: &mut bool,
+    nba_known: &mut bool,
+) -> Result<(), String> {
     match stmt {
-        Stmt::Spanned { inner, .. } => check_range_stmt(flat, inner, sid, known),
+        Stmt::Spanned { inner, .. } => check_range_stmt(flat, inner, sid, known, nba_known),
         Stmt::Block(stmts) => {
             for stmt in stmts {
-                check_range_stmt(flat, stmt, sid, known)?;
+                check_range_stmt(flat, stmt, sid, known, nba_known)?;
             }
             Ok(())
         }
-        Stmt::Assign { lhs, rhs, nba } => check_range_assign(lhs, rhs, *nba, sid, known),
+        Stmt::Assign { lhs, rhs, nba } => check_range_assign(lhs, rhs, *nba, sid, known, nba_known),
         Stmt::AssignDelayed { lhs, .. }
         | Stmt::ProcContAssign { lhs, .. }
         | Stmt::Deassign { lhs } => reject_range_write(lhs, sid),
         Stmt::If { cond, then, .. } if constant_condition(flat, cond) == Some(true) => {
-            check_range_stmt(flat, then, sid, known)
+            check_range_stmt(flat, then, sid, known, nba_known)
         }
         Stmt::If {
             cond,
             els: Some(els),
             ..
         } if constant_condition(flat, cond) == Some(false) => {
-            check_range_stmt(flat, els, sid, known)
+            check_range_stmt(flat, els, sid, known, nba_known)
         }
         Stmt::If {
             cond, els: None, ..
@@ -201,12 +228,28 @@ fn check_range_stmt(flat: &Flat, stmt: &Stmt, sid: SigId, known: &mut bool) -> R
         Stmt::If { .. } | Stmt::Case { .. } | Stmt::For { .. } | Stmt::Repeat { .. } => {
             check_range_control_flow(stmt, sid, *known)
         }
-        Stmt::Delay { stmt, .. } | Stmt::Wait { body: stmt, .. } => {
-            check_range_stmt(flat, stmt, sid, known)
+        Stmt::Delay { time_fs, stmt } => {
+            check_range_delay(flat, *time_fs, stmt, sid, known, nba_known)
         }
+        Stmt::Wait { body: stmt, .. } => check_range_stmt(flat, stmt, sid, known, nba_known),
         Stmt::SysCall { name, args, .. } => check_range_syscall(name, args, sid, *known),
         _ => Ok(()),
     }
+}
+
+fn check_range_delay(
+    flat: &Flat,
+    time_fs: u64,
+    stmt: &Stmt,
+    sid: SigId,
+    known: &mut bool,
+    nba_known: &mut bool,
+) -> Result<(), String> {
+    if time_fs > 0 && *nba_known {
+        *known = true;
+        *nba_known = false;
+    }
+    check_range_stmt(flat, stmt, sid, known, nba_known)
 }
 
 fn check_range_assign(
@@ -215,16 +258,18 @@ fn check_range_assign(
     nba: bool,
     sid: SigId,
     known: &mut bool,
+    nba_known: &mut bool,
 ) -> Result<(), String> {
     if !drives_expr(lhs, sid) {
         return Ok(());
     }
-    if nba {
-        return Err(range_error());
-    }
     match (lhs, rhs) {
         (Expr::Sig(base), Expr::Lit(value)) if base == &sid && known_literal(value) => {
-            *known = true;
+            if nba {
+                *nba_known = true;
+            } else {
+                *known = true;
+            }
             Ok(())
         }
         _ => Err(range_error()),
