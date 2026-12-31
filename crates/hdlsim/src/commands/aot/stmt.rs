@@ -124,7 +124,7 @@ impl Codegen<'_> {
     }
 
     fn emit_if(&mut self, cond: &Expr, then: &Stmt, els: Option<&Stmt>, indent: usize, pad: &str) {
-        let cond_code = self.gen_expr(cond);
+        let cond_code = self.gen_if_condition(cond);
         if self.aot_4state() {
             let x_code = self.gen_expr_x_masked(cond, self.expr_width(cond));
             writeln!(self.out, "{pad}if ({x_code}) == 0 && ({cond_code}) != 0 {{")
