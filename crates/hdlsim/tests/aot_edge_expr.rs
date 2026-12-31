@@ -9,6 +9,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "5 assertion(s) evaluated",
     ),
     (
+        "complex_fallback.vhd",
+        "aot_edge_complex_fallback",
+        "PASS edge complex fallback",
+        "0 assertion(s) evaluated",
+    ),
+    (
         "prev.vhd",
         "aot_edge_prev",
         "PASS edge prev",
@@ -53,12 +59,6 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
-    (
-        "complex_fallback.vhd",
-        "aot_edge_complex_fallback",
-        "PASS edge complex fallback",
-        "edge expression on complex operand",
-    ),
     (
         "partial_fallback.vhd",
         "aot_edge_partial_fallback",

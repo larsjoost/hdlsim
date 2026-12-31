@@ -2,6 +2,7 @@
 
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
+use hdl_ir::value::BinOp;
 use hdl_ir::{Expr, Sens, SigId, Stmt};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -181,6 +182,32 @@ fn collect_edges(edges: &[hdl_ir::Edge], out: &mut BTreeSet<SigId>) {
         if let Some(cond) = &edge.iff {
             collect_expr(cond, out);
         }
+    }
+}
+
+pub(super) fn check_if_condition(flat: &Flat, cond: &Expr) -> Result<(), String> {
+    let (Expr::Rising(e) | Expr::Falling(e)) = cond else {
+        return super::check::check_expr(flat, cond);
+    };
+    if matches!(e.as_ref(), Expr::Sig(_)) || crate::commands::run_options().aot_4state {
+        return super::check::check_expr(flat, cond);
+    }
+    if !pure_bitwise_operand(e) {
+        return Err("edge expression on complex operand".into());
+    }
+    super::check::check_expr(flat, e)
+}
+
+fn pure_bitwise_operand(e: &Expr) -> bool {
+    match e {
+        Expr::Sig(_) => true,
+        Expr::Lit(value) => value.is_known() && !value.real,
+        Expr::Bin {
+            op: BinOp::BAnd | BinOp::BOr | BinOp::BXor,
+            l,
+            r,
+        } => pure_bitwise_operand(l) && pure_bitwise_operand(r),
+        _ => false,
     }
 }
 

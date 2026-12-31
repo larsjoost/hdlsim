@@ -90,7 +90,7 @@ pub(super) fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
 }
 
 fn check_if(flat: &Flat, cond: &Expr, then: &Stmt, els: Option<&Stmt>) -> Result<(), String> {
-    check_expr(flat, cond)?;
+    super::edge::check_if_condition(flat, cond)?;
     check_stmt(flat, then)?;
     if let Some(e) = els {
         check_stmt(flat, e)?;
