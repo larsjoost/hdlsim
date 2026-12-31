@@ -71,7 +71,7 @@ fn fold_width(expr: &Expr, f: &FlatFunc) -> Option<i64> {
 /// `s` is formal `s - 1`). Full-tree walk: the recorded width expr nests
 /// (`(Sig(1) - 1 - 0) + 1) * elem_w`), so direct-children visits miss
 /// the formal references.
-fn formal_refs(expr: &Expr, out: &mut BTreeSet<usize>) {
+pub(super) fn formal_refs(expr: &Expr, out: &mut BTreeSet<usize>) {
     match expr {
         Expr::Sig(slot) => {
             if *slot >= 1 {
@@ -84,7 +84,7 @@ fn formal_refs(expr: &Expr, out: &mut BTreeSet<usize>) {
 
 /// One observed call site: the resolved callee and, per formal position
 /// of interest, the actual's literal value (`None` = not a literal).
-type Site = (usize, Vec<(usize, Option<u64>)>);
+pub(super) type Site = (usize, Vec<(usize, Option<u64>)>);
 
 /// A known literal value, for the default-equality test.
 fn lit_value(arg: &Expr) -> Option<u64> {
@@ -115,18 +115,25 @@ fn call_width_invariant(
     actuals: &[(usize, Option<u64>)],
 ) -> bool {
     refs.iter().all(|&j| {
-        let value = actuals
+        let actual = actuals
             .iter()
             .find(|(pos, _)| *pos == j)
-            .and_then(|(_, v)| *v);
-        value.is_none_or(|v| {
-            f.defaults
-                .get(j)
-                .and_then(|d| d.as_ref())
-                .and_then(|d| d.to_u64())
-                .is_some_and(|d| v == d)
-        })
+            .map(|(_, value)| *value);
+        let default = f
+            .defaults
+            .get(j)
+            .and_then(|d| d.as_ref())
+            .and_then(|d| d.to_u64());
+        actual_matches_default(actual, default)
     })
+}
+
+fn actual_matches_default(actual: Option<Option<u64>>, default: Option<u64>) -> bool {
+    match actual {
+        None => default.is_some(),
+        Some(None) => false,
+        Some(Some(value)) => default == Some(value),
+    }
 }
 
 /// Visit an expression node's subnodes (shape binds excluded: they are
@@ -304,10 +311,9 @@ fn collect_sites_compound(
     }
 }
 
-/// Whether every call site in the design binds each width-referencing
-/// formal default-or-equal: process assigns, process bodies, and
-/// function bodies (frame-aware callee resolution per context).
-fn sites_bind_width_formals(flat: &Flat, refs: &[(usize, BTreeSet<usize>)]) -> bool {
+/// Collect every call site for the referenced functions, including calls
+/// inside function bodies with frame-aware callee resolution.
+pub(super) fn width_sites(flat: &Flat, refs: &[(usize, BTreeSet<usize>)]) -> Vec<Site> {
     let mut sites: Vec<Site> = Vec::new();
     for assign in &flat.assigns {
         collect_sites_expr(&assign.lhs, flat, refs, None, &mut sites);
@@ -319,7 +325,14 @@ fn sites_bind_width_formals(flat: &Flat, refs: &[(usize, BTreeSet<usize>)]) -> b
     for (idx, func) in flat.functions.iter().enumerate() {
         collect_sites_stmt(&func.body, flat, refs, Some(idx), &mut sites);
     }
-    sites.iter().all(|(idx, actuals)| {
+    sites
+}
+
+/// Whether every call site in the design binds each width-referencing
+/// formal default-or-equal: process assigns, process bodies, and
+/// function bodies (frame-aware callee resolution per context).
+fn sites_bind_width_formals(flat: &Flat, refs: &[(usize, BTreeSet<usize>)]) -> bool {
+    width_sites(flat, refs).iter().all(|(idx, actuals)| {
         let Some((_, set)) = refs.iter().find(|(i, _)| i == idx) else {
             return true;
         };
@@ -387,4 +400,18 @@ pub(in super::super) fn resolve_dyn_locals(flat: &Flat) -> Option<Flat> {
         f.dyn_locals.clear();
     }
     Some(rewritten)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::actual_matches_default;
+
+    #[test]
+    fn nonliteral_actual_is_not_an_omitted_default() {
+        assert!(actual_matches_default(None, Some(8)));
+        assert!(!actual_matches_default(None, None));
+        assert!(!actual_matches_default(Some(None), Some(8)));
+        assert!(actual_matches_default(Some(Some(8)), Some(8)));
+        assert!(!actual_matches_default(Some(Some(4)), Some(8)));
+    }
 }

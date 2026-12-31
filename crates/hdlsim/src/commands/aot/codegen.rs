@@ -23,6 +23,7 @@ fn prepare_flat(flat: &Flat) -> Cow<'_, Flat> {
     // Dynamic-width locals fold only when every call preserves the declared
     // default width; otherwise the original dynamic function stays guarded.
     let flat = apply_rewrite(flat, super::funcall::dynlocal::resolve_dyn_locals);
+    let flat = apply_rewrite(flat, super::funcall::dynlocal_growth::resolve);
     apply_rewrite(flat, super::memgrow::resolve)
 }
 

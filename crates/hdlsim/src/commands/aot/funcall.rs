@@ -23,6 +23,7 @@ use std::fmt::Write as _;
 pub(super) mod body;
 pub(super) mod check;
 pub(super) mod dynlocal;
+pub(super) mod dynlocal_growth;
 pub(super) mod lookup;
 pub(super) mod proc;
 pub(super) mod real;
