@@ -68,6 +68,7 @@ mod sv_call;
 mod sv_emit;
 mod sva;
 mod tostring;
+mod uplevel_assign;
 mod wait_edges;
 mod wide;
 

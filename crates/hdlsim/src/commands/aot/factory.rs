@@ -32,7 +32,6 @@ pub(super) fn build<'a>(
     let pca = super::pca::Pca::new(flat);
     let monitors = super::monitor::Monitors::new(flat);
     let force_sigs = super::force::collect_targets(flat);
-    let assign_prev = needs_assign_prev(flat, &force_sigs, &pca);
     let force_event = wait_iff
         || has_delayed
         || pca.has_dynamic()
@@ -48,8 +47,9 @@ pub(super) fn build<'a>(
         has_wait_until,
         has_delayed,
         edge_sigs,
+        assign_prev: needs_assign_prev(flat, &force_sigs, &pca),
+        uplevel_guards: super::uplevel_assign::collect(flat),
         force_sigs,
-        assign_prev,
         has_wait_iff: wait_iff,
         wait_conds: Vec::new(),
         clock,

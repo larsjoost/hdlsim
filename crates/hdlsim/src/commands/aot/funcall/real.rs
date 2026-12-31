@@ -88,6 +88,18 @@ fn call_is_real(ctx: Option<(&Flat, usize)>, f: &FlatFunc, name: &str, args: &[E
         .is_some_and(|f| f.ret_ty == "real")
 }
 
+fn slot_is_real_ctx(ctx: Option<(&Flat, usize)>, f: &FlatFunc, slot: usize) -> bool {
+    if slot_is_real(f, slot) {
+        return true;
+    }
+    let Some((flat, _)) = ctx else {
+        return false;
+    };
+    f.uplevel.iter().any(|&(shadow, enclosing)| {
+        shadow as usize == slot && super::super::real::sig_is_real(flat, enclosing)
+    })
+}
+
 /// Whether an expression inside a function body is real-typed. Mirrors the
 /// process-context `real::expr_is_real`: only arithmetic propagates
 /// realness, comparisons yield a 1-bit integer result.
@@ -95,8 +107,8 @@ pub(in super::super) fn expr_is_real(ctx: Option<(&Flat, usize)>, f: &FlatFunc, 
     match e {
         Expr::Real(_) => true,
         Expr::Lit(v) => v.real,
-        Expr::Sig(slot) => slot_is_real(f, *slot as usize),
-        Expr::Sel { e, msb, lsb } => expr_sel_is_real(f, e, msb, lsb),
+        Expr::Sig(slot) => slot_is_real_ctx(ctx, f, *slot as usize),
+        Expr::Sel { e, msb, lsb } => expr_sel_is_real(ctx, f, e, msb, lsb),
         Expr::Signed(inner) | Expr::Stream { e: inner, .. } => expr_is_real(ctx, f, inner),
         Expr::Resize { e: inner, .. } => expr_is_real(ctx, f, inner),
         Expr::Bin { op, l, r } => {
@@ -147,7 +159,13 @@ fn expr_const(e: &Expr) -> Option<u32> {
 /// aggregate slot select must match a recorded real field exactly.
 /// Field reads of non-real (or unrecorded) ranges are bit extracts
 /// and classify integer.
-fn expr_sel_is_real(f: &FlatFunc, base: &Expr, msb: &Expr, lsb: &Expr) -> bool {
+fn expr_sel_is_real(
+    ctx: Option<(&Flat, usize)>,
+    f: &FlatFunc,
+    base: &Expr,
+    msb: &Expr,
+    lsb: &Expr,
+) -> bool {
     let slot = slot_of(base);
     if slot == usize::MAX {
         return false;
@@ -155,7 +173,7 @@ fn expr_sel_is_real(f: &FlatFunc, base: &Expr, msb: &Expr, lsb: &Expr) -> bool {
     let (Some(m), Some(l)) = (expr_const(msb), expr_const(lsb)) else {
         return false;
     };
-    if slot_is_real(f, slot) {
+    if slot_is_real_ctx(ctx, f, slot) {
         return m >= l && m < 64 && (m - l + 1) == 64;
     }
     sel_is_real_field(f, slot, m, l)

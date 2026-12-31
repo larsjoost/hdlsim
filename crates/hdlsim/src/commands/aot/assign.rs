@@ -128,9 +128,20 @@ impl Codegen<'_> {
         writeln!(self.out, "        let mut changed = false;")
             .expect("write to String is infallible");
         for &ai in schedule {
+            let guard = self
+                .uplevel_guards
+                .iter()
+                .find(|guard| guard.ai == ai)
+                .cloned();
+            if let Some(guard) = &guard {
+                super::uplevel_assign::emit_guard_start(self, guard);
+            }
             let a = &self.flat.assigns[ai];
             let rhs_code = self.gen_expr(&a.rhs);
             self.emit_cont_assign(ai, &a.lhs, &rhs_code);
+            if guard.is_some() {
+                super::uplevel_assign::emit_guard_end(self);
+            }
         }
         self.emit_pca_eval();
         writeln!(self.out, "        changed").expect("write to String is infallible");

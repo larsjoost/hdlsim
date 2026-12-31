@@ -14,17 +14,12 @@ use super::body::walk_stmts;
 /// seeded as an extra call argument, no write-back needed. Write uplevel
 /// requires `&mut self` and stays out of the subset.
 ///
-/// Real-typed enclosing signals are excluded: the AOT passes
-/// `self.sig[enclosing]` (raw bits) as the shadow value, but real-typed
-/// slot reads in the function body decode through the f64 pipeline, so the
-/// raw-bits pass would miscompile. Real uplevel needs dedicated handling.
-///
 /// Walks the body looking for assignments whose LHS references an uplevel
 /// shadow slot. Also treats `ProcContAssign` and `AssignDelayed` LHS as
 /// writes. Nested function calls are not followed — a callee writing an
 /// uplevel slot of the caller is out of scope for this proof (the callee's
 /// own uplevel list would need to include it).
-pub(super) fn read_only_uplevel(flat: &Flat, f: &FlatFunc) -> Vec<(SigId, SigId)> {
+pub(super) fn read_only_uplevel(_flat: &Flat, f: &FlatFunc) -> Vec<(SigId, SigId)> {
     if f.uplevel.is_empty() {
         return Vec::new();
     }
@@ -44,9 +39,7 @@ pub(super) fn read_only_uplevel(flat: &Flat, f: &FlatFunc) -> Vec<(SigId, SigId)
     f.uplevel
         .iter()
         .copied()
-        .filter(|&(shadow, enclosing)| {
-            !written_slots.contains(&shadow) && !super::super::real::sig_is_real(flat, enclosing)
-        })
+        .filter(|&(shadow, _)| !written_slots.contains(&shadow))
         .collect()
 }
 
