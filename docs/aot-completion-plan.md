@@ -955,3 +955,17 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   **0** unsupported, and finds **no transcript mismatches**. Code PRs #660
   and #662 each passed the full local suite (380 suite results) and all
   seven CI checks before merge.
+- (this session, continued) **PR #663 merged** (proven in-bounds delayed
+  memory indices — `delayed_index.rs` over-approximates exact-width
+  process-variable values from known initializers and literal blocking
+  assignments, requires a single writer, rejects unsupported write paths,
+  and admits only subtract-zero identity chains whose values all fit the
+  memory depth; the restart fixture proves retained state and scheduling-
+  time index capture in both modes). **PR #664 merged** (documentation
+  through #662).
+  Final census on `main` through #663: **424/467 designs compile in
+  2-state mode (90.8%)**, with 43 fallbacks and 20 distinct reasons. The
+  4-state sweep compiles **all 43 of those 43** bit-identically, leaves
+  **0** unsupported, and finds **no transcript mismatches**. PR #663 passed
+  the full local suite (380 suite results) and all seven CI checks before
+  merge.
