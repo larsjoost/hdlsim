@@ -3,7 +3,7 @@
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
 use hdl_ir::value::BinOp;
-use hdl_ir::{Expr, SigId, Stmt};
+use hdl_ir::{Expr, ProcKind, SigId, Stmt};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -37,9 +37,10 @@ pub(super) fn check_flat(flat: &Flat) -> Result<(), String> {
             result = match stmt {
                 Stmt::SysCall { name, args, .. } if is_force(name) => check_call(flat, name, args),
                 Stmt::Assign { lhs, rhs, .. } => check_whole_write(lhs, rhs, &targets),
-                Stmt::AssignDelayed { lhs, .. }
-                | Stmt::ProcContAssign { lhs, .. }
-                | Stmt::Deassign { lhs } => reject_target_write(lhs, &targets),
+                Stmt::AssignDelayed { lhs, .. } => reject_target_write(lhs, &targets),
+                Stmt::ProcContAssign { lhs, .. } | Stmt::Deassign { lhs } => {
+                    check_overlay_write(flat, lhs, &targets)
+                }
                 _ => Ok(()),
             };
         });
@@ -75,7 +76,7 @@ fn check_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     {
         return Err("force/release storage".into());
     }
-    if super::pca::has_any_target(flat, *sid) {
+    if super::pca::has_any_target(flat, *sid) && !supported_constant_net_overlay(flat, *sid) {
         return Err("force/release unsupported write".into());
     }
     if name == "force" {
@@ -97,6 +98,145 @@ fn check_whole_write(lhs: &Expr, rhs: &Expr, targets: &[SigId]) -> Result<(), St
         Expr::Sig(sid) if targets.contains(sid) && !contains_divrem(rhs) => Ok(()),
         Expr::Sig(sid) if targets.contains(sid) => Err("force/release faulting expression".into()),
         _ => Err("force/release partial write".into()),
+    }
+}
+
+fn check_overlay_write(flat: &Flat, lhs: &Expr, targets: &[SigId]) -> Result<(), String> {
+    if !lhs_has_target(lhs, targets) {
+        return Ok(());
+    }
+    match lhs {
+        Expr::Sig(sid) if targets.contains(sid) && supported_constant_net_overlay(flat, *sid) => {
+            Ok(())
+        }
+        Expr::Sig(_) => Err("force/release unsupported write".into()),
+        _ => Err("force/release partial write".into()),
+    }
+}
+
+#[derive(Default)]
+struct OverlayScan {
+    found: bool,
+    forced: bool,
+    force_seen: bool,
+    supported: bool,
+    pid: Option<usize>,
+}
+
+impl OverlayScan {
+    fn new() -> Self {
+        Self {
+            supported: true,
+            ..Self::default()
+        }
+    }
+
+    fn observe(&mut self, pid: usize, stmt: &Stmt, sid: SigId) {
+        match stmt {
+            Stmt::ProcContAssign { lhs, rhs }
+                if lhs_has_target(lhs, std::slice::from_ref(&sid)) =>
+            {
+                self.found = true;
+                self.observe_overlay(pid, lhs);
+                self.supported &= super::pca::constant_literal(rhs);
+            }
+            Stmt::Deassign { lhs } if lhs_has_target(lhs, std::slice::from_ref(&sid)) => {
+                self.observe_overlay(pid, lhs);
+            }
+            Stmt::SysCall { name, args, .. }
+                if is_force(name)
+                    && matches!(args.first(), Some(Expr::Sig(target)) if *target == sid) =>
+            {
+                self.forced = true;
+                self.supported &= self.pid.is_none_or(|owner| owner == pid);
+                self.force_seen = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn observe_nested(&mut self, pid: usize, stmt: &Stmt, sid: SigId, straight: bool) {
+        if overlay_statement(stmt, sid) {
+            self.supported &= straight;
+            self.observe(pid, stmt, sid);
+        }
+    }
+
+    fn observe_overlay(&mut self, pid: usize, lhs: &Expr) {
+        self.supported &= !self.force_seen
+            && self.pid.is_none_or(|owner| owner == pid)
+            && matches!(lhs, Expr::Sig(_));
+        self.pid = Some(pid);
+    }
+
+    fn is_supported(&self) -> bool {
+        self.found && self.forced && self.supported && self.pid.is_some()
+    }
+}
+
+fn supported_constant_net_overlay(flat: &Flat, sid: SigId) -> bool {
+    if !flat
+        .assigns
+        .iter()
+        .any(|assign| matches!(&assign.lhs, Expr::Sig(target) if *target == sid))
+    {
+        return false;
+    }
+    let mut scan = OverlayScan::new();
+    for (pid, proc) in flat.procs.iter().enumerate() {
+        let straight = proc.kind == ProcKind::Initial;
+        scan_overlay_stmt(&mut scan, pid, &proc.body, sid, straight);
+    }
+    scan.is_supported()
+}
+
+fn overlay_statement(stmt: &Stmt, sid: SigId) -> bool {
+    match stmt {
+        Stmt::ProcContAssign { lhs, .. } | Stmt::Deassign { lhs } => {
+            lhs_has_target(lhs, std::slice::from_ref(&sid))
+        }
+        Stmt::SysCall { name, args, .. } => {
+            is_force(name) && matches!(args.first(), Some(Expr::Sig(target)) if *target == sid)
+        }
+        _ => false,
+    }
+}
+
+fn scan_overlay_stmt(scan: &mut OverlayScan, pid: usize, stmt: &Stmt, sid: SigId, straight: bool) {
+    scan.observe_nested(pid, stmt, sid, straight);
+    match stmt {
+        Stmt::Spanned { inner, .. } => scan_overlay_stmt(scan, pid, inner, sid, straight),
+        Stmt::Block(stmts) => {
+            for stmt in stmts {
+                scan_overlay_stmt(scan, pid, stmt, sid, straight);
+            }
+        }
+        Stmt::Delay { stmt, .. } | Stmt::Wait { body: stmt, .. } => {
+            scan_overlay_stmt(scan, pid, stmt, sid, straight);
+        }
+        Stmt::If { then, els, .. } => {
+            scan_overlay_stmt(scan, pid, then, sid, false);
+            if let Some(stmt) = els {
+                scan_overlay_stmt(scan, pid, stmt, sid, false);
+            }
+        }
+        Stmt::Case { items, default, .. } => {
+            for (_, body) in items {
+                scan_overlay_stmt(scan, pid, body, sid, false);
+            }
+            if let Some(stmt) = default {
+                scan_overlay_stmt(scan, pid, stmt, sid, false);
+            }
+        }
+        Stmt::For {
+            init, body, step, ..
+        } => {
+            scan_overlay_stmt(scan, pid, init, sid, false);
+            scan_overlay_stmt(scan, pid, body, sid, false);
+            scan_overlay_stmt(scan, pid, step, sid, false);
+        }
+        Stmt::Repeat { body, .. } => scan_overlay_stmt(scan, pid, body, sid, false),
+        _ => {}
     }
 }
 
@@ -295,5 +435,80 @@ fn walk_stmt<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
             walk_stmt(step, f);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OverlayScan;
+    use hdl_ir::{Expr, Stmt, Value};
+
+    fn literal() -> Expr {
+        Expr::Lit(Value::from_u64(8, 0xaa))
+    }
+
+    fn pca(lhs: Expr, rhs: Expr) -> Stmt {
+        Stmt::ProcContAssign { lhs, rhs }
+    }
+
+    fn force() -> Stmt {
+        Stmt::SysCall {
+            name: "force".into(),
+            args: vec![Expr::Sig(1), literal()],
+            shapes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn accepts_constant_overlay_before_force() {
+        let mut scan = OverlayScan::new();
+        scan.observe(0, &pca(Expr::Sig(1), literal()), 1);
+        scan.observe(0, &Stmt::Deassign { lhs: Expr::Sig(1) }, 1);
+        scan.observe(0, &force(), 1);
+        assert!(scan.is_supported());
+    }
+
+    #[test]
+    fn rejects_overlay_after_force() {
+        let mut scan = OverlayScan::new();
+        scan.observe(0, &force(), 1);
+        scan.observe(0, &pca(Expr::Sig(1), literal()), 1);
+        assert!(!scan.is_supported());
+    }
+
+    #[test]
+    fn rejects_dynamic_overlay() {
+        let mut scan = OverlayScan::new();
+        scan.observe(0, &pca(Expr::Sig(1), Expr::Sig(2)), 1);
+        scan.observe(0, &force(), 1);
+        assert!(!scan.is_supported());
+    }
+
+    #[test]
+    fn rejects_partial_overlay() {
+        let lhs = Expr::Idx {
+            e: Box::new(Expr::Sig(1)),
+            i: Box::new(literal()),
+        };
+        let mut scan = OverlayScan::new();
+        scan.observe(0, &pca(lhs, literal()), 1);
+        scan.observe(0, &force(), 1);
+        assert!(!scan.is_supported());
+    }
+
+    #[test]
+    fn rejects_control_flow_overlay() {
+        let mut scan = OverlayScan::new();
+        scan.observe_nested(0, &pca(Expr::Sig(1), literal()), 1, false);
+        scan.observe(0, &force(), 1);
+        assert!(!scan.is_supported());
+    }
+
+    #[test]
+    fn rejects_cross_process_overlay() {
+        let mut scan = OverlayScan::new();
+        scan.observe(0, &pca(Expr::Sig(1), literal()), 1);
+        scan.observe(1, &force(), 1);
+        assert!(!scan.is_supported());
     }
 }
