@@ -1,6 +1,7 @@
 //! Known-data proofs for fixed-depth memory-file writes.
 
 use hdl_ir::elab::Flat;
+use hdl_ir::value::BinOp;
 use hdl_ir::{Expr, SigId, Stmt, Value};
 
 pub(super) fn check_flat(flat: &Flat) -> Result<(), String> {
@@ -47,10 +48,16 @@ fn check_range_forms(flat: &Flat) -> Result<(), String> {
     Ok(())
 }
 
-fn supported_range_arg(arg: &Expr) -> bool {
+pub(super) fn supported_range_arg(arg: &Expr) -> bool {
     match arg {
         Expr::Lit(value) => known_literal(value),
         Expr::Sig(_) => true,
+        Expr::Signed(e) => supported_range_arg(e),
+        Expr::Bin {
+            op: BinOp::Add,
+            l,
+            r,
+        } => supported_range_arg(l) && supported_range_arg(r),
         _ => false,
     }
 }
@@ -62,9 +69,9 @@ fn range_targets(flat: &Flat) -> std::collections::BTreeSet<SigId> {
             if let Stmt::SysCall { name, args, .. } = stmt {
                 if is_writemem(name) {
                     for arg in args.iter().skip(2) {
-                        if let Expr::Sig(sid) = arg {
-                            targets.insert(*sid);
-                        }
+                        let mut sids = Vec::new();
+                        arg.collect_sigs(&mut sids);
+                        targets.extend(sids);
                     }
                 }
             }
@@ -196,9 +203,11 @@ fn has_range_use(stmt: &Stmt, sid: SigId) -> bool {
 }
 
 fn range_use(args: &[Expr], sid: SigId) -> bool {
-    args.iter()
-        .skip(2)
-        .any(|arg| matches!(arg, Expr::Sig(other) if other == &sid))
+    args.iter().skip(2).any(|arg| {
+        let mut sids = Vec::new();
+        arg.collect_sigs(&mut sids);
+        sids.contains(&sid)
+    })
 }
 
 fn range_error() -> String {

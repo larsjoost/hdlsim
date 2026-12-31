@@ -96,11 +96,9 @@ fn known_range_args(args: &[Expr]) -> bool {
     if crate::commands::run_options().aot_4state {
         return true;
     }
-    args.iter().skip(2).all(|arg| match arg {
-        Expr::Lit(value) => !value.real && value.is_known(),
-        Expr::Sig(_) => true,
-        _ => false,
-    })
+    args.iter()
+        .skip(2)
+        .all(super::memfile_known::supported_range_arg)
 }
 
 impl Codegen<'_> {
