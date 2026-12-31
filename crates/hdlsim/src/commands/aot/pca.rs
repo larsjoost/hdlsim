@@ -1,9 +1,11 @@
 //! Capability checks and runtime emission for procedural continuous assignments.
 
+mod dependency;
+
 use super::codegen::Codegen;
 use super::pca_partial::{drives, partial_drive};
 use hdl_ir::elab::Flat;
-use hdl_ir::{Expr, ProcKind, Sens, SigId, SigKind, Stmt};
+use hdl_ir::{Expr, SigId, SigKind, Stmt};
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -102,7 +104,7 @@ pub(super) fn check_assign(flat: &Flat, lhs: &Expr, rhs: &Expr) -> Result<(), St
     if !crate::commands::run_options().aot_4state {
         super::check::check_expr(flat, rhs)?;
     }
-    check_independent(flat, sid, rhs)
+    dependency::check_independent(flat, sid, rhs)
 }
 
 pub(super) fn check_deassign(flat: &Flat, lhs: &Expr) -> Result<(), String> {
@@ -219,107 +221,6 @@ fn non_real_signal(flat: &Flat, sid: SigId) -> bool {
     flat.signals
         .get(sid as usize)
         .is_some_and(|signal| signal.kind != SigKind::Real)
-}
-
-fn check_independent(flat: &Flat, sid: SigId, rhs: &Expr) -> Result<(), String> {
-    let pca = Pca::new(flat);
-    let mut inputs = Vec::new();
-    rhs.collect_sigs(&mut inputs);
-    inputs.sort_unstable();
-    inputs.dedup();
-    let graph = dependency_graph(flat, &pca);
-    let targets = inputs.into_iter().collect::<BTreeSet<_>>();
-    if reaches(&graph, sid, &targets) {
-        return Err("procedural continuous assignment dependency".into());
-    }
-    Ok(())
-}
-
-fn dependency_graph(flat: &Flat, pca: &Pca<'_>) -> Vec<Vec<SigId>> {
-    let mut graph = vec![Vec::new(); flat.signals.len()];
-    for assign in &flat.assigns {
-        let mut reads = Vec::new();
-        assign.rhs.collect_sigs(&mut reads);
-        assign.lhs.collect_lvalue_reads(&mut reads);
-        let mut writes = Vec::new();
-        assign.lhs.collect_driven(&mut writes);
-        add_edges(&mut graph, &reads, &writes);
-    }
-    for proc in &flat.procs {
-        let mut reads = Vec::new();
-        process_reads(proc, &mut reads);
-        let mut writes = Vec::new();
-        proc.body.collect_written(&mut writes);
-        add_edges(&mut graph, &reads, &writes);
-    }
-    for entry in pca.entries.iter().filter(|entry| entry.active.is_some()) {
-        let mut reads = Vec::new();
-        entry.rhs.collect_sigs(&mut reads);
-        add_edges(&mut graph, &reads, &[entry.sid]);
-    }
-    graph
-}
-
-fn process_reads(proc: &hdl_ir::elab::FlatProc, out: &mut Vec<SigId>) {
-    if proc.kind == ProcKind::Always {
-        match &proc.sens {
-            Sens::All => proc.body.collect_read_sigs(out),
-            Sens::List(edges) => edge_reads(edges, out),
-        }
-    }
-    walk_stmt(&proc.body, &mut |stmt| match stmt {
-        Stmt::Wait { sens, .. } => edge_reads(sens, out),
-        Stmt::WaitUntil {
-            cond,
-            sens,
-            timeout,
-        } => {
-            edge_reads(sens, out);
-            if let Some(cond) = cond {
-                cond.collect_sigs(out);
-            }
-            if let Some(timeout) = timeout {
-                timeout.collect_sigs(out);
-            }
-        }
-        _ => {}
-    });
-}
-
-fn edge_reads(edges: &[hdl_ir::Edge], out: &mut Vec<SigId>) {
-    for edge in edges {
-        out.push(edge.sig);
-        if let Some(iff) = &edge.iff {
-            iff.collect_sigs(out);
-        }
-    }
-}
-
-fn add_edges(graph: &mut [Vec<SigId>], reads: &[SigId], writes: &[SigId]) {
-    for &read in reads {
-        for &write in writes {
-            if let Some(edges) = graph.get_mut(read as usize) {
-                edges.push(write);
-            }
-        }
-    }
-}
-
-fn reaches(graph: &[Vec<SigId>], start: SigId, targets: &BTreeSet<SigId>) -> bool {
-    let mut stack = vec![start];
-    let mut seen = BTreeSet::new();
-    while let Some(current) = stack.pop() {
-        if targets.contains(&current) {
-            return true;
-        }
-        if !seen.insert(current) {
-            continue;
-        }
-        if let Some(edges) = graph.get(current as usize) {
-            stack.extend(edges.iter().copied());
-        }
-    }
-    false
 }
 
 fn collect_entries<'a>(stmt: &'a Stmt, out: &mut Vec<Entry<'a>>) {
