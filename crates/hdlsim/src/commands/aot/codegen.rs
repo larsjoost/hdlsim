@@ -25,7 +25,8 @@ fn prepare_flat(flat: &Flat) -> Cow<'_, Flat> {
     let flat = apply_rewrite(flat, super::funcall::dynlocal::resolve_dyn_locals);
     let flat = apply_rewrite(flat, super::funcall::dynlocal_growth::resolve);
     let flat = apply_rewrite(flat, super::memgrow::resolve);
-    apply_rewrite(flat, super::pow_one::resolve)
+    let flat = apply_rewrite(flat, super::pow_one::resolve);
+    apply_rewrite(flat, super::wide_shift::resolve)
 }
 
 /// Generate a self-contained Rust binary simulating the design.
