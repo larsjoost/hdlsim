@@ -63,6 +63,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_pca_net_dynamic_rhs",
         "PASS pca net dynamic rhs",
     ),
+    (
+        "net_force_fallback.v",
+        "aot_pca_net_force_fallback",
+        "PASS pca net force fallback",
+    ),
     // Direct self-recursion admitted since PR #565 (call_guard depth counter).
     (
         "call_recursion.v",
@@ -115,12 +120,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_pca_call_arg_fallback",
         "PASS pca call argument fallback",
         "procedural continuous assignment RHS",
-    ),
-    (
-        "net_force_fallback.v",
-        "aot_pca_net_force_fallback",
-        "PASS pca net force fallback",
-        "force/release unsupported write",
     ),
 ];
 
@@ -271,6 +270,31 @@ fn dependent_rhs_forms_match_interpreter_through_aot_4state() {
             compiled_err.contains("AOT run")
                 && !compiled_err.contains("falling back to interpreter"),
             "fixture {file} must execute through AOT\n{compiled_err}"
+        );
+    }
+}
+
+#[test]
+fn net_force_overlay_matches_interpreter_through_aot() {
+    let file = "net_force_fallback.v";
+    let top = "aot_pca_net_force_fallback";
+    for four_state in [false, true] {
+        let (interpreted, compiled) = if four_state {
+            (
+                run_fixture_flags(file, top, &["--no-aot", "--aot-4state"]),
+                run_fixture_4state(file, top),
+            )
+        } else {
+            (run_fixture(file, top, false), run_fixture(file, top, true))
+        };
+        assert_passing(&interpreted, "PASS pca net force fallback");
+        assert_passing(&compiled, "PASS pca net force fallback");
+        assert_eq!(transcript(&interpreted), transcript(&compiled));
+        let (_, compiled_err) = text(&compiled);
+        assert!(
+            compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "net force overlay must execute through AOT\n{compiled_err}"
         );
     }
 }

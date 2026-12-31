@@ -115,7 +115,7 @@ pub(super) fn check_deassign(flat: &Flat, lhs: &Expr) -> Result<(), String> {
     check_exclusive(flat, sid)
 }
 
-fn constant_literal(e: &Expr) -> bool {
+pub(super) fn constant_literal(e: &Expr) -> bool {
     matches!(e, Expr::Lit(value) if value.is_known() && !value.real)
 }
 
