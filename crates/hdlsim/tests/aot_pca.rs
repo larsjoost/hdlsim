@@ -79,6 +79,17 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_pca_net_partial_driver_fallback",
         "PASS pca net partial driver fallback",
     ),
+    (
+        "continuous_fallback.v",
+        "aot_pca_continuous_fallback",
+        "PASS pca continuous fallback",
+    ),
+    (
+        "call_width_fallback.v",
+        "aot_pca_call_width_fallback",
+        "PASS pca call width fallback",
+    ),
+    ("chain.v", "aot_pca_chain", "PASS pca chain"),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -87,12 +98,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_pca_unknown_fallback",
         "PASS pca unknown fallback",
         "procedural continuous assignment RHS",
-    ),
-    (
-        "continuous_fallback.v",
-        "aot_pca_continuous_fallback",
-        "PASS pca continuous fallback",
-        "procedural continuous assignment dependency",
     ),
     (
         "feedback_fallback.v",
@@ -111,12 +116,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_pca_call_arg_fallback",
         "PASS pca call argument fallback",
         "procedural continuous assignment RHS",
-    ),
-    (
-        "call_width_fallback.v",
-        "aot_pca_call_width_fallback",
-        "PASS pca call width fallback",
-        "unsupported expr: function 'identity' arg 0 width",
     ),
     (
         "net_force_fallback.v",
@@ -241,6 +240,35 @@ fn net_partial_driver_overlay_matches_interpreter_through_aot_4state() {
         compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
         "net partial-driver overlay must execute through AOT\n{compiled_err}"
     );
+}
+
+#[test]
+fn dependent_rhs_forms_match_interpreter_through_aot_4state() {
+    for (file, top, expected) in [
+        (
+            "continuous_fallback.v",
+            "aot_pca_continuous_fallback",
+            "PASS pca continuous fallback",
+        ),
+        (
+            "call_width_fallback.v",
+            "aot_pca_call_width_fallback",
+            "PASS pca call width fallback",
+        ),
+        ("chain.v", "aot_pca_chain", "PASS pca chain"),
+    ] {
+        let interpreted = run_fixture_flags(file, top, &["--no-aot", "--aot-4state"]);
+        let compiled = run_fixture_4state(file, top);
+        assert_passing(&interpreted, expected);
+        assert_passing(&compiled, expected);
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+        let (_, compiled_err) = text(&compiled);
+        assert!(
+            compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "fixture {file} must execute through AOT\n{compiled_err}"
+        );
+    }
 }
 
 #[test]
