@@ -214,22 +214,26 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS delayed mem wait fallback",
         "1 assertion(s) evaluated",
     ),
-];
-
-const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
-    (
-        "mem_dynamic_fallback.vhd",
-        "aot_delayed_mem_dynamic_fallback",
-        "PASS delayed mem dynamic fallback",
-        "delayed assignment on unsupported storage",
-    ),
     (
         "wide_fallback.vhd",
         "aot_delayed_wide_fallback",
         "PASS delayed wide fallback",
-        "delayed assignment on unsupported storage",
+        "1 assertion(s) evaluated",
+    ),
+    (
+        "wide_slice.vhd",
+        "aot_delayed_wide_slice",
+        "PASS delayed wide slice",
+        "4 assertion(s) evaluated",
     ),
 ];
+
+const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[(
+    "mem_dynamic_fallback.vhd",
+    "aot_delayed_mem_dynamic_fallback",
+    "PASS delayed mem dynamic fallback",
+    "delayed assignment on unsupported storage",
+)];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
     let flag = (!aot).then_some("--no-aot");
@@ -415,4 +419,41 @@ fn transport_multi_matches_interpreter_through_aot_4state() {
         "resolved delayed drivers must execute through AOT\n{compiled_out}{compiled_err}"
     );
     assert_eq!(transcript(&interpreted), transcript(&compiled));
+}
+
+#[test]
+fn delayed_wide_matches_interpreter_through_aot_4state() {
+    for (file, top, expected) in [
+        (
+            "wide_fallback.vhd",
+            "aot_delayed_wide_fallback",
+            "PASS delayed wide fallback",
+        ),
+        (
+            "wide_slice.vhd",
+            "aot_delayed_wide_slice",
+            "PASS delayed wide slice",
+        ),
+    ] {
+        let interpreted = run_fixture_4state(file, top, false);
+        let compiled = run_fixture_4state(file, top, true);
+        let (interpreted_out, interpreted_err) = text(&interpreted);
+        let (compiled_out, compiled_err) = text(&compiled);
+        assert!(
+            interpreted.status.success()
+                && interpreted_out.contains(expected)
+                && !interpreted_err.contains("FAIL"),
+            "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
+        );
+        assert!(
+            compiled.status.success()
+                && compiled_out.contains(expected)
+                && !compiled_out.contains("FAIL")
+                && !compiled_err.contains("FAIL")
+                && compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "wide delayed fixture {file} must execute through AOT\n{compiled_out}{compiled_err}"
+        );
+        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+    }
 }

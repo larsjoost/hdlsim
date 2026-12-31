@@ -5,7 +5,13 @@ use hdl_ir::elab::Flat;
 use hdl_ir::{Expr, Sens, SigId, Stmt};
 use std::fmt::Write as _;
 
-pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> Result<(), String> {
+pub(super) fn check_stmt(
+    flat: &Flat,
+    lhs: &Expr,
+    rhs: &Expr,
+    delay: &Expr,
+    transport: bool,
+) -> Result<(), String> {
     if super::expr::const_eval(delay).is_some_and(|t| t > u128::from(u64::MAX)) {
         return Err("delayed assignment delay too large".into());
     }
@@ -21,7 +27,7 @@ pub(super) fn check_stmt(flat: &Flat, lhs: &Expr, rhs: &Expr, delay: &Expr) -> R
         .get(sid as usize)
         .ok_or_else(|| "delayed assignment signal id".to_string())?;
     if super::wide::is_wide(flat, sid) {
-        return Err("delayed assignment on unsupported storage".into());
+        return super::delayed_wide::check_stmt(flat, lhs, rhs, delay, transport);
     }
     check_memory_target(flat, lhs, sid)?;
     super::check::check_lhs(flat, lhs)?;
@@ -211,6 +217,7 @@ impl Codegen<'_> {
             )
             .expect("write to String is infallible");
         }
+        self.emit_delayed_wide_type();
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }
@@ -223,6 +230,9 @@ impl Codegen<'_> {
         transport: bool,
         pad: &str,
     ) {
+        if self.emit_delayed_wide_assign(lhs, rhs, delay, transport, pad) {
+            return;
+        }
         if !matches!(lhs, Expr::Sig(_)) || whole_memory_target(self.flat, lhs).is_some() {
             self.emit_target_delayed(lhs, rhs, delay, pad);
             return;
@@ -490,6 +500,7 @@ impl Codegen<'_> {
         writeln!(self.out, "                                }}")
             .expect("write to String is infallible");
         self.emit_delayed_target_event();
+        self.emit_delayed_wide_event();
     }
 
     fn emit_delayed_target_event(&mut self) {

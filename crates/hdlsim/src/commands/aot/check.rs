@@ -32,6 +32,7 @@ pub fn check_caps(flat: &Flat, db: &hdl_syntax::source::SourceDb) -> Result<(), 
             .and_then(|()| check_stmt(flat, &proc.body))
             .map_err(|r| super::locate::annotate_process(flat, db, i, &proc.body, r))?;
     }
+    super::delayed_wide::check_flat(flat)?;
     Ok(())
 }
 
@@ -48,8 +49,11 @@ pub(super) fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
             super::wide_whole::check_procedural_assign(flat, lhs, rhs, *nba)
         }
         Stmt::AssignDelayed {
-            lhs, rhs, delay, ..
-        } => super::delayed::check_stmt(flat, lhs, rhs, delay),
+            lhs,
+            rhs,
+            delay,
+            transport,
+        } => super::delayed::check_stmt(flat, lhs, rhs, delay, *transport),
         Stmt::ProcContAssign { lhs, rhs } => super::pca::check_assign(flat, lhs, rhs),
         Stmt::Deassign { lhs } => super::pca::check_deassign(flat, lhs),
         Stmt::If { cond, then, els } => check_if(flat, cond, then, els.as_deref()),
