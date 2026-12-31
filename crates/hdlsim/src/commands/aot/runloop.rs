@@ -199,6 +199,9 @@ impl Codegen<'_> {
         edges
             .iter()
             .map(|e| {
+                if let Some(code) = self.wide_edge_condition(e) {
+                    return code;
+                }
                 let sid = e.sig;
                 let known = self.edge_x_known(&format!("{sid}"));
                 let base = match e.kind {
@@ -328,6 +331,9 @@ impl Codegen<'_> {
             return;
         }
         for sid in &edge_sigs {
+            if self.emit_wide_prev_update(*sid, "            ") {
+                continue;
+            }
             writeln!(
                 self.out,
                 "            self.sig_prev[{sid}] = self.sig[{sid}];"

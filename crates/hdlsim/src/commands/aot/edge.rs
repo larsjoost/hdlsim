@@ -184,7 +184,7 @@ fn collect_edges(edges: &[hdl_ir::Edge], out: &mut BTreeSet<SigId>) {
     }
 }
 
-pub(super) fn check_operand(flat: &Flat, e: &Expr) -> Result<(), String> {
+pub(super) fn check_operand(flat: &Flat, e: &Expr, allow_wide: bool) -> Result<(), String> {
     let Expr::Sig(sid) = e else {
         if crate::commands::run_options().aot_4state {
             return super::check::check_expr(flat, e);
@@ -196,6 +196,9 @@ pub(super) fn check_operand(flat: &Flat, e: &Expr) -> Result<(), String> {
         .get(*sid as usize)
         .ok_or_else(|| "edge expression signal id".to_string())?;
     if super::wide::is_wide(flat, *sid) {
+        if allow_wide {
+            return Ok(());
+        }
         return Err("edge expression on unsupported storage".into());
     }
     if signal.kind == hdl_ir::SigKind::Real {
@@ -390,6 +393,9 @@ impl Codegen<'_> {
         let Expr::Sig(sid) = e else {
             return format!("0{}", self.ty);
         };
+        if let Some(code) = self.gen_wide_edge(*sid, rising) {
+            return code;
+        }
         let (prev, cur) = if rising { (0, 1) } else { (1, 0) };
         // Interpreter semantics (hdl-sim signal.rs eval_edge): an edge
         // fires only when cur and prev are EXACT known states — any

@@ -44,6 +44,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS edge mem fallback",
         "1 assertion(s) evaluated",
     ),
+    (
+        "wide_fallback.vhd",
+        "aot_edge_wide_fallback",
+        "PASS edge wide fallback",
+        "4 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -64,12 +70,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_edge_partial_cont_fallback",
         "PASS edge partial cont fallback",
         "edge expression on partially written signal",
-    ),
-    (
-        "wide_fallback.vhd",
-        "aot_edge_wide_fallback",
-        "PASS edge wide fallback",
-        "wide signal",
     ),
 ];
 
@@ -217,6 +217,11 @@ fn partial_write_edge_expressions_match_interpreter_through_aot_4state() {
             "complex_fallback.vhd",
             "aot_edge_complex_fallback",
             "PASS edge complex fallback",
+        ),
+        (
+            "wide_fallback.vhd",
+            "aot_edge_wide_fallback",
+            "PASS edge wide fallback",
         ),
     ] {
         check_4state_fixture(file, top, expected);

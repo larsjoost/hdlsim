@@ -423,6 +423,7 @@ impl Codegen<'_> {
             writeln!(self.out, "    wide_nba: Vec<Option<Vec<u64>>>,")
                 .expect("write to String is infallible");
         }
+        self.emit_wide_event_field();
         writeln!(self.out, "    finished: bool,").expect("write to String is infallible");
         writeln!(self.out, "    exit_code: i32,").expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");
@@ -484,6 +485,7 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         self.emit_const_mem_ctor();
         self.emit_wide_ctor();
+        self.emit_wide_event_ctor();
         writeln!(self.out, "            finished: false,").expect("write to String is infallible");
         writeln!(self.out, "            exit_code: 0,").expect("write to String is infallible");
         writeln!(self.out, "        }}").expect("write to String is infallible");
