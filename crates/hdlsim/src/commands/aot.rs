@@ -33,6 +33,7 @@ mod const_shift;
 mod const_x;
 mod control;
 mod delayed;
+mod delayed_multi;
 mod display;
 mod driven_bits;
 mod edge;

@@ -11,6 +11,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "6 assertion(s) evaluated",
     ),
     (
+        "multi_fallback.vhd",
+        "aot_transport_multi_fallback",
+        "PASS transport multi fallback",
+        "2 assertion(s) evaluated",
+    ),
+    (
         "zero_future.vhd",
         "aot_transport_zero_future",
         "PASS transport zero future",
@@ -212,12 +218,6 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
     (
-        "multi_fallback.vhd",
-        "aot_transport_multi_fallback",
-        "PASS transport multi fallback",
-        "delayed assignment on multi-driven signal",
-    ),
-    (
         "mem_dynamic_fallback.vhd",
         "aot_delayed_mem_dynamic_fallback",
         "PASS delayed mem dynamic fallback",
@@ -385,6 +385,34 @@ fn delayed_mem_oob_matches_interpreter_through_aot_4state() {
             && compiled_err.contains("AOT run")
             && !compiled_err.contains("falling back to interpreter"),
         "constant OOB memory growth must execute through AOT\n{compiled_out}{compiled_err}"
+    );
+    assert_eq!(transcript(&interpreted), transcript(&compiled));
+}
+
+#[test]
+fn transport_multi_matches_interpreter_through_aot_4state() {
+    let file = "multi_fallback.vhd";
+    let top = "aot_transport_multi_fallback";
+    let expected = "PASS transport multi fallback";
+    let interpreted = run_fixture_4state(file, top, false);
+    let compiled = run_fixture_4state(file, top, true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success()
+            && interpreted_out.contains(expected)
+            && !interpreted_out.contains("FAIL")
+            && !interpreted_err.contains("FAIL"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && compiled_out.contains(expected)
+            && !compiled_out.contains("FAIL")
+            && !compiled_err.contains("FAIL")
+            && compiled_err.contains("AOT run")
+            && !compiled_err.contains("falling back to interpreter"),
+        "resolved delayed drivers must execute through AOT\n{compiled_out}{compiled_err}"
     );
     assert_eq!(transcript(&interpreted), transcript(&compiled));
 }

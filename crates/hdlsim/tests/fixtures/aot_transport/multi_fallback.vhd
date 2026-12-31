@@ -17,7 +17,10 @@ begin
     end process;
     process
     begin
-        wait for 20 ns;
+        wait for 6 ns;
+        assert s = '1' report "FAIL first transport driver" severity failure;
+        wait for 5 ns;
+        assert s = '0' report "FAIL latest transport driver" severity failure;
         report "PASS transport multi fallback";
         finish;
     end process;

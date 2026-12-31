@@ -83,7 +83,9 @@ pub(super) fn check_process(flat: &Flat, pid: usize, body: &Stmt) -> Result<(), 
         }
     });
     for target in &targets {
-        if multi_driver_overlap(flat, pid, target) {
+        if multi_driver_overlap(flat, pid, target)
+            && !super::delayed_multi::resolved_only(flat, target)
+        {
             return Err(format!(
                 "delayed assignment on multi-driven signal '{}'",
                 flat.signals[target.0 as usize].name
