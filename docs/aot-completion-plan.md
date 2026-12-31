@@ -938,3 +938,20 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   **0** unsupported, and finds **no transcript mismatches**. Code PRs
   #656, #658, and #659 each passed the full local suite (380 suite results)
   and all seven CI checks before merge.
+- (this session, continued) **PR #660 merged** (dominant-write multidriver
+  memfile ranges — every range-using process must have a straight-line,
+  whole-signal blocking literal write dominating each writemem use; process
+  atomicity is relied on only without suspension, while delays, control
+  flow, NBAs, nonliteral writes, and undominated cross-process readers
+  retain fallback). **PR #661 merged** (documentation through #659).
+  **PR #662 merged** (negated complex edge conditions — default direct `if`
+  emission returns false only for a Not/BNot chain around a pure bitwise
+  non-signal edge, matching the interpreter's X-to-false `truthy`; the
+  original expression remains available for sensitivity/history collection,
+  and call operands and non-`if` contexts retain fallback).
+  Final census on `main` through #662: **423/467 designs compile in
+  2-state mode (90.6%)**, with 44 fallbacks and 21 distinct reasons. The
+  4-state sweep compiles **all 44 of those 44** bit-identically, leaves
+  **0** unsupported, and finds **no transcript mismatches**. Code PRs #660
+  and #662 each passed the full local suite (380 suite results) and all
+  seven CI checks before merge.
