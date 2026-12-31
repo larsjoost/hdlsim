@@ -149,6 +149,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "4 assertion(s) evaluated",
     ),
     (
+        "mem_oob_fallback.vhd",
+        "aot_delayed_mem_oob_fallback",
+        "PASS delayed mem oob fallback",
+        "3 assertion(s) evaluated",
+    ),
+    (
         "mem_whole.vhd",
         "aot_delayed_mem_whole",
         "PASS delayed mem whole",
@@ -218,12 +224,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "delayed assignment on unsupported storage",
     ),
     (
-        "mem_oob_fallback.vhd",
-        "aot_delayed_mem_oob_fallback",
-        "PASS delayed mem oob fallback",
-        "delayed assignment on unsupported storage",
-    ),
-    (
         "wide_fallback.vhd",
         "aot_delayed_wide_fallback",
         "PASS delayed wide fallback",
@@ -262,6 +262,18 @@ fn text(output: &Output) -> (String, String) {
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+fn transcript(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| {
+            !line.starts_with("hdlsim:")
+                && !line.starts_with("when:")
+                && !line.starts_with("examine:")
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 fn check_aot_case(file: &str, top: &str, expected: &str, assertions: &str) {
@@ -350,7 +362,7 @@ fn delayed_mem_dynamic_index_matches_interpreter_through_aot_4state() {
 }
 
 #[test]
-fn delayed_mem_oob_uses_interpreter_fallback_4state() {
+fn delayed_mem_oob_matches_interpreter_through_aot_4state() {
     let file = "mem_oob_fallback.vhd";
     let top = "aot_delayed_mem_oob_fallback";
     let expected = "PASS delayed mem oob fallback";
@@ -361,16 +373,18 @@ fn delayed_mem_oob_uses_interpreter_fallback_4state() {
     assert!(
         interpreted.status.success()
             && interpreted_out.contains(expected)
+            && !interpreted_out.contains("FAIL")
             && !interpreted_err.contains("FAIL"),
         "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
     );
     assert!(
         compiled.status.success()
             && compiled_out.contains(expected)
-            && compiled_err.contains("delayed assignment on unsupported storage")
-            && compiled_err.contains("falling back to interpreter")
-            && !compiled_err.contains("AOT run"),
-        "constant OOB memory growth must use the interpreter\n{compiled_out}{compiled_err}"
+            && !compiled_out.contains("FAIL")
+            && !compiled_err.contains("FAIL")
+            && compiled_err.contains("AOT run")
+            && !compiled_err.contains("falling back to interpreter"),
+        "constant OOB memory growth must execute through AOT\n{compiled_out}{compiled_err}"
     );
-    assert_eq!(interpreted_out, compiled_out);
+    assert_eq!(transcript(&interpreted), transcript(&compiled));
 }
