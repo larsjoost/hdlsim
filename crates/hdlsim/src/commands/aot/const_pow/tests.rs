@@ -181,9 +181,34 @@ fn folds_signed_mul_operands() {
 }
 
 #[test]
-fn rejects_inexact_wide_and_nonconstant_operands() {
-    assert_eq!(fold(&lit(65, 2), &lit(65, 3)), None);
-    assert_eq!(fold(&signed(lit(65, 2)), &lit(4, 3)), None);
+fn folds_wide_composite_operands() {
+    assert_eq!(fold(&lit(65, 2), &lit(65, 3)), Some(8));
+    assert_eq!(fold(&signed(lit(65, 2)), &lit(4, 3)), Some(8));
+    assert_eq!(
+        fold(&lit(4, 2), &bin(BinOp::Div, signed(lit(65, 6)), lit(4, 3)),),
+        Some(4)
+    );
+    assert_eq!(
+        fold(
+            &lit(4, 2),
+            &bin(BinOp::Mul, signed(lit(40, 3)), signed(lit(40, 2))),
+        ),
+        Some(64)
+    );
+    assert_eq!(
+        fold(
+            &lit(4, 2),
+            &bin(BinOp::Add, signed(lit(65, 1)), signed(lit(65, 1))),
+        ),
+        Some(4)
+    );
+    assert_eq!(fold(&lit(128, 2), &lit(128, 127)), Some(1u128 << 127));
+    assert_eq!(fold(&lit(128, 2), &lit(128, 128)), Some(0));
+}
+
+#[test]
+fn rejects_oversize_and_nonconstant_operands() {
+    assert_eq!(fold(&lit(129, 2), &lit(4, 3)), None);
     assert_eq!(fold(&lit(32, 2), &Expr::Sig(0)), None);
     assert_eq!(
         fold(&bin(BinOp::BOr, lit(8, 1), lit(16, 2)), &lit(32, 3),),

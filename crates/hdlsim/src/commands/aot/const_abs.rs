@@ -14,7 +14,7 @@ impl Operand {
     }
 
     pub(super) fn extended_value(&self, width: usize) -> Option<u128> {
-        if width < self.width || width > 64 {
+        if width < self.width || width > 128 {
             return None;
         }
         let value = self.masked_value();
@@ -33,6 +33,14 @@ pub(super) fn fold(e: &Expr) -> Option<u128> {
 }
 
 pub(super) fn eval(e: &Expr) -> Option<Operand> {
+    eval_with_limit(e, 64)
+}
+
+pub(super) fn eval_wide(e: &Expr) -> Option<Operand> {
+    eval_with_limit(e, 128)
+}
+
+fn eval_with_limit(e: &Expr, limit: usize) -> Option<Operand> {
     let operand = match e {
         Expr::Lit(v) if v.is_known() && !v.real => Operand {
             value: super::codegen::value_to_u128(v),
@@ -40,19 +48,19 @@ pub(super) fn eval(e: &Expr) -> Option<Operand> {
             signed: false,
         },
         Expr::Signed(inner) => {
-            let mut operand = eval(inner)?;
+            let mut operand = eval_with_limit(inner, limit)?;
             operand.signed = true;
             operand
         }
-        Expr::Un { op, e } => eval_un(*op, e)?,
-        Expr::Bin { op, l, r } => eval_bin(*op, l, r)?,
+        Expr::Un { op, e } => eval_un(*op, e, limit)?,
+        Expr::Bin { op, l, r } => eval_bin(*op, l, r, limit)?,
         _ => return None,
     };
-    (operand.width > 0 && operand.width <= 64).then_some(operand)
+    (operand.width > 0 && operand.width <= limit).then_some(operand)
 }
 
-fn eval_un(op: UnOp, e: &Expr) -> Option<Operand> {
-    let operand = eval(e)?;
+fn eval_un(op: UnOp, e: &Expr, limit: usize) -> Option<Operand> {
+    let operand = eval_with_limit(e, limit)?;
     let mask = mask(operand.width);
     match op {
         UnOp::Pos => Some(operand),
@@ -103,11 +111,11 @@ fn eval_un(op: UnOp, e: &Expr) -> Option<Operand> {
     }
 }
 
-fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
-    let left = eval(l)?;
-    let right = eval(r)?;
+fn eval_bin(op: BinOp, l: &Expr, r: &Expr, limit: usize) -> Option<Operand> {
+    let left = eval_with_limit(l, limit)?;
+    let right = eval_with_limit(r, limit)?;
     if op == BinOp::Pow {
-        return super::const_pow::eval_operands(left, right);
+        return super::const_pow::eval_operands(left, right, limit);
     }
     if is_compare(op) {
         return eval_compare(op, left, right);
@@ -123,7 +131,7 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr) -> Option<Operand> {
     } else {
         left.width.max(right.width)
     };
-    if width == 0 || width > 64 {
+    if width == 0 || width > limit {
         return None;
     }
     if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem) {
@@ -307,7 +315,11 @@ fn abs(operand: Operand, allow_unsigned: bool) -> Option<Operand> {
 }
 
 fn mask(width: usize) -> u128 {
-    (1u128 << width) - 1
+    if width == 128 {
+        u128::MAX
+    } else {
+        (1u128 << width) - 1
+    }
 }
 
 /// True if the expression tree contains a node matching `hit` anywhere.
@@ -495,10 +507,13 @@ pub(super) fn const_eval(e: &Expr) -> Option<u128> {
     if contains_arith(e) && !contains_nonfolder(e) && width_upper_bound(e) <= 64 {
         return eval(e).map(|operand| operand.masked_value());
     }
-    // Trees containing pow or div/mod/rem route wholly through the exact
-    // folder: it masks at the expression width like the kernel, while the
-    // arms below read unmasked patterns (and cannot evaluate div at all).
-    if super::const_pow::contains(e) || contains_divrem(e) {
+    // Pow trees use the exact folder through 128 bits; div/mod/rem trees
+    // retain the 64-bit cap. Both mask at the expression width like the
+    // kernel, while the arms below read unmasked patterns.
+    if super::const_pow::contains(e) {
+        return eval_wide(e).map(|operand| operand.masked_value());
+    }
+    if contains_divrem(e) {
         return eval(e).map(|operand| operand.masked_value());
     }
     match e {

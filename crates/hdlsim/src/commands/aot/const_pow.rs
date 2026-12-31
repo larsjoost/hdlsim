@@ -2,9 +2,9 @@ use hdl_ir::value::BinOp;
 use hdl_ir::Expr;
 
 pub(super) fn fold(l: &Expr, r: &Expr) -> Option<u128> {
-    let left = super::const_abs::eval(l)?;
-    let right = super::const_abs::eval(r)?;
-    eval_operands(left, right).map(|operand| operand.value)
+    let left = super::const_abs::eval_wide(l)?;
+    let right = super::const_abs::eval_wide(r)?;
+    eval_operands(left, right, 128).map(|operand| operand.value)
 }
 
 /// Exact constant exponentiation over evaluated operands, mirroring the
@@ -12,25 +12,24 @@ pub(super) fn fold(l: &Expr, r: &Expr) -> Option<u128> {
 /// `Value::binop(Pow)` on the per-signedness-extended patterns): both sides
 /// extend to the result width per their own signedness and the binary
 /// exponentiation wraps at that width, so a signed negative exponent reads
-/// as its sign-extended pattern exactly like the kernel's u64 reading.
-/// Widths over 64 bits stay rejected so those forms keep their explicit
-/// interpreter fallback.
+/// as its sign-extended pattern exactly like the kernel's integer reading.
 pub(super) fn eval_operands(
     left: super::const_abs::Operand,
     right: super::const_abs::Operand,
+    limit: usize,
 ) -> Option<super::const_abs::Operand> {
     let width = left.width.max(right.width).max(1);
-    if width > 64 {
+    if width > limit || width > 128 {
         return None;
     }
-    let mask = if width == 64 {
-        u64::MAX
+    let mask = if width == 128 {
+        u128::MAX
     } else {
-        (1u64 << width) - 1
+        (1u128 << width) - 1
     };
-    let mut result = 1u64;
-    let mut base = (left.extended_value(width)? as u64) & mask;
-    let mut exponent = (right.extended_value(width)? as u64) & mask;
+    let mut result = 1u128;
+    let mut base = left.extended_value(width)? & mask;
+    let mut exponent = right.extended_value(width)? & mask;
     while exponent > 0 {
         if exponent & 1 == 1 {
             result = result.wrapping_mul(base) & mask;
@@ -39,7 +38,7 @@ pub(super) fn eval_operands(
         exponent >>= 1;
     }
     Some(super::const_abs::Operand {
-        value: u128::from(result),
+        value: result,
         width,
         signed: left.signed && right.signed,
     })
