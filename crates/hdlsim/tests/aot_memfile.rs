@@ -267,12 +267,6 @@ const WRITEMEM_4STATE_CASES: &[WriteImageCase] = &[
         Some(("expr_range.txt", "12 34 ")),
     ),
     (
-        "range_nba_fallback.v",
-        "aot_memfile_range_nba_fallback",
-        "PASS memfile range nba fallback",
-        None,
-    ),
-    (
         "range_multidriver_fallback.v",
         "aot_memfile_range_multidriver_fallback",
         "PASS memfile range multidriver fallback",
@@ -328,6 +322,16 @@ const IMAGE_CASES: &[ImageCase] = &[
         "aot_memfile_range_control_fallback",
         "PASS memfile range control fallback",
         &[("control_range.txt", "12 34 ")],
+    ),
+    (
+        "range_nba_fallback.v",
+        "aot_memfile_range_nba_fallback",
+        "PASS memfile range nba fallback",
+        &[
+            ("nba_range.txt", "12 34 "),
+            ("nba_initialized_immediate.txt", "12 "),
+            ("nba_initialized_delayed.txt", "12 34 "),
+        ],
     ),
     (
         "range_window.v",
@@ -396,13 +400,6 @@ const FALLBACK_CASES: &[FallbackCase] = &[
         "PASS memfile range unknown fallback",
         "memory file task range",
         Some(("unknown_range.txt", "12 34 ")),
-    ),
-    (
-        "range_nba_fallback.v",
-        "aot_memfile_range_nba_fallback",
-        "PASS memfile range nba fallback",
-        "memory file task range",
-        None,
     ),
     (
         "range_multidriver_fallback.v",
@@ -714,6 +711,30 @@ fn writemem_4state_match_interpreter_through_aot() {
             );
             assert_eq!(image(&compiled, name), expected.as_bytes(), "{file}:{name}");
         }
+    }
+}
+
+#[test]
+fn range_nba_images_match_interpreter_through_aot_4state() {
+    let file = "range_nba_fallback.v";
+    let top = "aot_memfile_range_nba_fallback";
+    let pass = "PASS memfile range nba fallback";
+    let interpreted = run_fixture_4state(file, top, false);
+    let compiled = run_fixture_4state(file, top, true);
+    assert_success(&interpreted, pass);
+    assert_success(&compiled, pass);
+    assert_eq!(
+        transcript(&interpreted.output),
+        transcript(&compiled.output)
+    );
+    assert_aot(&compiled);
+    for (name, expected) in [
+        ("nba_range.txt", "12 34 "),
+        ("nba_initialized_immediate.txt", "12 "),
+        ("nba_initialized_delayed.txt", "12 34 "),
+    ] {
+        assert_eq!(image(&interpreted, name), expected.as_bytes(), "{name}");
+        assert_eq!(image(&compiled, name), expected.as_bytes(), "{name}");
     }
 }
 
