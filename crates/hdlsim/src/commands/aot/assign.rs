@@ -159,7 +159,7 @@ impl Codegen<'_> {
                 };
                 self.emit_cont_update(ai, *sid, &masked_rhs);
             }
-            Expr::Sel { msb, lsb, .. } => self.emit_cont_assign_sel(lhs, msb, lsb, rhs_code),
+            Expr::Sel { msb, lsb, .. } => self.emit_cont_assign_sel(ai, lhs, msb, lsb, rhs_code),
             Expr::Idx { i, .. } => self.emit_cont_assign_idx(lhs, i, rhs_code),
             Expr::Concat(parts) => self.emit_cont_assign_concat(ai, parts, rhs_code),
             _ => {}
@@ -269,6 +269,30 @@ impl Codegen<'_> {
     /// value changes again. Track the last computed value per assign;
     /// the force and PCA overlays still block the write itself.
     fn emit_cont_update_forced(&mut self, ai: usize, sid: u32, new_val_code: &str) {
+        self.emit_cont_update_tracked(ai, sid, new_val_code, new_val_code);
+    }
+
+    fn emit_cont_update_partial(
+        &mut self,
+        ai: usize,
+        sid: u32,
+        tracked_code: &str,
+        new_val_code: &str,
+    ) {
+        if !self.force_sigs.contains(&sid) && !self.pca.has_target(sid) {
+            self.emit_cont_update_plain(sid, new_val_code);
+            return;
+        }
+        self.emit_cont_update_tracked(ai, sid, tracked_code, new_val_code);
+    }
+
+    fn emit_cont_update_tracked(
+        &mut self,
+        ai: usize,
+        sid: u32,
+        tracked_code: &str,
+        new_val_code: &str,
+    ) {
         let mut guard = String::new();
         if !self.force_sigs.is_empty() {
             guard = format!("self.forced[{sid}].is_none()");
@@ -279,13 +303,15 @@ impl Codegen<'_> {
             }
             guard.push_str(&format!("!self.pca_on[{sid}]"));
         }
-        writeln!(self.out, "        let assign_v{ai} = {new_val_code};")
+        writeln!(self.out, "        let assign_v{ai} = {tracked_code};")
             .expect("write to String is infallible");
         writeln!(
             self.out,
-            "        if self.assign_prev[{ai}] != assign_v{ai} {{"
+            "        if !self.assign_prev_valid[{ai}] || self.assign_prev[{ai}] != assign_v{ai} {{"
         )
         .expect("write to String is infallible");
+        writeln!(self.out, "            self.assign_prev_valid[{ai}] = true;")
+            .expect("write to String is infallible");
         writeln!(
             self.out,
             "            self.assign_prev[{ai}] = assign_v{ai};"
@@ -293,10 +319,10 @@ impl Codegen<'_> {
         .expect("write to String is infallible");
         writeln!(
             self.out,
-            "            if {guard} && self.sig[{sid}] != assign_v{ai} {{"
+            "            if {guard} && self.sig[{sid}] != {new_val_code} {{"
         )
         .expect("write to String is infallible");
-        self.emit_cont_write(sid, &format!("assign_v{ai}"), "                ");
+        self.emit_cont_write(sid, new_val_code, "                ");
         writeln!(self.out, "            }}").expect("write to String is infallible");
         writeln!(self.out, "        }}").expect("write to String is infallible");
     }
@@ -315,7 +341,14 @@ impl Codegen<'_> {
         writeln!(self.out, "{pad}changed = true;").expect("write to String is infallible");
     }
 
-    fn emit_cont_assign_sel(&mut self, lhs: &Expr, msb: &Expr, lsb: &Expr, rhs_code: &str) {
+    fn emit_cont_assign_sel(
+        &mut self,
+        ai: usize,
+        lhs: &Expr,
+        msb: &Expr,
+        lsb: &Expr,
+        rhs_code: &str,
+    ) {
         let ty = self.ty;
         let Some(sid) = lhs_sig_id(lhs) else {
             return;
@@ -351,7 +384,8 @@ impl Codegen<'_> {
             "        let new_val: {ty} = (self.sig[{sid}] & !{shifted_mask}{ty}) | (({rhs_code} & {mask}{ty}) << {l});"
         )
         .expect("write to String is infallible");
-        self.emit_cont_update_plain(sid, "new_val");
+        let tracked = format!("(new_val >> {l}) & {mask}{ty}");
+        self.emit_cont_update_partial(ai, sid, &tracked, "new_val");
     }
 
     fn emit_cont_assign_sel_dynamic(&mut self, sid: u32, msb: &Expr, lsb: &Expr, rhs_code: &str) {

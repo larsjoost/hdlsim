@@ -5,18 +5,17 @@ use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
 use hdl_ir::SigId;
 
-/// Whether any whole-signal continuous assign targets a forced or
-/// procedurally-continuously-assigned signal and needs last-computed
-/// tracking so an overlay release keeps the overlaid value.
+/// Whether any continuous assign targets a forced or procedurally-
+/// continuously-assigned signal and needs last-computed tracking so an
+/// overlay release keeps the overlaid value.
 fn needs_assign_prev(flat: &Flat, force_sigs: &[SigId], pca: &super::pca::Pca<'_>) -> bool {
-    force_sigs.iter().any(|sid| {
-        flat.assigns
+    flat.assigns.iter().any(|assign| {
+        let mut driven = Vec::new();
+        assign.lhs.collect_driven(&mut driven);
+        driven
             .iter()
-            .any(|a| matches!(&a.lhs, hdl_ir::Expr::Sig(s) if s == sid))
-    }) || flat
-        .assigns
-        .iter()
-        .any(|a| matches!(&a.lhs, hdl_ir::Expr::Sig(s) if pca.has_target(*s)))
+            .any(|sid| force_sigs.contains(sid) || pca.has_target(*sid))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

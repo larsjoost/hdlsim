@@ -171,6 +171,8 @@ impl Codegen<'_> {
         let ty = self.ty;
         let n = self.flat.assigns.len();
         writeln!(self.out, "    assign_prev: [{ty}; {n}],").expect("write to String is infallible");
+        writeln!(self.out, "    assign_prev_valid: [bool; {n}],")
+            .expect("write to String is infallible");
     }
 
     pub(super) fn emit_assign_prev_ctor(&mut self) {
@@ -179,6 +181,8 @@ impl Codegen<'_> {
         }
         let n = self.flat.assigns.len();
         writeln!(self.out, "            assign_prev: [0; {n}],")
+            .expect("write to String is infallible");
+        writeln!(self.out, "            assign_prev_valid: [false; {n}],")
             .expect("write to String is infallible");
     }
 
