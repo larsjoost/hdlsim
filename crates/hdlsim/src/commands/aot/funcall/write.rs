@@ -408,12 +408,9 @@ fn emit_slot_write(
     offset: u128,
     width: u128,
     rhs_code: &str,
-    nba: bool,
+    _nba: bool,
     pad: &str,
 ) -> bool {
-    if nba {
-        return false;
-    }
     let Some(names) = cg.func_slot_names.clone() else {
         return false;
     };
@@ -447,7 +444,7 @@ fn emit_dynamic_slot_write(
     index: &Expr,
     write: DynamicWrite,
     rhs_code: &str,
-    nba: bool,
+    _nba: bool,
     pad: &str,
 ) -> bool {
     let DynamicWrite {
@@ -455,9 +452,6 @@ fn emit_dynamic_slot_write(
         minus_span,
         ..
     } = write;
-    if nba {
-        return false;
-    }
     let Some((name, index_code, select_mask)) = dynamic_write_code(cg, slot, index, write) else {
         return false;
     };
@@ -522,12 +516,9 @@ fn emit_runtime_slot_write(
     msb: &Expr,
     lsb: &Expr,
     rhs_code: &str,
-    nba: bool,
+    _nba: bool,
     pad: &str,
 ) -> bool {
-    if nba {
-        return false;
-    }
     let Some(names) = cg.func_slot_names.clone() else {
         return false;
     };

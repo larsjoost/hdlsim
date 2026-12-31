@@ -1,7 +1,7 @@
-//! Read-only uplevel detection for function bodies.
+//! Uplevel shadow detection for subprogram bodies.
 //!
 //! Extracted from `body.rs` to keep that module under the 600-line
-//! standard. See `read_only_uplevel` for the contract.
+//! standard. See `read_only_uplevel` for the read-only subset contract.
 
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::{Expr, SigId, Stmt};
@@ -9,10 +9,8 @@ use hdl_ir::{Expr, SigId, Stmt};
 use super::body::walk_stmts;
 
 /// Returns the subset of `f.uplevel` pairs whose shadow slot is never
-/// written in the function body (read-only uplevel). Read-only uplevel is
-/// compatible with `&self` function methods: the shadow slot value is
-/// seeded as an extra call argument, no write-back needed. Write uplevel
-/// requires `&mut self` and stays out of the subset.
+/// written in the body. Procedures use the complement for tuple write-back;
+/// functions make written shadows mutable frame parameters instead.
 ///
 /// Walks the body looking for assignments whose LHS references an uplevel
 /// shadow slot. Also treats `ProcContAssign` and `AssignDelayed` LHS as
@@ -66,28 +64,17 @@ fn collect_lhs_slots(
     }
 }
 
-/// Mark uplevel shadow slots as pre-written (seeded at call time from
-/// enclosing flat signals). For procedures, ALL uplevel slots are seeded
-/// (write uplevel uses tuple return for write-back); for functions, only
-/// read-only slots are seeded.
+/// Mark every uplevel shadow slot as pre-written (seeded at call time from
+/// its enclosing object). Function writes stay in these frame cells.
 pub(super) fn mark_uplevel_prewritten(
     flat: Option<(&Flat, usize)>,
     f: &FlatFunc,
-    is_procedure: bool,
     written: &mut [u128],
 ) {
-    let Some((flat, _)) = flat else {
+    if flat.is_none() {
         return;
-    };
-    let slots: Vec<SigId> = if is_procedure {
-        f.uplevel.iter().map(|&(shadow, _)| shadow).collect()
-    } else {
-        read_only_uplevel(flat, f)
-            .iter()
-            .map(|&(shadow, _)| shadow)
-            .collect()
-    };
-    for shadow in slots {
+    }
+    for &(shadow, _) in &f.uplevel {
         let idx = shadow as usize;
         if idx < written.len() {
             written[idx] = u128::MAX;

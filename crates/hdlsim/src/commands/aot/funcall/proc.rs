@@ -27,9 +27,10 @@ fn copyback_formals(f: &hdl_ir::elab::FlatFunc) -> Vec<(usize, SigId)> {
         .collect()
 }
 
-/// Uplevel shadow slots written in the body — need write-back via tuple
-/// return. Returns (shadow_slot, enclosing_slot) pairs, sorted by shadow.
-fn write_uplevel_slots(cg: &Codegen, f: &hdl_ir::elab::FlatFunc) -> Vec<(SigId, SigId)> {
+/// Uplevel shadow slots written in the body. Procedures write them back via
+/// tuple return; functions use mutable frame parameters. Returns pairs
+/// (shadow_slot, enclosing_slot), sorted by shadow.
+pub(super) fn write_uplevel_slots(cg: &Codegen, f: &hdl_ir::elab::FlatFunc) -> Vec<(SigId, SigId)> {
     let ro = super::uplevel::read_only_uplevel(cg.flat, f);
     let ro_set: std::collections::BTreeSet<SigId> = ro.iter().map(|&(shadow, _)| shadow).collect();
     let mut slots: Vec<(SigId, SigId)> = f

@@ -17,6 +17,8 @@ begin
         wait for 1 ns;
         y <= scaled(5);
         wait for 1 ns;
+        assert y = 25 report "FAIL uplevel write return" severity failure;
+        assert gain_s = 3 report "FAIL uplevel write leaked to flat signal" severity failure;
         report "PASS uplevel write fallback";
         std.env.finish;
     end process;

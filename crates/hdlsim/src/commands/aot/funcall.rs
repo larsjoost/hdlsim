@@ -56,9 +56,10 @@ pub(super) fn emit_functions(cg: &mut Codegen) {
 fn emit_function(cg: &mut Codegen, idx: usize) {
     let f = &cg.flat.functions[idx];
     let ty = cg.ty;
-    let names = slot_names(cg.flat, f);
+    let names = slot_names(f);
     let hidden = check::hidden_slot_ids(f);
-    let uplevel = read_only_uplevel_slots(cg.flat, f);
+    let uplevel = uplevel_slots(f);
+    let write_up = proc::write_uplevel_slots(cg, f);
     writeln!(cg.out, "impl Sim {{").expect("write to String is infallible");
     writeln!(cg.out, "    #[allow(unused_assignments)]").expect("write to String is infallible");
     write!(cg.out, "    fn func{idx}(&self").expect("write to String is infallible");
@@ -70,11 +71,7 @@ fn emit_function(cg: &mut Codegen, idx: usize) {
     for &sid in &hidden {
         write!(cg.out, ", {}: {ty}", names[sid as usize]).expect("write to String is infallible");
     }
-    // Read-only uplevel shadow slots ride as extra parameters, seeded from
-    // the enclosing flat signals at each call site (gen_call).
-    for &sid in &uplevel {
-        write!(cg.out, ", {}: {ty}", names[sid as usize]).expect("write to String is infallible");
-    }
+    emit_uplevel_params(cg, &names, &uplevel, &write_up);
     writeln!(cg.out, ") -> {ty} {{").expect("write to String is infallible");
     for (slot, name) in names.iter().enumerate() {
         if slot == 0
@@ -99,34 +96,46 @@ fn emit_function(cg: &mut Codegen, idx: usize) {
     writeln!(cg.out).expect("write to String is infallible");
 }
 
+fn emit_uplevel_params(
+    cg: &mut Codegen,
+    names: &[String],
+    uplevel: &[SigId],
+    write_up: &[(SigId, SigId)],
+) {
+    let ty = cg.ty;
+    for &sid in uplevel {
+        if write_up.iter().any(|&(shadow, _)| shadow == sid) {
+            write!(cg.out, ", mut {}: {ty}", names[sid as usize])
+                .expect("write to String is infallible");
+        } else {
+            write!(cg.out, ", {}: {ty}", names[sid as usize])
+                .expect("write to String is infallible");
+        }
+    }
+}
+
 /// Map each slot to a Rust variable name: slot 0 → `ret`, arguments →
 /// `arg{i}`, hidden shape slots → `shape{slot}` (extra call parameters),
-/// Shadow slot IDs of the callee's read-only uplevel references, in
-/// ascending slot order. These ride as extra call parameters seeded from
-/// `self.sig[enclosing_flat_id]` at each call site (see `gen_call`).
-pub(super) fn read_only_uplevel_slots(flat: &Flat, f: &FlatFunc) -> Vec<SigId> {
-    let mut slots: Vec<SigId> = uplevel::read_only_uplevel(flat, f)
-        .iter()
-        .map(|&(shadow, _)| shadow)
-        .collect();
+/// Shadow slot IDs of all uplevel references, in ascending slot order.
+/// Written shadows are mutable frame cells; none writes back to flat state.
+pub(super) fn uplevel_slots(f: &FlatFunc) -> Vec<SigId> {
+    let mut slots: Vec<SigId> = f.uplevel.iter().map(|&(shadow, _)| shadow).collect();
     slots.sort_unstable();
     slots
 }
 
-/// Read-only uplevel (shadow slot, enclosing flat id) pairs, sorted by
-/// shadow slot ID — the parameter order used by `emit_function` and the
-/// argument order used by `gen_call`.
-pub(super) fn read_only_uplevel_pairs(flat: &Flat, f: &FlatFunc) -> Vec<(SigId, SigId)> {
-    let mut pairs = uplevel::read_only_uplevel(flat, f);
+/// Uplevel (shadow slot, enclosing flat id) pairs in parameter order.
+pub(super) fn uplevel_pairs(f: &FlatFunc) -> Vec<(SigId, SigId)> {
+    let mut pairs = f.uplevel.clone();
     pairs.sort_by_key(|&(shadow, _)| shadow);
     pairs
 }
 
-/// other locals → `slot{n}`. Read-only uplevel shadow slots → `uplevel{slot}`
+/// other locals → `slot{n}`. Uplevel shadow slots → `uplevel{slot}`
 /// (extra call parameters seeded from the enclosing flat signal).
-pub(super) fn slot_names(flat: &Flat, f: &FlatFunc) -> Vec<String> {
+pub(super) fn slot_names(f: &FlatFunc) -> Vec<String> {
     let hidden = check::hidden_slot_ids(f);
-    let uplevel = read_only_uplevel_slots(flat, f);
+    let uplevel = uplevel_slots(f);
     (0..f.slots.len())
         .map(|slot| {
             if slot == 0 {
@@ -181,13 +190,19 @@ pub(super) fn gen_call(cg: &Codegen, idx: usize, args: &[Expr], shapes: &[ShapeB
     }
     // Hidden shape slots, in slot order, seeded from the call's binds.
     for (_, expr) in hidden_slot_values(f, shapes) {
-        call.push_str(", ");
+        if !first {
+            call.push_str(", ");
+        }
+        first = false;
         call.push_str(&cg.gen_expr(&expr));
     }
-    // Read-only uplevel shadow slots, in slot order, seeded from the
-    // enclosing flat signals — mirrors the kernel's call-time shadow seed.
-    for &(_, enclosing) in &read_only_uplevel_pairs(cg.flat, f) {
-        call.push_str(", ");
+    // Uplevel shadow slots, in slot order, seeded from the enclosing flat
+    // signals — mirrors the kernel's call-time shadow seed.
+    for &(_, enclosing) in &uplevel_pairs(f) {
+        if !first {
+            call.push_str(", ");
+        }
+        first = false;
         call.push_str(&format!("self.sig[{enclosing}]"));
     }
     call.push(')');
