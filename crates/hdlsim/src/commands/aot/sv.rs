@@ -254,6 +254,7 @@ impl Codegen<'_> {
             Expr::Resize { e, width, signed } => self.resize_x(e, *width, *signed),
             Expr::Sel { e, msb, lsb } => self.sel_x(e, msb, lsb),
             Expr::Idx { e, i } => self.idx_x(e, i),
+            Expr::Concat(parts) => self.concat_fragment_x(parts),
             Expr::Bin { op, l, r } => self.binop_x(*op, l, r),
             Expr::Call { name, args, .. } => super::sv_call::call_fragment_x(self, name, args),
             Expr::Rising(inner) | Expr::Falling(inner) => {

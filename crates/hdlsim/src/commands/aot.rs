@@ -68,12 +68,14 @@ mod stmt;
 mod stream;
 mod sv;
 mod sv_call;
+mod sv_concat;
 mod sv_emit;
 mod sva;
 mod tostring;
 mod uplevel_assign;
 mod wait_edges;
 mod wide;
+mod wide_shift;
 mod wide_whole;
 
 use hdl_ir::elab::Flat;
