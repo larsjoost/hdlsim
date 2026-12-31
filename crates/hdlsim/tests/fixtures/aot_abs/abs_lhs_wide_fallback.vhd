@@ -14,6 +14,14 @@ begin
     data(abs(i)) <= '1';
     wait for 1 ns;
     assert data = x"04" report "FAIL wide abs lhs" severity failure;
+    i := "10000000000000000000000000000000000000000000000000000000000000011";
+    data(abs(i)) <= '1';
+    wait for 1 ns;
+    assert data = x"0C" report "FAIL wide abs high bits" severity failure;
+    i := "11000000000000000000000000000000000000000000000000000000000000000";
+    data(abs(i)) <= '1';
+    wait for 1 ns;
+    assert data = x"0C" report "FAIL wide abs out of range" severity failure;
     report "PASS abs lhs wide fallback";
     finish;
   end process;

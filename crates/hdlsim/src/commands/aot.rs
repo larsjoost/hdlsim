@@ -78,6 +78,7 @@ mod uplevel_assign;
 mod wait_edges;
 mod wide;
 mod wide_event;
+mod wide_lhs_const;
 mod wide_shift;
 mod wide_whole;
 
