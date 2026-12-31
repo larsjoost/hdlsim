@@ -918,3 +918,23 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   **0** unsupported, and finds **no transcript mismatches**. Code PRs
   #649 and #651-#655 each passed the full local suite (380 suite results)
   and all seven CI checks before merge.
+- (this session, continued) **PR #656 merged** (X-aware `if` conditions —
+  4-state emission requires a zero X mask and a nonzero value, matching
+  the interpreter's `truthy`; default emission is unchanged, and a negated
+  complex-edge regression retains default fallback while executing through
+  4-state AOT with exact transcript assertions). **PR #657 merged**
+  (documentation through #655). **PR #658 merged** (constant memfile range
+  conditions — a known literal or immutable known scalar initializer can
+  select an `if` branch only when ordinary, continuous, force/release, and
+  function-uplevel writers are absent; false, unknown, multidriver, and
+  bit-select-force probes retain fallback). **PR #659 merged** (delayed
+  known NBA memfile ranges — current knownness is tracked separately from
+  known-pending-NBA knownness and promoted only across a strictly positive
+  delay; immediate/zero-delay uses still require a known current value,
+  and initialized fixtures distinguish old from updated values).
+  Final census on `main` through #659: **421/467 designs compile in
+  2-state mode (90.1%)**, with 46 fallbacks and 22 distinct reasons. The
+  4-state sweep compiles **all 46 of those 46** bit-identically, leaves
+  **0** unsupported, and finds **no transcript mismatches**. Code PRs
+  #656, #658, and #659 each passed the full local suite (380 suite results)
+  and all seven CI checks before merge.
