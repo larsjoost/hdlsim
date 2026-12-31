@@ -856,3 +856,34 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   four expressions whose lowered intermediates exceed 128 bits. PRs #640
   and #641 each passed the full local suite (380 suite results) and all
   seven CI checks before merge.
+- (this session, continued) **PR #642 merged** (docs update for
+  #639-#641). **PR #643 merged** (aligned wide concat exponentiation by
+  one — `pow_one.rs` rewrites proven shapes to exact low target-width
+  bits; `pow_too_wide` promoted in both modes). **PR #644 merged** (wide
+  constant logical shifts — exact target-bit selects in `wide_shift.rs`
+  and concat X masks in `sv_concat.rs`; two-state requires straight-line
+  known sources while 4-state preserves per-bit X, and
+  `too_wide_logical_shift` promoted). **PR #645 merged** (wide rotate —
+  `rotate_wide.rs` implements the kernel's proven-known low-64 rotate and
+  zero-extension semantics rather than a textbook full-width rotate;
+  `too_wide_rotate_vhd` promoted). **PR #646 merged** (tracked wide
+  arithmetic shifts — arithmetic sign fill and constant amounts tracked
+  across isolated delays, with partial writes and non-isolated delays
+  retaining fallback; `too_wide_arithmetic_shift` promoted).
+  **PR #647 merged** (wide edge events — chunked previous-value history
+  for `Any` sensitivity and bit-zero/epoch history for `Rising`,
+  `Falling`, and `'event`, admitted only for proven-known whole-vector
+  NBAs; `aot_edge_wide_fallback` promoted with sensitivity-only, rising,
+  and falling coverage). **PR #648 merged** (delayed wide writes — a
+  `Copy` `AssignWide` event commits exact-width known literals through
+  chunked `wide_write`, admitted for one constant future `transport`
+  write in a single initial process with no other writers and a strictly
+  later delay barrier; `aot_delayed_wide_fallback` promoted and a 66-bit
+  offset slice fixture covers three storage chunks).
+  Final census: **413/465 designs compile in 2-state mode (88.8%)**, with
+  52 fallbacks and 24 distinct reasons. The final 4-state sweep compiles
+  **all 52 of those 52** bit-identically, leaves **0** unsupported, and
+  finds **no transcript mismatches**. The default 2-state fallbacks remain
+  under active elimination; the zero-remaining result applies to the
+  explicit `--aot-4state` sweep. PRs #643-#648 each passed the full local
+  suite (380 suite results) and all seven CI checks before merge.
