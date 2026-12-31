@@ -45,10 +45,13 @@ pub(super) fn check_nba(flat: &Flat, lhs: &Expr, nba: bool) -> Result<(), String
     Ok(())
 }
 
-/// Validate a sensitivity-list edge signal: wide signals can't be
-/// edge-detected (sig_prev holds a single u128).
-pub(super) fn check_edge_sig(flat: &Flat, sig: SigId) -> Result<(), String> {
-    if is_wide(flat, sig) {
+/// Validate a sensitivity-list edge kind for chunked wide storage.
+pub(super) fn check_edge_sig(
+    flat: &Flat,
+    sig: SigId,
+    kind: hdl_ir::EdgeKind,
+) -> Result<(), String> {
+    if is_wide(flat, sig) && kind != hdl_ir::EdgeKind::Any {
         return Err(format!(
             "wide signal '{}' in sensitivity list",
             flat.signals[sig as usize].name

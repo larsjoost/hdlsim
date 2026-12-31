@@ -10,6 +10,7 @@ pub fn check_caps(flat: &Flat, db: &hdl_syntax::source::SourceDb) -> Result<(), 
     super::force::check_flat(flat)?;
     super::memfile_known::check_flat(flat)?;
     let edge_sigs = super::edge::collect_signals(flat);
+    super::wide_event::check_flat(flat, &edge_sigs)?;
     super::edge::check_writes(flat, &edge_sigs)?;
     for (i, sig) in flat.signals.iter().enumerate() {
         let w = super::wide::expr_sig_width(flat, i as hdl_ir::SigId);
@@ -102,7 +103,7 @@ fn check_loop_depth(depth: u32, keyword: &str) -> Result<(), String> {
 
 fn check_edge_conds(flat: &Flat, edges: &[hdl_ir::Edge]) -> Result<(), String> {
     for e in edges {
-        super::wide::check_edge_sig(flat, e.sig)?;
+        super::wide::check_edge_sig(flat, e.sig, e.kind)?;
         if let Some(cond) = &e.iff {
             check_expr(flat, cond)?;
         }
@@ -305,7 +306,7 @@ fn check_prev_operand(flat: &Flat, e: &Expr) -> Result<(), String> {
     if !matches!(e, Expr::Sig(_)) {
         return Err("edge expression on complex operand".into());
     }
-    super::edge::check_operand(flat, e)
+    super::edge::check_operand(flat, e, false)
 }
 
 pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
@@ -330,7 +331,7 @@ pub(super) fn check_expr(flat: &Flat, e: &Expr) -> Result<(), String> {
         Expr::Un { op, e } => check_unexpr(flat, *op, e),
         Expr::Bin { op, l, r } => check_bin_expr(flat, *op, l, r),
         Expr::Signed(e) | Expr::ToInt(e) | Expr::Resize { e, .. } => check_expr(flat, e),
-        Expr::Rising(e) | Expr::Falling(e) => super::edge::check_operand(flat, e),
+        Expr::Rising(e) | Expr::Falling(e) => super::edge::check_operand(flat, e, true),
         Expr::Prev(e) => check_prev_operand(flat, e),
         Expr::Cond { c, t, e } => {
             check_expr(flat, c)?;

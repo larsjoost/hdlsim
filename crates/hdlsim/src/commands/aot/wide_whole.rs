@@ -224,6 +224,10 @@ fn proven_known(flat: &Flat, sid: SigId, visiting: &mut Vec<SigId>) -> bool {
     ok
 }
 
+pub(super) fn proven_known_signal(flat: &Flat, sid: SigId) -> bool {
+    proven_known(flat, sid, &mut Vec::new())
+}
+
 /// Exact uniform known-bit write to an entire proven-known wide signal.
 pub(super) fn whole_replicate(flat: &Flat, lhs: &Expr, rhs: &Expr) -> Option<(SigId, usize, bool)> {
     let result = basic_replicate(flat, lhs, rhs)?;
@@ -324,11 +328,13 @@ impl Codegen<'_> {
     /// Commit all staged wide NBAs before continuous-assign evaluation.
     pub(super) fn emit_wide_nba_commit(&mut self) {
         for widx in 0..self.wide_sigs.len() {
+            let sid = self.wide_sigs[widx].sid;
             writeln!(
                 self.out,
                 "            if let Some(value) = self.wide_nba[{widx}].take() {{"
             )
             .expect("write to String is infallible");
+            self.emit_wide_event_capture(widx, sid, "                ");
             writeln!(self.out, "                self.wide[{widx}] = value;")
                 .expect("write to String is infallible");
             writeln!(self.out, "            }}").expect("write to String is infallible");
