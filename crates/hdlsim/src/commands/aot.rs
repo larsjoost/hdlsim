@@ -57,6 +57,7 @@ mod monitor;
 mod normalize;
 mod pca;
 mod pca_partial;
+mod pow_one;
 mod process;
 mod real;
 mod report;

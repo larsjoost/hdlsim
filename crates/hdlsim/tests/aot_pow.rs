@@ -57,6 +57,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "PASS pow index nested",
     ),
     (
+        "pow_too_wide.v",
+        "pow_too_wide",
+        "PASS pow too wide fallback",
+    ),
+    (
         "pow_constant_signed_mixed.v",
         "pow_constant_signed_mixed",
         "PASS pow constant signed mixed",
@@ -190,16 +195,6 @@ fn check_fallback(file: &str, top: &str, expected: &str, diagnostic: &str) {
         "fixture {file} must use the interpreter\n{compiled_out}{compiled_err}"
     );
     assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
-}
-
-#[test]
-fn too_wide_exponentiation_uses_interpreter_fallback() {
-    check_fallback(
-        "pow_too_wide.v",
-        "pow_too_wide",
-        "PASS pow too wide fallback",
-        "expression width 130 (>128)",
-    );
 }
 
 #[test]

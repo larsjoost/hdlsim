@@ -24,7 +24,8 @@ fn prepare_flat(flat: &Flat) -> Cow<'_, Flat> {
     // default width; otherwise the original dynamic function stays guarded.
     let flat = apply_rewrite(flat, super::funcall::dynlocal::resolve_dyn_locals);
     let flat = apply_rewrite(flat, super::funcall::dynlocal_growth::resolve);
-    apply_rewrite(flat, super::memgrow::resolve)
+    let flat = apply_rewrite(flat, super::memgrow::resolve);
+    apply_rewrite(flat, super::pow_one::resolve)
 }
 
 /// Generate a self-contained Rust binary simulating the design.
