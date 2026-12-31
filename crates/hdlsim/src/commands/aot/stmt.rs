@@ -64,7 +64,19 @@ impl Codegen<'_> {
         }
     }
 
+    fn mask_assign_rhs(&self, rhs_code: String, width: usize) -> String {
+        if width < 128 {
+            let mask = (1u128 << width) - 1;
+            format!("({rhs_code}) & {mask}")
+        } else {
+            rhs_code
+        }
+    }
+
     pub(super) fn emit_assign(&mut self, lhs: &Expr, rhs: &Expr, nba: bool, pad: &str) {
+        if self.emit_wide_whole_assign(lhs, rhs, nba, pad) {
+            return;
+        }
         let rhs_code = self.gen_expr(rhs);
         match lhs {
             Expr::Sig(sid) => {
@@ -72,12 +84,7 @@ impl Codegen<'_> {
                     return;
                 }
                 let width = self.sig_total_width(*sid);
-                let masked_rhs = if width < 128 {
-                    let mask = (1u128 << width) - 1;
-                    format!("({rhs_code}) & {mask}")
-                } else {
-                    rhs_code.clone()
-                };
+                let masked_rhs = self.mask_assign_rhs(rhs_code, width);
                 if !nba && self.force_sigs.contains(sid) {
                     self.emit_forced_blocking(*sid, &masked_rhs, pad);
                 } else if !nba && self.pca.has_target(*sid) {

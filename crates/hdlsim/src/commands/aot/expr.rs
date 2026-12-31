@@ -253,9 +253,10 @@ fn max_stmt_width(flat: &Flat, s: &hdl_ir::Stmt, max: &mut usize) {
                 max_stmt_width(flat, s, max);
             }
         }
-        Stmt::Assign { lhs, rhs, .. }
-        | Stmt::AssignDelayed { lhs, rhs, .. }
-        | Stmt::ProcContAssign { lhs, rhs } => {
+        Stmt::Assign { lhs, rhs, .. } => {
+            super::wide_whole::max_assign_width(flat, lhs, rhs, max);
+        }
+        Stmt::AssignDelayed { lhs, rhs, .. } | Stmt::ProcContAssign { lhs, rhs } => {
             max_expr_width(flat, lhs, max);
             max_expr_width(flat, rhs, max);
         }
@@ -368,7 +369,7 @@ fn max_syscall_width(flat: &Flat, s: &hdl_ir::Stmt, max: &mut usize) {
     }
 }
 
-fn max_expr_width(flat: &Flat, e: &Expr, max: &mut usize) {
+pub(super) fn max_expr_width(flat: &Flat, e: &Expr, max: &mut usize) {
     *max = (*max).max(expr_width(flat, e));
     match e {
         Expr::Signed(e) | Expr::Un { e, .. } | Expr::Stream { e, .. } => {

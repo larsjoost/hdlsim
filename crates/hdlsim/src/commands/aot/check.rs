@@ -18,10 +18,7 @@ pub fn check_caps(flat: &Flat, db: &hdl_syntax::source::SourceDb) -> Result<(), 
         }
     }
     // Continuous assigns: bare-signal or part-select LHS supported.
-    for a in &flat.assigns {
-        check_lhs(flat, &a.lhs)?;
-        check_expr(flat, &a.rhs).map_err(|r| super::locate::at_suffix(&a.at, r))?;
-    }
+    super::wide_whole::check_continuous(flat)?;
     // Note: std-package functions (rising_edge, to_integer, …) are inlined
     // by the lowerer into dedicated Expr nodes, so flat.functions is often
     // non-empty even when no Call node remains. Actual calls are rejected
@@ -36,6 +33,7 @@ pub fn check_caps(flat: &Flat, db: &hdl_syntax::source::SourceDb) -> Result<(), 
     }
     Ok(())
 }
+
 pub(super) fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
     match s {
         Stmt::Spanned { inner, .. } => check_stmt(flat, inner),
@@ -46,9 +44,7 @@ pub(super) fn check_stmt(flat: &Flat, s: &Stmt) -> Result<(), String> {
             Ok(())
         }
         Stmt::Assign { lhs, rhs, nba } => {
-            super::wide::check_nba(flat, lhs, *nba)?;
-            check_lhs(flat, lhs)?;
-            check_expr(flat, rhs)
+            super::wide_whole::check_procedural_assign(flat, lhs, rhs, *nba)
         }
         Stmt::AssignDelayed {
             lhs, rhs, delay, ..

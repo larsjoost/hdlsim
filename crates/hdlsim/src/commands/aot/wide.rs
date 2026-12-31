@@ -233,6 +233,12 @@ impl Codegen<'_> {
                 .expect("write to String is infallible");
         }
         writeln!(self.out, "            ],").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "            wide_nba: vec![None; {}],",
+            self.wide_sigs.len()
+        )
+        .expect("write to String is infallible");
     }
 
     /// Emit the `wide_read`/`wide_write` helper methods for chunked
@@ -247,6 +253,7 @@ impl Codegen<'_> {
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
         self.emit_wide_read_helper(ty);
         self.emit_wide_write_helper(ty);
+        self.emit_wide_replicate_helper();
         writeln!(self.out, "}}").expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }

@@ -106,6 +106,9 @@ impl Codegen<'_> {
         // non-blocking assignments somewhere in the design.
         let nba_sigs = self.collect_nba_signals();
         for sid in &nba_sigs {
+            if self.wide_index(*sid).is_some() {
+                continue;
+            }
             if self.force_sigs.contains(sid) {
                 self.emit_forced_nba(*sid, "            ");
                 continue;
@@ -137,6 +140,7 @@ impl Codegen<'_> {
             }
             writeln!(self.out, "            }}").expect("write to String is infallible");
         }
+        self.emit_wide_nba_commit();
         writeln!(self.out).expect("write to String is infallible");
     }
 

@@ -10,7 +10,7 @@ architecture tb of aot_wide_cont_assign_fallback is
     signal w : unsigned(255 downto 0) := (others => '0');
     signal src : unsigned(255 downto 0) := (others => '0');
 begin
-    -- Whole-signal continuous assign on a wide signal: unsupported in AOT
+    -- Whole-signal continuous assign between proven-known wide signals
     w <= src;
 
     process
