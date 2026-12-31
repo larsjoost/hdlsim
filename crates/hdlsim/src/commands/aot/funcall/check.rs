@@ -335,13 +335,7 @@ pub(super) fn check_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), S
             super::super::check::check_expr(flat, arg)?;
             continue;
         }
-        // A known literal whose value fits the formal's mask needs no
-        // width fit: masking is then a no-op, matching the interpreter's
-        // value-based binding (enum literals lower as 32-bit position
-        // constants against narrower enum formals).
-        let value_fits = matches!(arg, Expr::Lit(v) if v.is_known() && v.width() <= 64
-            && v.to_u64().is_some_and(|val| formal_width >= 64 || val < (1u64 << formal_width)));
-        if arg_width == 0 || (arg_width > formal_width && !value_fits) || formal_width > 128 {
+        if arg_width == 0 || formal_width > 128 {
             return Err(format!(
                 "unsupported expr: function '{}' arg {i} width",
                 display_name(name)
