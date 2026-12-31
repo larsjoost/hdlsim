@@ -270,7 +270,7 @@ const WRITEMEM_4STATE_CASES: &[WriteImageCase] = &[
         "range_multidriver_fallback.v",
         "aot_memfile_range_multidriver_fallback",
         "PASS memfile range multidriver fallback",
-        None,
+        Some(("multidriver_range.txt", "12 34 ")),
     ),
     (
         "range_cross_fallback.v",
@@ -332,6 +332,12 @@ const IMAGE_CASES: &[ImageCase] = &[
             ("nba_initialized_immediate.txt", "12 "),
             ("nba_initialized_delayed.txt", "12 34 "),
         ],
+    ),
+    (
+        "range_multidriver_fallback.v",
+        "aot_memfile_range_multidriver_fallback",
+        "PASS memfile range multidriver fallback",
+        &[("multidriver_range.txt", "12 34 ")],
     ),
     (
         "range_window.v",
@@ -400,13 +406,6 @@ const FALLBACK_CASES: &[FallbackCase] = &[
         "PASS memfile range unknown fallback",
         "memory file task range",
         Some(("unknown_range.txt", "12 34 ")),
-    ),
-    (
-        "range_multidriver_fallback.v",
-        "aot_memfile_range_multidriver_fallback",
-        "PASS memfile range multidriver fallback",
-        "memory file task range",
-        None,
     ),
     (
         "range_cross_fallback.v",
