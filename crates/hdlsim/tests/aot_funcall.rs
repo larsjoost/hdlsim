@@ -34,9 +34,23 @@ const CASES: &[(&str, &str, &str, &str)] = &[
         "PASS dyn local default",
         "",
     ),
+    (
+        "dyn_local_mismatch_fallback.vhd",
+        "aot_dyn_local_mismatch",
+        "PASS dyn local mismatch",
+        "",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    run_fixture_mode(file, top, aot, false)
+}
+
+fn run_fixture_4state(file: &str, top: &str, aot: bool) -> Output {
+    run_fixture_mode(file, top, aot, true)
+}
+
+fn run_fixture_mode(file: &str, top: &str, aot: bool, four_state: bool) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_funcall")
         .join(file);
@@ -44,6 +58,9 @@ fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
     command.arg("--no-cache").arg("--no-color").arg("run");
     if !aot {
         command.arg("--no-aot");
+    }
+    if four_state {
+        command.arg("--aot-4state");
     }
     command
         .args(["--top", top, "--max-wall", "30s"])
@@ -65,6 +82,18 @@ fn text(output: &Output) -> (String, String) {
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+fn transcript(output: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| {
+            !line.starts_with("hdlsim:")
+                && !line.starts_with("when:")
+                && !line.starts_with("examine:")
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 /// The fired-assert rule: a fired assert shows up as an "assertion
@@ -114,33 +143,30 @@ fn real_typed_functions_compile_and_run_with_aot() {
     }
 }
 
-/// The dynamic-width negative: a call binding the width-referencing
-/// formal with a non-default value must fall back to the interpreter
-/// (which re-folds the local's width per call), not miscompile against
-/// the declared-default static frame.
 #[test]
-fn dyn_local_non_default_call_falls_back_to_interpreter() {
-    let interpreted = run_fixture(
-        "dyn_local_mismatch_fallback.vhd",
-        "aot_dyn_local_mismatch",
-        false,
-    );
-    let compiled = run_fixture(
-        "dyn_local_mismatch_fallback.vhd",
-        "aot_dyn_local_mismatch",
-        true,
-    );
-    let (interpreted_out, _) = text(&interpreted);
-    let interpreted_all = combined(&interpreted);
+fn dyn_local_growth_matches_interpreter_through_aot_4state() {
+    let file = "dyn_local_mismatch_fallback.vhd";
+    let top = "aot_dyn_local_mismatch";
+    let expected = "PASS dyn local mismatch";
+    let interpreted = run_fixture_4state(file, top, false);
+    let compiled = run_fixture_4state(file, top, true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
     assert!(
-        interpreted.status.success() && interpreted_out.contains("PASS dyn local mismatch"),
-        "interpreter must run the mismatch design\n{interpreted_all}"
+        interpreted.status.success()
+            && interpreted_out.contains(expected)
+            && !interpreted_out.contains("FAIL")
+            && !interpreted_err.contains("FAIL"),
+        "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
     );
-    let (_, compiled_err) = text(&compiled);
     assert!(
         compiled.status.success()
-            && compiled_err.contains("AOT capability gap")
-            && compiled_err.contains("edge_marks"),
-        "non-default width call must fall back naming the function\n{compiled_err}"
+            && compiled_out.contains(expected)
+            && !compiled_out.contains("FAIL")
+            && !compiled_err.contains("FAIL")
+            && compiled_err.contains("AOT run")
+            && !compiled_err.contains("falling back to interpreter"),
+        "dynamic-local growth must execute through AOT\n{compiled_out}{compiled_err}"
     );
+    assert_eq!(transcript(&interpreted), transcript(&compiled));
 }

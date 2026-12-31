@@ -1,9 +1,9 @@
--- AOT subset regression (negative): a call binds a dynamic-width
--- local's referencing formal with a value different from the declared
--- default. The interpreter folds the local's width per call (4 bits
--- here; the out-of-range bit write clamps away), but the AOT's static
--- frame cannot serve two widths, so the whole design falls back to the
--- interpreter (funcall/dynlocal.rs refuses the rewrite).
+-- AOT growth regression: a call binds a dynamic-width local's formal to 4
+-- while its default is 8. The interpreter folds the local to 4 bits and
+-- grows its storage when v(7) is written. The AOT rewrite uses a static
+-- 8-bit slot but initializes only the low 4 bits individually, leaving upper
+-- bits unwritten until an explicit growth write. Differing or nonliteral
+-- call widths and reads of unwritten bits retain the interpreter fallback.
 --
 -- Rule (LRM 1076-1993 §4.3 + §8.6): the default binds only when the
 -- actual is omitted; a present actual re-folds the constraint.
@@ -37,8 +37,7 @@ begin
         -- clamp to the folded width: a write/read past `width_c - 1`
         -- lands on the value's storage and reads back (probed: with
         -- width_c = 4, both v(0) and v(7) read '1'). This pins the
-        -- interpreter's actual per-call verdict — the fixture's real job
-        -- is the AOT fallback asserted in aot_funcall.rs.
+        -- interpreter's actual per-call growth verdict for the AOT rewrite.
         assert verdict = 1
             report "FAIL dyn local mismatch" severity failure;
         report "PASS dyn local mismatch";
