@@ -822,3 +822,15 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   bits, dynamic locals, and truly multi-driven transport. PR #636 passed
   the full local suite (380 suite results) and all seven CI checks before
   merge.
+- (this session, continued) **PR #637 merged** (docs update for
+  #635-#636). **PR #638 merged** (resolved delayed drivers — a narrow
+  `delayed_multi` proof matches the interpreter's latest-procedural-driver
+  behavior for known whole-signal writes at distinct positive times;
+  `aot_transport_multi_fallback` promoted with transition assertions in
+  both modes).
+  Final census: **404/464 designs compile in 2-state mode (87.1%)**, with
+  60 fallbacks and 29 distinct reasons. The final 4-state sweep compiles
+  **52 of those 60** bit-identically, leaves **8** unsupported, and finds
+  **no transcript mismatches**. Remaining hard gaps are widths above 128
+  bits and dynamic locals. PR #638 passed the full local suite (380 suite
+  results) and all seven CI checks before merge.
