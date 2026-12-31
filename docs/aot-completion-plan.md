@@ -887,3 +887,34 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   under active elimination; the zero-remaining result applies to the
   explicit `--aot-4state` sweep. PRs #643-#648 each passed the full local
   suite (380 suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #649 merged** (proven wide-abs LHS
+  indices — `wide_lhs_const.rs` folds only exact-width known constants in
+  straight-line code and mirrors the interpreter's non-standard low-64
+  `Value::abs`; signed resize, high-bit, and out-of-range assertions pass
+  while dynamic and width-mismatched forms retain fallback). **PR #650
+  merged** (documentation through #648). **PR #651 merged** (signed
+  mixed-width bitwise constants — `eval_mixed_bitwise` sign/zero-extends
+  each operand according to its own signedness before AND/OR/XOR;
+  unsigned mixed-width forms retain fallback). **PR #652 merged**
+  (delayed-memory constant indices — `delayed_const.rs` propagates
+  exact-width process-local constants through straight-line blocking
+  assignments; declaration initializers are excluded from restartable
+  sensitive processes, and a two-activation regression retains fallback).
+  **PR #653 merged** (proven memfile range expressions — nested addition
+  and transparent signed wrappers reuse the existing single-driver and
+  blocking-assignment proof for every signal in the expression; the
+  promoted fixture checks its exact output image in both modes).
+  **PR #654 merged** (PCA net force overlays — only whole-signal,
+  constant-literal PCA overlays in one initial process, ordered before
+  the first force/release on a straight-line path, are admitted; dynamic,
+  partial, cross-process, control-flow, and after-force forms retain
+  fallback). **PR #655 merged** (complex edge conditions — direct `if`
+  conditions on pure bitwise non-signal edge operands match the
+  interpreter's X-to-false `truthy` behavior without a Boolean-algebra
+  rewrite; AND/OR/XOR and rising/falling coverage is bit-identical).
+  Final census on `main` through #655: **419/466 designs compile in
+  2-state mode (89.9%)**, with 47 fallbacks and 21 distinct reasons. The
+  4-state sweep compiles **all 47 of those 47** bit-identically, leaves
+  **0** unsupported, and finds **no transcript mismatches**. Code PRs
+  #649 and #651-#655 each passed the full local suite (380 suite results)
+  and all seven CI checks before merge.
