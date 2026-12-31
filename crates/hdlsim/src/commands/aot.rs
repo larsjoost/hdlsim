@@ -73,6 +73,7 @@ mod tostring;
 mod uplevel_assign;
 mod wait_edges;
 mod wide;
+mod wide_whole;
 
 use hdl_ir::elab::Flat;
 use std::io::Write as IoWrite;

@@ -417,6 +417,8 @@ impl Codegen<'_> {
         self.emit_const_mem_fields();
         if !self.wide_sigs.is_empty() {
             writeln!(self.out, "    wide: Vec<Vec<u64>>,").expect("write to String is infallible");
+            writeln!(self.out, "    wide_nba: Vec<Option<Vec<u64>>>,")
+                .expect("write to String is infallible");
         }
         writeln!(self.out, "    finished: bool,").expect("write to String is infallible");
         writeln!(self.out, "    exit_code: i32,").expect("write to String is infallible");

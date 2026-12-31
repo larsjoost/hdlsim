@@ -137,8 +137,10 @@ impl Codegen<'_> {
                 super::uplevel_assign::emit_guard_start(self, guard);
             }
             let a = &self.flat.assigns[ai];
-            let rhs_code = self.gen_expr(&a.rhs);
-            self.emit_cont_assign(ai, &a.lhs, &rhs_code);
+            if !self.emit_wide_cont_copy(&a.lhs, &a.rhs) {
+                let rhs_code = self.gen_expr(&a.rhs);
+                self.emit_cont_assign(ai, &a.lhs, &rhs_code);
+            }
             if guard.is_some() {
                 super::uplevel_assign::emit_guard_end(self);
             }
