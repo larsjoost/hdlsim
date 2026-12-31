@@ -264,7 +264,7 @@ const WRITEMEM_4STATE_CASES: &[WriteImageCase] = &[
         "range_expr_fallback.v",
         "aot_memfile_range_expr_fallback",
         "PASS memfile range expr fallback",
-        None,
+        Some(("expr_range.txt", "12 34 ")),
     ),
     (
         "range_nba_fallback.v",
@@ -316,6 +316,12 @@ const IMAGE_CASES: &[ImageCase] = &[
         "aot_memfile_range_dynamic",
         "PASS memfile range dynamic",
         &[("range.txt", "12 34 ")],
+    ),
+    (
+        "range_expr_fallback.v",
+        "aot_memfile_range_expr_fallback",
+        "PASS memfile range expr fallback",
+        &[("expr_range.txt", "12 34 ")],
     ),
     (
         "range_window.v",
@@ -384,13 +390,6 @@ const FALLBACK_CASES: &[FallbackCase] = &[
         "PASS memfile range unknown fallback",
         "memory file task range",
         Some(("unknown_range.txt", "12 34 ")),
-    ),
-    (
-        "range_expr_fallback.v",
-        "aot_memfile_range_expr_fallback",
-        "PASS memfile range expr fallback",
-        "memory file task range",
-        None,
     ),
     (
         "range_nba_fallback.v",
