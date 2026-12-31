@@ -2,7 +2,7 @@
 
 use hdl_ir::elab::Flat;
 use hdl_ir::value::BinOp;
-use hdl_ir::{Expr, SigId, Stmt, Value};
+use hdl_ir::{Expr, ProcKind, Sens, SigId, Stmt, Value};
 
 pub(super) fn check_flat(flat: &Flat) -> Result<(), String> {
     if crate::commands::run_options().aot_4state {
@@ -113,10 +113,8 @@ fn check_range_driver(flat: &Flat, sid: SigId, drivers: &[Vec<SigId>]) -> Result
     match pids.as_slice() {
         [] if initial_known_scalar(sig) => Ok(()),
         [pid] => {
-            for (other, proc) in flat.procs.iter().enumerate() {
-                if other != *pid && has_range_use(&proc.body, sid) {
-                    return Err(range_error());
-                }
+            if has_cross_process_range_use(flat, sid, *pid) {
+                check_initial_order_ranges(flat, sid)?;
             }
             let mut known = initial_known_scalar(sig);
             let mut nba_known = false;
@@ -129,6 +127,70 @@ fn check_range_driver(flat: &Flat, sid: SigId, drivers: &[Vec<SigId>]) -> Result
             )
         }
         _ if pids.len() > 1 => check_dominant_range_writes(flat, sid),
+        _ => Err(range_error()),
+    }
+}
+
+fn has_cross_process_range_use(flat: &Flat, sid: SigId, pid: usize) -> bool {
+    flat.procs
+        .iter()
+        .enumerate()
+        .any(|(other, proc)| other != pid && has_range_use(&proc.body, sid))
+}
+
+fn check_initial_order_ranges(flat: &Flat, sid: SigId) -> Result<(), String> {
+    if !flat.assigns.is_empty()
+        || flat.procs.iter().any(|proc| {
+            proc.kind != ProcKind::Initial
+                || !matches!(&proc.sens, Sens::List(edges) if edges.is_empty())
+                || !straight_line_initial_stmt(&proc.body)
+        })
+    {
+        return Err(range_error());
+    }
+    let mut known = initial_known_scalar(&flat.signals[sid as usize]);
+    for proc in &flat.procs {
+        check_initial_order_stmt(&proc.body, sid, &mut known)?;
+    }
+    Ok(())
+}
+
+fn straight_line_initial_stmt(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Spanned { inner, .. } => straight_line_initial_stmt(inner),
+        Stmt::Block(stmts) => stmts.iter().all(straight_line_initial_stmt),
+        Stmt::Assign { nba, .. } => !*nba,
+        Stmt::SysCall { .. } | Stmt::Null => true,
+        _ => false,
+    }
+}
+
+fn check_initial_order_stmt(stmt: &Stmt, sid: SigId, known: &mut bool) -> Result<(), String> {
+    match stmt {
+        Stmt::Spanned { inner, .. } => check_initial_order_stmt(inner, sid, known),
+        Stmt::Block(stmts) => {
+            for stmt in stmts {
+                check_initial_order_stmt(stmt, sid, known)?;
+            }
+            Ok(())
+        }
+        Stmt::Assign { lhs, rhs, nba } => {
+            if *nba {
+                return Err(range_error());
+            }
+            if !drives_expr(lhs, sid) {
+                return Ok(());
+            }
+            match (lhs, rhs) {
+                (Expr::Sig(base), Expr::Lit(value)) if base == &sid && known_literal(value) => {
+                    *known = true;
+                    Ok(())
+                }
+                _ => Err(range_error()),
+            }
+        }
+        Stmt::SysCall { name, args, .. } => check_range_syscall(name, args, sid, *known),
+        Stmt::Null => Ok(()),
         _ => Err(range_error()),
     }
 }
