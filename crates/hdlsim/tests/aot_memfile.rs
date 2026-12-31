@@ -288,7 +288,7 @@ const WRITEMEM_4STATE_CASES: &[WriteImageCase] = &[
         "range_control_fallback.v",
         "aot_memfile_range_control_fallback",
         "PASS memfile range control fallback",
-        None,
+        Some(("control_range.txt", "12 34 ")),
     ),
 ];
 
@@ -322,6 +322,12 @@ const IMAGE_CASES: &[ImageCase] = &[
         "aot_memfile_range_expr_fallback",
         "PASS memfile range expr fallback",
         &[("expr_range.txt", "12 34 ")],
+    ),
+    (
+        "range_control_fallback.v",
+        "aot_memfile_range_control_fallback",
+        "PASS memfile range control fallback",
+        &[("control_range.txt", "12 34 ")],
     ),
     (
         "range_window.v",
@@ -409,13 +415,6 @@ const FALLBACK_CASES: &[FallbackCase] = &[
         "range_cross_fallback.v",
         "aot_memfile_range_cross_fallback",
         "PASS memfile range cross fallback",
-        "memory file task range",
-        None,
-    ),
-    (
-        "range_control_fallback.v",
-        "aot_memfile_range_control_fallback",
-        "PASS memfile range control fallback",
         "memory file task range",
         None,
     ),

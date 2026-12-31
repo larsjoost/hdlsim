@@ -105,7 +105,7 @@ fn check_range_driver(flat: &Flat, sid: SigId, drivers: &[Vec<SigId>]) -> Result
                 }
             }
             let mut known = initial_known_scalar(sig);
-            check_range_stmt(&flat.procs[*pid].body, sid, &mut known)
+            check_range_stmt(flat, &flat.procs[*pid].body, sid, &mut known)
         }
         _ => Err(range_error()),
     }
@@ -115,12 +115,69 @@ fn initial_known_scalar(sig: &hdl_ir::elab::FlatSig) -> bool {
     sig.init.as_ref().is_some_and(known_literal)
 }
 
-fn check_range_stmt(stmt: &Stmt, sid: SigId, known: &mut bool) -> Result<(), String> {
+fn constant_condition(flat: &Flat, cond: &Expr) -> Option<bool> {
+    match cond {
+        Expr::Lit(value) if known_literal(value) => value.to_u64().map(|value| value != 0),
+        Expr::Sig(sid) => immutable_init_condition(flat, *sid),
+        _ => None,
+    }
+}
+
+fn immutable_init_condition(flat: &Flat, sid: SigId) -> Option<bool> {
+    let sig = flat.signals.get(sid as usize)?;
+    if sig.width == 0
+        || sig.width > 64
+        || sig.mem.is_some()
+        || sig.res_fn.is_some()
+        || matches!(
+            sig.kind,
+            hdl_ir::SigKind::Input | hdl_ir::SigKind::Inout | hdl_ir::SigKind::Real
+        )
+    {
+        return None;
+    }
+    let init = sig.init.as_ref()?;
+    if !known_literal(init)
+        || flat
+            .assigns
+            .iter()
+            .any(|assign| drives_expr(&assign.lhs, sid))
+        || flat
+            .functions
+            .iter()
+            .any(|function| function.uplevel.iter().any(|(_, flat_id)| *flat_id == sid))
+    {
+        return None;
+    }
+    for proc in &flat.procs {
+        if drives_stmt(&proc.body, sid) || has_force_target(&proc.body, sid) {
+            return None;
+        }
+    }
+    init.to_u64().map(|value| value != 0)
+}
+
+fn has_force_target(stmt: &Stmt, sid: SigId) -> bool {
+    let mut found = false;
+    walk_stmt(stmt, &mut |stmt| {
+        if let Stmt::SysCall { name, args, .. } = stmt {
+            found |= matches!(name.as_str(), "force" | "release")
+                && args.first().is_some_and(|target| {
+                    let mut sids = Vec::new();
+                    target.collect_sigs(&mut sids);
+                    sids.contains(&sid)
+                });
+        }
+    });
+    found
+}
+
+fn check_range_stmt(flat: &Flat, stmt: &Stmt, sid: SigId, known: &mut bool) -> Result<(), String> {
     match stmt {
-        Stmt::Spanned { inner, .. } => check_range_stmt(inner, sid, known),
+        Stmt::Spanned { inner, .. } => check_range_stmt(flat, inner, sid, known),
         Stmt::Block(stmts) => {
             for stmt in stmts {
-                check_range_stmt(stmt, sid, known)?;
+                check_range_stmt(flat, stmt, sid, known)?;
             }
             Ok(())
         }
@@ -128,11 +185,24 @@ fn check_range_stmt(stmt: &Stmt, sid: SigId, known: &mut bool) -> Result<(), Str
         Stmt::AssignDelayed { lhs, .. }
         | Stmt::ProcContAssign { lhs, .. }
         | Stmt::Deassign { lhs } => reject_range_write(lhs, sid),
+        Stmt::If { cond, then, .. } if constant_condition(flat, cond) == Some(true) => {
+            check_range_stmt(flat, then, sid, known)
+        }
+        Stmt::If {
+            cond,
+            els: Some(els),
+            ..
+        } if constant_condition(flat, cond) == Some(false) => {
+            check_range_stmt(flat, els, sid, known)
+        }
+        Stmt::If {
+            cond, els: None, ..
+        } if constant_condition(flat, cond) == Some(false) => Ok(()),
         Stmt::If { .. } | Stmt::Case { .. } | Stmt::For { .. } | Stmt::Repeat { .. } => {
             check_range_control_flow(stmt, sid, *known)
         }
         Stmt::Delay { stmt, .. } | Stmt::Wait { body: stmt, .. } => {
-            check_range_stmt(stmt, sid, known)
+            check_range_stmt(flat, stmt, sid, known)
         }
         Stmt::SysCall { name, args, .. } => check_range_syscall(name, args, sid, *known),
         _ => Ok(()),
