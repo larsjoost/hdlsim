@@ -91,6 +91,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "pow_constant_wide_signed_add_fallback",
         "PASS pow constant wide signed add fallback",
     ),
+    (
+        "pow_constant_divrem_signed_fallback.v",
+        "pow_constant_divrem_signed_fallback",
+        "PASS pow constant divrem signed fallback",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
@@ -204,15 +209,5 @@ fn negative_signed_exponent_uses_interpreter_fallback() {
         "pow_constant_signed_neg_exponent_fallback",
         "PASS pow constant signed neg exponent fallback",
         "zero replicate count",
-    );
-}
-
-#[test]
-fn signal_divrem_constant_exponentiation_uses_interpreter_fallback() {
-    check_fallback(
-        "pow_constant_divrem_signed_fallback.v",
-        "pow_constant_divrem_signed_fallback",
-        "PASS pow constant divrem signed fallback",
-        "inexact constant pow",
     );
 }
