@@ -123,9 +123,6 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr, limit: usize) -> Option<Operand> {
     if super::const_shift::is_shift(op) {
         return super::const_shift::eval_shift(op, left, right);
     }
-    if matches!(op, BinOp::BAnd | BinOp::BOr | BinOp::BXor) && left.width != right.width {
-        return None;
-    }
     let width = if op == BinOp::Mul {
         left.width.saturating_add(right.width).saturating_add(1)
     } else {
@@ -133,6 +130,9 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr, limit: usize) -> Option<Operand> {
     };
     if width == 0 || width > limit {
         return None;
+    }
+    if matches!(op, BinOp::BAnd | BinOp::BOr | BinOp::BXor) && left.width != right.width {
+        return eval_mixed_bitwise(op, left, right, width);
     }
     if matches!(op, BinOp::Div | BinOp::Mod | BinOp::Rem) {
         return eval_divrem(op, left, right, width);
@@ -159,6 +159,25 @@ fn eval_bin(op: BinOp, l: &Expr, r: &Expr, limit: usize) -> Option<Operand> {
     }) & mask(width);
     Some(Operand {
         value,
+        width,
+        signed: left.signed && right.signed,
+    })
+}
+
+fn eval_mixed_bitwise(op: BinOp, left: Operand, right: Operand, width: usize) -> Option<Operand> {
+    if !left.signed && !right.signed {
+        return None;
+    }
+    let left_value = left.extended_value(width)?;
+    let right_value = right.extended_value(width)?;
+    let value = match op {
+        BinOp::BAnd => left_value & right_value,
+        BinOp::BOr => left_value | right_value,
+        BinOp::BXor => left_value ^ right_value,
+        _ => return None,
+    };
+    Some(Operand {
+        value: value & mask(width),
         width,
         signed: left.signed && right.signed,
     })

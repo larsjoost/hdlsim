@@ -547,12 +547,16 @@ fn const_eval_routes_signed_trees_through_the_folder() {
     let ce = super::super::expr::const_eval;
     // signed Mul widens to L+R+1 and keeps the low bits (-1 * 2 = 30 at 5)
     assert_eq!(ce(&bin(BinOp::Mul, signed(lit(2, 3)), lit(2, 2))), Some(30));
-    // equal-width signed bitwise folds; mixed-width stays rejected
+    // equal-width and signed mixed-width bitwise fold; unsigned mixed stays rejected
+    let or = bin(BinOp::BOr, signed(lit(4, 0xf)), lit(6, 0));
+    let xor = bin(BinOp::BXor, signed(lit(4, 0xf)), lit(6, 3));
+    assert_eq!(ce(&or), Some(63));
+    assert_eq!(ce(&xor), Some(60));
     assert_eq!(
-        ce(&bin(BinOp::BAnd, signed(lit(4, 0xf)), lit(4, 3))),
+        ce(&bin(BinOp::BAnd, signed(lit(4, 0xf)), lit(6, 3))),
         Some(3)
     );
-    assert_eq!(ce(&bin(BinOp::BAnd, signed(lit(4, 0xf)), lit(6, 3))), None);
+    assert_eq!(ce(&bin(BinOp::BAnd, lit(4, 0xf), lit(6, 3))), None);
     // signed trees past the 64-bit cap use the own arms; Signed unwraps
     assert_eq!(
         ce(&bin(BinOp::Add, signed(lit(65, 1)), signed(lit(65, 1)))),
