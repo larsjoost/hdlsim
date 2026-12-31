@@ -435,7 +435,12 @@ impl Codegen<'_> {
         if narrow >= wide || wide > 128 {
             return format!("0{}", self.ty);
         }
-        let mask = ((1u128 << wide) - 1) ^ ((1u128 << narrow) - 1);
+        let wide_mask = if wide == 128 {
+            u128::MAX
+        } else {
+            (1u128 << wide) - 1
+        };
+        let mask = wide_mask ^ ((1u128 << narrow) - 1);
         format!("{}{}", mask, self.ty)
     }
 

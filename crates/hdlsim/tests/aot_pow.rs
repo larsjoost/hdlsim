@@ -71,16 +71,45 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "pow_constant_signed_extended",
         "PASS pow constant signed extended",
     ),
+    (
+        "pow_constant_inexact.v",
+        "pow_constant_inexact",
+        "PASS pow constant inexact fallback",
+    ),
+    (
+        "pow_constant_divrem_wide_signed_fallback.v",
+        "pow_constant_divrem_wide_signed_fallback",
+        "PASS pow constant divrem wide signed fallback",
+    ),
+    (
+        "pow_constant_wide_signed_mul_fallback.v",
+        "pow_constant_wide_signed_mul_fallback",
+        "PASS pow constant wide signed mul fallback",
+    ),
+    (
+        "pow_constant_wide_signed_add_fallback.v",
+        "pow_constant_wide_signed_add_fallback",
+        "PASS pow constant wide signed add fallback",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    let flag = (!aot).then_some("--no-aot");
+    run_fixture_flag(file, top, flag)
+}
+
+fn run_fixture_4state(file: &str, top: &str) -> Output {
+    run_fixture_flag(file, top, Some("--aot-4state"))
+}
+
+fn run_fixture_flag(file: &str, top: &str, flag: Option<&str>) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_pow")
         .join(file);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     command.arg("--no-cache").arg("run");
-    if !aot {
-        command.arg("--no-aot");
+    if let Some(flag) = flag {
+        command.arg(flag);
     }
     command
         .args(["--top", top, "--max-wall", "30s"])
@@ -111,9 +140,7 @@ fn transcript(output: &Output) -> Vec<String> {
 fn exponentiation_matches_interpreter_through_aot() {
     for &(file, top, expected) in AOT_CASES {
         let interpreted = run_fixture(file, top, false);
-        let compiled = run_fixture(file, top, true);
         let (interpreted_out, interpreted_err) = text(&interpreted);
-        let (compiled_out, compiled_err) = text(&compiled);
         assert!(
             interpreted.status.success()
                 && interpreted_out.contains(expected)
@@ -121,19 +148,22 @@ fn exponentiation_matches_interpreter_through_aot() {
                 && !interpreted_err.contains("FAIL"),
             "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
         );
-        assert!(
-            compiled.status.success()
-                && compiled_out.contains(expected)
-                && !compiled_out.contains("FAIL")
-                && !compiled_err.contains("FAIL"),
-            "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
-        );
-        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
-        assert!(
-            compiled_err.contains("AOT run")
-                && !compiled_err.contains("falling back to interpreter"),
-            "fixture {file} must execute through AOT\n{compiled_err}"
-        );
+        for compiled in [run_fixture(file, top, true), run_fixture_4state(file, top)] {
+            let (compiled_out, compiled_err) = text(&compiled);
+            assert!(
+                compiled.status.success()
+                    && compiled_out.contains(expected)
+                    && !compiled_out.contains("FAIL")
+                    && !compiled_err.contains("FAIL"),
+                "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
+            );
+            assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+            assert!(
+                compiled_err.contains("AOT run")
+                    && !compiled_err.contains("falling back to interpreter"),
+                "fixture {file} must execute through AOT\n{compiled_err}"
+            );
+        }
     }
 }
 
@@ -168,16 +198,6 @@ fn too_wide_exponentiation_uses_interpreter_fallback() {
 }
 
 #[test]
-fn inexact_constant_exponentiation_uses_interpreter_fallback() {
-    check_fallback(
-        "pow_constant_inexact.v",
-        "pow_constant_inexact",
-        "PASS pow constant inexact fallback",
-        "inexact constant pow",
-    );
-}
-
-#[test]
 fn negative_signed_exponent_uses_interpreter_fallback() {
     check_fallback(
         "pow_constant_signed_neg_exponent_fallback.v",
@@ -188,37 +208,11 @@ fn negative_signed_exponent_uses_interpreter_fallback() {
 }
 
 #[test]
-fn signed_divrem_constant_exponentiation_uses_interpreter_fallback() {
+fn signal_divrem_constant_exponentiation_uses_interpreter_fallback() {
     check_fallback(
         "pow_constant_divrem_signed_fallback.v",
         "pow_constant_divrem_signed_fallback",
         "PASS pow constant divrem signed fallback",
-        "inexact constant pow",
-    );
-    check_fallback(
-        "pow_constant_divrem_wide_signed_fallback.v",
-        "pow_constant_divrem_wide_signed_fallback",
-        "PASS pow constant divrem wide signed fallback",
-        "inexact constant pow",
-    );
-}
-
-#[test]
-fn wide_signed_mul_constant_exponentiation_uses_interpreter_fallback() {
-    check_fallback(
-        "pow_constant_wide_signed_mul_fallback.v",
-        "pow_constant_wide_signed_mul_fallback",
-        "PASS pow constant wide signed mul fallback",
-        "inexact constant pow",
-    );
-}
-
-#[test]
-fn wide_signed_add_constant_exponentiation_uses_interpreter_fallback() {
-    check_fallback(
-        "pow_constant_wide_signed_add_fallback.v",
-        "pow_constant_wide_signed_add_fallback",
-        "PASS pow constant wide signed add fallback",
         "inexact constant pow",
     );
 }
