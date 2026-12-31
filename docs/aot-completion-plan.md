@@ -834,3 +834,25 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   **no transcript mismatches**. Remaining hard gaps are widths above 128
   bits and dynamic locals. PR #638 passed the full local suite (380 suite
   results) and all seven CI checks before merge.
+- (this session, continued) **PR #639 merged** (docs update for
+  #635-#638). **PR #640 merged** (dynamic-local growth — a conservative
+  `dynlocal_growth` proof admits one dynamic local with literal call
+  widths, known-bit replicate initialization, and constant indexed
+  accesses; per-bit initialization and explicit growth writes match the
+  interpreter's call-local width folding and X-filled slot growth, while
+  differing widths, dynamic bounds, and unwritten reads retain fallback;
+  `aot_dyn_local_mismatch` promoted in both modes). **PR #641 merged**
+  (proven-known whole-vector wide assignments — chunked wide NBA staging,
+  exact equal-width continuous copies, and uniform known-bit replication
+  including the lowerer's expanded one-bit concat form; mixed, partial,
+  delayed, unknown, and unequal-width operations retain fallback, and
+  `aot_wide_cont_assign_fallback` promoted with identical transcripts in
+  both modes).
+  Final census: **406/464 designs compile in 2-state mode (87.5%)**, with
+  58 fallbacks and 27 distinct reasons. The final 4-state sweep compiles
+  **52 of those 58** bit-identically, leaves **6** unsupported, and finds
+  **no transcript mismatches**. All six remaining hard sweep fallbacks
+  are width-related: delayed wide storage, wide sensitivity history, and
+  four expressions whose lowered intermediates exceed 128 bits. PRs #640
+  and #641 each passed the full local suite (380 suite results) and all
+  seven CI checks before merge.
