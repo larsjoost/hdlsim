@@ -74,6 +74,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_pca_select_fallback",
         "PASS pca select fallback",
     ),
+    (
+        "net_partial_driver_fallback.v",
+        "aot_pca_net_partial_driver_fallback",
+        "PASS pca net partial driver fallback",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -114,12 +119,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "unsupported expr: function 'identity' arg 0 width",
     ),
     (
-        "net_partial_driver_fallback.v",
-        "aot_pca_net_partial_driver_fallback",
-        "PASS pca net partial driver fallback",
-        "procedural continuous assignment target",
-    ),
-    (
         "net_force_fallback.v",
         "aot_pca_net_force_fallback",
         "PASS pca net force fallback",
@@ -128,23 +127,23 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
-    let flag = (!aot).then_some("--no-aot");
-    run_fixture_flag(file, top, flag)
+    run_fixture_flags(file, top, if aot { &[] } else { &["--no-aot"] })
 }
 
 fn run_fixture_4state(file: &str, top: &str) -> Output {
-    run_fixture_flag(file, top, Some("--aot-4state"))
+    run_fixture_flags(file, top, &["--aot-4state"])
 }
 
-fn run_fixture_flag(file: &str, top: &str, flag: Option<&str>) -> Output {
+fn run_fixture_flags(file: &str, top: &str, flags: &[&str]) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_pca")
         .join(file);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
-    command.arg("--no-cache").arg("--no-color").arg("run");
-    if let Some(flag) = flag {
-        command.arg(flag);
-    }
+    command
+        .arg("--no-cache")
+        .arg("--no-color")
+        .arg("run")
+        .args(flags);
     command
         .args(["--top", top, "--max-wall", "30s"])
         .arg(fixture)
@@ -180,6 +179,19 @@ fn markers(output: &Output) -> Vec<String> {
         .collect()
 }
 
+fn transcript(output: &Output) -> Vec<String> {
+    let (stdout, _) = text(output);
+    stdout
+        .lines()
+        .filter(|line| {
+            !line.starts_with("hdlsim:")
+                && !line.starts_with("when:")
+                && !line.starts_with("examine:")
+        })
+        .map(str::to_string)
+        .collect()
+}
+
 #[test]
 fn procedural_continuous_assigns_execute_through_aot() {
     for &(file, top, expected) in AOT_CASES {
@@ -199,7 +211,11 @@ fn procedural_continuous_assigns_execute_through_aot() {
 
 #[test]
 fn bit_select_pca_diagnostic_matches_interpreter_through_aot_4state() {
-    let interpreted = run_fixture("select_fallback.v", "aot_pca_select_fallback", false);
+    let interpreted = run_fixture_flags(
+        "select_fallback.v",
+        "aot_pca_select_fallback",
+        &["--no-aot", "--aot-4state"],
+    );
     let compiled = run_fixture_4state("select_fallback.v", "aot_pca_select_fallback");
     assert_passing(&interpreted, "PASS pca select fallback");
     assert_passing(&compiled, "PASS pca select fallback");
@@ -208,6 +224,22 @@ fn bit_select_pca_diagnostic_matches_interpreter_through_aot_4state() {
     assert!(
         compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
         "bit-select PCA must execute through AOT\n{compiled_err}"
+    );
+}
+
+#[test]
+fn net_partial_driver_overlay_matches_interpreter_through_aot_4state() {
+    let file = "net_partial_driver_fallback.v";
+    let top = "aot_pca_net_partial_driver_fallback";
+    let interpreted = run_fixture_flags(file, top, &["--no-aot", "--aot-4state"]);
+    let compiled = run_fixture_4state(file, top);
+    assert_passing(&interpreted, "PASS pca net partial driver fallback");
+    assert_passing(&compiled, "PASS pca net partial driver fallback");
+    assert_eq!(transcript(&interpreted), transcript(&compiled));
+    let (_, compiled_err) = text(&compiled);
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "net partial-driver overlay must execute through AOT\n{compiled_err}"
     );
 }
 

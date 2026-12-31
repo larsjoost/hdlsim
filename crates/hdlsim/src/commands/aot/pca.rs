@@ -150,7 +150,14 @@ fn simple_target(flat: &Flat, lhs: &Expr) -> Result<SigId, String> {
 
 fn check_exclusive(flat: &Flat, sid: SigId) -> Result<(), String> {
     let partial_continuous = flat.assigns.iter().any(|assign| {
-        drives(&assign.lhs, sid) && !matches!(&assign.lhs, Expr::Sig(s) if *s == sid)
+        drives(&assign.lhs, sid)
+            && !matches!(&assign.lhs, Expr::Sig(s) if *s == sid)
+            && !matches!(
+                &assign.lhs,
+                Expr::Sel { msb, lsb, .. }
+                    if super::expr::const_eval(msb).is_some()
+                        && super::expr::const_eval(lsb).is_some()
+            )
     });
     if partial_continuous {
         return Err("procedural continuous assignment target".into());
