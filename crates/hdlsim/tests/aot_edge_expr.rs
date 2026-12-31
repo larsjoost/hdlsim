@@ -60,6 +60,12 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
     (
+        "complex_negated_fallback.vhd",
+        "aot_edge_complex_negated_fallback",
+        "PASS edge complex negated fallback",
+        "edge expression on complex operand",
+    ),
+    (
         "partial_fallback.vhd",
         "aot_edge_partial_fallback",
         "PASS edge partial fallback",
@@ -94,6 +100,19 @@ fn text(output: &Output) -> (String, String) {
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+fn transcript(output: &Output) -> Vec<String> {
+    let (stdout, _) = text(output);
+    stdout
+        .lines()
+        .filter(|line| {
+            !line.starts_with("hdlsim:")
+                && !line.starts_with("when:")
+                && !line.starts_with("examine:")
+        })
+        .map(str::to_string)
+        .collect()
 }
 
 fn check_aot_case(file: &str, top: &str, expected: &str, assertions: &str) {
@@ -198,6 +217,11 @@ fn check_4state_fixture(file: &str, top: &str, expected: &str) {
             && !compiled_err.contains("falling back to interpreter"),
         "fixture {file} must execute through AOT in 4-state mode\n{compiled_out}{compiled_err}"
     );
+    assert_eq!(
+        transcript(&interpreted),
+        transcript(&compiled),
+        "fixture {file}"
+    );
 }
 
 #[test]
@@ -217,6 +241,11 @@ fn partial_write_edge_expressions_match_interpreter_through_aot_4state() {
             "complex_fallback.vhd",
             "aot_edge_complex_fallback",
             "PASS edge complex fallback",
+        ),
+        (
+            "complex_negated_fallback.vhd",
+            "aot_edge_complex_negated_fallback",
+            "PASS edge complex negated fallback",
         ),
         (
             "wide_fallback.vhd",
