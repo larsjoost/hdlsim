@@ -8,32 +8,28 @@ use super::wait_edges::{compute_max_wait_edges, has_wait_iff_stmt};
 use hdl_ir::elab::Flat;
 use hdl_ir::{Edge, Expr, SigId, Stmt};
 use hdl_syntax::source::SourceDb;
+use std::borrow::Cow;
 use std::fmt::Write as _;
+
+fn apply_rewrite<'a>(flat: Cow<'a, Flat>, resolve: fn(&Flat) -> Option<Flat>) -> Cow<'a, Flat> {
+    match resolve(flat.as_ref()) {
+        Some(rewritten) => Cow::Owned(rewritten),
+        None => flat,
+    }
+}
+
+fn prepare_flat(flat: &Flat) -> Cow<'_, Flat> {
+    let flat = apply_rewrite(Cow::Borrowed(flat), super::normalize::normalize);
+    // Dynamic-width locals fold only when every call preserves the declared
+    // default width; otherwise the original dynamic function stays guarded.
+    let flat = apply_rewrite(flat, super::funcall::dynlocal::resolve_dyn_locals);
+    apply_rewrite(flat, super::memgrow::resolve)
+}
 
 /// Generate a self-contained Rust binary simulating the design.
 pub fn generate(flat: &Flat, top_name: &str, db: &SourceDb) -> Result<String, String> {
-    let normalized;
-    let flat = match super::normalize::normalize(flat) {
-        Some(f) => {
-            normalized = f;
-            &normalized
-        }
-        None => flat,
-    };
-    // Dynamic-width function locals resolve first: when every foldable
-    // width folds against declared defaults and every call site binds
-    // the referenced formals default-or-equal, the folded widths bake
-    // into `slots` on an owned rewrite the check and codegen then see;
-    // otherwise the original `Flat` (dynamic locals intact) proceeds
-    // and the functions fall back as out-of-subset.
-    let dyn_resolved;
-    let flat = match super::funcall::dynlocal::resolve_dyn_locals(flat) {
-        Some(f) => {
-            dyn_resolved = f;
-            &dyn_resolved
-        }
-        None => flat,
-    };
+    let prepared = prepare_flat(flat);
+    let flat = prepared.as_ref();
     check_caps(flat, db)?;
     // The cause recorder and capability memo are valid for one immutable
     // Flat: reset per pass (tests may run several passes on one thread).
