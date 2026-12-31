@@ -1,6 +1,7 @@
 //! Capability checks and runtime emission for procedural continuous assignments.
 
 use super::codegen::Codegen;
+use super::pca_partial::{drives, partial_drive};
 use hdl_ir::elab::Flat;
 use hdl_ir::{Expr, ProcKind, Sens, SigId, SigKind, Stmt};
 use std::cell::Cell;
@@ -87,6 +88,10 @@ pub(super) fn has_any_target(flat: &Flat, sid: SigId) -> bool {
 
 pub(super) fn check_assign(flat: &Flat, lhs: &Expr, rhs: &Expr) -> Result<(), String> {
     let sid = simple_target(flat, lhs)?;
+    if matches!(lhs, Expr::Idx { .. }) {
+        super::check::check_lhs(flat, lhs)?;
+        return super::check::check_expr(flat, rhs);
+    }
     check_exclusive(flat, sid)?;
     if constant_literal(rhs) {
         return Ok(());
@@ -102,6 +107,9 @@ pub(super) fn check_assign(flat: &Flat, lhs: &Expr, rhs: &Expr) -> Result<(), St
 
 pub(super) fn check_deassign(flat: &Flat, lhs: &Expr) -> Result<(), String> {
     let sid = simple_target(flat, lhs)?;
+    if matches!(lhs, Expr::Idx { .. }) {
+        return Ok(());
+    }
     check_exclusive(flat, sid)
 }
 
@@ -110,21 +118,34 @@ fn constant_literal(e: &Expr) -> bool {
 }
 
 fn simple_target(flat: &Flat, lhs: &Expr) -> Result<SigId, String> {
-    let Expr::Sig(sid) = lhs else {
-        return Err("procedural continuous assignment target".into());
+    let sid = match lhs {
+        Expr::Sig(sid) => *sid,
+        Expr::Idx { e, .. } => match e.as_ref() {
+            Expr::Sig(sid) => *sid,
+            _ => return Err("procedural continuous assignment target".into()),
+        },
+        _ => return Err("procedural continuous assignment target".into()),
     };
     let signal = flat
         .signals
-        .get(*sid as usize)
+        .get(sid as usize)
         .ok_or_else(|| "procedural continuous assignment target".to_string())?;
     if signal.mem.is_some()
         || signal.res_fn.is_some()
         || signal.kind == SigKind::Real
-        || super::wide::is_wide(flat, *sid)
+        || super::wide::is_wide(flat, sid)
     {
         return Err("procedural continuous assignment target".into());
     }
-    Ok(*sid)
+    if let Expr::Idx { i, .. } = lhs {
+        let Some(index) = super::expr::const_eval(i) else {
+            return Err("procedural continuous assignment target".into());
+        };
+        if index >= signal.width.max(1) as u128 {
+            return Err("procedural continuous assignment target".into());
+        }
+    }
+    Ok(sid)
 }
 
 fn check_exclusive(flat: &Flat, sid: SigId) -> Result<(), String> {
@@ -139,38 +160,6 @@ fn check_exclusive(flat: &Flat, sid: SigId) -> Result<(), String> {
         return Err("procedural continuous assignment target".into());
     }
     Ok(())
-}
-
-fn drives(lhs: &Expr, sid: SigId) -> bool {
-    let mut driven = Vec::new();
-    lhs.collect_driven(&mut driven);
-    driven.contains(&sid)
-}
-
-fn partial_drive(stmt: &Stmt, sid: SigId) -> bool {
-    match stmt {
-        Stmt::Assign { lhs, .. } | Stmt::AssignDelayed { lhs, .. } => {
-            drives(lhs, sid) && !matches!(lhs, Expr::Sig(s) if *s == sid)
-        }
-        Stmt::Spanned { inner, .. } => partial_drive(inner, sid),
-        Stmt::Block(stmts) => stmts.iter().any(|stmt| partial_drive(stmt, sid)),
-        Stmt::If { then, els, .. } => {
-            partial_drive(then, sid) || els.as_deref().is_some_and(|stmt| partial_drive(stmt, sid))
-        }
-        Stmt::Case { items, default, .. } => {
-            items.iter().any(|(_, body)| partial_drive(body, sid))
-                || default
-                    .as_deref()
-                    .is_some_and(|stmt| partial_drive(stmt, sid))
-        }
-        Stmt::Delay { stmt, .. }
-        | Stmt::Wait { body: stmt, .. }
-        | Stmt::Repeat { body: stmt, .. } => partial_drive(stmt, sid),
-        Stmt::For {
-            init, step, body, ..
-        } => partial_drive(init, sid) || partial_drive(step, sid) || partial_drive(body, sid),
-        _ => false,
-    }
 }
 
 fn exact_expr(flat: &Flat, e: &Expr) -> bool {
@@ -352,7 +341,7 @@ fn collect_entries<'a>(stmt: &'a Stmt, out: &mut Vec<Entry<'a>>) {
     });
 }
 
-fn walk_stmt<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
+pub(super) fn walk_stmt<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
     f(stmt);
     match stmt {
         Stmt::Spanned { inner, .. } => walk_stmt(inner, f),
@@ -418,6 +407,11 @@ impl Codegen<'_> {
     }
 
     pub(super) fn emit_pca_assign(&mut self, lhs: &Expr, rhs: &Expr, pad: &str) {
+        if matches!(lhs, Expr::Idx { .. }) {
+            self.emit_assign(lhs, rhs, false, pad);
+            self.emit_pca_target_error(pad);
+            return;
+        }
         let Expr::Sig(sid) = lhs else {
             return;
         };
@@ -433,7 +427,23 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
     }
 
+    fn emit_pca_target_error(&mut self, pad: &str) {
+        self.uses_sva = true;
+        let loc = self.current_loc.clone();
+        let format = format!(
+            "{loc}[error] error: procedural continuous assignment target must be a simple variable at t={{}}"
+        );
+        writeln!(
+            self.out,
+            "{pad}println!({format:?}, Self::hdl_time(self.time));"
+        )
+        .expect("write to String is infallible");
+    }
+
     pub(super) fn emit_pca_deassign(&mut self, lhs: &Expr, pad: &str) {
+        if matches!(lhs, Expr::Idx { .. }) {
+            return;
+        }
         let Expr::Sig(sid) = lhs else {
             return;
         };

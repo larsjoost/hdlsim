@@ -54,6 +54,7 @@ mod memfile_read_rt;
 mod monitor;
 mod normalize;
 mod pca;
+mod pca_partial;
 mod process;
 mod real;
 mod report;

@@ -69,6 +69,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "aot_pca_call_recursion",
         "PASS pca call recursion",
     ),
+    (
+        "select_fallback.v",
+        "aot_pca_select_fallback",
+        "PASS pca select fallback",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
@@ -77,12 +82,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_pca_unknown_fallback",
         "PASS pca unknown fallback",
         "procedural continuous assignment RHS",
-    ),
-    (
-        "select_fallback.v",
-        "aot_pca_select_fallback",
-        "PASS pca select fallback",
-        "procedural continuous assignment target",
     ),
     (
         "continuous_fallback.v",
@@ -129,13 +128,22 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    let flag = (!aot).then_some("--no-aot");
+    run_fixture_flag(file, top, flag)
+}
+
+fn run_fixture_4state(file: &str, top: &str) -> Output {
+    run_fixture_flag(file, top, Some("--aot-4state"))
+}
+
+fn run_fixture_flag(file: &str, top: &str, flag: Option<&str>) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_pca")
         .join(file);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     command.arg("--no-cache").arg("--no-color").arg("run");
-    if !aot {
-        command.arg("--no-aot");
+    if let Some(flag) = flag {
+        command.arg(flag);
     }
     command
         .args(["--top", top, "--max-wall", "30s"])
@@ -187,6 +195,20 @@ fn procedural_continuous_assigns_execute_through_aot() {
             "fixture {file} must execute through AOT\n{compiled_err}"
         );
     }
+}
+
+#[test]
+fn bit_select_pca_diagnostic_matches_interpreter_through_aot_4state() {
+    let interpreted = run_fixture("select_fallback.v", "aot_pca_select_fallback", false);
+    let compiled = run_fixture_4state("select_fallback.v", "aot_pca_select_fallback");
+    assert_passing(&interpreted, "PASS pca select fallback");
+    assert_passing(&compiled, "PASS pca select fallback");
+    assert_eq!(markers(&interpreted), markers(&compiled));
+    let (_, compiled_err) = text(&compiled);
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "bit-select PCA must execute through AOT\n{compiled_err}"
+    );
 }
 
 #[test]
