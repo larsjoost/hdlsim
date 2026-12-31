@@ -792,3 +792,20 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   and interpreter-compatible out-of-bounds memory growth. Every code PR
   in this range passed the full local suite (380 suite results) and all
   seven CI checks before merge.
+- (this session, continued) **PR #632 merged** (docs update for
+  #622-#631). **PR #633 merged** (identity-only PCA dependency cycles —
+  `aot_pca_feedback_fallback` promoted while non-identity cycles retain
+  their guard). **PR #634 merged** (function write uplevel — all shadows
+  are seeded at call time and written shadows remain frame-local, with no
+  flat write-back; integer, real, nested-call, frame-isolation, and
+  partial-write fixtures pass bit-identical transcripts in both modes.
+  Also fixed zero-argument call separators and immediate selective
+  function-slot writes).
+  Final census: **402/464 designs compile in 2-state mode (86.6%)**, with
+  62 fallbacks and 30 distinct reasons. The final 4-state sweep compiles
+  **52 of those 62** bit-identically, leaves **10** unsupported, and finds
+  **no transcript mismatches**. Remaining hard gaps are widths above 128
+  bits, dynamic locals, truly multi-driven transport, and
+  interpreter-compatible out-of-bounds memory growth. PR #634 passed the
+  full local suite (380 suite results) and all seven CI checks before
+  merge.
