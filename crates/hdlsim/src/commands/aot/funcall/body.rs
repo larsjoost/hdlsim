@@ -572,7 +572,9 @@ fn call_ok(
         let width_ok = if super::check::is_shape_bound(f, index) {
             arg_width > 0 && arg_width <= 128
         } else {
-            arg_width > 0 && arg_width <= formal_width
+            arg_width > 0
+                && formal_width <= 128
+                && (arg_width <= formal_width || crate::commands::run_options().aot_4state)
         };
         if !(width_ok
             && (formal_width <= 64 || super::wide::func_call_arg_ok(context, arg, caller))

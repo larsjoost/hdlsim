@@ -91,7 +91,7 @@ fn call_is_real(ctx: Option<(&Flat, usize)>, f: &FlatFunc, name: &str, args: &[E
 /// Whether an expression inside a function body is real-typed. Mirrors the
 /// process-context `real::expr_is_real`: only arithmetic propagates
 /// realness, comparisons yield a 1-bit integer result.
-pub(super) fn expr_is_real(ctx: Option<(&Flat, usize)>, f: &FlatFunc, e: &Expr) -> bool {
+pub(in super::super) fn expr_is_real(ctx: Option<(&Flat, usize)>, f: &FlatFunc, e: &Expr) -> bool {
     match e {
         Expr::Real(_) => true,
         Expr::Lit(v) => v.real,
