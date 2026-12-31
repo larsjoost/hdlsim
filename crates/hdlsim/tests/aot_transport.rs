@@ -232,14 +232,13 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS delayed mem dynamic fallback",
         "2 assertion(s) evaluated",
     ),
+    (
+        "mem_dynamic_restart_fallback.vhd",
+        "aot_delayed_mem_restart_fallback",
+        "PASS delayed mem restart fallback",
+        "2 assertion(s) evaluated",
+    ),
 ];
-
-const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[(
-    "mem_dynamic_restart_fallback.vhd",
-    "aot_delayed_mem_restart_fallback",
-    "PASS delayed mem restart fallback",
-    "delayed assignment on unsupported storage",
-)];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
     let flag = (!aot).then_some("--no-aot");
@@ -321,32 +320,6 @@ fn delayed_assignments_execute_through_aot() {
 }
 
 #[test]
-fn unsupported_delayed_assignments_use_interpreter_fallback() {
-    for &(file, top, expected, diagnostic) in FALLBACK_CASES {
-        let interpreted = run_fixture(file, top, false);
-        let compiled = run_fixture(file, top, true);
-        let (interpreted_out, interpreted_err) = text(&interpreted);
-        let (compiled_out, compiled_err) = text(&compiled);
-        assert!(
-            interpreted.status.success()
-                && interpreted_out.contains(expected)
-                && !interpreted_out.contains("FAIL")
-                && !interpreted_err.contains("FAIL"),
-            "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
-        );
-        assert!(
-            compiled.status.success()
-                && compiled_out.contains(expected)
-                && !compiled_out.contains("FAIL")
-                && compiled_err.contains(diagnostic)
-                && compiled_err.contains("falling back to interpreter")
-                && !compiled_err.contains("AOT run"),
-            "fixture {file} must use the interpreter\n{compiled_out}{compiled_err}"
-        );
-    }
-}
-
-#[test]
 fn delayed_mem_dynamic_index_matches_interpreter_through_aot_4state() {
     let file = "mem_dynamic_fallback.vhd";
     let top = "aot_delayed_mem_dynamic_fallback";
@@ -370,6 +343,42 @@ fn delayed_mem_dynamic_index_matches_interpreter_through_aot_4state() {
         "delayed mem dynamic must execute through AOT in 4-state mode\n{compiled_err}"
     );
     assert_eq!(transcript(&interpreted), transcript(&compiled));
+}
+
+#[test]
+fn delayed_mem_restart_index_matches_interpreter_in_both_modes() {
+    let file = "mem_dynamic_restart_fallback.vhd";
+    let top = "aot_delayed_mem_restart_fallback";
+    let expected = "PASS delayed mem restart fallback";
+    for four_state in [false, true] {
+        let run = |aot| {
+            if four_state {
+                run_fixture_4state(file, top, aot)
+            } else {
+                run_fixture(file, top, aot)
+            }
+        };
+        let interpreted = run(false);
+        let compiled = run(true);
+        let (interpreted_out, interpreted_err) = text(&interpreted);
+        let (compiled_out, compiled_err) = text(&compiled);
+        assert!(
+            interpreted.status.success() && interpreted_out.contains(expected),
+            "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
+        );
+        assert!(
+            compiled.status.success()
+                && compiled_out.contains(expected)
+                && compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "restart index must execute through AOT\n{compiled_out}{compiled_err}"
+        );
+        assert_eq!(
+            transcript(&interpreted),
+            transcript(&compiled),
+            "four_state={four_state}"
+        );
+    }
 }
 
 #[test]
