@@ -128,6 +128,69 @@ fn check_range_driver(flat: &Flat, sid: SigId, drivers: &[Vec<SigId>]) -> Result
                 &mut nba_known,
             )
         }
+        _ if pids.len() > 1 => check_dominant_range_writes(flat, sid),
+        _ => Err(range_error()),
+    }
+}
+
+fn check_dominant_range_writes(flat: &Flat, sid: SigId) -> Result<(), String> {
+    for proc in &flat.procs {
+        if has_range_use(&proc.body, sid) {
+            let mut dominant = false;
+            check_dominant_stmt(&proc.body, sid, &mut dominant)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_dominant_stmt(stmt: &Stmt, sid: SigId, dominant: &mut bool) -> Result<(), String> {
+    match stmt {
+        Stmt::Spanned { inner, .. } => check_dominant_stmt(inner, sid, dominant),
+        Stmt::Block(stmts) => {
+            for stmt in stmts {
+                check_dominant_stmt(stmt, sid, dominant)?;
+            }
+            Ok(())
+        }
+        Stmt::Assign { lhs, rhs, nba } => check_dominant_assign(lhs, rhs, *nba, sid, dominant),
+        Stmt::AssignDelayed { lhs, .. }
+        | Stmt::ProcContAssign { lhs, .. }
+        | Stmt::Deassign { lhs } => reject_range_write(lhs, sid),
+        Stmt::Delay { .. }
+        | Stmt::Wait { .. }
+        | Stmt::If { .. }
+        | Stmt::Case { .. }
+        | Stmt::For { .. }
+        | Stmt::Repeat { .. } => Err(range_error()),
+        Stmt::SysCall { name, args, .. } => {
+            if is_writemem(name) && range_use(args, sid) && !*dominant {
+                Err(range_error())
+            } else {
+                Ok(())
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
+fn check_dominant_assign(
+    lhs: &Expr,
+    rhs: &Expr,
+    nba: bool,
+    sid: SigId,
+    dominant: &mut bool,
+) -> Result<(), String> {
+    if !drives_expr(lhs, sid) {
+        return Ok(());
+    }
+    if nba {
+        return Err(range_error());
+    }
+    match (lhs, rhs) {
+        (Expr::Sig(base), Expr::Lit(value)) if base == &sid && known_literal(value) => {
+            *dominant = true;
+            Ok(())
+        }
         _ => Err(range_error()),
     }
 }
