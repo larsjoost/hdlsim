@@ -184,7 +184,7 @@ fn hidden_slots_ok(f: &FlatFunc) -> bool {
     })
 }
 
-fn supported_signature_clauses(flat: &Flat, f: &FlatFunc) -> bool {
+fn supported_signature_clauses(_flat: &Flat, f: &FlatFunc) -> bool {
     f.ret_width > 0
         && f.slots.len() > f.arity
         && f.slots.first() == Some(&f.ret_width)
@@ -199,15 +199,6 @@ fn supported_signature_clauses(flat: &Flat, f: &FlatFunc) -> bool {
         })
         && hidden_slots_ok(f)
         && f.dyn_locals.is_empty()
-        // Uplevel references are admitted only when every shadow slot is
-        // read-only in the body (read_only_uplevel returns the full list).
-        // Read-only uplevel is seeded as extra call arguments — no write-back
-        // needed, so `&self` function methods can support it. Write uplevel
-        // requires `&mut self` and stays out of the subset.
-        && {
-            let ro = super::uplevel::read_only_uplevel(flat, f);
-            ro.len() == f.uplevel.len()
-        }
         && f.modes.iter().all(|mode| *mode == ArgMode::In)
         && f.classes
             .iter()
