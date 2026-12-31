@@ -2,7 +2,7 @@
 
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
-use hdl_ir::value::BinOp;
+use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::{Expr, Sens, SigId, Stmt};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -185,7 +185,34 @@ fn collect_edges(edges: &[hdl_ir::Edge], out: &mut BTreeSet<SigId>) {
     }
 }
 
+pub(super) fn false_default_if_condition(cond: &Expr) -> bool {
+    !crate::commands::run_options().aot_4state && negated_complex_edge_operand(cond).is_some()
+}
+
+fn negated_complex_edge_operand(cond: &Expr) -> Option<&Expr> {
+    let Expr::Un {
+        op: UnOp::Not | UnOp::BNot,
+        e: inner,
+    } = cond
+    else {
+        return None;
+    };
+    match inner.as_ref() {
+        Expr::Rising(operand) | Expr::Falling(operand)
+            if !matches!(operand.as_ref(), Expr::Sig(_)) && pure_bitwise_operand(operand) =>
+        {
+            Some(operand)
+        }
+        _ => negated_complex_edge_operand(inner),
+    }
+}
+
 pub(super) fn check_if_condition(flat: &Flat, cond: &Expr) -> Result<(), String> {
+    if !crate::commands::run_options().aot_4state {
+        if let Some(operand) = negated_complex_edge_operand(cond) {
+            return super::check::check_expr(flat, operand);
+        }
+    }
     let (Expr::Rising(e) | Expr::Falling(e)) = cond else {
         return super::check::check_expr(flat, cond);
     };
@@ -414,6 +441,14 @@ impl Codegen<'_> {
             .expect("write to String is infallible");
         writeln!(self.out, "{pad}    }}").expect("write to String is infallible");
         writeln!(self.out, "{pad}}}").expect("write to String is infallible");
+    }
+
+    pub(super) fn gen_if_condition(&self, cond: &Expr) -> String {
+        if false_default_if_condition(cond) {
+            format!("0{}", self.ty)
+        } else {
+            self.gen_expr(cond)
+        }
     }
 
     pub(super) fn gen_edge(&self, e: &Expr, rising: bool) -> String {

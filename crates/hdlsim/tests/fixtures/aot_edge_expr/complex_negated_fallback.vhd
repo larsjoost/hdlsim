@@ -11,6 +11,9 @@ begin
         if not rising_edge(clk and enable) then
             assert false report "FAIL complex operand" severity failure;
         end if;
+        if not not rising_edge(clk and enable) then
+            assert false report "FAIL double negated operand" severity failure;
+        end if;
         if rising_edge(clk or enable) then
             assert false report "FAIL complex or operand" severity failure;
         end if;
