@@ -757,3 +757,38 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   strings and real'image, partial-target/cyclic PCA, uplevel writes and
   dynamic locals, truly multi-driven transport, sensitivity-all waits,
   and deliberate constant-pow/out-of-bounds storage limits.
+- (this session, continued) **PR #622 merged** (docs update for
+  #614-#621). **PR #623 merged** (sensitivity-all wait-until — removed
+  the process-level `Sens::All` guard and promoted `wait_sens_all`).
+  **PR #624 merged** (dynamic image/string equality and `real'image`
+  formatting — exact 4-state X handling, five original tostring fixtures
+  promoted, and X/Z vector coverage added). **PR #625 merged** (exact
+  constant-pow folding through 128 bits — four wide fixtures promoted
+  and the `1u128 << 128` overflow in `sv.rs::x_extend_mask` fixed).
+  **PR #626 merged** (new `blockconst.rs` propagates process-local
+  blocking constants into replicate counts; the final register-read pow
+  fixture promoted). **PR #627 merged** (bit-select PCA now matches the
+  interpreter's immediate write, non-fatal simple-variable diagnostic,
+  lack of registered PCA state, and no-op `deassign`).
+- (this session, continued) **PR #628 merged** (net partial-driver PCA
+  overlays — constant part-select drivers track only their driven slice,
+  and per-assign validity bits ensure the first computed value is never
+  suppressed). **PR #629 merged** (dependent PCA RHS and narrower
+  formals — continuous-driver and call-width fixtures promoted, plus a
+  new acyclic PCA-on-PCA chain fixture). **PR #630 merged** (nested
+  function-call X propagation — 4-state PCA calls now require supported
+  bodies, and exact value/X masks recurse through single-return call
+  chains with formal-width truncation and recursion protection; the new
+  nested fixture intentionally retains its 2-state fallback).
+  **PR #631 merged** (read-only real uplevel reads — enclosing-signal
+  type metadata drives f64 decoding, and exact explicit-input snapshots
+  prevent hidden uplevel self-reads from retriggering continuous assigns;
+  `aot_fallback_loc` promoted in both modes).
+  Final census: **397/461 designs compile in 2-state mode (86.1%)**, with
+  64 fallbacks. The final 4-state sweep compiles **52 of those 64**
+  bit-identically, leaves **12** unsupported, and finds **no transcript
+  mismatches**. Remaining hard gaps are widths above 128 bits, uplevel
+  writes and dynamic locals, cyclic PCA, truly multi-driven transport,
+  and interpreter-compatible out-of-bounds memory growth. Every code PR
+  in this range passed the full local suite (380 suite results) and all
+  seven CI checks before merge.
