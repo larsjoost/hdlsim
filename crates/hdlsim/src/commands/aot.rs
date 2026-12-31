@@ -62,6 +62,7 @@ mod process;
 mod real;
 mod report;
 mod rng;
+mod rotate_wide;
 mod runloop;
 mod select;
 mod stmt;

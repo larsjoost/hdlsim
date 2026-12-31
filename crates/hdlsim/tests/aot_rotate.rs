@@ -4,13 +4,21 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    run_fixture_flag(file, top, (!aot).then_some("--no-aot"))
+}
+
+fn run_fixture_4state(file: &str, top: &str) -> Output {
+    run_fixture_flag(file, top, Some("--aot-4state"))
+}
+
+fn run_fixture_flag(file: &str, top: &str, flag: Option<&str>) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_rotate")
         .join(file);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
     command.arg("--no-cache").arg("run");
-    if !aot {
-        command.arg("--no-aot");
+    if let Some(flag) = flag {
+        command.arg(flag);
     }
     command
         .args(["--top", top, "--max-wall", "30s"])
@@ -24,6 +32,21 @@ fn text(output: &Output) -> (String, String) {
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+fn transcript(output: &Output) -> String {
+    let (stdout, stderr) = text(output);
+    format!("{stdout}{stderr}")
+        .lines()
+        .filter(|line| {
+            !line.starts_with("hdlsim:")
+                && !line.starts_with("when:")
+                && !line.starts_with("examine:")
+                && !line.starts_with("INFO")
+                && !line.starts_with("WARN")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
@@ -105,22 +128,30 @@ fn signed_wide_rotate_matches_interpreter() {
 }
 
 #[test]
-fn too_wide_rotate_uses_interpreter_fallback() {
+fn too_wide_rotate_matches_interpreter_through_aot() {
     let interpreted = run_fixture("too_wide_rotate.vhd", "too_wide_rotate_vhd", false);
-    let compiled = run_fixture("too_wide_rotate.vhd", "too_wide_rotate_vhd", true);
     let (interpreted_out, interpreted_err) = text(&interpreted);
-    let (compiled_out, compiled_err) = text(&compiled);
     let expected = "PASS too wide rotate fallback";
     assert!(
         interpreted.status.success() && interpreted_out.contains(expected),
         "interpreter fixture failed\n{interpreted_out}{interpreted_err}"
     );
-    assert!(
-        compiled.status.success()
-            && compiled_out.contains(expected)
-            && compiled_err.contains("expression width 130 (>128)")
-            && compiled_err.contains("falling back to interpreter")
-            && !compiled_err.contains("AOT run"),
-        "130-bit rotate must use the interpreter\n{compiled_out}{compiled_err}"
-    );
+    for compiled in [
+        run_fixture("too_wide_rotate.vhd", "too_wide_rotate_vhd", true),
+        run_fixture_4state("too_wide_rotate.vhd", "too_wide_rotate_vhd"),
+    ] {
+        let (compiled_out, compiled_err) = text(&compiled);
+        assert!(
+            compiled.status.success()
+                && compiled_out.contains(expected)
+                && !compiled_out.contains("FAIL"),
+            "AOT fixture failed\n{compiled_out}{compiled_err}"
+        );
+        assert!(
+            compiled_err.contains("AOT run")
+                && !compiled_err.contains("falling back to interpreter"),
+            "proven-known 130-bit rotate must execute through AOT\n{compiled_err}"
+        );
+        assert_eq!(transcript(&interpreted), transcript(&compiled));
+    }
 }
