@@ -809,3 +809,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   interpreter-compatible out-of-bounds memory growth. PR #634 passed the
   full local suite (380 suite results) and all seven CI checks before
   merge.
+- (this session, continued) **PR #635 merged** (docs update for
+  #632-#634). **PR #636 merged** (constant delayed memory growth — a
+  conservative `memgrow` rewrite reserves one additional packed word for
+  known constant out-of-range writes when all observations are element-only;
+  `aot_delayed_mem_oob_fallback` promoted in both modes with original-word
+  checks before and after growth).
+  Final census: **403/464 designs compile in 2-state mode (86.9%)**, with
+  61 fallbacks and 30 distinct reasons. The final 4-state sweep compiles
+  **52 of those 61** bit-identically, leaves **9** unsupported, and finds
+  **no transcript mismatches**. Remaining hard gaps are widths above 128
+  bits, dynamic locals, and truly multi-driven transport. PR #636 passed
+  the full local suite (380 suite results) and all seven CI checks before
+  merge.
