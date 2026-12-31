@@ -11,6 +11,12 @@ begin
         if rising_edge(clk and enable) then
             assert false report "FAIL complex operand" severity failure;
         end if;
+        if rising_edge(clk or enable) then
+            assert false report "FAIL complex or operand" severity failure;
+        end if;
+        if falling_edge(clk xor enable) then
+            assert false report "FAIL complex xor operand" severity failure;
+        end if;
     end process;
     process
     begin
