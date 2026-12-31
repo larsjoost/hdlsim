@@ -85,6 +85,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "PASS pca continuous fallback",
     ),
     (
+        "feedback_fallback.v",
+        "aot_pca_feedback_fallback",
+        "PASS pca feedback fallback",
+    ),
+    (
         "call_width_fallback.v",
         "aot_pca_call_width_fallback",
         "PASS pca call width fallback",
@@ -98,12 +103,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "aot_pca_unknown_fallback",
         "PASS pca unknown fallback",
         "procedural continuous assignment RHS",
-    ),
-    (
-        "feedback_fallback.v",
-        "aot_pca_feedback_fallback",
-        "PASS pca feedback fallback",
-        "procedural continuous assignment dependency",
     ),
     (
         "expr_unknown_fallback.v",
@@ -249,6 +248,11 @@ fn dependent_rhs_forms_match_interpreter_through_aot_4state() {
             "continuous_fallback.v",
             "aot_pca_continuous_fallback",
             "PASS pca continuous fallback",
+        ),
+        (
+            "feedback_fallback.v",
+            "aot_pca_feedback_fallback",
+            "PASS pca feedback fallback",
         ),
         (
             "call_width_fallback.v",
