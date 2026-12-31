@@ -190,7 +190,8 @@ fn exact_expr(flat: &Flat, e: &Expr) -> bool {
             }
             let arg_real = |arg: &Expr| super::real::expr_is_real(flat, arg);
             let found = if four_state {
-                super::funcall::lookup::resolve_call(flat, name, args, &arg_real).is_some()
+                super::funcall::lookup::resolve_call(flat, name, args, &arg_real)
+                    .is_some_and(|idx| super::funcall::supported_function(flat, idx))
             } else {
                 super::funcall::find_function(flat, name, args, &arg_real).is_some()
             };

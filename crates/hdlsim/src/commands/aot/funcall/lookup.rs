@@ -286,7 +286,7 @@ pub(in super::super) fn resolve_call(
 
 /// Frame-aware variant of [`resolve_call`] (a self-call resolves to the
 /// caller; no support walk runs).
-pub(super) fn resolve_callee(
+pub(in super::super) fn resolve_callee(
     flat: &Flat,
     name: &str,
     args: &[Expr],
