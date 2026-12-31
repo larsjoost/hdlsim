@@ -17,6 +17,7 @@
 
 mod assign;
 mod attrs;
+mod blockconst;
 mod cache;
 mod casefold;
 mod check;
