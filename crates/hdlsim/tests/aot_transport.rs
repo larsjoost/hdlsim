@@ -226,12 +226,18 @@ const AOT_CASES: &[(&str, &str, &str, &str)] = &[
         "PASS delayed wide slice",
         "4 assertion(s) evaluated",
     ),
+    (
+        "mem_dynamic_fallback.vhd",
+        "aot_delayed_mem_dynamic_fallback",
+        "PASS delayed mem dynamic fallback",
+        "2 assertion(s) evaluated",
+    ),
 ];
 
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[(
-    "mem_dynamic_fallback.vhd",
-    "aot_delayed_mem_dynamic_fallback",
-    "PASS delayed mem dynamic fallback",
+    "mem_dynamic_restart_fallback.vhd",
+    "aot_delayed_mem_restart_fallback",
+    "PASS delayed mem restart fallback",
     "delayed assignment on unsupported storage",
 )];
 
@@ -363,6 +369,7 @@ fn delayed_mem_dynamic_index_matches_interpreter_through_aot_4state() {
         compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
         "delayed mem dynamic must execute through AOT in 4-state mode\n{compiled_err}"
     );
+    assert_eq!(transcript(&interpreted), transcript(&compiled));
 }
 
 #[test]

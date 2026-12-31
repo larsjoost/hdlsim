@@ -4,7 +4,7 @@ use hdl_ir::elab::Flat;
 use hdl_ir::{Expr, SigId, Stmt, Value};
 use std::collections::HashMap;
 
-type Constants = HashMap<SigId, Expr>;
+pub(super) type Constants = HashMap<SigId, Expr>;
 
 pub(super) fn normalize_flat(flat: &mut Flat) -> bool {
     let source = flat.clone();
@@ -118,7 +118,7 @@ fn fold_count(flat: &Flat, count: &Expr, constants: &Constants) -> Option<Expr> 
     literal_for(flat, &substituted)
 }
 
-fn substitute(e: &mut Expr, constants: &Constants) -> bool {
+pub(super) fn substitute(e: &mut Expr, constants: &Constants) -> bool {
     match e {
         Expr::Sig(sid) => {
             if let Some(value) = constants.get(sid) {
@@ -166,7 +166,7 @@ fn substitute(e: &mut Expr, constants: &Constants) -> bool {
     }
 }
 
-fn literal_for(flat: &Flat, e: &Expr) -> Option<Expr> {
+pub(super) fn literal_for(flat: &Flat, e: &Expr) -> Option<Expr> {
     if super::const_abs::contains_nonfolder(e) {
         return None;
     }
