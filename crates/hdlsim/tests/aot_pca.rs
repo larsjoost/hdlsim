@@ -424,6 +424,12 @@ const BITWISE_WRAPPER_LABELS: &[&str] = &[
     "callee_mod",
     "top_div",
     "top_mod",
+    "shl",
+    "shr",
+    "callee_shl",
+    "callee_shr",
+    "top_shl",
+    "top_shr",
 ];
 
 #[test]

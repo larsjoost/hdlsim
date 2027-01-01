@@ -35,6 +35,12 @@ module aot_pca_bitwise_wrapper;
     function [1:0] modulo(input [1:0] value);
         modulo = value % 2'b11;
     endfunction
+    function [1:0] shift_left(input [1:0] value);
+        shift_left = value << 2'b01;
+    endfunction
+    function [1:0] shift_right(input [1:0] value);
+        shift_right = value >> 2'b01;
+    endfunction
     function [1:0] random1;
         begin
             random1 = $random;
@@ -78,6 +84,16 @@ module aot_pca_bitwise_wrapper;
     function [1:0] random_mod;
         begin
             random_mod = random1() % 2'b11;
+        end
+    endfunction
+    function [1:0] random_shl;
+        begin
+            random_shl = random1() << 2'b01;
+        end
+    endfunction
+    function [1:0] random_shr;
+        begin
+            random_shr = random1() >> 2'b01;
         end
     endfunction
     initial begin
@@ -290,6 +306,48 @@ module aot_pca_bitwise_wrapper;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("top_mod_following=%b", following);
+        #1 deassign following;
+        #1 assign y = shift_left(random1());
+        $display("shl_active=%b", y);
+        #1 $display("shl=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("shl_following=%b", following);
+        #1 deassign following;
+        #1 assign y = shift_right(random1());
+        $display("shr_active=%b", y);
+        #1 $display("shr=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("shr_following=%b", following);
+        #1 deassign following;
+        #1 assign y = random_shl();
+        $display("callee_shl_active=%b", y);
+        #1 $display("callee_shl=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_shl_following=%b", following);
+        #1 deassign following;
+        #1 assign y = random_shr();
+        $display("callee_shr_active=%b", y);
+        #1 $display("callee_shr=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_shr_following=%b", following);
+        #1 deassign following;
+        #1 assign y = $random << 32'h00000001;
+        $display("top_shl_active=%b", y);
+        #1 $display("top_shl=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("top_shl_following=%b", following);
+        #1 deassign following;
+        #1 assign y = $random >> 32'h00000001;
+        $display("top_shr_active=%b", y);
+        #1 $display("top_shr=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("top_shr_following=%b", following);
         #1 deassign following;
         $display("PASS pca bitwise wrapper");
         $finish;

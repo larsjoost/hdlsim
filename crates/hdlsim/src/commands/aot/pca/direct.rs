@@ -112,6 +112,8 @@ fn known_binary_expr(
             | BinOp::Mul
             | BinOp::Div
             | BinOp::Mod
+            | BinOp::Shl
+            | BinOp::Shr
     ) || volatile_width(flat, caller, l) != volatile_width(flat, caller, r)
     {
         return false;
@@ -128,7 +130,8 @@ fn known_binary_expr(
 }
 
 fn known_binary_literal(op: BinOp, value: &hdl_ir::Value, right: bool) -> bool {
-    if !value.is_known() || value.real || (matches!(op, BinOp::Div | BinOp::Mod) && !right) {
+    let right_only = matches!(op, BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr);
+    if !value.is_known() || value.real || (right_only && !right) {
         return false;
     }
     !matches!(op, BinOp::Div | BinOp::Mod) || value.bits().contains(&hdl_ir::value::V1)
@@ -141,7 +144,7 @@ fn known_binary_actual_width(
     args: &[Expr],
     op: BinOp,
 ) -> bool {
-    !matches!(op, BinOp::Div | BinOp::Mod)
+    !matches!(op, BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr)
         || volatile_width(flat, caller, &args[0]) == flat.functions[index].slots[1]
 }
 
@@ -312,6 +315,8 @@ fn known_binary_return(
             | BinOp::Mul
             | BinOp::Div
             | BinOp::Mod
+            | BinOp::Shl
+            | BinOp::Shr
     ) {
         return false;
     }
