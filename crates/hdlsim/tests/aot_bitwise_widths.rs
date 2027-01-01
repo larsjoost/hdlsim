@@ -21,6 +21,7 @@ const FALLBACK_CASES: &[(&str, &str)] = &[
     ("bitwise_and_mixed.v", "bitwise_and_mixed"),
     ("bitwise_and_lit_mixed.v", "bitwise_and_lit_mixed"),
     ("bitwise_and_mixed_right.v", "bitwise_and_mixed_right"),
+    ("bitwise_inverted_mixed.vhd", "bitwise_inverted_mixed"),
     ("bitwise_and_narrow_lit.v", "bitwise_and_narrow_lit"),
     ("bitwise_xor_mixed.v", "bitwise_xor_mixed"),
     ("bitwise_signals_mixed.v", "bitwise_signals_mixed"),
