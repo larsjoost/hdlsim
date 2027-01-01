@@ -27,6 +27,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "PASS pca call argument fallback",
     ),
     (
+        "bitwise_wrapper.v",
+        "aot_pca_bitwise_wrapper",
+        "PASS pca bitwise wrapper",
+    ),
+    (
         "multi_fallback.v",
         "aot_pca_multi_fallback",
         "PASS pca multi fallback",
@@ -384,6 +389,46 @@ fn wrapped_volatile_pca_calls_match_interpreter_in_both_modes() {
         assert!(
             stderr.contains("AOT run") && !stderr.contains("falling back"),
             "wrapped volatile PCA must execute through AOT\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
+    let file = "bitwise_wrapper.v";
+    let top = "aot_pca_bitwise_wrapper";
+    for four_state in [false, true] {
+        let (interpreted, compiled) = if four_state {
+            (
+                run_fixture_flags(file, top, &["--no-aot", "--aot-4state"]),
+                run_fixture_4state(file, top),
+            )
+        } else {
+            (run_fixture(file, top, false), run_fixture(file, top, true))
+        };
+        assert_passing(&interpreted, "PASS pca bitwise wrapper");
+        assert_passing(&compiled, "PASS pca bitwise wrapper");
+        assert_eq!(transcript(&interpreted), transcript(&compiled));
+        let (stdout, stderr) = text(&compiled);
+        for label in [
+            "and",
+            "or",
+            "nand",
+            "nor",
+            "xnor",
+            "callee_or",
+            "callee_nand",
+        ] {
+            assert!(
+                stdout.contains(&format!("{label}_active="))
+                    && stdout.contains(&format!("{label}="))
+                    && stdout.contains(&format!("{label}_following=")),
+                "missing {label} transcript\n{stdout}{stderr}"
+            );
+        }
+        assert!(
+            stderr.contains("AOT run") && !stderr.contains("falling back"),
+            "bitwise volatile wrappers must execute through AOT\n{stderr}"
         );
     }
 }

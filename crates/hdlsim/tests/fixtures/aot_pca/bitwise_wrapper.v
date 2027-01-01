@@ -1,0 +1,88 @@
+`timescale 1ns/1ps
+module aot_pca_bitwise_wrapper;
+    reg [1:0] y = 2'd0;
+    reg [1:0] following = 2'd0;
+    function [1:0] land(input [1:0] value);
+        land = value & 2'b01;
+    endfunction
+    function [1:0] lor(input [1:0] value);
+        lor = value | 2'b10;
+    endfunction
+    function [1:0] lnand(input [1:0] value);
+        lnand = ~(value & 2'b01);
+    endfunction
+    function [1:0] lnor(input [1:0] value);
+        lnor = ~(value | 2'b10);
+    endfunction
+    function [1:0] lxnor(input [1:0] value);
+        lxnor = value ~^ 2'b01;
+    endfunction
+    function [1:0] random1;
+        begin
+            random1 = $random;
+        end
+    endfunction
+    function [1:0] random_or;
+        begin
+            random_or = random1() | 2'b10;
+        end
+    endfunction
+    function [1:0] random_nand;
+        begin
+            random_nand = ~(random1() & 2'b01);
+        end
+    endfunction
+    initial begin
+        #1 assign y = land($random);
+        $display("and_active=%b", y);
+        #1 $display("and=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("and_following=%b", following);
+        #1 deassign following;
+        #1 assign y = lor($random);
+        $display("or_active=%b", y);
+        #1 $display("or=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("or_following=%b", following);
+        #1 deassign following;
+        #1 assign y = lnand($random);
+        $display("nand_active=%b", y);
+        #1 $display("nand=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("nand_following=%b", following);
+        #1 deassign following;
+        #1 assign y = lnor($random);
+        $display("nor_active=%b", y);
+        #1 $display("nor=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("nor_following=%b", following);
+        #1 deassign following;
+        #1 assign y = lxnor($random);
+        $display("xnor_active=%b", y);
+        #1 $display("xnor=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("xnor_following=%b", following);
+        #1 deassign following;
+        #1 assign y = random_or();
+        $display("callee_or_active=%b", y);
+        #1 $display("callee_or=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_or_following=%b", following);
+        #1 deassign following;
+        #1 assign y = random_nand();
+        $display("callee_nand_active=%b", y);
+        #1 $display("callee_nand=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_nand_following=%b", following);
+        #1 deassign following;
+        $display("PASS pca bitwise wrapper");
+        $finish;
+    end
+endmodule
