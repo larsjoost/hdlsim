@@ -1081,3 +1081,17 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   unsupported, and finds **no transcript mismatches**. Code PRs #681
   and #682 each passed the full local suite (380 suite results) and all
   seven CI checks before merge.
+- (this session, continued) **PR #684 merged** (inverted volatile PCA
+  wrappers — the proven single-return recognizer now looks through
+  bitwise-NOT nodes for both call arguments and zero-argument callee
+  chains). The expanded `aot_pca_call_arg_fallback` fixture checks
+  same-active-block values and following-RNG positions in both modes,
+  preserving exactly one draw per evaluation; arithmetic negation,
+  binary operations, invalid ranges, multiple draws, extra statements,
+  and top-level inversion retain fallback. The census remains
+  **433/473 designs compiled in 2-state mode (91.5%)**, with 40
+  fallbacks and 20 distinct reasons because this expands an
+  already-promoted fixture. The rebuilt-`main` 4-state sweep compiles
+  **all 40 of those 40** bit-identically, leaves **0** unsupported, and
+  finds **no transcript mismatches**. PR #684 passed the full local
+  suite (380 suite results) and all seven CI checks before merge.
