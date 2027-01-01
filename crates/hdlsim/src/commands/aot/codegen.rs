@@ -31,7 +31,12 @@ fn prepare_flat(flat: &Flat) -> Cow<'_, Flat> {
 }
 
 /// Generate a self-contained Rust binary simulating the design.
-pub fn generate(flat: &Flat, top_name: &str, db: &SourceDb) -> Result<String, String> {
+pub fn generate(
+    flat: &Flat,
+    top_name: &str,
+    db: &SourceDb,
+    seed: Option<u64>,
+) -> Result<String, String> {
     let prepared = prepare_flat(flat);
     let flat = prepared.as_ref();
     check_caps(flat, db)?;
@@ -64,6 +69,7 @@ pub fn generate(flat: &Flat, top_name: &str, db: &SourceDb) -> Result<String, St
         wait_iff,
         db,
     );
+    cg.rng_seed = super::rng::initial_seed(seed);
     cg.gen(top_name);
     cg.monitors.finish()?;
     Ok(cg.out)
@@ -107,6 +113,8 @@ pub struct Codegen<'a> {
     /// prefixes in generated message output (matches the interpreter's
     /// transcript format).
     pub db: &'a hdl_syntax::source::SourceDb,
+    /// Initial state for the generated simulator's shared RNG.
+    pub rng_seed: u64,
     /// Resolved `file:line: ` prefix for the statement currently being
     /// emitted (empty when the statement has no span). Set by
     /// `emit_stmt` on `Stmt::Spanned`, prepended to message output.
@@ -476,7 +484,7 @@ impl Codegen<'_> {
         writeln!(
             self.out,
             "            rng_state: Cell::new({}),",
-            super::rng::DEFAULT_RNG_SEED
+            self.rng_seed
         )
         .expect("write to String is infallible");
         writeln!(self.out, "            fn_depth: Cell::new(0),")

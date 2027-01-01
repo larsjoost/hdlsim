@@ -24,19 +24,36 @@ const PASS_CASES: &[(&str, &str, &str)] = &[
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    run_fixture_flags(file, top, if aot { &[] } else { &["--no-aot"] })
+}
+
+fn run_fixture_flags(file: &str, top: &str, flags: &[&str]) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_random")
         .join(file);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
-    command.arg("--no-cache").arg("--no-color").arg("run");
-    if !aot {
-        command.arg("--no-aot");
-    }
+    command
+        .arg("--no-cache")
+        .arg("--no-color")
+        .arg("run")
+        .args(flags);
     command
         .args(["--top", top, "--max-wall", "30s"])
         .arg(fixture)
         .output()
         .expect("hdlsim runs")
+}
+
+fn run_seeded_fixture(file: &str, top: &str, seed: u64, four_state: bool, aot: bool) -> Output {
+    let seed = seed.to_string();
+    let mut flags = vec!["--seed", seed.as_str()];
+    if !aot {
+        flags.push("--no-aot");
+    }
+    if four_state {
+        flags.push("--aot-4state");
+    }
+    run_fixture_flags(file, top, &flags)
 }
 
 fn text(output: &Output) -> (String, String) {
@@ -78,5 +95,32 @@ fn random_matches_interpreter_through_aot() {
             compiled_err.contains("AOT run") && !compiled_err.contains("falling back"),
             "{file}: must execute through AOT\n{compiled_err}"
         );
+    }
+}
+
+#[test]
+fn explicit_seed_matches_interpreter_in_both_modes() {
+    for four_state in [false, true] {
+        for seed in [0, 1, 2, 3, 42] {
+            let interpreted =
+                run_seeded_fixture("basic.v", "aot_random_basic", seed, four_state, false);
+            let compiled =
+                run_seeded_fixture("basic.v", "aot_random_basic", seed, four_state, true);
+            let (interpreted_out, interpreted_err) = text(&interpreted);
+            let (compiled_out, compiled_err) = text(&compiled);
+            assert!(
+                interpreted.status.success() && compiled.status.success(),
+                "seed={seed} four_state={four_state}\n{interpreted_out}{interpreted_err}{compiled_out}{compiled_err}"
+            );
+            assert_eq!(
+                transcript(&interpreted),
+                transcript(&compiled),
+                "seed={seed} four_state={four_state}"
+            );
+            assert!(
+                compiled_err.contains("AOT run") && !compiled_err.contains("falling back"),
+                "seed={seed} four_state={four_state}\n{compiled_err}"
+            );
+        }
     }
 }

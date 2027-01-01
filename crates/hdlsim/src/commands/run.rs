@@ -245,10 +245,10 @@ fn list_early_exit(sim: &Simulator, a: &RunArgs) -> Option<i32> {
 fn try_run_aot(
     flat: &Flat,
     a: &RunArgs,
-    max_time_fs: u64,
+    max_fs: u64,
     db: &hdl_syntax::source::SourceDb,
 ) -> anyhow::Result<Option<i32>> {
-    super::aot::run_aot(flat, a.top.as_deref().unwrap_or_default(), max_time_fs, db)
+    super::aot::run_aot(flat, a.top.as_deref().unwrap_or(""), max_fs, a.seed, db)
 }
 
 /// `--max-time` / `--max-wall` parsed to femtoseconds / seconds.

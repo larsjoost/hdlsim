@@ -16,6 +16,14 @@ use super::codegen::Codegen;
 /// Default RNG seed, matching hdl-sim `rand::DEFAULT_SEED`.
 pub(super) const DEFAULT_RNG_SEED: u64 = 0x243F6A8885A308D3;
 
+/// Resolve the CLI seed, preserving the kernel's zero-means-default rule.
+pub(super) fn initial_seed(seed: Option<u64>) -> u64 {
+    match seed {
+        Some(0) | None => DEFAULT_RNG_SEED,
+        Some(seed) => seed,
+    }
+}
+
 impl Codegen<'_> {
     pub(super) fn emit_rng_helper(&mut self) {
         if !self.uses_rng.get() {
