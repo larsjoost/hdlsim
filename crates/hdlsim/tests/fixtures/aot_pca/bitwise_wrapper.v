@@ -20,6 +20,9 @@ module aot_pca_bitwise_wrapper;
     function [1:0] negate(input [1:0] value);
         negate = -value;
     endfunction
+    function [1:0] positive(input [1:0] value);
+        positive = +value;
+    endfunction
     function [1:0] add(input [1:0] value);
         add = value + 2'b01;
     endfunction
@@ -41,6 +44,11 @@ module aot_pca_bitwise_wrapper;
     function [1:0] random_neg;
         begin
             random_neg = -random1();
+        end
+    endfunction
+    function [1:0] random_pos;
+        begin
+            random_pos = +random1();
         end
     endfunction
     function [1:0] random_sub;
@@ -174,6 +182,27 @@ module aot_pca_bitwise_wrapper;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("top_sub_following=%b", following);
+        #1 deassign following;
+        #1 assign y = positive($random);
+        $display("pos_active=%b", y);
+        #1 $display("pos=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("pos_following=%b", following);
+        #1 deassign following;
+        #1 assign y = random_pos();
+        $display("callee_pos_active=%b", y);
+        #1 $display("callee_pos=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_pos_following=%b", following);
+        #1 deassign following;
+        #1 assign y = +$random;
+        $display("top_pos_active=%b", y);
+        #1 $display("top_pos=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("top_pos_following=%b", following);
         #1 deassign following;
         $display("PASS pca bitwise wrapper");
         $finish;
