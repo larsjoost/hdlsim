@@ -1030,3 +1030,18 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   and `aot_pca_direct_random_invalid_range`), and finds **no transcript
   mismatches**. Code PRs #674 and #675 each passed the full local suite
   (380 suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #676 merged** (documentation through
+  #675). **PR #677 merged** (proven signal-constant mixed-width folding —
+  one empty-sensitivity initial process with no continuous assigns,
+  straight-line whole-signal blocking writes, and call-free statements
+  permits substitution only for non-input/inout, non-resolved, non-memory
+  wire/reg/output signals; the exact `Value::binop` result must still be
+  fully known). `bitwise_and_narrow_lit` was promoted, while multi-process,
+  continuous-assign, control-flow, NBA, delay, force/release, partial-write,
+  and X-result probes retain fallback. Final rebuilt census on `main`
+  through #677: **430/472 designs compile in 2-state mode (91.1%)**, with
+  42 fallbacks and 20 distinct reasons. The 4-state sweep compiles **40 of
+  those 42** bit-identically, leaves **2** unsupported
+  (`aot_pca_call_arg_fallback` and `aot_pca_direct_random_invalid_range`),
+  and finds **no transcript mismatches**. PR #677 passed the full local
+  suite (380 suite results) and all seven CI checks before merge.
