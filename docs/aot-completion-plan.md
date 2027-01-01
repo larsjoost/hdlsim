@@ -1045,3 +1045,17 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   (`aot_pca_call_arg_fallback` and `aot_pca_direct_random_invalid_range`),
   and finds **no transcript mismatches**. PR #677 passed the full local
   suite (380 suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #678 merged** (documentation through
+  #677). **PR #679 merged** (exact guarded shift constants — default-mode
+  shapes rejected by the signed-amount guard fold only when the existing
+  constant evaluator proves the complete result; dynamic, X, and over-64
+  forms retain fallback). Folded results preserve `Expr::Signed` for parent
+  extension semantics, covered by a nested regression. The huge and
+  negative constant fixtures were promoted, and a seeded dynamic signed-
+  amount control retains the default guard. Final rebuilt census on `main`
+  through #679: **432/473 designs compile in 2-state mode (91.3%)**, with
+  41 fallbacks and 20 distinct reasons. The 4-state sweep compiles **39 of
+  those 41** bit-identically, leaves **2** unsupported
+  (`aot_pca_call_arg_fallback` and `aot_pca_direct_random_invalid_range`),
+  and finds **no transcript mismatches**. PR #679 passed the full local
+  suite (380 suite results) and all seven CI checks before merge.
