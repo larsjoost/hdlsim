@@ -155,6 +155,10 @@ impl Codegen<'_> {
     }
 
     fn emit_run_assigns(&mut self, pad: &str) {
+        if self.pca.has_direct_volatile() {
+            self.emit_direct_volatile_assigns(pad);
+            return;
+        }
         writeln!(self.out, "{pad}for _ in 0..100 {{").expect("write to String is infallible");
         writeln!(self.out, "{pad}    if !self.eval_assigns() {{ break; }}")
             .expect("write to String is infallible");

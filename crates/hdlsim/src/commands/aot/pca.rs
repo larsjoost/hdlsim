@@ -1,6 +1,7 @@
 //! Capability checks and runtime emission for procedural continuous assignments.
 
 mod dependency;
+pub(super) mod direct;
 mod purity;
 
 use super::codegen::Codegen;
@@ -22,6 +23,7 @@ pub(super) struct Pca<'a> {
     entries: Vec<Entry<'a>>,
     targets: BTreeSet<SigId>,
     cursor: Cell<usize>,
+    direct_volatile: bool,
 }
 
 impl<'a> Pca<'a> {
@@ -38,15 +40,21 @@ impl<'a> Pca<'a> {
             }
         }
         let targets = entries.iter().map(|entry| entry.sid).collect();
+        let direct_volatile = direct::admit(flat, &entries);
         Self {
             entries,
             targets,
             cursor: Cell::new(0),
+            direct_volatile,
         }
     }
 
     pub(super) fn has_dynamic(&self) -> bool {
         self.entries.iter().any(|entry| entry.active.is_some())
+    }
+
+    pub(super) fn has_direct_volatile(&self) -> bool {
+        self.direct_volatile
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -99,11 +107,18 @@ pub(super) fn check_assign(flat: &Flat, lhs: &Expr, rhs: &Expr) -> Result<(), St
     if constant_literal(rhs) {
         return Ok(());
     }
-    if !exact_expr(flat, rhs) {
-        return Err("procedural continuous assignment RHS".into());
-    }
-    if !crate::commands::run_options().aot_4state {
+    if direct::admit_flat(flat) {
+        if !direct::exact_rhs(rhs) {
+            return Err("procedural continuous assignment RHS".into());
+        }
         super::check::check_expr(flat, rhs)?;
+    } else {
+        if !exact_expr(flat, rhs) {
+            return Err("procedural continuous assignment RHS".into());
+        }
+        if !crate::commands::run_options().aot_4state {
+            super::check::check_expr(flat, rhs)?;
+        }
     }
     dependency::check_independent(flat, sid, rhs)
 }
@@ -382,6 +397,10 @@ impl Codegen<'_> {
     }
 
     fn emit_pca_eval_entry(&mut self, entry: Entry<'_>) {
+        if self.pca.has_direct_volatile() {
+            self.emit_direct_volatile_eval_entry(entry);
+            return;
+        }
         let Some(index) = entry.active else {
             return;
         };

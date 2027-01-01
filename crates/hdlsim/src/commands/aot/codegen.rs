@@ -72,6 +72,7 @@ pub fn generate(
     );
     cg.rng_seed = super::rng::initial_seed(seed);
     cg.max_time_fs = max_time_fs;
+    cg.uses_sva |= cg.pca.has_direct_volatile();
     cg.gen(top_name);
     cg.monitors.finish()?;
     Ok(cg.out)

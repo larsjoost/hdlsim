@@ -93,6 +93,13 @@ pub fn internal_error_exit() -> bool {
     INTERNAL_ERROR_EXIT.load(Ordering::Relaxed)
 }
 
+pub fn internal_error_report_hint() -> String {
+    format!(
+        "note: hdlsim {} — to report this, attach a reproducer and open an issue:\n        hdlsim bundle --out hdlsim-repro.tar --top <top> [files...]\n      https://github.com/larsjoost/hdlsim/issues/new\n        or rerun with `--report \"what went wrong\"` to file the issue automatically\n        (--report uploads the bundle with your sources publicly — see README)",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 /// Extension seam: implement for a new subcommand, add one entry to [`COMMANDS`].
 pub trait Command {
     fn name(&self) -> &'static str;

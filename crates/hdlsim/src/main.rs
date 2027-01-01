@@ -38,18 +38,7 @@ static LOGGER: StderrLogger = StderrLogger;
 /// own one-line summary — the hint must not fire for a design bug, and it
 /// must not suggest `--report` (which uploads sources publicly) for one.
 fn report_hint() {
-    eprintln!(
-        "note: hdlsim {} — to report this, attach a reproducer and open an issue:",
-        env!("CARGO_PKG_VERSION")
-    );
-    eprintln!("        hdlsim bundle --out hdlsim-repro.tar --top <top> [files...]");
-    eprintln!("      https://github.com/larsjoost/hdlsim/issues/new");
-    eprintln!(
-        "        or rerun with `--report \"what went wrong\"` to file the issue automatically"
-    );
-    eprintln!(
-        "        (--report uploads the bundle with your sources publicly \u{2014} see README)"
-    );
+    eprintln!("{}", hdlsim::commands::internal_error_report_hint());
 }
 
 /// Release builds abort on panic, so install a hook that keeps an internal
