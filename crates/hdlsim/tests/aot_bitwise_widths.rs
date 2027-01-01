@@ -12,17 +12,17 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "bitwise_or_mixed",
         "y=f5 and=01 nested=0a",
     ),
+    ("bitwise_and_narrow_lit.v", "bitwise_and_narrow_lit", "y=01"),
 ];
 
 /// Mixed-width bitwise operands read the narrower operand's missing bits as
-/// X. Without a literal fold proving a fully known result, two-state codegen
-/// keeps the interpreter fallback.
+/// X. Without a literal or isolated-initial constant fold proving a fully
+/// known result, two-state codegen keeps the interpreter fallback.
 const FALLBACK_CASES: &[(&str, &str)] = &[
     ("bitwise_and_mixed.v", "bitwise_and_mixed"),
     ("bitwise_and_lit_mixed.v", "bitwise_and_lit_mixed"),
     ("bitwise_and_mixed_right.v", "bitwise_and_mixed_right"),
     ("bitwise_inverted_mixed.vhd", "bitwise_inverted_mixed"),
-    ("bitwise_and_narrow_lit.v", "bitwise_and_narrow_lit"),
     ("bitwise_xor_mixed.v", "bitwise_xor_mixed"),
     ("bitwise_signals_mixed.v", "bitwise_signals_mixed"),
 ];
