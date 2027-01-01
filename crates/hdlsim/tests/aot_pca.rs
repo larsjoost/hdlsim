@@ -344,7 +344,7 @@ fn inexact_procedural_continuous_assigns_use_interpreter_fallback() {
 }
 
 #[test]
-fn nested_volatile_pca_calls_match_interpreter_in_both_modes() {
+fn wrapped_volatile_pca_calls_match_interpreter_in_both_modes() {
     let file = "call_arg_fallback.v";
     let top = "aot_pca_call_arg_fallback";
     for four_state in [false, true] {
@@ -366,12 +366,18 @@ fn nested_volatile_pca_calls_match_interpreter_in_both_modes() {
                 && stdout.contains("following=")
                 && stdout.contains("callee_active=")
                 && stdout.contains("callee=")
-                && stdout.contains("callee_following="),
+                && stdout.contains("callee_following=")
+                && stdout.contains("invert_active=")
+                && stdout.contains("invert=")
+                && stdout.contains("invert_following=")
+                && stdout.contains("invert_callee_active=")
+                && stdout.contains("invert_callee=")
+                && stdout.contains("invert_callee_following="),
             "{stdout}{stderr}"
         );
         assert!(
             stderr.contains("AOT run") && !stderr.contains("falling back"),
-            "nested volatile PCA must execute through AOT\n{stderr}"
+            "wrapped volatile PCA must execute through AOT\n{stderr}"
         );
     }
 }
