@@ -184,9 +184,7 @@ fn exact_expr(flat: &Flat, e: &Expr) -> bool {
         Expr::Call { name, args, shapes } => {
             if four_state
                 && (super::expr::is_current_time_call(name, args)
-                    || super::expr::is_random_call(name, args)
-                    || super::expr::is_clog2_call(name, args)
-                    || super::expr::is_urandom_range_call(name, args))
+                    || super::expr::is_clog2_call(name, args))
             {
                 return shapes.is_empty() && args.iter().all(|a| exact_expr(flat, a));
             }
