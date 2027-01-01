@@ -17,6 +17,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
     ("call.v", "aot_pca_call", "PASS pca call"),
     ("call_chain.v", "aot_pca_call_chain", "PASS pca call chain"),
     (
+        "direct_random.v",
+        "aot_pca_direct_random",
+        "PASS pca direct random",
+    ),
+    (
         "multi_fallback.v",
         "aot_pca_multi_fallback",
         "PASS pca multi fallback",
@@ -102,6 +107,8 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
     ("chain.v", "aot_pca_chain", "PASS pca chain"),
 ];
 
+const DIRECT_LOOP_CASE: (&str, &str) = ("direct_random_loop.v", "aot_pca_direct_random_loop");
+
 const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
     (
         "unknown_fallback.v",
@@ -119,6 +126,12 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "call_arg_fallback.v",
         "aot_pca_call_arg_fallback",
         "PASS pca call argument fallback",
+        "procedural continuous assignment RHS",
+    ),
+    (
+        "direct_random_invalid_range.v",
+        "aot_pca_direct_random_invalid_range",
+        "PASS pca direct random invalid range",
         "procedural continuous assignment RHS",
     ),
 ];
@@ -184,6 +197,20 @@ fn transcript(output: &Output) -> Vec<String> {
             !line.starts_with("hdlsim:")
                 && !line.starts_with("when:")
                 && !line.starts_with("examine:")
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn combined_transcript(output: &Output) -> Vec<String> {
+    let (stdout, stderr) = text(output);
+    stdout
+        .lines()
+        .chain(stderr.lines())
+        .filter(|line| {
+            !["hdlsim:", "when:", "examine:", "INFO", "WARN"]
+                .iter()
+                .any(|prefix| line.starts_with(*prefix))
         })
         .map(str::to_string)
         .collect()
@@ -343,6 +370,90 @@ fn volatile_pca_calls_fall_back_in_both_modes() {
                 && stderr.contains("falling back to interpreter")
                 && !stderr.contains("AOT run"),
             "volatile PCA must fall back explicitly\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn invalid_direct_volatile_range_falls_back_in_both_modes() {
+    let file = "direct_random_invalid_range.v";
+    let top = "aot_pca_direct_random_invalid_range";
+    for four_state in [false, true] {
+        let (interpreted, compiled) = if four_state {
+            (
+                run_fixture_flags(file, top, &["--no-aot", "--aot-4state"]),
+                run_fixture_4state(file, top),
+            )
+        } else {
+            (run_fixture(file, top, false), run_fixture(file, top, true))
+        };
+        assert_passing(&interpreted, "PASS pca direct random invalid range");
+        assert_passing(&compiled, "PASS pca direct random invalid range");
+        assert_eq!(transcript(&interpreted), transcript(&compiled));
+        let (stdout, stderr) = text(&compiled);
+        assert!(stdout.contains("a=xxxxxxxx"), "{stdout}{stderr}");
+        assert!(
+            stderr.contains("procedural continuous assignment RHS")
+                && stderr.contains("falling back to interpreter")
+                && !stderr.contains("AOT run"),
+            "invalid volatile ranges must fall back explicitly\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn direct_volatile_pca_matches_interpreter_in_both_modes() {
+    let file = "direct_random.v";
+    let top = "aot_pca_direct_random";
+    for four_state in [false, true] {
+        let (interpreted, compiled) = if four_state {
+            (
+                run_fixture_flags(file, top, &["--no-aot", "--aot-4state"]),
+                run_fixture_4state(file, top),
+            )
+        } else {
+            (run_fixture(file, top, false), run_fixture(file, top, true))
+        };
+        assert_passing(&interpreted, "PASS pca direct random");
+        assert_passing(&compiled, "PASS pca direct random");
+        assert_eq!(transcript(&interpreted), transcript(&compiled));
+        let (stdout, stderr) = text(&compiled);
+        assert!(
+            stdout.contains("random=") && stdout.contains("range="),
+            "{stdout}{stderr}"
+        );
+        assert!(
+            stderr.contains("AOT run") && !stderr.contains("falling back"),
+            "direct volatile PCA must execute through AOT\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn direct_volatile_pca_loop_matches_interpreter_in_both_modes() {
+    let (file, top) = DIRECT_LOOP_CASE;
+    for four_state in [false, true] {
+        let (interpreted, compiled) = if four_state {
+            (
+                run_fixture_flags(file, top, &["--no-aot", "--aot-4state"]),
+                run_fixture_4state(file, top),
+            )
+        } else {
+            (run_fixture(file, top, false), run_fixture(file, top, true))
+        };
+        assert_eq!(interpreted.status.code(), Some(1));
+        assert_eq!(compiled.status.code(), Some(1));
+        assert_eq!(
+            combined_transcript(&interpreted),
+            combined_transcript(&compiled)
+        );
+        let (stdout, stderr) = text(&compiled);
+        assert!(stdout.contains("combinational loop detected at t=1ns"));
+        assert!(stderr.contains("note: hdlsim"));
+        assert!(!stdout.contains("unreachable"));
+        assert!(
+            stderr.contains("AOT run") && !stderr.contains("falling back"),
+            "direct volatile loop must execute through AOT\n{stderr}"
         );
     }
 }
