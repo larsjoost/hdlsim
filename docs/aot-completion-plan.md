@@ -1013,3 +1013,20 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   `aot_pca_direct_random_invalid_range`), and finds **no transcript
   mismatches**. PR #672 passed the full local suite (380 suite results)
   and all seven CI checks before merge.
+- (this session, continued) **PR #673 merged** (documentation through
+  #672). **PR #674 merged** (known mixed-width literal folding — unsigned
+  direct known-literal AND/OR/XOR expressions are evaluated through the
+  interpreter's `Value::binop` and rewritten only for a fully known result;
+  `bitwise_or_mixed` was promoted with literal AND and nested coverage).
+  **PR #675 merged** (inverted bitwise X propagation — NAND/NOR/XNOR reuse
+  the exact AND/OR/XOR sidecar masks because inversion preserves unknown
+  bits; Verilog and VHDL regressions cover known and X-result forms while
+  default 2-state guards remain unchanged). The new VHDL inverted control
+  intentionally adds one default fallback but compiles bit-identically in
+  4-state mode. Final rebuilt census on `main` through #675: **429/472
+  designs compile in 2-state mode (90.9%)**, with 43 fallbacks and 20
+  distinct reasons. The 4-state sweep compiles **41 of those 43**
+  bit-identically, leaves **2** unsupported (`aot_pca_call_arg_fallback`
+  and `aot_pca_direct_random_invalid_range`), and finds **no transcript
+  mismatches**. Code PRs #674 and #675 each passed the full local suite
+  (380 suite results) and all seven CI checks before merge.
