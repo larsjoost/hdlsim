@@ -138,14 +138,12 @@ fn known_binary_return(
     rhs: &Expr,
     visiting: &mut BTreeSet<usize>,
 ) -> bool {
-    let Expr::Bin {
-        op: BinOp::BXor,
-        l,
-        r,
-    } = rhs
-    else {
+    let Expr::Bin { op, l, r } = rhs else {
         return false;
     };
+    if !matches!(*op, BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BXnor) {
+        return false;
+    }
     let function = &flat.functions[index];
     let context = Some((flat, index));
     if funcall::func_expr_width(l, &function.slots, context)
