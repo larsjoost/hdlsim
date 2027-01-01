@@ -107,9 +107,13 @@ fn known_return(
     visiting: &mut BTreeSet<usize>,
 ) -> bool {
     match (arity, rhs) {
-        (_, Expr::Un { op: UnOp::BNot, e }) => {
-            known_return(flat, caller, index, arity, args, e, visiting)
-        }
+        (
+            _,
+            Expr::Un {
+                op: UnOp::BNot | UnOp::Neg,
+                e,
+            },
+        ) => known_return(flat, caller, index, arity, args, e, visiting),
         (0, Expr::Call { .. }) => known_volatile_expr(flat, Some(index), rhs, visiting),
         (1, Expr::Sig(1)) => known_actual(flat, caller, index, &args[0], visiting),
         (_, Expr::Bin { .. }) => known_binary_return(flat, caller, index, args, rhs, visiting),

@@ -418,6 +418,8 @@ fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
             "xnor",
             "callee_or",
             "callee_nand",
+            "neg",
+            "callee_neg",
         ] {
             assert!(
                 stdout.contains(&format!("{label}_active="))
