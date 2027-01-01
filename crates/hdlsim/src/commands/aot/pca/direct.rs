@@ -110,19 +110,39 @@ fn known_binary_expr(
             | BinOp::Add
             | BinOp::Sub
             | BinOp::Mul
+            | BinOp::Div
+            | BinOp::Mod
     ) || volatile_width(flat, caller, l) != volatile_width(flat, caller, r)
     {
         return false;
     }
     match (l, r) {
-        (Expr::Lit(value), _) if value.is_known() && !value.real => {
+        (Expr::Lit(value), _) if known_binary_literal(op, value, false) => {
             known_volatile_expr(flat, caller, r, visiting)
         }
-        (_, Expr::Lit(value)) if value.is_known() && !value.real => {
+        (_, Expr::Lit(value)) if known_binary_literal(op, value, true) => {
             known_volatile_expr(flat, caller, l, visiting)
         }
         _ => false,
     }
+}
+
+fn known_binary_literal(op: BinOp, value: &hdl_ir::Value, right: bool) -> bool {
+    if !value.is_known() || value.real || (matches!(op, BinOp::Div | BinOp::Mod) && !right) {
+        return false;
+    }
+    !matches!(op, BinOp::Div | BinOp::Mod) || value.bits().contains(&hdl_ir::value::V1)
+}
+
+fn known_binary_actual_width(
+    flat: &Flat,
+    caller: Option<usize>,
+    index: usize,
+    args: &[Expr],
+    op: BinOp,
+) -> bool {
+    !matches!(op, BinOp::Div | BinOp::Mod)
+        || volatile_width(flat, caller, &args[0]) == flat.functions[index].slots[1]
 }
 
 fn volatile_width(flat: &Flat, caller: Option<usize>, e: &Expr) -> usize {
@@ -290,6 +310,8 @@ fn known_binary_return(
             | BinOp::Add
             | BinOp::Sub
             | BinOp::Mul
+            | BinOp::Div
+            | BinOp::Mod
     ) {
         return false;
     }
@@ -302,14 +324,15 @@ fn known_binary_return(
     }
     match (function.arity, l.as_ref(), r.as_ref()) {
         (1, Expr::Sig(1), Expr::Lit(value)) | (1, Expr::Lit(value), Expr::Sig(1))
-            if value.is_known() && !value.real =>
+            if known_binary_literal(*op, value, matches!(r.as_ref(), Expr::Lit(_)))
+                && known_binary_actual_width(flat, caller, index, args, *op) =>
         {
             known_actual(flat, caller, index, &args[0], visiting)
         }
-        (0, Expr::Call { .. }, Expr::Lit(value)) if value.is_known() && !value.real => {
+        (0, Expr::Call { .. }, Expr::Lit(value)) if known_binary_literal(*op, value, true) => {
             known_volatile_expr(flat, Some(index), l, visiting)
         }
-        (0, Expr::Lit(value), Expr::Call { .. }) if value.is_known() && !value.real => {
+        (0, Expr::Lit(value), Expr::Call { .. }) if known_binary_literal(*op, value, false) => {
             known_volatile_expr(flat, Some(index), r, visiting)
         }
         _ => false,
