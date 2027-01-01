@@ -425,6 +425,10 @@ fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
             "top_xor",
             "top_and",
             "arg_xor",
+            "add",
+            "callee_sub",
+            "top_add",
+            "top_sub",
         ] {
             assert!(
                 stdout.contains(&format!("{label}_active="))
