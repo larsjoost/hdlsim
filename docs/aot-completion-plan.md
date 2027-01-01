@@ -1190,3 +1190,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   those 40** bit-identically, leaves **0** unsupported, and finds **no
   transcript mismatches**. PR #698 passed the full local suite (380 suite
   results) and all seven CI checks before merge.
+- (this session, continued) **PR #700 merged** (equal-width volatile PCA
+  multiplication — the shared binary proof now admits `Mul` while still
+  requiring exactly one proven volatile side and a known literal on the
+  other). Argument, zero-argument callee, and direct top-level fixtures
+  use a non-identity multiplier and check active values, settled values,
+  truncation, and following-RNG positions in both modes. Signed and
+  zero-literal transcript probes also match; division, remainder, mixed
+  widths, two volatile sides, and invalid-range products retain fallback.
+  The census remains **434/474 designs compiled in 2-state mode (91.6%)**,
+  with 40 fallbacks and 20 distinct reasons. The rebuilt-`main` 4-state
+  sweep compiles **all 40 of those 40** bit-identically, leaves **0**
+  unsupported, and finds **no transcript mismatches**. PR #700 passed the
+  full local suite (380 suite results) and all seven CI checks before merge.
