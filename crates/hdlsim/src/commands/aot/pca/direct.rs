@@ -1,9 +1,10 @@
-//! Restricted volatile PCA support for direct and pass-through RNG calls.
+//! Restricted volatile PCA support for direct and wrapped RNG calls.
 
 use super::super::codegen::Codegen;
 use super::super::{expr, funcall, real};
 use super::Entry;
 use hdl_ir::elab::Flat;
+use hdl_ir::value::UnOp;
 use hdl_ir::{Expr, ProcKind, Stmt};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -106,6 +107,9 @@ fn known_return(
     visiting: &mut BTreeSet<usize>,
 ) -> bool {
     match (arity, rhs) {
+        (_, Expr::Un { op: UnOp::BNot, e }) => {
+            known_return(flat, caller, index, arity, args, e, visiting)
+        }
         (0, Expr::Call { .. }) => known_volatile_expr(flat, Some(index), rhs, visiting),
         (1, Expr::Sig(1)) => {
             visiting.remove(&index);
