@@ -29,6 +29,12 @@ module aot_pca_bitwise_wrapper;
     function [1:0] multiply(input [1:0] value);
         multiply = value * 2'b11;
     endfunction
+    function [1:0] divide(input [1:0] value);
+        divide = value / 2'b11;
+    endfunction
+    function [1:0] modulo(input [1:0] value);
+        modulo = value % 2'b11;
+    endfunction
     function [1:0] random1;
         begin
             random1 = $random;
@@ -62,6 +68,16 @@ module aot_pca_bitwise_wrapper;
     function [1:0] random_mul;
         begin
             random_mul = random1() * 2'b11;
+        end
+    endfunction
+    function [1:0] random_div;
+        begin
+            random_div = random1() / 2'b11;
+        end
+    endfunction
+    function [1:0] random_mod;
+        begin
+            random_mod = random1() % 2'b11;
         end
     endfunction
     initial begin
@@ -232,6 +248,48 @@ module aot_pca_bitwise_wrapper;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("top_mul_following=%b", following);
+        #1 deassign following;
+        #1 assign y = divide(random1());
+        $display("div_active=%b", y);
+        #1 $display("div=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("div_following=%b", following);
+        #1 deassign following;
+        #1 assign y = modulo(random1());
+        $display("mod_active=%b", y);
+        #1 $display("mod=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("mod_following=%b", following);
+        #1 deassign following;
+        #1 assign y = random_div();
+        $display("callee_div_active=%b", y);
+        #1 $display("callee_div=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_div_following=%b", following);
+        #1 deassign following;
+        #1 assign y = random_mod();
+        $display("callee_mod_active=%b", y);
+        #1 $display("callee_mod=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_mod_following=%b", following);
+        #1 deassign following;
+        #1 assign y = $random / 32'h00000003;
+        $display("top_div_active=%b", y);
+        #1 $display("top_div=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("top_div_following=%b", following);
+        #1 deassign following;
+        #1 assign y = $random % 32'h00000003;
+        $display("top_mod_active=%b", y);
+        #1 $display("top_mod=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("top_mod_following=%b", following);
         #1 deassign following;
         $display("PASS pca bitwise wrapper");
         $finish;
