@@ -1151,3 +1151,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   bit-identically, leaves **0** unsupported, and finds **no transcript
   mismatches**. PR #692 passed the full local suite (380 suite results)
   and all seven CI checks before merge.
+- (this session, continued) **PR #694 merged** (nested invalid RNG
+  ranges — 4-state AOT now admits invalid literal ranges through
+  identity/call chains and bitwise NOT, applying the recursive proof to
+  registration and fixpoint X masks). Binary and arithmetic-negation
+  forms remain outside the all-X proof, and default 2-state retains
+  fallback. The invalid-range fixture now checks active and settled
+  identity, inversion, narrow and 65-bit chains, and callee NOT, plus
+  the following RNG value. The census remains **434/474 designs compiled
+  in 2-state mode (91.6%)**, with 40 fallbacks and 20 distinct reasons.
+  The rebuilt-`main` 4-state sweep compiles **all 40 of those 40**
+  bit-identically, leaves **0** unsupported, and finds **no transcript
+  mismatches**. PR #694 passed the full local suite (380 suite results)
+  and all seven CI checks before merge.
