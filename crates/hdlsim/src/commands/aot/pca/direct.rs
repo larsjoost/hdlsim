@@ -37,19 +37,26 @@ pub(super) fn exact_rhs(rhs: &Expr) -> bool {
     if expr::is_random_call(name, args) {
         return true;
     }
-    expr::is_urandom_range_call(name, args) && valid_urandom_range(args)
+    expr::is_urandom_range_call(name, args)
+        && urandom_bounds(args)
+            .is_some_and(|(lo, hi)| hi >= lo || crate::commands::run_options().aot_4state)
 }
 
-fn valid_urandom_range(args: &[Expr]) -> bool {
-    let bounds: Option<Vec<i64>> = args.iter().map(literal_bound).collect();
-    let Some(bounds) = bounds else {
+fn urandom_bounds(args: &[Expr]) -> Option<(i64, i64)> {
+    match args {
+        [hi] => Some((0, literal_bound(hi)?)),
+        [lo, hi] => Some((literal_bound(lo)?, literal_bound(hi)?)),
+        _ => None,
+    }
+}
+
+fn invalid_urandom_range(rhs: &Expr) -> bool {
+    let Expr::Call { name, args, shapes } = rhs else {
         return false;
     };
-    match bounds.as_slice() {
-        [hi] => *hi >= 0,
-        [lo, hi] => lo <= hi,
-        _ => false,
-    }
+    shapes.is_empty()
+        && expr::is_urandom_range_call(name, args)
+        && urandom_bounds(args).is_some_and(|(lo, hi)| hi < lo)
 }
 
 fn literal_bound(arg: &Expr) -> Option<i64> {
@@ -92,6 +99,37 @@ fn allowed_syscall(name: &str) -> bool {
 }
 
 impl Codegen<'_> {
+    pub(in super::super) fn emit_direct_volatile_registration_x(
+        &mut self,
+        lhs: &Expr,
+        rhs: &Expr,
+        pad: &str,
+    ) {
+        if !self.pca.has_direct_volatile() || !self.aot_4state() || !invalid_urandom_range(rhs) {
+            return;
+        }
+        let Expr::Sig(sid) = lhs else {
+            return;
+        };
+        let width = self.sig_total_width(*sid);
+        let x_mask = self.direct_volatile_x_mask(rhs, width);
+        writeln!(self.out, "{pad}self.sig_x[{sid}] = {x_mask};")
+            .expect("write to String is infallible");
+    }
+
+    fn direct_volatile_x_mask(&self, rhs: &Expr, width: usize) -> String {
+        let ty = self.ty;
+        if self.aot_4state() && invalid_urandom_range(rhs) {
+            if width >= 128 {
+                format!("{ty}::MAX")
+            } else {
+                format!("{}{ty}", (1u128 << width) - 1)
+            }
+        } else {
+            format!("0{ty}")
+        }
+    }
+
     pub(in super::super) fn emit_direct_volatile_eval_entry(&mut self, entry: Entry<'_>) {
         let Some(index) = entry.active else {
             return;
@@ -105,22 +143,23 @@ impl Codegen<'_> {
             rhs
         };
         let sid = entry.sid;
+        let x_mask = self.direct_volatile_x_mask(entry.rhs, width);
         writeln!(self.out, "        if self.pca_active[{index}] {{")
             .expect("write to String is infallible");
         writeln!(self.out, "            let pca_value = {value};")
             .expect("write to String is infallible");
         let condition = if self.aot_4state() {
-            format!("self.sig[{sid}] != pca_value || self.sig_x[{sid}] != 0")
+            format!("self.sig[{sid}] != pca_value || self.sig_x[{sid}] != ({x_mask})")
         } else {
             format!("self.sig[{sid}] != pca_value")
         };
         writeln!(self.out, "            if {condition} {{").expect("write to String is infallible");
-        self.emit_direct_volatile_update(sid);
+        self.emit_direct_volatile_update(sid, &x_mask);
         writeln!(self.out, "            }}").expect("write to String is infallible");
         writeln!(self.out, "        }}").expect("write to String is infallible");
     }
 
-    fn emit_direct_volatile_update(&mut self, sid: u32) {
+    fn emit_direct_volatile_update(&mut self, sid: u32, x_mask: &str) {
         self.emit_edge_capture(sid, "                ");
         writeln!(
             self.out,
@@ -131,7 +170,7 @@ impl Codegen<'_> {
         writeln!(self.out, "                self.sig[{sid}] = pca_value;")
             .expect("write to String is infallible");
         if self.aot_4state() {
-            writeln!(self.out, "                self.sig_x[{sid}] = 0;")
+            writeln!(self.out, "                self.sig_x[{sid}] = {x_mask};")
                 .expect("write to String is infallible");
         }
         writeln!(self.out, "                changed = true;")

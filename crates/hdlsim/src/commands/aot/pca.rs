@@ -334,6 +334,7 @@ impl Codegen<'_> {
         debug_assert_eq!(entry.map(|entry| entry.sid), Some(*sid));
         self.emit_pca_clear(*sid, pad);
         self.emit_assign(lhs, rhs, false, pad);
+        self.emit_direct_volatile_registration_x(lhs, rhs, pad);
         if let Some(index) = entry.and_then(|entry| entry.active) {
             writeln!(self.out, "{pad}self.pca_active[{index}] = true;")
                 .expect("write to String is infallible");

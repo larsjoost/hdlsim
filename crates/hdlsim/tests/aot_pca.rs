@@ -375,7 +375,7 @@ fn volatile_pca_calls_fall_back_in_both_modes() {
 }
 
 #[test]
-fn invalid_direct_volatile_range_falls_back_in_both_modes() {
+fn invalid_direct_volatile_range_matches_interpreter_in_both_modes() {
     let file = "direct_random_invalid_range.v";
     let top = "aot_pca_direct_random_invalid_range";
     for four_state in [false, true] {
@@ -391,13 +391,26 @@ fn invalid_direct_volatile_range_falls_back_in_both_modes() {
         assert_passing(&compiled, "PASS pca direct random invalid range");
         assert_eq!(transcript(&interpreted), transcript(&compiled));
         let (stdout, stderr) = text(&compiled);
-        assert!(stdout.contains("a=xxxxxxxx"), "{stdout}{stderr}");
         assert!(
-            stderr.contains("procedural continuous assignment RHS")
-                && stderr.contains("falling back to interpreter")
-                && !stderr.contains("AOT run"),
-            "invalid volatile ranges must fall back explicitly\n{stderr}"
+            stdout.contains("a=xxxxxxxx")
+                && stdout.contains("active=xxxxxxxx")
+                && stdout.contains("wide=")
+                && stdout.contains("following="),
+            "{stdout}{stderr}"
         );
+        if four_state {
+            assert!(
+                stderr.contains("AOT run") && !stderr.contains("falling back"),
+                "invalid volatile ranges must execute through 4-state AOT\n{stderr}"
+            );
+        } else {
+            assert!(
+                stderr.contains("procedural continuous assignment RHS")
+                    && stderr.contains("falling back to interpreter")
+                    && !stderr.contains("AOT run"),
+                "invalid volatile ranges must retain the default fallback\n{stderr}"
+            );
+        }
     }
 }
 
