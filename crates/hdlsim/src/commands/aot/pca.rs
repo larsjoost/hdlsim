@@ -1,6 +1,7 @@
 //! Capability checks and runtime emission for procedural continuous assignments.
 
 mod dependency;
+mod purity;
 
 use super::codegen::Codegen;
 use super::pca_partial::{drives, partial_drive};
@@ -191,10 +192,13 @@ fn exact_expr(flat: &Flat, e: &Expr) -> bool {
             let arg_real = |arg: &Expr| super::real::expr_is_real(flat, arg);
             let found = if four_state {
                 super::funcall::lookup::resolve_call(flat, name, args, &arg_real)
-                    .is_some_and(|idx| super::funcall::supported_function(flat, idx))
             } else {
-                super::funcall::find_function(flat, name, args, &arg_real).is_some()
+                super::funcall::find_function(flat, name, args, &arg_real)
             };
+            let found = found.is_some_and(|idx| {
+                super::funcall::supported_function(flat, idx)
+                    && purity::function_value_safe(flat, idx)
+            });
             shapes.is_empty() && found && args.iter().all(|arg| exact_expr(flat, arg))
         }
         Expr::Sig(sid) => non_real_signal(flat, *sid),
