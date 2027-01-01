@@ -15,7 +15,8 @@ impl Codegen<'_> {
     /// for designs where detect_clock() found compatible clocks.
     pub fn emit_clock_run_loop(&mut self, clock: &ClockInfo) {
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
-        writeln!(self.out, "    fn run(&mut self) {{").expect("write to String is infallible");
+        writeln!(self.out, "    fn run(&mut self) -> bool {{")
+            .expect("write to String is infallible");
         self.emit_clock_initial_settlement(clock);
         writeln!(self.out, "        loop {{").expect("write to String is infallible");
         self.emit_clock_edge(clock, true);
@@ -51,7 +52,7 @@ impl Codegen<'_> {
         }
         self.emit_clock_apply_nba();
         self.emit_clock_settle_assigns("        ");
-        writeln!(self.out, "        if self.finished {{ return; }}")
+        writeln!(self.out, "        if self.finished {{ return false; }}")
             .expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }
@@ -71,13 +72,14 @@ impl Codegen<'_> {
         writeln!(self.out, "            // {edge_name}").expect("write to String is infallible");
         writeln!(self.out, "            self.time += {half_fs};")
             .expect("write to String is infallible");
+        self.emit_clock_horizon(half_fs);
         self.emit_clock_drain_events(clock);
         self.emit_clock_toggles(clock, clk_val, ty);
         self.emit_edge_process_calls(clock, posedge);
         self.emit_clock_settle_assigns("            ");
         self.emit_clock_apply_nba();
         self.emit_clock_settle_assigns("            ");
-        writeln!(self.out, "            if self.finished {{ break; }}")
+        writeln!(self.out, "            if self.finished {{ break false; }}")
             .expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
     }
@@ -136,7 +138,7 @@ impl Codegen<'_> {
         writeln!(self.out, "                    }}").expect("write to String is infallible");
         writeln!(self.out, "                }}").expect("write to String is infallible");
         writeln!(self.out, "            }}").expect("write to String is infallible");
-        writeln!(self.out, "            if self.finished {{ break; }}")
+        writeln!(self.out, "            if self.finished {{ break false; }}")
             .expect("write to String is infallible");
     }
 
@@ -159,7 +161,18 @@ impl Codegen<'_> {
     fn emit_clock_toggle_only(&mut self, clock: &ClockInfo, half_fs: u64, clk_val: i32, ty: &str) {
         writeln!(self.out, "            self.time += {half_fs};")
             .expect("write to String is infallible");
+        self.emit_clock_horizon(half_fs);
         self.emit_clock_toggles(clock, clk_val, ty);
+    }
+
+    fn emit_clock_horizon(&mut self, half_fs: u64) {
+        let max_time_fs = self.max_time_fs;
+        writeln!(self.out, "            if self.time > {max_time_fs} {{")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                self.time -= {half_fs};")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                break true;").expect("write to String is infallible");
+        writeln!(self.out, "            }}").expect("write to String is infallible");
     }
 
     fn emit_clock_toggles(&mut self, clock: &ClockInfo, clk_val: i32, ty: &str) {

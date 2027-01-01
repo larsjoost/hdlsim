@@ -26,17 +26,28 @@ fn run_aot(
     file: &std::path::Path,
     top: &str,
 ) -> (String, String, i32) {
-    let output = Command::new(env!("CARGO_BIN_EXE_hdlsim"))
+    run_aot_limit(cache_dir, file, top, None)
+}
+
+fn run_aot_limit(
+    cache_dir: &std::path::Path,
+    file: &std::path::Path,
+    top: &str,
+    limit: Option<&str>,
+) -> (String, String, i32) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
+    command
         .arg("run")
         .arg("--top")
         .arg(top)
         .arg("--cache-dir")
         .arg(cache_dir)
         .arg("--max-wall")
-        .arg("30s")
-        .arg(file)
-        .output()
-        .expect("hdlsim runs");
+        .arg("30s");
+    if let Some(limit) = limit {
+        command.arg("--max-time").arg(limit);
+    }
+    let output = command.arg(file).output().expect("hdlsim runs");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -144,5 +155,27 @@ fn no_cache_bypasses_cache() {
         !dir.join("aot").exists(),
         "--no-cache must not populate the cache"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn max_time_is_part_of_cache_key() {
+    let dir = temp_cache_dir("horizon");
+    let file = fixture("now_time.v");
+    let (out5, err5, code5) = run_aot_limit(&dir, &file, "now_time", Some("5ns"));
+    assert_eq!(code5, 0, "{err5}");
+    assert!(out5.contains("INCOMPLETE") && !out5.contains("PASS"));
+    assert!(err5.contains("rustc") && !err5.contains("cache hit"));
+
+    let (out10, err10, code10) = run_aot_limit(&dir, &file, "now_time", Some("10ns"));
+    assert_eq!(code10, 0, "{err10}");
+    assert!(out10.contains("PASS 10000000") && !out10.contains("INCOMPLETE"));
+    assert!(err10.contains("rustc") && !err10.contains("cache hit"));
+
+    let (out10_cached, err10_cached, code10_cached) =
+        run_aot_limit(&dir, &file, "now_time", Some("10ns"));
+    assert_eq!(code10_cached, 0, "{err10_cached}");
+    assert_eq!(out10_cached, out10);
+    assert!(err10_cached.contains("AOT cache hit"));
     let _ = std::fs::remove_dir_all(&dir);
 }
