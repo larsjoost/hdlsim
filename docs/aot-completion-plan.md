@@ -1203,3 +1203,18 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   sweep compiles **all 40 of those 40** bit-identically, leaves **0**
   unsupported, and finds **no transcript mismatches**. PR #700 passed the
   full local suite (380 suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #702 merged** (proven volatile PCA
+  division and modulo — equal-width `Div`/`Mod` trees now require a known
+  nonzero literal divisor on the right and one proven volatile side).
+  Transcript probes exposed that wider function actuals retain their full
+  width in the interpreter but are masked by AOT, so one-argument wrappers
+  are admitted only at exact actual/formal widths; wider-actual forms stay
+  fallback. Exact-width argument, zero-argument callee, and direct forms
+  match in both modes, including signed probes and following-RNG checks.
+  Literal-left divisors, zero divisors, mixed widths, two volatile sides,
+  invalid ranges, and `Rem` retain fallback. The census remains **434/474
+  designs compiled in 2-state mode (91.6%)**, with 40 fallbacks and 20
+  distinct reasons. The rebuilt-`main` 4-state sweep compiles **all 40 of
+  those 40** bit-identically, leaves **0** unsupported, and finds **no
+  transcript mismatches**. PR #702 passed the full local suite (380 suite
+  results) and all seven CI checks before merge.
