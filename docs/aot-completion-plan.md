@@ -1137,3 +1137,17 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   unsupported, and finds **no transcript mismatches**. PR #690 passed
   the full local suite (380 suite results) and all seven CI checks
   before merge.
+- (this session, continued) **PR #692 merged** (volatile PCA expression
+  trees — the shared proof now covers top-level and call-argument NOT,
+  negation, and equal-width AND/OR/XOR/XNOR forms). Each binary form
+  requires exactly one proven volatile side and a known literal on the
+  other, with widths computed in the active function frame. The wrapper
+  fixture adds direct unary, direct binary, and call-argument cases
+  with same-active-block and following-RNG checks. Addition, unary
+  plus, mixed widths, two RNG sides, unknown literals, and invalid
+  ranges retain fallback. The census remains **434/474 designs compiled
+  in 2-state mode (91.6%)**, with 40 fallbacks and 20 distinct reasons.
+  The rebuilt-`main` 4-state sweep compiles **all 40 of those 40**
+  bit-identically, leaves **0** unsupported, and finds **no transcript
+  mismatches**. PR #692 passed the full local suite (380 suite results)
+  and all seven CI checks before merge.
