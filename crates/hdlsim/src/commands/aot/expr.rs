@@ -447,9 +447,9 @@ impl Codegen<'_> {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul => {
                 let code = match op {
-                    BinOp::Add => format!("{lhs}.wrapping_add({rhs})"),
-                    BinOp::Sub => format!("{lhs}.wrapping_sub({rhs})"),
-                    _ => format!("{lhs}.wrapping_mul({rhs})"),
+                    BinOp::Add => format!("({lhs}).wrapping_add({rhs})"),
+                    BinOp::Sub => format!("({lhs}).wrapping_sub({rhs})"),
+                    _ => format!("({lhs}).wrapping_mul({rhs})"),
                 };
                 mask_width(self.ty, code, self.bin_width(op, l, r))
             }

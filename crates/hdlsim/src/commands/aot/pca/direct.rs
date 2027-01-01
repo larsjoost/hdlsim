@@ -101,8 +101,10 @@ fn known_binary_expr(
     r: &Expr,
     visiting: &mut BTreeSet<usize>,
 ) -> bool {
-    if !matches!(op, BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BXnor)
-        || volatile_width(flat, caller, l) != volatile_width(flat, caller, r)
+    if !matches!(
+        op,
+        BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BXnor | BinOp::Add | BinOp::Sub
+    ) || volatile_width(flat, caller, l) != volatile_width(flat, caller, r)
     {
         return false;
     }
@@ -273,7 +275,10 @@ fn known_binary_return(
     let Expr::Bin { op, l, r } = rhs else {
         return false;
     };
-    if !matches!(*op, BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BXnor) {
+    if !matches!(
+        *op,
+        BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BXnor | BinOp::Add | BinOp::Sub
+    ) {
         return false;
     }
     let function = &flat.functions[index];
