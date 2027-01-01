@@ -108,7 +108,7 @@ pub(super) fn check_assign(flat: &Flat, lhs: &Expr, rhs: &Expr) -> Result<(), St
         return Ok(());
     }
     if direct::admit_flat(flat) {
-        if !direct::exact_rhs(rhs) {
+        if !direct::exact_rhs(flat, rhs) {
             return Err("procedural continuous assignment RHS".into());
         }
         super::check::check_expr(flat, rhs)?;
