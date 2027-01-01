@@ -63,6 +63,7 @@ pub(super) fn build<'a>(
         current_scope: String::new(),
         db,
         rng_seed: super::rng::initial_seed(None),
+        max_time_fs: u64::MAX,
         current_loc: String::new(),
         loop_labels: Vec::new(),
         loop_counter: 0,

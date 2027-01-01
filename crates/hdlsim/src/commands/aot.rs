@@ -100,11 +100,11 @@ pub use codegen::generate;
 pub fn run_aot(
     flat: &Flat,
     top_name: &str,
-    _max_time_fs: u64,
+    max_time_fs: u64,
     seed: Option<u64>,
     db: &hdl_syntax::source::SourceDb,
 ) -> anyhow::Result<Option<i32>> {
-    let code = match generate(flat, top_name, db, seed) {
+    let code = match generate(flat, top_name, db, seed, max_time_fs) {
         Ok(c) => c,
         Err(reason) => {
             // The abort site (reason) can sit frames away from the true

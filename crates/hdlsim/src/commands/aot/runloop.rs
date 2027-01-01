@@ -15,7 +15,7 @@ impl Codegen<'_> {
             .collect::<Vec<_>>()
             .join(", ");
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
-        writeln!(self.out, "    fn run(&mut self) {{").expect("write to String is infallible");
+        self.out.push_str("    fn run(&mut self) -> bool {\n");
         writeln!(
             self.out,
             "        let mut active: Vec<usize> = vec![{start_list}];"
@@ -33,7 +33,7 @@ impl Codegen<'_> {
         writeln!(self.out, "            head = 0;").expect("write to String is infallible");
         writeln!(self.out, "            self.cur_gen += 1;")
             .expect("write to String is infallible");
-        writeln!(self.out, "            if self.finished {{ break; }}")
+        writeln!(self.out, "            if self.finished {{ break false; }}")
             .expect("write to String is infallible");
         writeln!(self.out).expect("write to String is infallible");
         self.emit_run_nba(n_sig);
@@ -365,8 +365,13 @@ impl Codegen<'_> {
             "            let next = self.events.keys().next().copied();"
         )
         .expect("write to String is infallible");
+        let max_time_fs = self.max_time_fs;
         writeln!(self.out, "            match next {{").expect("write to String is infallible");
-        writeln!(self.out, "                Some(t) => {{").expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "                Some(t) if t <= {max_time_fs} => {{"
+        )
+        .expect("write to String is infallible");
         writeln!(self.out, "                    self.time = t;")
             .expect("write to String is infallible");
         writeln!(
@@ -382,7 +387,9 @@ impl Codegen<'_> {
         }
         writeln!(self.out, "                    }}").expect("write to String is infallible");
         writeln!(self.out, "                }}").expect("write to String is infallible");
-        writeln!(self.out, "                None => break,")
+        writeln!(self.out, "                Some(_) => break true,")
+            .expect("write to String is infallible");
+        writeln!(self.out, "                None => break false,")
             .expect("write to String is infallible");
         writeln!(self.out, "            }}").expect("write to String is infallible");
     }
@@ -443,7 +450,14 @@ impl Codegen<'_> {
     pub fn emit_main(&mut self) {
         writeln!(self.out, "fn main() {{").expect("write to String is infallible");
         writeln!(self.out, "    let mut sim = Sim::new();").expect("write to String is infallible");
-        writeln!(self.out, "    sim.run();").expect("write to String is infallible");
+        writeln!(self.out, "    if sim.run() && sim.exit_code == 0 {{")
+            .expect("write to String is infallible");
+        writeln!(
+            self.out,
+            "        println!(\"hdlsim: INCOMPLETE — max-time reached at {{}}fs\", sim.time);"
+        )
+        .expect("write to String is infallible");
+        writeln!(self.out, "    }}").expect("write to String is infallible");
         writeln!(self.out, "    std::process::exit(sim.exit_code);")
             .expect("write to String is infallible");
         writeln!(self.out, "}}").expect("write to String is infallible");

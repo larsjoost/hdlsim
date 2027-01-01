@@ -36,6 +36,7 @@ pub fn generate(
     top_name: &str,
     db: &SourceDb,
     seed: Option<u64>,
+    max_time_fs: u64,
 ) -> Result<String, String> {
     let prepared = prepare_flat(flat);
     let flat = prepared.as_ref();
@@ -70,6 +71,7 @@ pub fn generate(
         db,
     );
     cg.rng_seed = super::rng::initial_seed(seed);
+    cg.max_time_fs = max_time_fs;
     cg.gen(top_name);
     cg.monitors.finish()?;
     Ok(cg.out)
@@ -115,6 +117,8 @@ pub struct Codegen<'a> {
     pub db: &'a hdl_syntax::source::SourceDb,
     /// Initial state for the generated simulator's shared RNG.
     pub rng_seed: u64,
+    /// Last simulation time, in femtoseconds, whose events may execute.
+    pub max_time_fs: u64,
     /// Resolved `file:line: ` prefix for the statement currently being
     /// emitted (empty when the statement has no span). Set by
     /// `emit_stmt` on `Stmt::Spanned`, prepended to message output.
