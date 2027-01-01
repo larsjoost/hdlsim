@@ -415,6 +415,9 @@ const BITWISE_WRAPPER_LABELS: &[&str] = &[
     "pos",
     "callee_pos",
     "top_pos",
+    "mul",
+    "callee_mul",
+    "top_mul",
 ];
 
 #[test]

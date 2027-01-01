@@ -103,7 +103,13 @@ fn known_binary_expr(
 ) -> bool {
     if !matches!(
         op,
-        BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BXnor | BinOp::Add | BinOp::Sub
+        BinOp::BAnd
+            | BinOp::BOr
+            | BinOp::BXor
+            | BinOp::BXnor
+            | BinOp::Add
+            | BinOp::Sub
+            | BinOp::Mul
     ) || volatile_width(flat, caller, l) != volatile_width(flat, caller, r)
     {
         return false;
@@ -277,7 +283,13 @@ fn known_binary_return(
     };
     if !matches!(
         *op,
-        BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BXnor | BinOp::Add | BinOp::Sub
+        BinOp::BAnd
+            | BinOp::BOr
+            | BinOp::BXor
+            | BinOp::BXnor
+            | BinOp::Add
+            | BinOp::Sub
+            | BinOp::Mul
     ) {
         return false;
     }
