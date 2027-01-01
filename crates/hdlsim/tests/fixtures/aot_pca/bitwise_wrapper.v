@@ -17,6 +17,9 @@ module aot_pca_bitwise_wrapper;
     function [1:0] lxnor(input [1:0] value);
         lxnor = value ~^ 2'b01;
     endfunction
+    function [1:0] negate(input [1:0] value);
+        negate = -value;
+    endfunction
     function [1:0] random1;
         begin
             random1 = $random;
@@ -30,6 +33,11 @@ module aot_pca_bitwise_wrapper;
     function [1:0] random_nand;
         begin
             random_nand = ~(random1() & 2'b01);
+        end
+    endfunction
+    function [1:0] random_neg;
+        begin
+            random_neg = -random1();
         end
     endfunction
     initial begin
@@ -81,6 +89,20 @@ module aot_pca_bitwise_wrapper;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("callee_nand_following=%b", following);
+        #1 deassign following;
+        #1 assign y = negate($random);
+        $display("neg_active=%b", y);
+        #1 $display("neg=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("neg_following=%b", following);
+        #1 deassign following;
+        #1 assign y = random_neg();
+        $display("callee_neg_active=%b", y);
+        #1 $display("callee_neg=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_neg_following=%b", following);
         #1 deassign following;
         $display("PASS pca bitwise wrapper");
         $finish;
