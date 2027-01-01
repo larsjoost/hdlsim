@@ -1,6 +1,7 @@
-//! Process-local constant propagation for statically emitted replicate counts.
+//! Process-local constant propagation and exact known-literal folding.
 
 use hdl_ir::elab::Flat;
+use hdl_ir::value::BinOp;
 use hdl_ir::{Expr, SigId, Stmt, Value};
 use std::collections::HashMap;
 
@@ -70,7 +71,8 @@ fn fold_expr(flat: &Flat, e: &mut Expr, constants: &Constants) -> bool {
         Expr::Bin { l, r, .. } => {
             let left = fold_expr(flat, l, constants);
             let right = fold_expr(flat, r, constants);
-            left | right
+            let changed = left | right;
+            fold_known_mixed_bitwise(flat, e) || changed
         }
         Expr::Cond { c, t, e } => {
             let cond = fold_expr(flat, c, constants);
@@ -98,6 +100,31 @@ fn fold_expr(flat: &Flat, e: &mut Expr, constants: &Constants) -> bool {
         }
         _ => false,
     }
+}
+
+fn fold_known_mixed_bitwise(flat: &Flat, e: &mut Expr) -> bool {
+    let Expr::Bin { op, l, r } = e else {
+        return false;
+    };
+    if !matches!(*op, BinOp::BAnd | BinOp::BOr | BinOp::BXor)
+        || super::check::expr_signed(flat, l)
+        || super::check::expr_signed(flat, r)
+        || super::expr::expr_width(flat, l) == super::expr::expr_width(flat, r)
+    {
+        return false;
+    }
+    let (Expr::Lit(left), Expr::Lit(right)) = (l.as_ref(), r.as_ref()) else {
+        return false;
+    };
+    if !left.is_known() || !right.is_known() || left.real || right.real {
+        return false;
+    }
+    let value = left.binop(*op, right);
+    if !value.is_known() || value.real || value.width() > 64 {
+        return false;
+    }
+    *e = Expr::Lit(value);
+    true
 }
 
 fn fold_replicate(flat: &Flat, count: &mut Expr, inner: &mut Expr, constants: &Constants) -> bool {
