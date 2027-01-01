@@ -318,7 +318,7 @@ fn inexact_procedural_continuous_assigns_use_interpreter_fallback() {
 }
 
 #[test]
-fn volatile_pca_call_argument_falls_back_in_both_modes() {
+fn volatile_pca_calls_fall_back_in_both_modes() {
     let file = "call_arg_fallback.v";
     let top = "aot_pca_call_arg_fallback";
     for four_state in [false, true] {
@@ -334,7 +334,10 @@ fn volatile_pca_call_argument_falls_back_in_both_modes() {
         assert_passing(&compiled, "PASS pca call argument fallback");
         assert_eq!(transcript(&interpreted), transcript(&compiled));
         let (stdout, stderr) = text(&compiled);
-        assert!(stdout.contains("value=00"), "{stdout}{stderr}");
+        assert!(
+            stdout.contains("value=00") && stdout.contains("callee="),
+            "{stdout}{stderr}"
+        );
         assert!(
             stderr.contains("procedural continuous assignment RHS")
                 && stderr.contains("falling back to interpreter")
