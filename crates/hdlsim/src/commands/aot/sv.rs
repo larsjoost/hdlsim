@@ -211,7 +211,8 @@ impl Codegen<'_> {
     }
 
     /// X-mask code for expression `e`: exact for the bitwise fragment
-    /// (BAnd/BOr/BXor/BNot over whole-signal reads and literals), `0{ty}`
+    /// (AND/OR/XOR, their inverted forms, and BNot over supported operands),
+    /// `0{ty}`
     /// for everything else (known-side approximation — value code is
     /// untouched, so this can never corrupt 2-state values, only lose
     /// X-fidelity until later steps convert more expression forms).
@@ -324,7 +325,7 @@ impl Codegen<'_> {
         Some(result)
     }
 
-    /// X-mask for bitwise binary operations (BAnd/BOr/BXor) with
+    /// X-mask for bitwise binary operations, including inverted forms, with
     /// mixed-width X-extension. Strict comparisons (===/!==) never
     /// produce X. Returns `None` for other ops.
     fn binop_x(&self, op: BinOp, l: &Expr, r: &Expr) -> Option<String> {
@@ -356,21 +357,21 @@ impl Codegen<'_> {
         let xa = self.operand_x(l, w)?;
         let xb = self.operand_x(r, w)?;
         match op {
-            BinOp::BAnd => {
+            BinOp::BAnd | BinOp::BNand => {
                 let va = self.gen_expr(l);
                 let vb = self.gen_expr(r);
                 Some(format!(
                     "((({xa}) | ({xb})) & (({va}) | ({xa})) & (({vb}) | ({xb})))"
                 ))
             }
-            BinOp::BOr => {
+            BinOp::BOr | BinOp::BNor => {
                 let va = self.gen_expr(l);
                 let vb = self.gen_expr(r);
                 Some(format!(
                     "((({xa}) | ({xb})) & !((({va}) & !({xa}))) & !((({vb}) & !({xb}))))"
                 ))
             }
-            BinOp::BXor => Some(format!("((({xa}) | ({xb})))")),
+            BinOp::BXor | BinOp::BXnor => Some(format!("((({xa}) | ({xb})))")),
             _ => None,
         }
     }
