@@ -26,6 +26,16 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "shl_signed_amount_pos",
         "PASS shl signed amount pos",
     ),
+    (
+        "shl_huge_amount_fallback.v",
+        "shl_huge_amount_fallback",
+        "PASS shl huge amount fallback",
+    ),
+    (
+        "shl_neg_amount_fallback.v",
+        "shl_neg_amount_fallback",
+        "PASS shl neg amount fallback",
+    ),
 ];
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
@@ -131,21 +141,11 @@ fn check_fallback(file: &str, top: &str, expected: &str, diagnostic: &str) {
 }
 
 #[test]
-fn signed_amount_extension_shapes_use_interpreter_fallback() {
-    // a negative constant signed amount sign-extends past 64 on the kernel's
-    // signed path, where the runtime path would read it raw
+fn dynamic_signed_amount_uses_interpreter_fallback() {
     check_fallback(
-        "shl_neg_amount_fallback.v",
-        "shl_neg_amount_fallback",
-        "PASS shl neg amount fallback",
-        "signed shift amount extension",
-    );
-    // a huge unsigned amount truncates to the left width on the kernel's
-    // signed path, where the runtime path would read it raw
-    check_fallback(
-        "shl_huge_amount_fallback.v",
-        "shl_huge_amount_fallback",
-        "PASS shl huge amount fallback",
+        "shl_dynamic_amount_fallback.v",
+        "shl_dynamic_amount_fallback",
+        "PASS shl dynamic amount fallback",
         "signed shift amount extension",
     );
 }
@@ -162,6 +162,11 @@ fn signed_amount_extension_matches_interpreter_through_aot_4state() {
             "shl_huge_amount_fallback.v",
             "shl_huge_amount_fallback",
             "PASS shl huge amount fallback",
+        ),
+        (
+            "shl_dynamic_amount_fallback.v",
+            "shl_dynamic_amount_fallback",
+            "PASS shl dynamic amount fallback",
         ),
     ] {
         let interpreted = run_fixture_4state(file, top, false);

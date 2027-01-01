@@ -75,7 +75,8 @@ fn fold_expr(flat: &Flat, e: &mut Expr, constants: &Constants, isolated: bool) -
             let left = fold_expr(flat, l, constants, isolated);
             let right = fold_expr(flat, r, constants, isolated);
             let changed = left | right;
-            fold_known_mixed_bitwise(flat, e, constants, isolated) || changed
+            let changed = fold_known_mixed_bitwise(flat, e, constants, isolated) || changed;
+            fold_signed_shift_amount(flat, e) || changed
         }
         Expr::Cond { c, t, e } => {
             let cond = fold_expr(flat, c, constants, isolated);
@@ -144,6 +145,36 @@ fn fold_known_mixed_bitwise(
         return false;
     }
     *e = Expr::Lit(value);
+    true
+}
+
+fn fold_signed_shift_amount(flat: &Flat, e: &mut Expr) -> bool {
+    if crate::commands::run_options().aot_4state {
+        return false;
+    }
+    let Expr::Bin { op, l, r } = e else {
+        return false;
+    };
+    if !super::const_shift::is_shift(*op)
+        || super::const_shift::check_amount(flat, *op, l, r).is_ok()
+    {
+        return false;
+    }
+    let Some(operand) = super::const_abs::eval(e) else {
+        return false;
+    };
+    if operand.width > 64 {
+        return false;
+    }
+    let literal = Expr::Lit(Value::from_u64(
+        operand.width,
+        operand.masked_value() as u64,
+    ));
+    *e = if operand.signed {
+        Expr::Signed(Box::new(literal))
+    } else {
+        literal
+    };
     true
 }
 
