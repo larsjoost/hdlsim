@@ -1059,3 +1059,25 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   (`aot_pca_call_arg_fallback` and `aot_pca_direct_random_invalid_range`),
   and finds **no transcript mismatches**. PR #679 passed the full local
   suite (380 suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #680 merged** (documentation through
+  #679). **PR #681 merged** (invalid direct volatile ranges — known
+  literal `$urandom_range` bounds with `hi < lo` execute only in 4-state
+  AOT, producing an all-X target mask during both registration and
+  fixpoint evaluation without consuming an RNG draw; default 2-state,
+  nonliteral, and unknown bounds retain fallback). The expanded fixture
+  covers 32-bit and 65-bit targets, a same-active-block display, and a
+  following valid range. **PR #682 merged** (nested volatile PCA —
+  supported single-return zero-argument call chains and one-argument
+  identity wrappers around known RNG results, with exact arity and no
+  hidden, dynamic, or uplevel slots, shapes, or cyclic body chain).
+  Complete fixpoint replay preserves one RNG draw per evaluation;
+  `aot_pca_call_arg_fallback` was promoted in both modes with
+  same-active-block and following-RNG transcript checks, while invalid
+  ranges, multiple draws, extra statements, local state, and
+  non-pass-through bodies retain fallback. Final rebuilt census on
+  `main` through #682: **433/473 designs compile in 2-state mode
+  (91.5%)**, with 40 fallbacks and 20 distinct reasons. The 4-state
+  sweep compiles **all 40 of those 40** bit-identically, leaves **0**
+  unsupported, and finds **no transcript mismatches**. Code PRs #681
+  and #682 each passed the full local suite (380 suite results) and all
+  seven CI checks before merge.
