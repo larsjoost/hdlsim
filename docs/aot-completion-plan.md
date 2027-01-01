@@ -1178,3 +1178,15 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   sweep compiles **all 40 of those 40** bit-identically, leaves **0**
   unsupported, and finds **no transcript mismatches**. PR #696 passed the
   full local suite (380 suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #698 merged** (unary-plus volatile PCA
+  wrappers — `UnOp::Pos` now reuses the proven known-volatile expression
+  and single-return recognizers alongside bitwise NOT and negation). The
+  wrapper fixture covers one-argument, zero-argument callee, and direct
+  top-level forms with active values, settled values, and following-RNG
+  checks in both modes. Other unary operators and direct or argument
+  invalid-range forms retain fallback. The census remains **434/474
+  designs compiled in 2-state mode (91.6%)**, with 40 fallbacks and 20
+  distinct reasons. The rebuilt-`main` 4-state sweep compiles **all 40 of
+  those 40** bit-identically, leaves **0** unsupported, and finds **no
+  transcript mismatches**. PR #698 passed the full local suite (380 suite
+  results) and all seven CI checks before merge.
