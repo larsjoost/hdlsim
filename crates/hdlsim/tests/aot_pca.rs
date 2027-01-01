@@ -441,7 +441,7 @@ fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
 }
 
 #[test]
-fn invalid_direct_volatile_range_matches_interpreter_in_both_modes() {
+fn invalid_volatile_ranges_match_interpreter_in_both_modes() {
     let file = "direct_random_invalid_range.v";
     let top = "aot_pca_direct_random_invalid_range";
     for four_state in [false, true] {
@@ -461,6 +461,16 @@ fn invalid_direct_volatile_range_matches_interpreter_in_both_modes() {
             stdout.contains("a=xxxxxxxx")
                 && stdout.contains("active=xxxxxxxx")
                 && stdout.contains("wide=")
+                && stdout.contains("identity_active=")
+                && stdout.contains("identity=")
+                && stdout.contains("invert_active=")
+                && stdout.contains("invert=")
+                && stdout.contains("chain_active=")
+                && stdout.contains("chain=")
+                && stdout.contains("wide_chain_active=")
+                && stdout.contains("wide_chain=")
+                && stdout.contains("not_active=")
+                && stdout.contains("not=")
                 && stdout.contains("following="),
             "{stdout}{stderr}"
         );

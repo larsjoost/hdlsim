@@ -43,7 +43,12 @@ pub(super) fn exact_rhs(flat: &Flat, rhs: &Expr) -> bool {
             }
         }
     }
-    known_volatile_expr(flat, None, rhs, &mut BTreeSet::new())
+    known_volatile_expr(flat, None, rhs, &mut BTreeSet::new()) || invalid_volatile_rhs(flat, rhs)
+}
+
+fn invalid_volatile_rhs(flat: &Flat, rhs: &Expr) -> bool {
+    crate::commands::run_options().aot_4state
+        && invalid_volatile_expr(flat, None, rhs, &mut BTreeSet::new())
 }
 
 fn known_volatile_expr(
@@ -119,6 +124,79 @@ fn volatile_width(flat: &Flat, caller: Option<usize>, e: &Expr) -> usize {
             funcall::func_expr_width(e, &function.slots, Some((flat, index)))
         }
         None => expr::expr_width(flat, e),
+    }
+}
+
+fn invalid_volatile_expr(
+    flat: &Flat,
+    caller: Option<usize>,
+    rhs: &Expr,
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    match rhs {
+        Expr::Un { op: UnOp::BNot, e } => invalid_volatile_expr(flat, caller, e, visiting),
+        Expr::Call { name, args, shapes } => {
+            if !shapes.is_empty() {
+                return false;
+            }
+            if expr::is_urandom_range_call(name, args) {
+                return urandom_bounds(args).is_some_and(|(lo, hi)| hi < lo);
+            }
+            let Some(index) = resolve_call(flat, caller, name, args) else {
+                return false;
+            };
+            invalid_volatile_function(flat, caller, index, args, visiting)
+        }
+        _ => false,
+    }
+}
+
+fn invalid_volatile_function(
+    flat: &Flat,
+    caller: Option<usize>,
+    index: usize,
+    args: &[Expr],
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    if !visiting.insert(index) {
+        return false;
+    }
+    let invalid = flat.functions.get(index).is_some_and(|function| {
+        funcall::supported_function(flat, index)
+            && function.slots.len() == function.arity + 1
+            && function.hidden.is_empty()
+            && function.dyn_locals.is_empty()
+            && function.uplevel.is_empty()
+            && args.len() == function.arity
+            && return_rhs(&function.body).is_some_and(|rhs| {
+                invalid_return(flat, caller, index, function.arity, args, rhs, visiting)
+            })
+    });
+    visiting.remove(&index);
+    invalid
+}
+
+fn invalid_return(
+    flat: &Flat,
+    caller: Option<usize>,
+    index: usize,
+    arity: usize,
+    args: &[Expr],
+    rhs: &Expr,
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    match (arity, rhs) {
+        (_, Expr::Un { op: UnOp::BNot, e }) => {
+            invalid_return(flat, caller, index, arity, args, e, visiting)
+        }
+        (0, Expr::Call { .. }) => invalid_volatile_expr(flat, Some(index), rhs, visiting),
+        (1, Expr::Sig(1)) => {
+            visiting.remove(&index);
+            let invalid = invalid_volatile_expr(flat, caller, &args[0], visiting);
+            visiting.insert(index);
+            invalid
+        }
+        _ => false,
     }
 }
 
@@ -259,15 +337,6 @@ fn urandom_bounds(args: &[Expr]) -> Option<(i64, i64)> {
     }
 }
 
-fn invalid_urandom_range(rhs: &Expr) -> bool {
-    let Expr::Call { name, args, shapes } = rhs else {
-        return false;
-    };
-    shapes.is_empty()
-        && expr::is_urandom_range_call(name, args)
-        && urandom_bounds(args).is_some_and(|(lo, hi)| hi < lo)
-}
-
 fn literal_bound(arg: &Expr) -> Option<i64> {
     let Expr::Lit(value) = arg else {
         return None;
@@ -314,7 +383,10 @@ impl Codegen<'_> {
         rhs: &Expr,
         pad: &str,
     ) {
-        if !self.pca.has_direct_volatile() || !self.aot_4state() || !invalid_urandom_range(rhs) {
+        if !self.pca.has_direct_volatile()
+            || !self.aot_4state()
+            || !invalid_volatile_rhs(self.flat, rhs)
+        {
             return;
         }
         let Expr::Sig(sid) = lhs else {
@@ -328,7 +400,7 @@ impl Codegen<'_> {
 
     fn direct_volatile_x_mask(&self, rhs: &Expr, width: usize) -> String {
         let ty = self.ty;
-        if self.aot_4state() && invalid_urandom_range(rhs) {
+        if invalid_volatile_rhs(self.flat, rhs) {
             if width >= 128 {
                 format!("{ty}::MAX")
             } else {
