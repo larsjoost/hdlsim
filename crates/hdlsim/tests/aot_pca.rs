@@ -393,6 +393,30 @@ fn wrapped_volatile_pca_calls_match_interpreter_in_both_modes() {
     }
 }
 
+const BITWISE_WRAPPER_LABELS: &[&str] = &[
+    "and",
+    "or",
+    "nand",
+    "nor",
+    "xnor",
+    "callee_or",
+    "callee_nand",
+    "neg",
+    "callee_neg",
+    "top_not",
+    "top_neg",
+    "top_xor",
+    "top_and",
+    "arg_xor",
+    "add",
+    "callee_sub",
+    "top_add",
+    "top_sub",
+    "pos",
+    "callee_pos",
+    "top_pos",
+];
+
 #[test]
 fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
     let file = "bitwise_wrapper.v";
@@ -410,26 +434,7 @@ fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
         assert_passing(&compiled, "PASS pca bitwise wrapper");
         assert_eq!(transcript(&interpreted), transcript(&compiled));
         let (stdout, stderr) = text(&compiled);
-        for label in [
-            "and",
-            "or",
-            "nand",
-            "nor",
-            "xnor",
-            "callee_or",
-            "callee_nand",
-            "neg",
-            "callee_neg",
-            "top_not",
-            "top_neg",
-            "top_xor",
-            "top_and",
-            "arg_xor",
-            "add",
-            "callee_sub",
-            "top_add",
-            "top_sub",
-        ] {
+        for label in BITWISE_WRAPPER_LABELS {
             assert!(
                 stdout.contains(&format!("{label}_active="))
                     && stdout.contains(&format!("{label}="))

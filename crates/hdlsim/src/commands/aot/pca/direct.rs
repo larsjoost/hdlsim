@@ -59,7 +59,7 @@ fn known_volatile_expr(
 ) -> bool {
     match rhs {
         Expr::Un {
-            op: UnOp::BNot | UnOp::Neg,
+            op: UnOp::BNot | UnOp::Neg | UnOp::Pos,
             e,
         } => known_volatile_expr(flat, caller, e, visiting),
         Expr::Bin { op, l, r } => known_binary_expr(flat, caller, *op, l, r, visiting),
@@ -240,7 +240,7 @@ fn known_return(
         (
             _,
             Expr::Un {
-                op: UnOp::BNot | UnOp::Neg,
+                op: UnOp::BNot | UnOp::Neg | UnOp::Pos,
                 e,
             },
         ) => known_return(flat, caller, index, arity, args, e, visiting),
