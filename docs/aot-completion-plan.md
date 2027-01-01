@@ -1095,3 +1095,17 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   **all 40 of those 40** bit-identically, leaves **0** unsupported, and
   finds **no transcript mismatches**. PR #684 passed the full local
   suite (380 suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #686 merged** (equal-width XOR
+  volatile PCA wrappers — single-return functions may XOR the proven
+  volatile value with a known literal on either side only when both
+  operand widths match in the function frame). One-argument wrappers
+  and zero-argument callee chains use the existing registration path;
+  same-active-block and following-RNG transcripts prove that it does
+  not redraw the RNG. Mixed widths, unknown literals, two volatile
+  sides, other binary operators, and invalid ranges retain fallback.
+  The census remains **433/473 designs compiled in 2-state mode
+  (91.5%)**, with 40 fallbacks and 20 distinct reasons. The rebuilt-
+  `main` 4-state sweep compiles **all 40 of those 40** bit-identically,
+  leaves **0** unsupported, and finds **no transcript mismatches**.
+  PR #686 passed the full local suite (380 suite results) and all seven
+  CI checks before merge.
