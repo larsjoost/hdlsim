@@ -1,10 +1,11 @@
-//! Restricted volatile PCA support for direct RNG builtins.
+//! Restricted volatile PCA support for direct and pass-through RNG calls.
 
 use super::super::codegen::Codegen;
-use super::super::expr;
+use super::super::{expr, funcall, real};
 use super::Entry;
 use hdl_ir::elab::Flat;
 use hdl_ir::{Expr, ProcKind, Stmt};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 pub(super) fn admit_flat(flat: &Flat) -> bool {
@@ -17,17 +18,17 @@ pub(super) fn admit_flat(flat: &Flat) -> bool {
 
 pub(super) fn admit(flat: &Flat, entries: &[Entry<'_>]) -> bool {
     if entries.is_empty()
-        || !entries.iter().all(|entry| exact_rhs(entry.rhs))
+        || !entries.iter().all(|entry| exact_rhs(flat, entry.rhs))
         || !flat.assigns.is_empty()
         || flat.procs.len() != 1
     {
         return false;
     }
     let proc = &flat.procs[0];
-    proc.kind == ProcKind::Initial && straight_line(&proc.body)
+    proc.kind == ProcKind::Initial && straight_line(flat, &proc.body)
 }
 
-pub(super) fn exact_rhs(rhs: &Expr) -> bool {
+pub(super) fn exact_rhs(flat: &Flat, rhs: &Expr) -> bool {
     let Expr::Call { name, args, shapes } = rhs else {
         return false;
     };
@@ -37,9 +38,113 @@ pub(super) fn exact_rhs(rhs: &Expr) -> bool {
     if expr::is_random_call(name, args) {
         return true;
     }
-    expr::is_urandom_range_call(name, args)
+    if expr::is_urandom_range_call(name, args)
         && urandom_bounds(args)
             .is_some_and(|(lo, hi)| hi >= lo || crate::commands::run_options().aot_4state)
+    {
+        return true;
+    }
+    known_volatile_expr(flat, None, rhs, &mut BTreeSet::new())
+}
+
+fn known_volatile_expr(
+    flat: &Flat,
+    caller: Option<usize>,
+    rhs: &Expr,
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    let Expr::Call { name, args, shapes } = rhs else {
+        return false;
+    };
+    if !shapes.is_empty() {
+        return false;
+    }
+    if expr::is_random_call(name, args) {
+        return true;
+    }
+    if expr::is_urandom_range_call(name, args) {
+        return urandom_bounds(args).is_some_and(|(lo, hi)| hi >= lo);
+    }
+    let Some(index) = resolve_call(flat, caller, name, args) else {
+        return false;
+    };
+    known_volatile_function(flat, caller, index, args, visiting)
+}
+
+fn known_volatile_function(
+    flat: &Flat,
+    caller: Option<usize>,
+    index: usize,
+    args: &[Expr],
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    if !visiting.insert(index) {
+        return false;
+    }
+    let known = flat.functions.get(index).is_some_and(|function| {
+        funcall::supported_function(flat, index)
+            && function.slots.len() == function.arity + 1
+            && function.hidden.is_empty()
+            && function.dyn_locals.is_empty()
+            && function.uplevel.is_empty()
+            && args.len() == function.arity
+            && return_rhs(&function.body).is_some_and(|rhs| {
+                known_return(flat, caller, index, function.arity, args, rhs, visiting)
+            })
+    });
+    visiting.remove(&index);
+    known
+}
+
+fn known_return(
+    flat: &Flat,
+    caller: Option<usize>,
+    index: usize,
+    arity: usize,
+    args: &[Expr],
+    rhs: &Expr,
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    match (arity, rhs) {
+        (0, Expr::Call { .. }) => known_volatile_expr(flat, Some(index), rhs, visiting),
+        (1, Expr::Sig(1)) => {
+            visiting.remove(&index);
+            let known = known_volatile_expr(flat, caller, &args[0], visiting);
+            visiting.insert(index);
+            known
+        }
+        _ => false,
+    }
+}
+
+fn return_rhs(mut stmt: &Stmt) -> Option<&Expr> {
+    loop {
+        match stmt {
+            Stmt::Spanned { inner, .. } => stmt = inner,
+            Stmt::Block(stmts) if stmts.len() == 1 => stmt = &stmts[0],
+            Stmt::Assign {
+                lhs: Expr::Sig(0),
+                rhs,
+                nba: false,
+            } => return Some(rhs),
+            _ => return None,
+        }
+    }
+}
+
+fn resolve_call(flat: &Flat, caller: Option<usize>, name: &str, args: &[Expr]) -> Option<usize> {
+    let arg_real = |arg: &Expr| {
+        if let Some(index) = caller {
+            let function = &flat.functions[index];
+            funcall::real::expr_is_real(Some((flat, index)), function, arg)
+        } else {
+            real::expr_is_real(flat, arg)
+        }
+    };
+    match caller {
+        Some(index) => funcall::lookup::resolve_callee(flat, name, args, &arg_real, index),
+        None => funcall::lookup::resolve_call(flat, name, args, &arg_real),
+    }
 }
 
 fn urandom_bounds(args: &[Expr]) -> Option<(i64, i64)> {
@@ -69,14 +174,14 @@ fn literal_bound(arg: &Expr) -> Option<i64> {
     Some(value.to_u64()? as i64)
 }
 
-fn straight_line(stmt: &Stmt) -> bool {
+fn straight_line(flat: &Flat, stmt: &Stmt) -> bool {
     match stmt {
-        Stmt::Block(stmts) => stmts.iter().all(straight_line),
-        Stmt::Spanned { inner, .. } | Stmt::Delay { stmt: inner, .. } => straight_line(inner),
+        Stmt::Block(stmts) => stmts.iter().all(|stmt| straight_line(flat, stmt)),
+        Stmt::Spanned { inner, .. } | Stmt::Delay { stmt: inner, .. } => straight_line(flat, inner),
         Stmt::ProcContAssign {
             lhs: Expr::Sig(_),
             rhs,
-        } => exact_rhs(rhs),
+        } => exact_rhs(flat, rhs),
         Stmt::Deassign {
             lhs: Expr::Sig(_), ..
         }

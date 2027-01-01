@@ -22,6 +22,11 @@ const AOT_CASES: &[(&str, &str, &str)] = &[
         "PASS pca direct random",
     ),
     (
+        "call_arg_fallback.v",
+        "aot_pca_call_arg_fallback",
+        "PASS pca call argument fallback",
+    ),
+    (
         "multi_fallback.v",
         "aot_pca_multi_fallback",
         "PASS pca multi fallback",
@@ -120,12 +125,6 @@ const FALLBACK_CASES: &[(&str, &str, &str, &str)] = &[
         "expr_unknown_fallback.v",
         "aot_pca_expr_unknown_fallback",
         "PASS pca expression unknown fallback",
-        "procedural continuous assignment RHS",
-    ),
-    (
-        "call_arg_fallback.v",
-        "aot_pca_call_arg_fallback",
-        "PASS pca call argument fallback",
         "procedural continuous assignment RHS",
     ),
     (
@@ -345,7 +344,7 @@ fn inexact_procedural_continuous_assigns_use_interpreter_fallback() {
 }
 
 #[test]
-fn volatile_pca_calls_fall_back_in_both_modes() {
+fn nested_volatile_pca_calls_match_interpreter_in_both_modes() {
     let file = "call_arg_fallback.v";
     let top = "aot_pca_call_arg_fallback";
     for four_state in [false, true] {
@@ -362,14 +361,17 @@ fn volatile_pca_calls_fall_back_in_both_modes() {
         assert_eq!(transcript(&interpreted), transcript(&compiled));
         let (stdout, stderr) = text(&compiled);
         assert!(
-            stdout.contains("value=00") && stdout.contains("callee="),
+            stdout.contains("active=")
+                && stdout.contains("value=")
+                && stdout.contains("following=")
+                && stdout.contains("callee_active=")
+                && stdout.contains("callee=")
+                && stdout.contains("callee_following="),
             "{stdout}{stderr}"
         );
         assert!(
-            stderr.contains("procedural continuous assignment RHS")
-                && stderr.contains("falling back to interpreter")
-                && !stderr.contains("AOT run"),
-            "volatile PCA must fall back explicitly\n{stderr}"
+            stderr.contains("AOT run") && !stderr.contains("falling back"),
+            "nested volatile PCA must execute through AOT\n{stderr}"
         );
     }
 }
