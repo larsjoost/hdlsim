@@ -1,21 +1,27 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-const AOT_CASES: &[(&str, &str, &str)] = &[(
-    "bitwise_same_width.v",
-    "bitwise_same_width",
-    "PASS bitwise same width",
-)];
+const AOT_CASES: &[(&str, &str, &str)] = &[
+    (
+        "bitwise_same_width.v",
+        "bitwise_same_width",
+        "PASS bitwise same width",
+    ),
+    (
+        "bitwise_or_mixed.v",
+        "bitwise_or_mixed",
+        "y=f5 and=01 nested=0a",
+    ),
+];
 
-/// Mixed-width bitwise operands make the kernel's per-bit tables read the
-/// narrower operand's missing bits as X, which the two-state codegen
-/// cannot represent — these shapes keep the interpreter fallback.
+/// Mixed-width bitwise operands read the narrower operand's missing bits as
+/// X. Without a literal fold proving a fully known result, two-state codegen
+/// keeps the interpreter fallback.
 const FALLBACK_CASES: &[(&str, &str)] = &[
     ("bitwise_and_mixed.v", "bitwise_and_mixed"),
     ("bitwise_and_lit_mixed.v", "bitwise_and_lit_mixed"),
     ("bitwise_and_mixed_right.v", "bitwise_and_mixed_right"),
     ("bitwise_and_narrow_lit.v", "bitwise_and_narrow_lit"),
-    ("bitwise_or_mixed.v", "bitwise_or_mixed"),
     ("bitwise_xor_mixed.v", "bitwise_xor_mixed"),
     ("bitwise_signals_mixed.v", "bitwise_signals_mixed"),
 ];
@@ -65,7 +71,7 @@ fn transcript(output: &Output) -> Vec<String> {
 }
 
 #[test]
-fn same_width_bitwise_matches_interpreter_through_aot() {
+fn known_bitwise_matches_interpreter_through_aot() {
     for &(file, top, expected) in AOT_CASES {
         let interpreted = run_fixture(file, top, false);
         let compiled = run_fixture(file, top, true);
@@ -114,28 +120,34 @@ fn mixed_width_bitwise_uses_interpreter_fallback() {
     }
 }
 
+fn assert_4state(file: &str, top: &str) {
+    let interpreted = run_fixture_4state(file, top, false);
+    let compiled = run_fixture_4state(file, top, true);
+    let (interpreted_out, interpreted_err) = text(&interpreted);
+    let (compiled_out, compiled_err) = text(&compiled);
+    assert!(
+        interpreted.status.success() && !interpreted_out.contains("FAIL"),
+        "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
+    );
+    assert!(
+        compiled.status.success()
+            && !compiled_out.contains("FAIL")
+            && !compiled_err.contains("FAIL"),
+        "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
+    );
+    assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
+    assert!(
+        compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
+        "fixture {file} must execute through AOT in 4-state mode\n{compiled_err}"
+    );
+}
+
 #[test]
-fn mixed_width_bitwise_matches_interpreter_through_aot_4state() {
+fn bitwise_matches_interpreter_through_aot_4state() {
+    for &(file, top, _) in AOT_CASES {
+        assert_4state(file, top);
+    }
     for &(file, top) in FALLBACK_CASES {
-        let interpreted = run_fixture_4state(file, top, false);
-        let compiled = run_fixture_4state(file, top, true);
-        let (interpreted_out, interpreted_err) = text(&interpreted);
-        let (compiled_out, compiled_err) = text(&compiled);
-        assert!(
-            interpreted.status.success() && !interpreted_out.contains("FAIL"),
-            "interpreter fixture {file} failed\n{interpreted_out}{interpreted_err}"
-        );
-        assert!(
-            compiled.status.success()
-                && !compiled_out.contains("FAIL")
-                && !compiled_err.contains("FAIL"),
-            "AOT fixture {file} failed\n{compiled_out}{compiled_err}"
-        );
-        assert_eq!(transcript(&interpreted), transcript(&compiled), "{file}");
-        assert!(
-            compiled_err.contains("AOT run")
-                && !compiled_err.contains("falling back to interpreter"),
-            "fixture {file} must execute through AOT in 4-state mode\n{compiled_err}"
-        );
+        assert_4state(file, top);
     }
 }
