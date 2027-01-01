@@ -998,3 +998,18 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   PCA scheduling guard), and finds **no transcript mismatches**. Code PRs
   #665 and #667-#670 each passed the full local suite (380 suite results)
   and all seven CI checks before merge.
+- (this session, continued) **PR #671 merged** (documentation through
+  #670). **PR #672 merged** (restricted direct volatile PCA — one initial
+  process with straight-line, whole-signal direct `$random`, `$urandom`,
+  and valid known-literal `$urandom_range` assignments; complete outer
+  fixpoint replay and the 10,000-evaluation guard match the interpreter,
+  with one RNG draw per evaluation and exact combined loop diagnostics.
+  Nested calls, mixed targets, control flow, multiple processes,
+  continuous assigns, and invalid ranges retain explicit fallback).
+  Final rebuilt census on `main` through #672: **428/471 designs compile
+  in 2-state mode (90.9%)**, with 43 fallbacks and 20 distinct reasons.
+  The 4-state sweep compiles **41 of those 43** bit-identically, leaves
+  **2** unsupported (`aot_pca_call_arg_fallback` and
+  `aot_pca_direct_random_invalid_range`), and finds **no transcript
+  mismatches**. PR #672 passed the full local suite (380 suite results)
+  and all seven CI checks before merge.
