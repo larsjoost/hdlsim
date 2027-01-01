@@ -1109,3 +1109,18 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   leaves **0** unsupported, and finds **no transcript mismatches**.
   PR #686 passed the full local suite (380 suite results) and all seven
   CI checks before merge.
+- (this session, continued) **PR #688 merged** (bitwise volatile PCA
+  wrappers — the equal-width known-literal proof now covers AND, OR,
+  and XNOR in addition to XOR; explicit NOT nodes cover NAND/NOR forms
+  without admitting unobserved opcodes). The new
+  `aot_pca_bitwise_wrapper` fixture checks one-argument and
+  zero-argument callee forms, same-active-block values, and following-
+  RNG positions in both modes. Mixed widths, unknown literals,
+  multiple volatile sides, arithmetic operators, invalid ranges, and
+  top-level expressions retain fallback. Final rebuilt census on
+  `main` through #688: **434/474 designs compile in 2-state mode
+  (91.6%)**, with 40 fallbacks and 20 distinct reasons. The 4-state
+  sweep compiles **all 40 of those 40** bit-identically, leaves **0**
+  unsupported, and finds **no transcript mismatches**. PR #688 passed
+  the full local suite (380 suite results) and all seven CI checks
+  before merge.
