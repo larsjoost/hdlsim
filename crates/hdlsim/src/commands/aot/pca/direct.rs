@@ -30,20 +30,18 @@ pub(super) fn admit(flat: &Flat, entries: &[Entry<'_>]) -> bool {
 }
 
 pub(super) fn exact_rhs(flat: &Flat, rhs: &Expr) -> bool {
-    let Expr::Call { name, args, shapes } = rhs else {
-        return false;
-    };
-    if !shapes.is_empty() {
-        return false;
-    }
-    if expr::is_random_call(name, args) {
-        return true;
-    }
-    if expr::is_urandom_range_call(name, args)
-        && urandom_bounds(args)
-            .is_some_and(|(lo, hi)| hi >= lo || crate::commands::run_options().aot_4state)
-    {
-        return true;
+    if let Expr::Call { name, args, shapes } = rhs {
+        if shapes.is_empty() {
+            if expr::is_random_call(name, args) {
+                return true;
+            }
+            if expr::is_urandom_range_call(name, args)
+                && urandom_bounds(args)
+                    .is_some_and(|(lo, hi)| hi >= lo || crate::commands::run_options().aot_4state)
+            {
+                return true;
+            }
+        }
     }
     known_volatile_expr(flat, None, rhs, &mut BTreeSet::new())
 }
@@ -54,9 +52,27 @@ fn known_volatile_expr(
     rhs: &Expr,
     visiting: &mut BTreeSet<usize>,
 ) -> bool {
-    let Expr::Call { name, args, shapes } = rhs else {
-        return false;
-    };
+    match rhs {
+        Expr::Un {
+            op: UnOp::BNot | UnOp::Neg,
+            e,
+        } => known_volatile_expr(flat, caller, e, visiting),
+        Expr::Bin { op, l, r } => known_binary_expr(flat, caller, *op, l, r, visiting),
+        Expr::Call { name, args, shapes } => {
+            known_volatile_call(flat, caller, name, args, shapes, visiting)
+        }
+        _ => false,
+    }
+}
+
+fn known_volatile_call(
+    flat: &Flat,
+    caller: Option<usize>,
+    name: &str,
+    args: &[Expr],
+    shapes: &[hdl_ir::ShapeBind],
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
     if !shapes.is_empty() {
         return false;
     }
@@ -70,6 +86,40 @@ fn known_volatile_expr(
         return false;
     };
     known_volatile_function(flat, caller, index, args, visiting)
+}
+
+fn known_binary_expr(
+    flat: &Flat,
+    caller: Option<usize>,
+    op: BinOp,
+    l: &Expr,
+    r: &Expr,
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    if !matches!(op, BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BXnor)
+        || volatile_width(flat, caller, l) != volatile_width(flat, caller, r)
+    {
+        return false;
+    }
+    match (l, r) {
+        (Expr::Lit(value), _) if value.is_known() && !value.real => {
+            known_volatile_expr(flat, caller, r, visiting)
+        }
+        (_, Expr::Lit(value)) if value.is_known() && !value.real => {
+            known_volatile_expr(flat, caller, l, visiting)
+        }
+        _ => false,
+    }
+}
+
+fn volatile_width(flat: &Flat, caller: Option<usize>, e: &Expr) -> usize {
+    match caller {
+        Some(index) => {
+            let function = &flat.functions[index];
+            funcall::func_expr_width(e, &function.slots, Some((flat, index)))
+        }
+        None => expr::expr_width(flat, e),
+    }
 }
 
 fn known_volatile_function(

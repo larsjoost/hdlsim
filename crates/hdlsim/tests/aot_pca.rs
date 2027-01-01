@@ -420,6 +420,11 @@ fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
             "callee_nand",
             "neg",
             "callee_neg",
+            "top_not",
+            "top_neg",
+            "top_xor",
+            "top_and",
+            "arg_xor",
         ] {
             assert!(
                 stdout.contains(&format!("{label}_active="))
