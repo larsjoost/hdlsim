@@ -1218,3 +1218,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   those 40** bit-identically, leaves **0** unsupported, and finds **no
   transcript mismatches**. PR #702 passed the full local suite (380 suite
   results) and all seven CI checks before merge.
+- (this session, continued) **PR #704 merged** (proven constant volatile
+  PCA shifts — equal-width `Shl`/`Shr` trees now accept one proven
+  volatile left side and a known literal amount on the right). One-argument
+  wrappers retain the exact actual/formal-width guard. Exact-width argument,
+  zero-argument callee, and direct forms match in both modes, including zero
+  shift, huge right shift, and following-RNG checks. Wide actuals, literal-left
+  forms, mixed widths, volatile amounts, invalid ranges, and explicit `$signed`
+  wrappers retain fallback; arithmetic shifts, rotates, and two-volatile-side
+  expressions remain outside the proof. The census remains **434/474 designs
+  compiled in 2-state mode (91.6%)**, with 40 fallbacks and 20 distinct reasons.
+  The rebuilt-`main` 4-state sweep compiles **all 40 of those 40** bit-identically,
+  leaves **0** unsupported, and finds **no transcript mismatches**. PR #704 passed
+  the full local suite (380 suite results) and all seven CI checks before merge.
