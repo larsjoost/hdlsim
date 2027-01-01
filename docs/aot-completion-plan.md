@@ -969,3 +969,32 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   **0** unsupported, and finds **no transcript mismatches**. PR #663 passed
   the full local suite (380 suite results) and all seven CI checks before
   merge.
+- (this session, continued) **PR #665 merged** (proven initial-order
+  memfile ranges — a restricted cross-process proof admits only
+  empty-sensitivity initial processes with no continuous assigns, NBAs,
+  delays, waits, or control flow, combining source-order knownness with
+  the existing single-driver proof; `aot_memfile_range_cross_fallback`
+  was promoted with exact image checks). **PR #666 merged** (documentation
+  through #663). **PR #667 merged** (volatile PCA correctness — direct
+  `$random` and `$urandom_range` RHS forms retain explicit fallback in
+  both modes rather than drawing repeatedly inside generated fixpoint
+  conditions; value observations now compare complete transcripts).
+  **PR #668 merged** (AOT seed propagation — `run --seed` reaches the
+  generated RNG initializer, zero retains the default sequence, and
+  seeds 0, 1, 2, 3, and 42 match the interpreter in both modes and across
+  seed-specific cache entries). **PR #669 merged** (recursive PCA callee
+  purity — RNG calls, global writes, waits, unknown calls, and impure
+  nested callees are rejected while pure recursion and existing pure
+  builtins remain supported; a two-level random call chain regresses the
+  former transcript mismatch). **PR #670 merged** (AOT max-time support —
+  event-driven and clock-driven loops execute only events at or before
+  the horizon, preserve exact-boundary `$finish`, roll back over-horizon
+  clock edges, and report `INCOMPLETE` only with exit code zero; horizon-
+  specific cache coverage and a new clock fixture were added).
+  Final rebuilt census on `main` through #670: **426/468 designs compile
+  in 2-state mode (91.0%)**, with 42 fallbacks and 20 distinct reasons.
+  The 4-state sweep compiles **41 of those 42** bit-identically, leaves
+  **1** unsupported (`aot_pca_call_arg_fallback`, the intentional volatile
+  PCA scheduling guard), and finds **no transcript mismatches**. Code PRs
+  #665 and #667-#670 each passed the full local suite (380 suite results)
+  and all seven CI checks before merge.
