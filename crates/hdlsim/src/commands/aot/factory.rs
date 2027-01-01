@@ -18,6 +18,14 @@ fn needs_assign_prev(flat: &Flat, force_sigs: &[SigId], pca: &super::pca::Pca<'_
     })
 }
 
+fn has_dynamic_events(
+    pca: &super::pca::Pca<'_>,
+    monitors: &super::monitor::Monitors<'_>,
+    force_sigs: &[SigId],
+) -> bool {
+    pca.has_dynamic() || monitors.has_entries() || !force_sigs.is_empty()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build<'a>(
     flat: &'a Flat,
@@ -32,11 +40,8 @@ pub(super) fn build<'a>(
     let pca = super::pca::Pca::new(flat);
     let monitors = super::monitor::Monitors::new(flat);
     let force_sigs = super::force::collect_targets(flat);
-    let force_event = wait_iff
-        || has_delayed
-        || pca.has_dynamic()
-        || monitors.has_entries()
-        || !force_sigs.is_empty();
+    let dynamic_event = has_dynamic_events(&pca, &monitors, &force_sigs);
+    let force_event = wait_iff || has_delayed || dynamic_event;
     let (edge_sigs, clock) = edge_history_and_clock(flat, force_event);
     Codegen {
         flat,
@@ -57,6 +62,7 @@ pub(super) fn build<'a>(
         monitors,
         current_scope: String::new(),
         db,
+        rng_seed: super::rng::initial_seed(None),
         current_loc: String::new(),
         loop_labels: Vec::new(),
         loop_counter: 0,
