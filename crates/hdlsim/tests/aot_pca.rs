@@ -372,7 +372,13 @@ fn wrapped_volatile_pca_calls_match_interpreter_in_both_modes() {
                 && stdout.contains("invert_following=")
                 && stdout.contains("invert_callee_active=")
                 && stdout.contains("invert_callee=")
-                && stdout.contains("invert_callee_following="),
+                && stdout.contains("invert_callee_following=")
+                && stdout.contains("xor_active=")
+                && stdout.contains("xor=")
+                && stdout.contains("xor_following=")
+                && stdout.contains("xor_callee_active=")
+                && stdout.contains("xor_callee=")
+                && stdout.contains("xor_callee_following="),
             "{stdout}{stderr}"
         );
         assert!(

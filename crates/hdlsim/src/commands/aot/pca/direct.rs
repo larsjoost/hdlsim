@@ -4,7 +4,7 @@ use super::super::codegen::Codegen;
 use super::super::{expr, funcall, real};
 use super::Entry;
 use hdl_ir::elab::Flat;
-use hdl_ir::value::UnOp;
+use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::{Expr, ProcKind, Stmt};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -111,11 +111,59 @@ fn known_return(
             known_return(flat, caller, index, arity, args, e, visiting)
         }
         (0, Expr::Call { .. }) => known_volatile_expr(flat, Some(index), rhs, visiting),
-        (1, Expr::Sig(1)) => {
-            visiting.remove(&index);
-            let known = known_volatile_expr(flat, caller, &args[0], visiting);
-            visiting.insert(index);
-            known
+        (1, Expr::Sig(1)) => known_actual(flat, caller, index, &args[0], visiting),
+        (_, Expr::Bin { .. }) => known_binary_return(flat, caller, index, args, rhs, visiting),
+        _ => false,
+    }
+}
+
+fn known_actual(
+    flat: &Flat,
+    caller: Option<usize>,
+    index: usize,
+    arg: &Expr,
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    visiting.remove(&index);
+    let known = known_volatile_expr(flat, caller, arg, visiting);
+    visiting.insert(index);
+    known
+}
+
+fn known_binary_return(
+    flat: &Flat,
+    caller: Option<usize>,
+    index: usize,
+    args: &[Expr],
+    rhs: &Expr,
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    let Expr::Bin {
+        op: BinOp::BXor,
+        l,
+        r,
+    } = rhs
+    else {
+        return false;
+    };
+    let function = &flat.functions[index];
+    let context = Some((flat, index));
+    if funcall::func_expr_width(l, &function.slots, context)
+        != funcall::func_expr_width(r, &function.slots, context)
+    {
+        return false;
+    }
+    match (function.arity, l.as_ref(), r.as_ref()) {
+        (1, Expr::Sig(1), Expr::Lit(value)) | (1, Expr::Lit(value), Expr::Sig(1))
+            if value.is_known() && !value.real =>
+        {
+            known_actual(flat, caller, index, &args[0], visiting)
+        }
+        (0, Expr::Call { .. }, Expr::Lit(value)) if value.is_known() && !value.real => {
+            known_volatile_expr(flat, Some(index), l, visiting)
+        }
+        (0, Expr::Lit(value), Expr::Call { .. }) if value.is_known() && !value.real => {
+            known_volatile_expr(flat, Some(index), r, visiting)
         }
         _ => false,
     }
