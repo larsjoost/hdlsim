@@ -79,7 +79,7 @@ pub(super) fn known_arg_binary_return(
         }
         _ => false,
     };
-    direct || known_total_arg_tree(flat, caller, index, args, rhs, visiting)
+    direct || known_arg_tree(flat, caller, index, args, rhs, visiting)
 }
 
 fn known_indexed_actual(
@@ -122,10 +122,10 @@ pub(super) fn known_two_arg_binary_return(
             return true;
         }
     }
-    known_total_arg_tree(flat, caller, index, args, rhs, visiting)
+    known_arg_tree(flat, caller, index, args, rhs, visiting)
 }
 
-pub(super) fn known_total_arg_tree(
+pub(super) fn known_arg_tree(
     flat: &Flat,
     caller: Option<usize>,
     index: usize,
@@ -138,7 +138,16 @@ pub(super) fn known_total_arg_tree(
         return false;
     }
     let mut used = BTreeSet::new();
-    if !known_total_tree(flat, index, arity, rhs, &mut used, visiting) {
+    let mut volatile_leaves = 0;
+    if !known_tree(
+        flat,
+        index,
+        arity,
+        rhs,
+        &mut used,
+        &mut volatile_leaves,
+        visiting,
+    ) {
         return false;
     }
     for slot in 1..=arity {
@@ -152,28 +161,51 @@ pub(super) fn known_total_arg_tree(
     true
 }
 
-fn known_total_tree(
+fn known_tree(
     flat: &Flat,
     index: usize,
     arity: usize,
     e: &Expr,
     used: &mut BTreeSet<usize>,
+    volatile_leaves: &mut usize,
     visiting: &mut BTreeSet<usize>,
 ) -> bool {
     match e {
         Expr::Lit(value) => value.is_known() && !value.real,
         Expr::Sig(slot) if *slot > 0 && *slot as usize <= arity => {
             used.insert(*slot as usize);
+            *volatile_leaves += 1;
             true
         }
         Expr::Call { args, .. } if args.is_empty() => {
-            known_volatile_expr(flat, Some(index), e, visiting)
+            if known_volatile_expr(flat, Some(index), e, visiting) {
+                *volatile_leaves += 1;
+                true
+            } else {
+                false
+            }
+        }
+        Expr::Bin { op, l, r }
+            if matches!(*op, BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr) =>
+        {
+            let before = *volatile_leaves;
+            known_literal_right(*op, r)
+                && volatile_width(flat, Some(index), l) == volatile_width(flat, Some(index), r)
+                && known_tree(flat, index, arity, l, used, volatile_leaves, visiting)
+                && *volatile_leaves > before
         }
         Expr::Bin { op, l, r } if known_two_sided(*op) => {
             volatile_width(flat, Some(index), l) == volatile_width(flat, Some(index), r)
-                && known_total_tree(flat, index, arity, l, used, visiting)
-                && known_total_tree(flat, index, arity, r, used, visiting)
+                && known_tree(flat, index, arity, l, used, volatile_leaves, visiting)
+                && known_tree(flat, index, arity, r, used, volatile_leaves, visiting)
         }
         _ => false,
     }
+}
+
+fn known_literal_right(op: BinOp, e: &Expr) -> bool {
+    let Expr::Lit(value) = e else {
+        return false;
+    };
+    known_binary_literal(op, value, true)
 }

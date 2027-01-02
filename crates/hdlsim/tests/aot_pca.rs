@@ -437,6 +437,40 @@ fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
     }
 }
 
+const ARG_TREE_OPERATOR_LABELS: &str = "arg_div arg_mod arg_shl arg_shr";
+
+#[test]
+fn argument_tree_operators_match_interpreter_in_both_modes() {
+    let file = "arg_tree_operators.v";
+    let top = "aot_pca_arg_tree_operators";
+    for four_state in [false, true] {
+        let (interpreted, compiled) = if four_state {
+            (
+                run_fixture_flags(file, top, &["--no-aot", "--aot-4state"]),
+                run_fixture_4state(file, top),
+            )
+        } else {
+            (run_fixture(file, top, false), run_fixture(file, top, true))
+        };
+        assert_passing(&interpreted, "PASS pca arg tree operators");
+        assert_passing(&compiled, "PASS pca arg tree operators");
+        assert_eq!(transcript(&interpreted), transcript(&compiled));
+        let (stdout, stderr) = text(&compiled);
+        for label in ARG_TREE_OPERATOR_LABELS.split_whitespace() {
+            assert!(
+                stdout.contains(&format!("{label}_active="))
+                    && stdout.contains(&format!("{label}="))
+                    && stdout.contains(&format!("{label}_following=")),
+                "missing {label} transcript\n{stdout}{stderr}"
+            );
+        }
+        assert!(
+            stderr.contains("AOT run") && !stderr.contains("falling back"),
+            "argument tree operators must execute through AOT\n{stderr}"
+        );
+    }
+}
+
 #[test]
 fn invalid_volatile_ranges_match_interpreter_in_both_modes() {
     let file = "direct_random_invalid_range.v";
