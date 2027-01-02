@@ -1425,3 +1425,15 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   with 40 fallbacks and 20 distinct reasons. The 4-state sweep compiles **all 40 of
   those 40** bit-identically, leaves **0** unsupported, and finds **no transcript
   mismatches**.
+- (this session, continued) **PR #733** (volatile ordering PCA expressions — `Lt`,
+  `Le`, `Gt`, and `Ge` now join the shared comparison proof with the same one-bit,
+  64-bit, and exact-actual guards). Comparison operands are parenthesized in the
+  ordinary and 4-state emitters so cast receivers compile correctly. Fourteen
+  permanent active, settled, and following-RNG cases cover signed functions,
+  literal-left/right, two-draw, callee, nested, exact-64-bit, valid-range, and
+  one-bit-parent forms in both modes. All 10 negative controls retain fallback,
+  including logical AND/OR, invalid ranges, wider actuals, and mixed or wide
+  operands. The pre-merge census remains **434/474 designs compiled in 2-state mode
+  (91.6%)**, with 40 fallbacks and 20 distinct reasons. The 4-state sweep compiles
+  **all 40 of those 40** bit-identically, leaves **0** unsupported, and finds **no
+  transcript mismatches**.

@@ -2,7 +2,7 @@
 
 use super::codegen::Codegen;
 use super::const_shift::is_shift;
-use super::funcall::{is_equality, is_unit_result};
+use super::funcall::{is_comparison, is_unit_result};
 use hdl_ir::elab::Flat;
 use hdl_ir::internal_names::{FUNC_CONST_IDX, FUNC_NOW};
 use hdl_ir::value::BinOp;
@@ -69,7 +69,7 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
         Expr::Bin { op, l, r } => {
             let wl = expr_width(flat, l);
             let wr = expr_width(flat, r);
-            if is_equality(*op) {
+            if is_comparison(*op) {
                 1
             } else if is_shift(*op) {
                 wl.max(1)
@@ -576,14 +576,14 @@ impl Codegen<'_> {
             {
                 self.gen_compare_x(op, l, r, &lhs, &rhs)
             }
-            BinOp::Eq | BinOp::EqStrict => format!("{ty}::from({lhs} == {rhs})"),
-            BinOp::Ne | BinOp::NeStrict => format!("{ty}::from({lhs} != {rhs})"),
-            BinOp::Lt => format!("{ty}::from({lhs} < {rhs})"),
-            BinOp::Le => format!("{ty}::from({lhs} <= {rhs})"),
-            BinOp::Gt => format!("{ty}::from({lhs} > {rhs})"),
-            BinOp::Ge => format!("{ty}::from({lhs} >= {rhs})"),
-            BinOp::LogAnd => format!("{ty}::from({lhs} != 0 && {rhs} != 0)"),
-            BinOp::LogOr => format!("{ty}::from({lhs} != 0 || {rhs} != 0)"),
+            BinOp::Eq | BinOp::EqStrict => format!("{ty}::from(({lhs}) == ({rhs}))"),
+            BinOp::Ne | BinOp::NeStrict => format!("{ty}::from(({lhs}) != ({rhs}))"),
+            BinOp::Lt => format!("{ty}::from(({lhs}) < ({rhs}))"),
+            BinOp::Le => format!("{ty}::from(({lhs}) <= ({rhs}))"),
+            BinOp::Gt => format!("{ty}::from(({lhs}) > ({rhs}))"),
+            BinOp::Ge => format!("{ty}::from(({lhs}) >= ({rhs}))"),
+            BinOp::LogAnd => format!("{ty}::from(({lhs}) != 0 && ({rhs}) != 0)"),
+            BinOp::LogOr => format!("{ty}::from(({lhs}) != 0 || ({rhs}) != 0)"),
             _ => unreachable!("not a comparison binop: {op:?}"),
         }
     }

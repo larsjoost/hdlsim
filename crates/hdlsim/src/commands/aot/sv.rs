@@ -390,15 +390,15 @@ impl Codegen<'_> {
         let ty = self.ty;
         let (Some(xl), Some(xr)) = (self.fragment_x(l), self.fragment_x(r)) else {
             return match op {
-                BinOp::EqStrict => format!("{ty}::from({lhs} == {rhs})"),
-                _ => format!("{ty}::from({lhs} != {rhs})"),
+                BinOp::EqStrict => format!("{ty}::from(({lhs}) == ({rhs}))"),
+                _ => format!("{ty}::from(({lhs}) != ({rhs}))"),
             };
         };
         match op {
             BinOp::EqStrict => {
-                format!("{ty}::from(({lhs} == {rhs}) && (({xl}) == ({xr})))")
+                format!("{ty}::from((({lhs}) == ({rhs})) && (({xl}) == ({xr})))")
             }
-            _ => format!("{ty}::from(({lhs} != {rhs}) || (({xl}) != ({xr})))"),
+            _ => format!("{ty}::from((({lhs}) != ({rhs})) || (({xl}) != ({xr})))"),
         }
     }
 
@@ -416,12 +416,12 @@ impl Codegen<'_> {
     ) -> String {
         let ty = self.ty;
         let cmp = match op {
-            BinOp::Eq => format!("{lhs} == {rhs}"),
-            BinOp::Ne => format!("{lhs} != {rhs}"),
-            BinOp::Lt => format!("{lhs} < {rhs}"),
-            BinOp::Le => format!("{lhs} <= {rhs}"),
-            BinOp::Gt => format!("{lhs} > {rhs}"),
-            BinOp::Ge => format!("{lhs} >= {rhs}"),
+            BinOp::Eq => format!("({lhs}) == ({rhs})"),
+            BinOp::Ne => format!("({lhs}) != ({rhs})"),
+            BinOp::Lt => format!("({lhs}) < ({rhs})"),
+            BinOp::Le => format!("({lhs}) <= ({rhs})"),
+            BinOp::Gt => format!("({lhs}) > ({rhs})"),
+            BinOp::Ge => format!("({lhs}) >= ({rhs})"),
             _ => unreachable!("not a propagating comparison: {op:?}"),
         };
         let (Some(xl), Some(xr)) = (self.fragment_x(l), self.fragment_x(r)) else {
