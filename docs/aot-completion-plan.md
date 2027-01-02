@@ -1231,3 +1231,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   The rebuilt-`main` 4-state sweep compiles **all 40 of those 40** bit-identically,
   leaves **0** unsupported, and finds **no transcript mismatches**. PR #704 passed
   the full local suite (380 suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #706 merged** (two-sided volatile PCA
+  expressions — equal-width bitwise AND/OR/XOR/XNOR and add/sub/mul trees now
+  accept two proven volatile sides). Recursive top-level trees and zero-argument
+  callees with two direct call operands preserve left-to-right RNG draws through
+  registration and fixpoint replay. All seven allowed top-level operators and
+  permanent XOR/add/multiply callee cases match active, settled, and following-RNG
+  transcripts in both modes. Volatile divisors and shift amounts, invalid-range
+  operands, one-argument mixed-draw wrappers, and nested zero-argument callee trees
+  retain fallback. The census remains **434/474 designs compiled in 2-state mode
+  (91.6%)**, with 40 fallbacks and 20 distinct reasons. The rebuilt-`main` 4-state
+  sweep compiles **all 40 of those 40** bit-identically, leaves **0** unsupported,
+  and finds **no transcript mismatches**. PR #706 passed the full local suite (380
+  suite results) and all seven CI checks before merge.
