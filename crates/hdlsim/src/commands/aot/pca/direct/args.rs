@@ -58,7 +58,7 @@ pub(super) fn known_arg_binary_return(
     let Expr::Bin { op, l, r } = rhs else {
         return false;
     };
-    match (l.as_ref(), r.as_ref()) {
+    let direct = match (l.as_ref(), r.as_ref()) {
         (Expr::Sig(1), Expr::Lit(value)) | (Expr::Lit(value), Expr::Sig(1))
             if known_binary_literal(*op, value, matches!(r.as_ref(), Expr::Lit(_)))
                 && known_binary_actual_width(flat, caller, index, args, *op) =>
@@ -78,7 +78,8 @@ pub(super) fn known_arg_binary_return(
                 && known_actual(flat, caller, index, &args[0], visiting)
         }
         _ => false,
-    }
+    };
+    direct || known_total_arg_tree(flat, caller, index, args, rhs, visiting)
 }
 
 fn known_indexed_actual(
@@ -106,17 +107,74 @@ pub(super) fn known_two_arg_binary_return(
     let Expr::Bin { op, l, r } = rhs else {
         return false;
     };
-    let (left, right) = match (l.as_ref(), r.as_ref()) {
-        (Expr::Sig(1), Expr::Sig(2)) => (1, 2),
-        (Expr::Sig(2), Expr::Sig(1)) => (2, 1),
-        _ => return false,
+    let direct = match (l.as_ref(), r.as_ref()) {
+        (Expr::Sig(1), Expr::Sig(2)) => Some((1, 2)),
+        (Expr::Sig(2), Expr::Sig(1)) => Some((2, 1)),
+        _ => None,
     };
-    if !known_two_sided(*op)
-        || !known_indexed_actual_width(flat, caller, index, args, left)
-        || !known_indexed_actual_width(flat, caller, index, args, right)
+    if let Some((left, right)) = direct {
+        if known_two_sided(*op)
+            && known_indexed_actual_width(flat, caller, index, args, left)
+            && known_indexed_actual_width(flat, caller, index, args, right)
+            && known_indexed_actual(flat, caller, index, args, left, visiting)
+            && known_indexed_actual(flat, caller, index, args, right, visiting)
+        {
+            return true;
+        }
+    }
+    known_total_arg_tree(flat, caller, index, args, rhs, visiting)
+}
+
+fn known_total_arg_tree(
+    flat: &Flat,
+    caller: Option<usize>,
+    index: usize,
+    args: &[Expr],
+    rhs: &Expr,
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    let arity = args.len();
+    if !matches!(arity, 1 | 2) {
+        return false;
+    }
+    let mut used = 0;
+    if !known_total_tree(flat, index, arity, rhs, &mut used, visiting)
+        || used != (1u32 << arity) - 1
     {
         return false;
     }
-    known_indexed_actual(flat, caller, index, args, left, visiting)
-        && known_indexed_actual(flat, caller, index, args, right, visiting)
+    for slot in 1..=arity {
+        if !known_indexed_actual_width(flat, caller, index, args, slot)
+            || !known_indexed_actual(flat, caller, index, args, slot, visiting)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn known_total_tree(
+    flat: &Flat,
+    index: usize,
+    arity: usize,
+    e: &Expr,
+    used: &mut u32,
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    match e {
+        Expr::Lit(value) => value.is_known() && !value.real,
+        Expr::Sig(slot) if *slot > 0 && *slot as usize <= arity => {
+            *used |= 1u32 << (slot - 1);
+            true
+        }
+        Expr::Call { args, .. } if args.is_empty() => {
+            known_volatile_expr(flat, Some(index), e, visiting)
+        }
+        Expr::Bin { op, l, r } if known_two_sided(*op) => {
+            volatile_width(flat, Some(index), l) == volatile_width(flat, Some(index), r)
+                && known_total_tree(flat, index, arity, l, used, visiting)
+                && known_total_tree(flat, index, arity, r, used, visiting)
+        }
+        _ => false,
+    }
 }
