@@ -10,7 +10,9 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 mod args;
-use args::{known_actual, known_arg_binary_return, known_two_arg_binary_return};
+use args::{
+    known_actual, known_arg_binary_return, known_total_arg_tree, known_two_arg_binary_return,
+};
 
 pub(super) fn admit_flat(flat: &Flat) -> bool {
     let mut entries = Vec::new();
@@ -327,7 +329,7 @@ fn known_binary_return(
         0 => known_binary_expr(flat, Some(index), *op, l, r, visiting),
         1 => known_arg_binary_return(flat, caller, index, args, rhs, visiting),
         2 => known_two_arg_binary_return(flat, caller, index, args, rhs, visiting),
-        _ => false,
+        _ => known_total_arg_tree(flat, caller, index, args, rhs, visiting),
     }
 }
 

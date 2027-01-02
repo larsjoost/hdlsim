@@ -51,6 +51,16 @@ module aot_pca_bitwise_wrapper;
             random2 = $random;
         end
     endfunction
+    function [1:0] random3;
+        begin
+            random3 = $random;
+        end
+    endfunction
+    function [1:0] random4;
+        begin
+            random4 = $random;
+        end
+    endfunction
     function [1:0] random_or;
         begin
             random_or = random1() | 2'b10;
@@ -154,6 +164,14 @@ module aot_pca_bitwise_wrapper;
     endfunction
     function [1:0] forward_nested(input [1:0] value);
         forward_nested = (value + 2'b01) + random1();
+    endfunction
+    function [1:0] triple_tree(input [1:0] a, input [1:0] b, input [1:0] c);
+        triple_tree = (a - b) + c;
+    endfunction
+    function [1:0] quad_tree(
+        input [1:0] a, input [1:0] b, input [1:0] c, input [1:0] d
+    );
+        quad_tree = (a - b) + (c - d);
     endfunction
     initial begin
         #1 assign y = land($random);
@@ -533,6 +551,20 @@ module aot_pca_bitwise_wrapper;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("forward_nested_following=%b", following);
+        #1 deassign following;
+        #1 assign y = triple_tree(random1(), random2(), random3());
+        $display("triple_tree_active=%b", y);
+        #1 $display("triple_tree=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("triple_tree_following=%b", following);
+        #1 deassign following;
+        #1 assign y = quad_tree(random1(), random2(), random3(), random4());
+        $display("quad_tree_active=%b", y);
+        #1 $display("quad_tree=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("quad_tree_following=%b", following);
         #1 deassign following;
         $display("PASS pca bitwise wrapper");
         $finish;

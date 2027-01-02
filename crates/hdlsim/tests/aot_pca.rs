@@ -402,7 +402,7 @@ const BITWISE_WRAPPER_LABELS: &str = concat!(
     "callee_mul_two top_nested_xor callee_nested_xor callee_nested_add callee_nested_shl\n",
     "forward_add reverse_add\n",
     "forward_sub reverse_sub\n",
-    "two_sub two_sub_reverse pair_nested forward_nested\n",
+    "two_sub two_sub_reverse pair_nested forward_nested triple_tree quad_tree\n",
 );
 
 #[test]
