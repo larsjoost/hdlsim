@@ -1296,3 +1296,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   4-state sweep compiles **all 40 of those 40** bit-identically, leaves **0**
   unsupported, and finds **no transcript mismatches**. PR #714 passed the full local
   suite (380 suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #716 merged** (higher-arity volatile PCA argument
+  trees — the recursive proof now dispatches beyond two formals and replaces the
+  used-slot bitmask with a slot set). Every formal must still occur, every actual
+  must be exact-width and proven volatile, and every binary node retains its
+  equal-width total-operator guard. Three-formal `(a-b)+c` and four-formal
+  `(a-b)+(c-d)` cases match active, settled, and following-RNG transcripts in both
+  modes. Unused slots, wide or invalid actuals, non-volatile literal actuals, nested
+  non-total operators, and all earlier negative controls retain fallback. The
+  rebuilt-`main` census remains **434/474 designs compiled in 2-state mode (91.6%)**,
+  with 40 fallbacks and 20 distinct reasons. The 4-state sweep compiles **all 40 of
+  those 40** bit-identically, leaves **0** unsupported, and finds **no transcript
+  mismatches**. PR #716 passed the full local suite (380 suite results) and all seven
+  CI checks before merge.
