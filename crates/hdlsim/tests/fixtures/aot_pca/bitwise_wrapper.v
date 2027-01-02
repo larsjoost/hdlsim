@@ -149,6 +149,12 @@ module aot_pca_bitwise_wrapper;
     function [1:0] pair_sub_reverse(input [1:0] a, input [1:0] b);
         pair_sub_reverse = b - a;
     endfunction
+    function [1:0] pair_nested(input [1:0] a, input [1:0] b);
+        pair_nested = (a - b) + a;
+    endfunction
+    function [1:0] forward_nested(input [1:0] value);
+        forward_nested = (value + 2'b01) + random1();
+    endfunction
     initial begin
         #1 assign y = land($random);
         $display("and_active=%b", y);
@@ -513,6 +519,20 @@ module aot_pca_bitwise_wrapper;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("two_sub_reverse_following=%b", following);
+        #1 deassign following;
+        #1 assign y = pair_nested(random1(), random2());
+        $display("pair_nested_active=%b", y);
+        #1 $display("pair_nested=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("pair_nested_following=%b", following);
+        #1 deassign following;
+        #1 assign y = forward_nested(random1());
+        $display("forward_nested_active=%b", y);
+        #1 $display("forward_nested=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("forward_nested_following=%b", following);
         #1 deassign following;
         $display("PASS pca bitwise wrapper");
         $finish;
