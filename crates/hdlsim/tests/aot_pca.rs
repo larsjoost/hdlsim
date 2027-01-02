@@ -407,6 +407,9 @@ const BITWISE_WRAPPER_LABELS: &str = concat!(
     "nested_red_nor red64 nested_red_xor_bit top_red_and top_red_or top_red_xor\n",
     "top_red_nand top_red_nor top_red_xnor top_red_bit top_red_pow top_red_range\n",
     "top_red_two\n",
+    "logical_not callee_logical_not nested_logical_not logical_not_bit logical_not64\n",
+    "top_logical_not top_logical_not_bit top_logical_not_pow top_logical_not_range\n",
+    "top_logical_not_two top_logical_not_reduction\n",
 );
 
 #[test]
