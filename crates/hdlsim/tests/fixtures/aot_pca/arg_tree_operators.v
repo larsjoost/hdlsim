@@ -61,6 +61,23 @@ module aot_pca_arg_tree_operators;
     function signed [1:0] sar_signed(input signed [1:0] value);
         sar_signed = value >>> 2'b01;
     endfunction
+    function [7:0] sar_tree_callee;
+        begin
+            sar_tree_callee = random8() >>> 8'h01;
+        end
+    endfunction
+    function [7:0] sar_tree_nested(input [7:0] value);
+        sar_tree_nested = (value + 8'h01) >>> 8'h01;
+    endfunction
+    function [7:0] sar_tree_pair(input [7:0] a, input [7:0] b);
+        sar_tree_pair = (a - b) >>> 8'h01;
+    endfunction
+    function [7:0] sar_tree_triple(input [7:0] a, input [7:0] b, input [7:0] c);
+        sar_tree_triple = ((a - b) + c) >>> 8'h01;
+    endfunction
+    function [7:0] sar_tree_nested_64(input [7:0] value);
+        sar_tree_nested_64 = (value + 8'h01) >>> 8'h40;
+    endfunction
     initial begin
         #1 assign y = calc_div(random1(), random2());
         $display("arg_div_active=%b", y);
@@ -160,6 +177,48 @@ module aot_pca_arg_tree_operators;
         #1 assign following = $random;
         #1 $display("sar_signed_following=%b", following);
         #1 deassign following;
+        #1 assign sar_y = $random >>> 32'h00000001;
+        $display("tree_top_active=%h", sar_y);
+        #1 $display("tree_top=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("tree_top_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = sar_tree_callee();
+        $display("tree_callee_active=%h", sar_y);
+        #1 $display("tree_callee=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("tree_callee_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = sar_tree_nested(random8());
+        $display("tree_nested_active=%h", sar_y);
+        #1 $display("tree_nested=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("tree_nested_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = sar_tree_pair(random8(), random8());
+        $display("tree_pair_active=%h", sar_y);
+        #1 $display("tree_pair=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("tree_pair_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = sar_tree_triple(random8(), random8(), random8());
+        $display("tree_triple_active=%h", sar_y);
+        #1 $display("tree_triple=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("tree_triple_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = sar_tree_nested_64(random8());
+        $display("tree_nested_64_active=%h", sar_y);
+        #1 $display("tree_nested_64=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("tree_nested_64_following=%h", sar_following);
+        #1 deassign sar_following;
         $display("PASS pca arg tree operators");
         $finish;
     end

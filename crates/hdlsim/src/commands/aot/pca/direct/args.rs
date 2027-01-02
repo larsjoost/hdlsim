@@ -199,21 +199,29 @@ fn known_tree(
                 && *volatile_leaves > before
         }
         Expr::Bin { op, l, r }
-            if matches!(*op, BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr) =>
+            if matches!(
+                *op,
+                BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr | BinOp::Sar
+            ) =>
         {
             let before = *volatile_leaves;
-            known_literal_right(*op, r)
-                && volatile_width(flat, Some(index), l) == volatile_width(flat, Some(index), r)
+            known_tree_width(flat, index, *op, l, r)
+                && known_literal_right(*op, r)
                 && known_tree(flat, index, arity, l, used, volatile_leaves, visiting)
                 && *volatile_leaves > before
         }
         Expr::Bin { op, l, r } if known_two_sided(*op) => {
-            volatile_width(flat, Some(index), l) == volatile_width(flat, Some(index), r)
+            known_tree_width(flat, index, *op, l, r)
                 && known_tree(flat, index, arity, l, used, volatile_leaves, visiting)
                 && known_tree(flat, index, arity, r, used, volatile_leaves, visiting)
         }
         _ => false,
     }
+}
+
+fn known_tree_width(flat: &Flat, index: usize, op: BinOp, l: &Expr, r: &Expr) -> bool {
+    let left = volatile_width(flat, Some(index), l);
+    left == volatile_width(flat, Some(index), r) && (op != BinOp::Sar || left <= 64)
 }
 
 fn known_literal_right(op: BinOp, e: &Expr) -> bool {

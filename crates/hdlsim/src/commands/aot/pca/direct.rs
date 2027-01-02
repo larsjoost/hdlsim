@@ -117,7 +117,9 @@ fn known_binary_expr(
             | BinOp::Mod
             | BinOp::Shl
             | BinOp::Shr
+            | BinOp::Sar
     ) || volatile_width(flat, caller, l) != volatile_width(flat, caller, r)
+        || (op == BinOp::Sar && volatile_width(flat, caller, l) > 64)
     {
         return false;
     }
