@@ -1465,3 +1465,19 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   mode (91.6%)**, with 40 fallbacks and 20 distinct reasons. The 4-state sweep compiles
   **all 40 of those 40** bit-identically, leaves **0** unsupported, and finds **no
   transcript mismatches**.
+- (this session) **Radix report messages** — `to_hstring`, `to_ostring`, and
+  `to_bstring` now execute in report/assert messages through a stateless runtime
+  helper that mirrors the interpreter's MSB-first padding and per-digit X handling.
+  Proven-known operands execute in both modes, including literal-amount rotates and
+  the 128-bit boundary; direct X/Z operands retain default fallback and execute through
+  4-state AOT with exact masks. The original nested signed/rotate report now compiles
+  with bit-identical output. Manual out-of-census controls for unknown or dynamic-
+  amount rotates, radix comparisons, `to_string`, and user overloads remain fallback
+  in both modes; the overload probe additionally exposes an unsupported funcall
+  signature. Permanent differential fixtures cover narrow and non-nibble widths,
+  octal/binary output, X/Z digits, rotates, and 128-bit values. The full local suite
+  passed with **380 suite results**, `aot_report` passed **21 tests**, and `aot_census`
+  passed **10 tests**. The fresh census remains **434/474 designs compiled in 2-state
+  mode (91.6%)**, with 40 fallbacks and 20 distinct reasons. The 4-state sweep compiles
+  **all 40 of those 40** bit-identically, leaves **0** unsupported, and finds **no
+  transcript mismatches**.
