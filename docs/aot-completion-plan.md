@@ -1361,3 +1361,15 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   sweep compiles **all 40 of those 40** bit-identically, leaves **0** unsupported, and
   finds **no transcript mismatches**. PR #724 passed the full local suite (380 suite
   results) and all seven CI checks before merge.
+- (this session, continued) **PR #726 merged** (wide top-level arithmetic-shift
+  volatile PCA expressions — top-level `Sar` nodes now accept proven volatile left
+  operands through 128 bits, while function-frame paths retain the 64-bit ceiling).
+  Inline 65-bit product and forced-sign cases at shifts 63, 64, 65, and 127 match
+  active, settled, and following-RNG transcripts in both modes. All 18 negative
+  controls were rerun in both modes; wide identity calls still retain `unsupported
+  expr: wide function expression`, and function-frame widths above 64 bits remain
+  fallback. The rebuilt-`main` census remains **434/474 designs compiled in 2-state
+  mode (91.6%)**, with 40 fallbacks and 20 distinct reasons. The 4-state sweep
+  compiles **all 40 of those 40** bit-identically, leaves **0** unsupported, and finds
+  **no transcript mismatches**. PR #726 passed the full local suite (380 suite
+  results) and all seven CI checks before merge.
