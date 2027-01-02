@@ -437,7 +437,7 @@ fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
     }
 }
 
-const ARG_TREE_OPERATOR_LABELS: &str = "arg_div arg_mod arg_shl arg_shr";
+const ARG_TREE_OPERATOR_LABELS: &str = "arg_div arg_mod arg_shl arg_shr arg_pos arg_not arg_neg";
 
 #[test]
 fn argument_tree_operators_match_interpreter_in_both_modes() {
