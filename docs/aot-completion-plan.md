@@ -1309,3 +1309,17 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   those 40** bit-identically, leaves **0** unsupported, and finds **no transcript
   mismatches**. PR #716 passed the full local suite (380 suite results) and all seven
   CI checks before merge.
+- (this session, continued) **PR #718 merged** (nested volatile PCA operators — the
+  recursive argument-tree walker now admits literal-right `Div`/`Mod`/`Shl`/`Shr`
+  nodes whose left subtree contains a proven volatile leaf). A separate volatile-leaf
+  counter rejects constant-only left trees while the existing slot set, exact-width,
+  nonzero-divisor, and proven-actual guards remain mandatory. Permanent division,
+  modulo, left-shift, and right-shift cases match active, settled, and following-RNG
+  transcripts in both modes; older nested-division and nested-call probes also match.
+  Zero divisors, volatile divisors/amounts, constant-only left trees, unused slots,
+  mixed/wide/invalid actuals, unary and call-argument nodes retain fallback. The
+  rebuilt-`main` census remains **434/474 designs compiled in 2-state mode (91.6%)**,
+  with 40 fallbacks and 20 distinct reasons. The 4-state sweep compiles **all 40 of
+  those 40** bit-identically, leaves **0** unsupported, and finds **no transcript
+  mismatches**. PR #718 passed the full local suite (380 suite results) and all seven
+  CI checks before merge.
