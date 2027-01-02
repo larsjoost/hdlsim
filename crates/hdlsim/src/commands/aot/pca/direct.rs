@@ -119,7 +119,7 @@ fn known_binary_expr(
             | BinOp::Shr
             | BinOp::Sar
     ) || volatile_width(flat, caller, l) != volatile_width(flat, caller, r)
-        || (op == BinOp::Sar && volatile_width(flat, caller, l) > 64)
+        || (op == BinOp::Sar && !known_sar_expr_width(flat, caller, l))
     {
         return false;
     }
@@ -160,6 +160,11 @@ fn known_binary_literal(op: BinOp, value: &hdl_ir::Value, right: bool) -> bool {
         return false;
     }
     !matches!(op, BinOp::Div | BinOp::Mod) || value.bits().contains(&hdl_ir::value::V1)
+}
+
+fn known_sar_expr_width(flat: &Flat, caller: Option<usize>, e: &Expr) -> bool {
+    let width = volatile_width(flat, caller, e);
+    width <= 64 || (caller.is_none() && width <= 128)
 }
 
 fn volatile_width(flat: &Flat, caller: Option<usize>, e: &Expr) -> usize {
