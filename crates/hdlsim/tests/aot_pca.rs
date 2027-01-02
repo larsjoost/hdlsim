@@ -442,6 +442,8 @@ const ARG_TREE_OPERATOR_LABELS: &str = concat!(
     "sar_zero sar_one sar_seven sar_eight sar_64 sar_big sar_signed\n",
     "tree_top tree_callee tree_nested tree_pair tree_triple tree_nested_64\n",
     "wide63 wide64 wide65 wide127 sign63 sign64 sign65\n",
+    "pow_zero pow_one pow_two pow_big callee_pow nested_pow signed_pow\n",
+    "top_pow pow64_two pow64_huge top64_pow top_huge_pow\n",
 );
 
 #[test]
