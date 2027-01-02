@@ -131,6 +131,18 @@ module aot_pca_bitwise_wrapper;
             nested_shl = (random1() << 2'b01) + random2();
         end
     endfunction
+    function [1:0] mixed_forward(input [1:0] value);
+        mixed_forward = value + random1();
+    endfunction
+    function [1:0] mixed_reverse(input [1:0] value);
+        mixed_reverse = random1() + value;
+    endfunction
+    function [1:0] mixed_forward_sub(input [1:0] value);
+        mixed_forward_sub = value - random1();
+    endfunction
+    function [1:0] mixed_reverse_sub(input [1:0] value);
+        mixed_reverse_sub = random1() - value;
+    endfunction
     initial begin
         #1 assign y = land($random);
         $display("and_active=%b", y);
@@ -453,6 +465,34 @@ module aot_pca_bitwise_wrapper;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("callee_nested_shl_following=%b", following);
+        #1 deassign following;
+        #1 assign y = mixed_forward(random1());
+        $display("forward_add_active=%b", y);
+        #1 $display("forward_add=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("forward_add_following=%b", following);
+        #1 deassign following;
+        #1 assign y = mixed_reverse(random1());
+        $display("reverse_add_active=%b", y);
+        #1 $display("reverse_add=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("reverse_add_following=%b", following);
+        #1 deassign following;
+        #1 assign y = mixed_forward_sub(random1());
+        $display("forward_sub_active=%b", y);
+        #1 $display("forward_sub=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("forward_sub_following=%b", following);
+        #1 deassign following;
+        #1 assign y = mixed_reverse_sub(random1());
+        $display("reverse_sub_active=%b", y);
+        #1 $display("reverse_sub=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("reverse_sub_following=%b", following);
         #1 deassign following;
         $display("PASS pca bitwise wrapper");
         $finish;

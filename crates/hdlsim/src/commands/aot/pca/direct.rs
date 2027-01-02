@@ -154,6 +154,15 @@ fn known_binary_literal(op: BinOp, value: &hdl_ir::Value, right: bool) -> bool {
     !matches!(op, BinOp::Div | BinOp::Mod) || value.bits().contains(&hdl_ir::value::V1)
 }
 
+fn known_exact_actual_width(
+    flat: &Flat,
+    caller: Option<usize>,
+    index: usize,
+    args: &[Expr],
+) -> bool {
+    volatile_width(flat, caller, &args[0]) == flat.functions[index].slots[1]
+}
+
 fn known_binary_actual_width(
     flat: &Flat,
     caller: Option<usize>,
@@ -162,7 +171,7 @@ fn known_binary_actual_width(
     op: BinOp,
 ) -> bool {
     !matches!(op, BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr)
-        || volatile_width(flat, caller, &args[0]) == flat.functions[index].slots[1]
+        || known_exact_actual_width(flat, caller, index, args)
 }
 
 fn volatile_width(flat: &Flat, caller: Option<usize>, e: &Expr) -> usize {
@@ -310,6 +319,40 @@ fn known_actual(
     known
 }
 
+fn known_arg_binary_return(
+    flat: &Flat,
+    caller: Option<usize>,
+    index: usize,
+    args: &[Expr],
+    rhs: &Expr,
+    visiting: &mut BTreeSet<usize>,
+) -> bool {
+    let Expr::Bin { op, l, r } = rhs else {
+        return false;
+    };
+    match (l.as_ref(), r.as_ref()) {
+        (Expr::Sig(1), Expr::Lit(value)) | (Expr::Lit(value), Expr::Sig(1))
+            if known_binary_literal(*op, value, matches!(r.as_ref(), Expr::Lit(_)))
+                && known_binary_actual_width(flat, caller, index, args, *op) =>
+        {
+            known_actual(flat, caller, index, &args[0], visiting)
+        }
+        (Expr::Sig(1), Expr::Call { .. })
+            if known_two_sided(*op) && known_exact_actual_width(flat, caller, index, args) =>
+        {
+            known_actual(flat, caller, index, &args[0], visiting)
+                && known_volatile_expr(flat, Some(index), r, visiting)
+        }
+        (Expr::Call { .. }, Expr::Sig(1))
+            if known_two_sided(*op) && known_exact_actual_width(flat, caller, index, args) =>
+        {
+            known_volatile_expr(flat, Some(index), l, visiting)
+                && known_actual(flat, caller, index, &args[0], visiting)
+        }
+        _ => false,
+    }
+}
+
 fn known_binary_return(
     flat: &Flat,
     caller: Option<usize>,
@@ -344,24 +387,9 @@ fn known_binary_return(
     {
         return false;
     }
-    match (function.arity, l.as_ref(), r.as_ref()) {
-        (1, Expr::Sig(1), Expr::Lit(value)) | (1, Expr::Lit(value), Expr::Sig(1))
-            if known_binary_literal(*op, value, matches!(r.as_ref(), Expr::Lit(_)))
-                && known_binary_actual_width(flat, caller, index, args, *op) =>
-        {
-            known_actual(flat, caller, index, &args[0], visiting)
-        }
-        (0, Expr::Call { .. }, Expr::Call { .. }) if known_two_sided(*op) => {
-            known_volatile_expr(flat, Some(index), l, visiting)
-                && known_volatile_expr(flat, Some(index), r, visiting)
-        }
-        (0, Expr::Call { .. }, Expr::Lit(value)) if known_binary_literal(*op, value, true) => {
-            known_volatile_expr(flat, Some(index), l, visiting)
-        }
-        (0, Expr::Lit(value), Expr::Call { .. }) if known_binary_literal(*op, value, false) => {
-            known_volatile_expr(flat, Some(index), r, visiting)
-        }
-        _ if function.arity == 0 => known_binary_expr(flat, Some(index), *op, l, r, visiting),
+    match function.arity {
+        0 => known_binary_expr(flat, Some(index), *op, l, r, visiting),
+        1 => known_arg_binary_return(flat, caller, index, args, rhs, visiting),
         _ => false,
     }
 }
