@@ -1386,3 +1386,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   sweep compiles **all 40 of those 40** bit-identically, leaves **0** unsupported,
   and finds **no transcript mismatches**. PR #728 passed the full local suite (380
   suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #730** (volatile reduction PCA operators — all six
+  reduction forms now accept proven volatile operands through the shared direct,
+  callee, and argument-tree proofs). Reduction results have width one in both
+  top-level and function-frame analysis. One-argument returns require exact
+  actual/formal widths, and every reduction operand is limited to 64 bits. Twenty
+  permanent active, settled, and following-RNG cases cover direct, callee, nested,
+  exact-64-bit, valid-range, Pow-child, and two-draw forms in both modes. All 10
+  negative controls retain fallback, including wider actuals, mixed-width parents,
+  invalid ranges, logical NOT, and wider operands or function frames. The pre-merge
+  census remains **434/474 designs compiled in 2-state mode (91.6%)**, with 40
+  fallbacks and 20 distinct reasons. The 4-state sweep compiles **all 40 of those
+  40** bit-identically, leaves **0** unsupported, and finds **no transcript
+  mismatches**.
