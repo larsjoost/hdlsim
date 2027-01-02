@@ -1323,3 +1323,15 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   those 40** bit-identically, leaves **0** unsupported, and finds **no transcript
   mismatches**. PR #718 passed the full local suite (380 suite results) and all seven
   CI checks before merge.
+- (this session, continued) **PR #720 merged** (nested unary volatile PCA trees —
+  the argument-tree walker now admits `BNot`/`Neg`/`Pos` nodes whose child contains
+  a proven volatile leaf). The existing volatile-leaf counter rejects constant-only
+  unary subtrees, while the slot set, exact-width, and proven-actual guards remain
+  unchanged. Permanent nested positive, bitwise-NOT, and arithmetic-negation cases
+  match active, settled, and following-RNG transcripts in both modes. Constant-only
+  or unknown unary children, unused slots, wide or invalid actuals, and call-argument
+  nodes retain fallback. The rebuilt-`main` census remains **434/474 designs compiled
+  in 2-state mode (91.6%)**, with 40 fallbacks and 20 distinct reasons. The 4-state
+  sweep compiles **all 40 of those 40** bit-identically, leaves **0** unsupported, and
+  finds **no transcript mismatches**. PR #720 passed the full local suite (380 suite
+  results) and all seven CI checks before merge.
