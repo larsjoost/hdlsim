@@ -1399,3 +1399,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   fallbacks and 20 distinct reasons. The 4-state sweep compiles **all 40 of those
   40** bit-identically, leaves **0** unsupported, and finds **no transcript
   mismatches**.
+- (this session, continued) **PR #731** (volatile logical-NOT PCA expressions — the
+  shared unit-result unary proof now includes logical `Not` alongside the six
+  reduction forms). Logical-NOT results have width one in top-level and
+  function-frame analysis, with the same 64-bit operand ceiling and exact
+  one-argument actual/formal-width guard. Eleven permanent active, settled, and
+  following-RNG cases cover direct, callee, nested, exact-64-bit, valid-range,
+  Pow-child, reduction-child, and two-draw forms in both modes. All 9 negative
+  controls retain fallback, including invalid ranges, wider actuals, mixed-width
+  parents, unknown children, and wider operands or function frames. The pre-merge
+  census remains **434/474 designs compiled in 2-state mode (91.6%)**, with 40
+  fallbacks and 20 distinct reasons. The 4-state sweep compiles **all 40 of those
+  40** bit-identically, leaves **0** unsupported, and finds **no transcript
+  mismatches**.
