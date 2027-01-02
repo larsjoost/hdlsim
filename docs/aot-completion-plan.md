@@ -1270,3 +1270,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   bit-identically, leaves **0** unsupported, and finds **no transcript mismatches**.
   PR #710 passed the full local suite (380 suite results) and all seven CI checks
   before merge.
+- (this session, continued) **PR #712 merged** (multi-argument volatile PCA wrappers —
+  the argument proofs moved into `direct/args.rs`, which now also admits direct
+  two-formal binary trees using both slots in either order). Total equal-width
+  bitwise/add/sub/mul operators, exact widths, and proven actuals are required for
+  every argument. Forward/reverse subtraction and manual XOR/multiply probes match
+  active, settled, noncommutative, and following-RNG transcripts in both modes.
+  Unused or same-slot actuals, wide or invalid actuals, volatile divisors and shift
+  amounts, nested trees, and higher arities retain fallback. The census remains
+  **434/474 designs compiled in 2-state mode (91.6%)**, with 40 fallbacks and 20
+  distinct reasons. The rebuilt-`main` 4-state sweep compiles **all 40 of those 40**
+  bit-identically, leaves **0** unsupported, and finds **no transcript mismatches**.
+  PR #712 passed the full local suite (380 suite results) and all seven CI checks
+  before merge.
