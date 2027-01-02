@@ -46,6 +46,11 @@ module aot_pca_bitwise_wrapper;
             random1 = $random;
         end
     endfunction
+    function [1:0] random2;
+        begin
+            random2 = $random;
+        end
+    endfunction
     function [1:0] random_or;
         begin
             random_or = random1() | 2'b10;
@@ -94,6 +99,21 @@ module aot_pca_bitwise_wrapper;
     function [1:0] random_shr;
         begin
             random_shr = random1() >> 2'b01;
+        end
+    endfunction
+    function [1:0] dual_xor;
+        begin
+            dual_xor = random1() ^ random2();
+        end
+    endfunction
+    function [1:0] dual_add;
+        begin
+            dual_add = random1() + random2();
+        end
+    endfunction
+    function [1:0] dual_mul;
+        begin
+            dual_mul = random1() * random2();
         end
     endfunction
     initial begin
@@ -348,6 +368,48 @@ module aot_pca_bitwise_wrapper;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("top_shr_following=%b", following);
+        #1 deassign following;
+        #1 assign y = $random ^ $random;
+        $display("top_xor_two_active=%b", y);
+        #1 $display("top_xor_two=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("top_xor_two_following=%b", following);
+        #1 deassign following;
+        #1 assign y = $random + $random;
+        $display("top_add_two_active=%b", y);
+        #1 $display("top_add_two=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("top_add_two_following=%b", following);
+        #1 deassign following;
+        #1 assign y = $random * $random;
+        $display("top_mul_two_active=%b", y);
+        #1 $display("top_mul_two=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("top_mul_two_following=%b", following);
+        #1 deassign following;
+        #1 assign y = dual_xor();
+        $display("callee_xor_two_active=%b", y);
+        #1 $display("callee_xor_two=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_xor_two_following=%b", following);
+        #1 deassign following;
+        #1 assign y = dual_add();
+        $display("callee_add_two_active=%b", y);
+        #1 $display("callee_add_two=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_add_two_following=%b", following);
+        #1 deassign following;
+        #1 assign y = dual_mul();
+        $display("callee_mul_two_active=%b", y);
+        #1 $display("callee_mul_two=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_mul_two_following=%b", following);
         #1 deassign following;
         $display("PASS pca bitwise wrapper");
         $finish;

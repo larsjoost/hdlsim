@@ -125,8 +125,25 @@ fn known_binary_expr(
         (_, Expr::Lit(value)) if known_binary_literal(op, value, true) => {
             known_volatile_expr(flat, caller, l, visiting)
         }
+        _ if known_two_sided(op) => {
+            known_volatile_expr(flat, caller, l, visiting)
+                && known_volatile_expr(flat, caller, r, visiting)
+        }
         _ => false,
     }
+}
+
+fn known_two_sided(op: BinOp) -> bool {
+    matches!(
+        op,
+        BinOp::BAnd
+            | BinOp::BOr
+            | BinOp::BXor
+            | BinOp::BXnor
+            | BinOp::Add
+            | BinOp::Sub
+            | BinOp::Mul
+    )
 }
 
 fn known_binary_literal(op: BinOp, value: &hdl_ir::Value, right: bool) -> bool {
@@ -333,6 +350,10 @@ fn known_binary_return(
                 && known_binary_actual_width(flat, caller, index, args, *op) =>
         {
             known_actual(flat, caller, index, &args[0], visiting)
+        }
+        (0, Expr::Call { .. }, Expr::Call { .. }) if known_two_sided(*op) => {
+            known_volatile_expr(flat, Some(index), l, visiting)
+                && known_volatile_expr(flat, Some(index), r, visiting)
         }
         (0, Expr::Call { .. }, Expr::Lit(value)) if known_binary_literal(*op, value, true) => {
             known_volatile_expr(flat, Some(index), l, visiting)
