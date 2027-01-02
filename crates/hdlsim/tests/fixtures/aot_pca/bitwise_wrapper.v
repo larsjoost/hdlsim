@@ -143,6 +143,12 @@ module aot_pca_bitwise_wrapper;
     function [1:0] mixed_reverse_sub(input [1:0] value);
         mixed_reverse_sub = random1() - value;
     endfunction
+    function [1:0] pair_sub(input [1:0] a, input [1:0] b);
+        pair_sub = a - b;
+    endfunction
+    function [1:0] pair_sub_reverse(input [1:0] a, input [1:0] b);
+        pair_sub_reverse = b - a;
+    endfunction
     initial begin
         #1 assign y = land($random);
         $display("and_active=%b", y);
@@ -493,6 +499,20 @@ module aot_pca_bitwise_wrapper;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("reverse_sub_following=%b", following);
+        #1 deassign following;
+        #1 assign y = pair_sub(random1(), random2());
+        $display("two_sub_active=%b", y);
+        #1 $display("two_sub=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("two_sub_following=%b", following);
+        #1 deassign following;
+        #1 assign y = pair_sub_reverse(random1(), random2());
+        $display("two_sub_reverse_active=%b", y);
+        #1 $display("two_sub_reverse=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("two_sub_reverse_following=%b", following);
         #1 deassign following;
         $display("PASS pca bitwise wrapper");
         $finish;
