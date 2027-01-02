@@ -1,3 +1,4 @@
+use super::funcall::is_reduction;
 use super::{known_binary_literal, known_two_sided, known_volatile_expr, volatile_width};
 use hdl_ir::elab::Flat;
 use hdl_ir::value::{BinOp, UnOp};
@@ -196,6 +197,12 @@ fn known_tree(
         } => {
             let before = *volatile_leaves;
             known_tree(flat, index, arity, e, used, volatile_leaves, visiting)
+                && *volatile_leaves > before
+        }
+        Expr::Un { op, e } if is_reduction(*op) => {
+            let before = *volatile_leaves;
+            volatile_width(flat, Some(index), e) <= 64
+                && known_tree(flat, index, arity, e, used, volatile_leaves, visiting)
                 && *volatile_leaves > before
         }
         Expr::Bin { op, l, r }

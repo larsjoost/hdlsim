@@ -403,6 +403,10 @@ const BITWISE_WRAPPER_LABELS: &str = concat!(
     "forward_add reverse_add\n",
     "forward_sub reverse_sub\n",
     "two_sub two_sub_reverse pair_nested forward_nested triple_tree quad_tree\n",
+    "red_and red_or red_xor red_nand red_nor red_xnor callee_red_xor\n",
+    "nested_red_nor red64 nested_red_xor_bit top_red_and top_red_or top_red_xor\n",
+    "top_red_nand top_red_nor top_red_xnor top_red_bit top_red_pow top_red_range\n",
+    "top_red_two\n",
 );
 
 #[test]
