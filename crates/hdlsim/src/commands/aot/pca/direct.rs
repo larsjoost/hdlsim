@@ -122,9 +122,14 @@ fn known_binary_expr(
             | BinOp::Shl
             | BinOp::Shr
             | BinOp::Sar
+            | BinOp::Eq
+            | BinOp::Ne
+            | BinOp::EqStrict
+            | BinOp::NeStrict
     ) || volatile_width(flat, caller, l) != volatile_width(flat, caller, r)
         || (op == BinOp::Sar && !known_sar_expr_width(flat, caller, l))
         || (op == BinOp::Pow && volatile_width(flat, caller, l) > 64)
+        || (funcall::is_equality(op) && volatile_width(flat, caller, l) > 64)
     {
         return false;
     }
@@ -153,6 +158,10 @@ fn known_two_sided(op: BinOp) -> bool {
             | BinOp::Add
             | BinOp::Sub
             | BinOp::Mul
+            | BinOp::Eq
+            | BinOp::Ne
+            | BinOp::EqStrict
+            | BinOp::NeStrict
     )
 }
 
@@ -336,6 +345,10 @@ fn known_binary_return(
             | BinOp::Shl
             | BinOp::Shr
             | BinOp::Sar
+            | BinOp::Eq
+            | BinOp::Ne
+            | BinOp::EqStrict
+            | BinOp::NeStrict
     ) {
         return false;
     }

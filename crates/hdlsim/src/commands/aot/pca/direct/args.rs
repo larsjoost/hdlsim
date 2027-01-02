@@ -1,4 +1,4 @@
-use super::funcall::is_unit_result;
+use super::funcall::{is_equality, is_unit_result};
 use super::{known_binary_literal, known_two_sided, known_volatile_expr, volatile_width};
 use hdl_ir::elab::Flat;
 use hdl_ir::value::{BinOp, UnOp};
@@ -44,13 +44,16 @@ fn known_binary_actual_width(
     args: &[Expr],
     op: BinOp,
 ) -> bool {
-    if matches!(op, BinOp::Pow | BinOp::Sar) && flat.functions[index].slots[1] > 64 {
+    if (matches!(op, BinOp::Pow | BinOp::Sar) || is_equality(op))
+        && flat.functions[index].slots[1] > 64
+    {
         return false;
     }
-    !matches!(
+    !(matches!(
         op,
         BinOp::Div | BinOp::Mod | BinOp::Pow | BinOp::Shl | BinOp::Shr | BinOp::Sar
-    ) || known_exact_actual_width(flat, caller, index, args)
+    ) || is_equality(op))
+        || known_exact_actual_width(flat, caller, index, args)
 }
 
 pub(super) fn known_arg_binary_return(
@@ -229,7 +232,7 @@ fn known_tree(
 fn known_tree_width(flat: &Flat, index: usize, op: BinOp, l: &Expr, r: &Expr) -> bool {
     let left = volatile_width(flat, Some(index), l);
     left == volatile_width(flat, Some(index), r)
-        && (!matches!(op, BinOp::Pow | BinOp::Sar) || left <= 64)
+        && ((!matches!(op, BinOp::Pow | BinOp::Sar) && !is_equality(op)) || left <= 64)
 }
 
 fn known_literal_right(op: BinOp, e: &Expr) -> bool {

@@ -15,6 +15,7 @@
 //! rather than `self.sig[...]`.
 
 use super::codegen::Codegen;
+use super::const_shift::is_shift;
 use hdl_ir::elab::{Flat, FlatFunc};
 use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::{Expr, ShapeBind, SigId, Value};
@@ -48,6 +49,13 @@ fn is_reduction(op: UnOp) -> bool {
 
 pub(super) fn is_unit_result(op: UnOp) -> bool {
     op == UnOp::Not || is_reduction(op)
+}
+
+pub(super) fn is_equality(op: BinOp) -> bool {
+    matches!(
+        op,
+        BinOp::Eq | BinOp::Ne | BinOp::EqStrict | BinOp::NeStrict
+    )
 }
 
 /// Emit all supported function definitions as `impl Sim` methods.
@@ -341,7 +349,7 @@ fn lit_bound(expr: &Expr) -> Option<u128> {
 
 /// Width of a binary expression: shifts keep the left operand's width,
 /// a multiply grows by the sum of the widths (plus one carry bit),
-/// everything else takes the wider operand.
+/// equality returns one bit; everything else takes the wider operand.
 fn bin_width(
     op: BinOp,
     l: &Expr,
@@ -351,10 +359,9 @@ fn bin_width(
 ) -> usize {
     let wl = func_expr_width(l, widths, flat);
     let wr = func_expr_width(r, widths, flat);
-    if matches!(
-        op,
-        BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
-    ) {
+    if is_equality(op) {
+        1
+    } else if is_shift(op) {
         wl.max(1)
     } else if op == BinOp::Mul {
         wl.saturating_add(wr).saturating_add(1).max(1)

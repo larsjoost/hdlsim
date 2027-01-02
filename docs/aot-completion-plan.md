@@ -1412,3 +1412,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   fallbacks and 20 distinct reasons. The 4-state sweep compiles **all 40 of those
   40** bit-identically, leaves **0** unsupported, and finds **no transcript
   mismatches**.
+- (this session, continued) **PR #732** (volatile equality PCA expressions — `Eq`,
+  `Ne`, `EqStrict`, and `NeStrict` now admit proven volatile operands through the
+  shared direct, callee, and argument-tree proofs). Equality operands have equal
+  widths of at most 64 bits, function actuals retain their exact-width guards, and
+  equality results have width one in top-level and function-frame analysis. Thirteen
+  permanent active, settled, and following-RNG cases cover literal-left/right,
+  strict, two-draw, callee, nested, exact-64-bit, valid-range, and one-bit-parent
+  forms in both modes. All 10 negative controls retain fallback, including ordering,
+  logical AND, invalid ranges, wider actuals, and mixed or wide operands. The
+  pre-merge census remains **434/474 designs compiled in 2-state mode (91.6%)**,
+  with 40 fallbacks and 20 distinct reasons. The 4-state sweep compiles **all 40 of
+  those 40** bit-identically, leaves **0** unsupported, and finds **no transcript
+  mismatches**.
