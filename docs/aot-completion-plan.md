@@ -1373,3 +1373,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   compiles **all 40 of those 40** bit-identically, leaves **0** unsupported, and finds
   **no transcript mismatches**. PR #726 passed the full local suite (380 suite
   results) and all seven CI checks before merge.
+- (this session, continued) **PR #728 merged** (literal-exponent volatile PCA powers —
+  equal-width `Pow` trees now accept a proven volatile base and known literal right
+  exponent, with exact function actual widths and a 64-bit ceiling at every node).
+  The existing wrapping exponent generator is reused. Permanent zero, one, two, huge,
+  signed, callee, nested, direct, exact-64-bit, and following-RNG cases match
+  bit-identical transcripts in both modes. All 10 negative controls retain fallback
+  in both modes, including volatile or literal-left exponents, unknown literals,
+  invalid ranges, wider actuals, explicit `$signed` wrappers, and wide intermediate
+  or nested trees. The rebuilt-`main` census remains **434/474 designs compiled in
+  2-state mode (91.6%)**, with 40 fallbacks and 20 distinct reasons. The 4-state
+  sweep compiles **all 40 of those 40** bit-identically, leaves **0** unsupported,
+  and finds **no transcript mismatches**. PR #728 passed the full local suite (380
+  suite results) and all seven CI checks before merge.
