@@ -393,50 +393,14 @@ fn wrapped_volatile_pca_calls_match_interpreter_in_both_modes() {
     }
 }
 
-const BITWISE_WRAPPER_LABELS: &[&str] = &[
-    "and",
-    "or",
-    "nand",
-    "nor",
-    "xnor",
-    "callee_or",
-    "callee_nand",
-    "neg",
-    "callee_neg",
-    "top_not",
-    "top_neg",
-    "top_xor",
-    "top_and",
-    "arg_xor",
-    "add",
-    "callee_sub",
-    "top_add",
-    "top_sub",
-    "pos",
-    "callee_pos",
-    "top_pos",
-    "mul",
-    "callee_mul",
-    "top_mul",
-    "div",
-    "mod",
-    "callee_div",
-    "callee_mod",
-    "top_div",
-    "top_mod",
-    "shl",
-    "shr",
-    "callee_shl",
-    "callee_shr",
-    "top_shl",
-    "top_shr",
-    "top_xor_two",
-    "top_add_two",
-    "top_mul_two",
-    "callee_xor_two",
-    "callee_add_two",
-    "callee_mul_two",
-];
+const BITWISE_WRAPPER_LABELS: &str = concat!(
+    "and or nand nor xnor callee_or callee_nand neg callee_neg\n",
+    "top_not top_neg top_xor top_and arg_xor add callee_sub top_add top_sub\n",
+    "pos callee_pos top_pos mul callee_mul top_mul div mod callee_div\n",
+    "callee_mod top_div top_mod shl shr callee_shl callee_shr top_shl\n",
+    "top_shr top_xor_two top_add_two top_mul_two callee_xor_two callee_add_two\n",
+    "callee_mul_two top_nested_xor callee_nested_xor callee_nested_add callee_nested_shl\n",
+);
 
 #[test]
 fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
@@ -455,7 +419,7 @@ fn bitwise_volatile_wrappers_match_interpreter_in_both_modes() {
         assert_passing(&compiled, "PASS pca bitwise wrapper");
         assert_eq!(transcript(&interpreted), transcript(&compiled));
         let (stdout, stderr) = text(&compiled);
-        for label in BITWISE_WRAPPER_LABELS {
+        for label in BITWISE_WRAPPER_LABELS.split_whitespace() {
             assert!(
                 stdout.contains(&format!("{label}_active="))
                     && stdout.contains(&format!("{label}="))

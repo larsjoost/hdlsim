@@ -361,6 +361,7 @@ fn known_binary_return(
         (0, Expr::Lit(value), Expr::Call { .. }) if known_binary_literal(*op, value, false) => {
             known_volatile_expr(flat, Some(index), r, visiting)
         }
+        _ if function.arity == 0 => known_binary_expr(flat, Some(index), *op, l, r, visiting),
         _ => false,
     }
 }

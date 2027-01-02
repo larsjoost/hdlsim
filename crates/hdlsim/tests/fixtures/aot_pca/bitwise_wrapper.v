@@ -116,6 +116,21 @@ module aot_pca_bitwise_wrapper;
             dual_mul = random1() * random2();
         end
     endfunction
+    function [1:0] nested_xor;
+        begin
+            nested_xor = (random1() ^ random2()) ^ random2();
+        end
+    endfunction
+    function [1:0] nested_add;
+        begin
+            nested_add = (random1() + 2'b01) + random2();
+        end
+    endfunction
+    function [1:0] nested_shl;
+        begin
+            nested_shl = (random1() << 2'b01) + random2();
+        end
+    endfunction
     initial begin
         #1 assign y = land($random);
         $display("and_active=%b", y);
@@ -410,6 +425,34 @@ module aot_pca_bitwise_wrapper;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("callee_mul_two_following=%b", following);
+        #1 deassign following;
+        #1 assign y = ($random ^ $random) ^ $random;
+        $display("top_nested_xor_active=%b", y);
+        #1 $display("top_nested_xor=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("top_nested_xor_following=%b", following);
+        #1 deassign following;
+        #1 assign y = nested_xor();
+        $display("callee_nested_xor_active=%b", y);
+        #1 $display("callee_nested_xor=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_nested_xor_following=%b", following);
+        #1 deassign following;
+        #1 assign y = nested_add();
+        $display("callee_nested_add_active=%b", y);
+        #1 $display("callee_nested_add=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_nested_add_following=%b", following);
+        #1 deassign following;
+        #1 assign y = nested_shl();
+        $display("callee_nested_shl_active=%b", y);
+        #1 $display("callee_nested_shl=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("callee_nested_shl_following=%b", following);
         #1 deassign following;
         $display("PASS pca bitwise wrapper");
         $finish;
