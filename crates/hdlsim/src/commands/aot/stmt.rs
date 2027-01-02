@@ -414,7 +414,7 @@ impl Codegen<'_> {
         self.uses_string.set(true);
         writeln!(
             self.out,
-            "{pad}let severity = match self.hdl_string(({code}) as u128, {width}).to_ascii_lowercase().as_str() {{"
+            "{pad}let severity = match Self::hdl_string(({code}) as u128, {width}).to_ascii_lowercase().as_str() {{"
         )
         .expect("write to String is infallible");
         writeln!(
