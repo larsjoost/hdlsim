@@ -1283,3 +1283,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   bit-identically, leaves **0** unsupported, and finds **no transcript mismatches**.
   PR #712 passed the full local suite (380 suite results) and all seven CI checks
   before merge.
+- (this session, continued) **PR #714 merged** (nested volatile PCA argument trees —
+  one- and two-formal returns now use a recursive total-operator walker after the
+  existing direct proofs). Known literals, formal slots, and proven zero-argument
+  volatile calls compose through equal-width bitwise/add/sub/mul nodes. A used-slot
+  mask requires every formal to occur, and every actual must be exact-width and
+  proven volatile. `(a-b)+a` and `(value+1)+random1()` match active, settled, and
+  following-RNG transcripts in both modes. Unused/same-slot actuals, wide or invalid
+  actuals, unknown literals, nested non-total/unary/call-argument forms, and higher
+  arities retain fallback. The rebuilt-`main` census remains **434/474 designs
+  compiled in 2-state mode (91.6%)**, with 40 fallbacks and 20 distinct reasons. The
+  4-state sweep compiles **all 40 of those 40** bit-identically, leaves **0**
+  unsupported, and finds **no transcript mismatches**. PR #714 passed the full local
+  suite (380 suite results) and all seven CI checks before merge.
