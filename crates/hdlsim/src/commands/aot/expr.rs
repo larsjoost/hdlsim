@@ -1,7 +1,8 @@
 //! Expression width, constant folding, and signed code generation.
 
 use super::codegen::Codegen;
-use super::funcall::is_unit_result;
+use super::const_shift::is_shift;
+use super::funcall::{is_equality, is_unit_result};
 use hdl_ir::elab::Flat;
 use hdl_ir::internal_names::{FUNC_CONST_IDX, FUNC_NOW};
 use hdl_ir::value::BinOp;
@@ -68,10 +69,9 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
         Expr::Bin { op, l, r } => {
             let wl = expr_width(flat, l);
             let wr = expr_width(flat, r);
-            if matches!(
-                op,
-                BinOp::Shl | BinOp::Shr | BinOp::Sar | BinOp::Rol | BinOp::Ror
-            ) {
+            if is_equality(*op) {
+                1
+            } else if is_shift(*op) {
                 wl.max(1)
             } else if *op == BinOp::Mul {
                 wl.saturating_add(wr).saturating_add(1).max(1)

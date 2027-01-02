@@ -410,6 +410,8 @@ const BITWISE_WRAPPER_LABELS: &str = concat!(
     "logical_not callee_logical_not nested_logical_not logical_not_bit logical_not64\n",
     "top_logical_not top_logical_not_bit top_logical_not_pow top_logical_not_range\n",
     "top_logical_not_two top_logical_not_reduction\n",
+    "eq ne eq_strict ne_strict callee_eq pair_ne nested_eq eq64\n",
+    "top_eq_literal top_ne_literal_left top_eq_two top_eq_bit top_eq_range\n",
 );
 
 #[test]
