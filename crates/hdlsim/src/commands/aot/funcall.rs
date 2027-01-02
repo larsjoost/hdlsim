@@ -51,10 +51,17 @@ pub(super) fn is_unit_result(op: UnOp) -> bool {
     op == UnOp::Not || is_reduction(op)
 }
 
-pub(super) fn is_equality(op: BinOp) -> bool {
+pub(super) fn is_comparison(op: BinOp) -> bool {
     matches!(
         op,
-        BinOp::Eq | BinOp::Ne | BinOp::EqStrict | BinOp::NeStrict
+        BinOp::Eq
+            | BinOp::Ne
+            | BinOp::EqStrict
+            | BinOp::NeStrict
+            | BinOp::Lt
+            | BinOp::Le
+            | BinOp::Gt
+            | BinOp::Ge
     )
 }
 
@@ -349,7 +356,7 @@ fn lit_bound(expr: &Expr) -> Option<u128> {
 
 /// Width of a binary expression: shifts keep the left operand's width,
 /// a multiply grows by the sum of the widths (plus one carry bit),
-/// equality returns one bit; everything else takes the wider operand.
+/// comparisons return one bit; everything else takes the wider operand.
 fn bin_width(
     op: BinOp,
     l: &Expr,
@@ -359,7 +366,7 @@ fn bin_width(
 ) -> usize {
     let wl = func_expr_width(l, widths, flat);
     let wr = func_expr_width(r, widths, flat);
-    if is_equality(op) {
+    if is_comparison(op) {
         1
     } else if is_shift(op) {
         wl.max(1)
