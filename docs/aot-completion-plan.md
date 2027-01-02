@@ -1448,3 +1448,20 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   fallbacks and 20 distinct reasons. The 4-state sweep compiles **all 40 of those
   40** bit-identically, leaves **0** unsupported, and finds **no transcript
   mismatches**.
+- (this session) **Nested report-image formatting** — stateless `Self::hdl_image`,
+  `Self::hdl_real_image`, `Self::hdl_string`, and `Self::hdl_sel_string` helpers
+  eliminate the generated-Rust mutable/immutable receiver borrow conflict for nested
+  signed division, remainder, and modulo inside `integer'image`. Default report-image
+  operands now require a conservative known-value proof; 4-state mode additionally
+  accepts operands with an exact sidecar X mask. Three permanent fixtures prove
+  bit-identical transcripts: nested signed `div`/`rem`/`mod` execute through AOT in
+  both modes, a direct unknown vector image retains default fallback but executes
+  through 4-state AOT, and nested unknown arithmetic retains fallback in both modes.
+  Zero divisors, nonliteral divisors, and uninitialized-state controls also retain
+  fallback with matching exits and transcripts. Dynamic `to_hstring`/`to_ostring`/
+  `to_bstring` report messages remain a separate capability gap. The full local suite
+  passed with **380 suite results**, `aot_report` passed **18 tests**, and `aot_census`
+  passed **10 tests**. The fresh census remains **434/474 designs compiled in 2-state
+  mode (91.6%)**, with 40 fallbacks and 20 distinct reasons. The 4-state sweep compiles
+  **all 40 of those 40** bit-identically, leaves **0** unsupported, and finds **no
+  transcript mismatches**.
