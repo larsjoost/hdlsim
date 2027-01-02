@@ -1256,3 +1256,17 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   40 of those 40** bit-identically, leaves **0** unsupported, and finds **no transcript
   mismatches**. PR #708 passed the full local suite (380 suite results) and all seven
   CI checks before merge.
+- (this session, continued) **PR #710 merged** (mixed-draw volatile PCA wrappers —
+  direct one-argument wrappers now combine a proven volatile actual with a
+  zero-argument volatile callee for total equal-width bitwise/add/sub/mul operations).
+  Exact actual/formal widths are required. Forward and reverse add/subtract cases,
+  plus manual multiply/XOR probes, match active, settled, noncommutative, and
+  following-RNG transcripts in both modes. Wide or invalid actuals, volatile divisors
+  and shift amounts, nested one-argument trees, and multi-argument wrappers retain
+  fallback. The arity-one proof was extracted into a focused helper and redundant
+  arity-zero arms were removed, restoring module-line headroom. The census remains
+  **434/474 designs compiled in 2-state mode (91.6%)**, with 40 fallbacks and 20
+  distinct reasons. The rebuilt-`main` 4-state sweep compiles **all 40 of those 40**
+  bit-identically, leaves **0** unsupported, and finds **no transcript mismatches**.
+  PR #710 passed the full local suite (380 suite results) and all seven CI checks
+  before merge.
