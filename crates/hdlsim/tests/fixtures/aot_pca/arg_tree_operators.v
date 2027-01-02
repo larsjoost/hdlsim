@@ -2,6 +2,8 @@
 module aot_pca_arg_tree_operators;
     reg [1:0] y = 2'd0;
     reg [1:0] following = 2'd0;
+    reg [7:0] sar_y = 8'd0;
+    reg [7:0] sar_following = 8'd0;
     function [1:0] random1;
         begin
             random1 = $random;
@@ -10,6 +12,11 @@ module aot_pca_arg_tree_operators;
     function [1:0] random2;
         begin
             random2 = $random;
+        end
+    endfunction
+    function [7:0] random8;
+        begin
+            random8 = $random;
         end
     endfunction
     function [1:0] calc_div(input [1:0] a, input [1:0] b);
@@ -32,6 +39,27 @@ module aot_pca_arg_tree_operators;
     endfunction
     function [1:0] calc_neg(input [1:0] a, input [1:0] b);
         calc_neg = (a - b) + (-a);
+    endfunction
+    function [7:0] sar_zero(input [7:0] value);
+        sar_zero = value >>> 8'h00;
+    endfunction
+    function [7:0] sar_one(input [7:0] value);
+        sar_one = value >>> 8'h01;
+    endfunction
+    function [7:0] sar_seven(input [7:0] value);
+        sar_seven = value >>> 8'h07;
+    endfunction
+    function [7:0] sar_eight(input [7:0] value);
+        sar_eight = value >>> 8'h08;
+    endfunction
+    function [7:0] sar_64(input [7:0] value);
+        sar_64 = value >>> 8'h40;
+    endfunction
+    function [7:0] sar_big(input [7:0] value);
+        sar_big = value >>> 8'hff;
+    endfunction
+    function signed [1:0] sar_signed(input signed [1:0] value);
+        sar_signed = value >>> 2'b01;
     endfunction
     initial begin
         #1 assign y = calc_div(random1(), random2());
@@ -82,6 +110,55 @@ module aot_pca_arg_tree_operators;
         #1 deassign y;
         #1 assign following = $random;
         #1 $display("arg_neg_following=%b", following);
+        #1 deassign following;
+        #1 assign sar_y = sar_zero(random8());
+        $display("sar_zero_active=%h", sar_y);
+        #1 $display("sar_zero=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("sar_zero_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = sar_one(random8());
+        $display("sar_one_active=%h", sar_y);
+        #1 $display("sar_one=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("sar_one_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = sar_seven(random8());
+        $display("sar_seven_active=%h", sar_y);
+        #1 $display("sar_seven=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("sar_seven_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = sar_eight(random8());
+        $display("sar_eight_active=%h", sar_y);
+        #1 $display("sar_eight=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("sar_eight_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = sar_64(random8());
+        $display("sar_64_active=%h", sar_y);
+        #1 $display("sar_64=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("sar_64_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = sar_big(random8());
+        $display("sar_big_active=%h", sar_y);
+        #1 $display("sar_big=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("sar_big_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign y = sar_signed(random1());
+        $display("sar_signed_active=%b", y);
+        #1 $display("sar_signed=%b", y);
+        #1 deassign y;
+        #1 assign following = $random;
+        #1 $display("sar_signed_following=%b", following);
         #1 deassign following;
         $display("PASS pca arg tree operators");
         $finish;

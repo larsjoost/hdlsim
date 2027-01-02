@@ -43,8 +43,13 @@ fn known_binary_actual_width(
     args: &[Expr],
     op: BinOp,
 ) -> bool {
-    !matches!(op, BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr)
-        || known_exact_actual_width(flat, caller, index, args)
+    if op == BinOp::Sar && flat.functions[index].slots[1] > 64 {
+        return false;
+    }
+    !matches!(
+        op,
+        BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr | BinOp::Sar
+    ) || known_exact_actual_width(flat, caller, index, args)
 }
 
 pub(super) fn known_arg_binary_return(

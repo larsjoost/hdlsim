@@ -150,7 +150,10 @@ fn known_two_sided(op: BinOp) -> bool {
 }
 
 fn known_binary_literal(op: BinOp, value: &hdl_ir::Value, right: bool) -> bool {
-    let right_only = matches!(op, BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr);
+    let right_only = matches!(
+        op,
+        BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr | BinOp::Sar
+    );
     if !value.is_known() || value.real || (right_only && !right) {
         return false;
     }
@@ -313,6 +316,7 @@ fn known_binary_return(
             | BinOp::Mod
             | BinOp::Shl
             | BinOp::Shr
+            | BinOp::Sar
     ) {
         return false;
     }
