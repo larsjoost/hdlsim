@@ -1348,3 +1348,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   4-state sweep compiles **all 40 of those 40** bit-identically, leaves **0**
   unsupported, and finds **no transcript mismatches**. PR #722 passed the full local
   suite (380 suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #724 merged** (recursive arithmetic-shift volatile
+  PCA trees — `Sar` now also admits top-level expressions, zero-argument callees, and
+  recursive argument trees). Every newly admitted node requires equal operand widths
+  and a left width of at most 64 bits, alongside the existing literal-right and
+  volatile-leaf proofs. Top-level, callee, nested, two-formal, three-formal, and
+  nested modulo-64 cases match active, settled, and following-RNG transcripts in both
+  modes. Volatile or literal-left amounts, unknown literals, constant-only left trees,
+  invalid/mixed widths, explicit signed wrappers, and 65-bit top-level/callee/nested
+  forms retain fallback. The rebuilt-`main` census remains **434/474 designs compiled
+  in 2-state mode (91.6%)**, with 40 fallbacks and 20 distinct reasons. The 4-state
+  sweep compiles **all 40 of those 40** bit-identically, leaves **0** unsupported, and
+  finds **no transcript mismatches**. PR #724 passed the full local suite (380 suite
+  results) and all seven CI checks before merge.
