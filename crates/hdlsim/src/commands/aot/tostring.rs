@@ -76,9 +76,6 @@ fn dynamic_comparison(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> bool {
 }
 
 fn exact_x_operand(flat: &Flat, e: &Expr) -> bool {
-    if !crate::commands::run_options().aot_4state {
-        return true;
-    }
     match e {
         Expr::Lit(v) => v.width() <= 128,
         Expr::Sig(sid) => {
@@ -130,9 +127,6 @@ fn known_rhs(flat: &Flat, e: &Expr) -> bool {
 }
 
 fn known_2state_design(flat: &Flat) -> bool {
-    if crate::commands::run_options().aot_4state {
-        return true;
-    }
     if !flat
         .signals
         .iter()
@@ -162,28 +156,75 @@ fn known_2state_design(flat: &Flat) -> bool {
 }
 
 fn known_2state_operand(flat: &Flat, e: &Expr) -> bool {
-    if crate::commands::run_options().aot_4state {
-        return true;
-    }
     match e {
         Expr::Sig(_) => known_2state_design(flat),
-        Expr::Signed(inner) | Expr::Resize { e: inner, .. } | Expr::Stream { e: inner, .. } => {
-            known_2state_operand(flat, inner)
+        Expr::Signed(inner)
+        | Expr::Resize { e: inner, .. }
+        | Expr::Stream { e: inner, .. }
+        | Expr::ToInt(inner)
+        | Expr::Un { e: inner, .. } => known_2state_operand(flat, inner),
+        Expr::Bin { op, l, r } => known_2state_bin(flat, *op, l, r),
+        Expr::Cond { c, t, e } => {
+            known_2state_operand(flat, c)
+                && known_2state_operand(flat, t)
+                && known_2state_operand(flat, e)
+        }
+        Expr::Concat(parts) => parts.iter().all(|part| known_2state_operand(flat, part)),
+        Expr::Replicate { count, e } => {
+            known_2state_operand(flat, count) && known_2state_operand(flat, e)
         }
         _ => known_rhs(flat, e),
     }
 }
 
+fn known_2state_bin(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> bool {
+    if !known_2state_operand(flat, l) || !known_2state_operand(flat, r) {
+        return false;
+    }
+    match op {
+        BinOp::Div | BinOp::Mod | BinOp::Rem => {
+            super::expr::const_eval(r).is_some_and(|value| value != 0)
+        }
+        BinOp::Add
+        | BinOp::Sub
+        | BinOp::Mul
+        | BinOp::Eq
+        | BinOp::Ne
+        | BinOp::EqStrict
+        | BinOp::NeStrict
+        | BinOp::Lt
+        | BinOp::Le
+        | BinOp::Gt
+        | BinOp::Ge
+        | BinOp::LogAnd
+        | BinOp::LogOr => true,
+        BinOp::BAnd | BinOp::BOr | BinOp::BXor | BinOp::BNand | BinOp::BNor | BinOp::BXnor => {
+            super::expr::expr_width(flat, l) == super::expr::expr_width(flat, r)
+        }
+        _ => false,
+    }
+}
+
+fn operand_x_supported(flat: &Flat, e: &Expr) -> bool {
+    known_2state_operand(flat, e)
+        || (crate::commands::run_options().aot_4state && exact_x_operand(flat, e))
+}
+
 fn image_operand(flat: &Flat, e: &Expr, boolean: bool, enum_lits: &[String]) -> Result<(), String> {
+    let width = super::expr::expr_width(flat, e);
+    if crate::commands::run_options().aot_4state && width == 1 && !boolean && enum_lits.is_empty() {
+        return Err("unsupported tostring expr".into());
+    }
+    check_report_operand(flat, e)
+}
+
+pub(super) fn check_report_operand(flat: &Flat, e: &Expr) -> Result<(), String> {
     let width = super::expr::expr_width(flat, e);
     if width == 0 || width > 128 {
         return Err("unsupported tostring expr".into());
     }
-    if crate::commands::run_options().aot_4state && width == 1 && !boolean && enum_lits.is_empty() {
-        return Err("unsupported tostring expr".into());
-    }
     super::check::check_expr(flat, e)?;
-    if exact_x_operand(flat, e) && known_2state_operand(flat, e) {
+    if operand_x_supported(flat, e) {
         Ok(())
     } else {
         Err("unsupported tostring expr".into())
@@ -194,17 +235,7 @@ pub(super) fn check_image_call(flat: &Flat, name: &str, args: &[Expr]) -> Result
     if !is_image_call(name) || args.len() != 1 {
         return Err("unsupported tostring expr".into());
     }
-    let arg = &args[0];
-    let width = super::expr::expr_width(flat, arg);
-    if width == 0 || width > 128 {
-        return Err("unsupported tostring expr".into());
-    }
-    super::check::check_expr(flat, arg)?;
-    if exact_x_operand(flat, arg) && known_2state_operand(flat, arg) {
-        Ok(())
-    } else {
-        Err("unsupported tostring expr".into())
-    }
+    check_report_operand(flat, &args[0])
 }
 
 fn string_operand(flat: &Flat, e: &Expr) -> Result<(), String> {
@@ -265,6 +296,6 @@ impl Codegen<'_> {
             format!("0{}", self.ty)
         };
         self.uses_image.set(true);
-        format!("self.hdl_real_image(({value}) as u128, ({x_mask}) as u128)")
+        format!("Self::hdl_real_image(({value}) as u128, ({x_mask}) as u128)")
     }
 }

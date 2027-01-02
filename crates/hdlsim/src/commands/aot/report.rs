@@ -5,8 +5,8 @@
 //! String directly — no fixed-width Value needed. This lifts the
 //! "dynamic report message" / "unsupported tostring expr" fallbacks
 //! for the ubiquitous `report "count=" & integer'image(n)` pattern.
-//! Operand X-handling matches the existing 2-state string report
-//! path (zero-approximation); X-correct 'image needs --aot-4state.
+//! Default mode admits only proven-known operands. The 4-state mode also
+//! admits operands whose sidecar X mask is exact.
 
 use super::codegen::Codegen;
 use hdl_ir::elab::Flat;
@@ -50,8 +50,7 @@ pub(super) fn message_supported(flat: &Flat, e: &Expr) -> bool {
 
 /// The operand of a ToString must itself be a checkable expression.
 fn operand_supported(flat: &Flat, e: &Expr) -> bool {
-    let width = super::expr::expr_width(flat, e);
-    width > 0 && width <= 128 && super::check::check_expr(flat, e).is_ok()
+    super::tostring::check_report_operand(flat, e).is_ok()
 }
 
 impl Codegen<'_> {
@@ -66,7 +65,7 @@ impl Codegen<'_> {
         }
         self.out.push_str(
             r#"impl Sim {
-    fn hdl_image(&self, value: u128, width: usize, signed: bool, boolean: bool, enum_lits: &[&str], x_mask: u128) -> String {
+    fn hdl_image(value: u128, width: usize, signed: bool, boolean: bool, enum_lits: &[&str], x_mask: u128) -> String {
         if !enum_lits.is_empty() {
             if x_mask != 0 { return "x".to_string(); }
             return enum_lits.get(value as usize).map(|s| s.to_string()).unwrap_or_else(|| "x".to_string());
@@ -96,7 +95,7 @@ impl Codegen<'_> {
     fn emit_real_image_helper(&mut self) {
         self.out.push_str(
             r#"impl Sim {
-    fn hdl_real_image(&self, value: u128, x_mask: u128) -> String {
+    fn hdl_real_image(value: u128, x_mask: u128) -> String {
         if x_mask != 0 { return "x".to_string(); }
         let f = f64::from_bits(value as u64);
         if f == 0.0 { return "0.000000e+00".to_string(); }
@@ -149,19 +148,19 @@ impl Codegen<'_> {
                 self.uses_string.set(true);
                 self.uses_sel_string.set(true);
                 format!(
-                    "self.hdl_sel_string(({value}) as u128, ({msb_code}) as u128, ({lsb_code}) as u128, {width})"
+                    "Self::hdl_sel_string(({value}) as u128, ({msb_code}) as u128, ({lsb_code}) as u128, {width})"
                 )
             }
             _ => {
                 let width = self.expr_width(msg_expr);
                 let value = self.gen_expr(msg_expr);
                 self.uses_string.set(true);
-                format!("self.hdl_string(({value}) as u128, {width})")
+                format!("Self::hdl_string(({value}) as u128, {width})")
             }
         }
     }
 
-    /// Generate a `self.hdl_image(...)` call for a ToString operand.
+    /// Generate a `Self::hdl_image(...)` call for a ToString operand.
     /// Detects the Signed wrapper (integer'image lowers to
     /// ToString(Signed(n))) and the operand width.
     fn gen_image_call(&self, e: &Expr, boolean: bool, enum_lits: &[String]) -> String {
@@ -179,7 +178,7 @@ impl Codegen<'_> {
         let lits: Vec<String> = enum_lits.iter().map(|l| format!("{l:?}")).collect();
         self.uses_image.set(true);
         format!(
-            "self.hdl_image(({value}) as u128, {width}, {signed}, {boolean}, &[{}], ({x_mask}) as u128)",
+            "Self::hdl_image(({value}) as u128, {width}, {signed}, {boolean}, &[{}], ({x_mask}) as u128)",
             lits.join(", ")
         )
     }

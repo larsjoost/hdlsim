@@ -106,7 +106,7 @@ impl Codegen<'_> {
                 } else {
                     value
                 };
-                format!("self.hdl_string({}, {})", value, self.expr_width(e))
+                format!("Self::hdl_string({}, {})", value, self.expr_width(e))
             }
             FormatArg::Time => format!(
                 "((({}) as u64) / {}).to_string()",

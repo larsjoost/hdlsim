@@ -258,7 +258,7 @@ impl Codegen<'_> {
         writeln!(self.out, "impl Sim {{").expect("write to String is infallible");
         writeln!(
             self.out,
-            "    fn hdl_string(&self, value: u128, width: usize) -> String {{"
+            "    fn hdl_string(value: u128, width: usize) -> String {{"
         )
         .expect("write to String is infallible");
         writeln!(self.out, "        let mut bytes = Vec::new();")
@@ -308,7 +308,7 @@ impl Codegen<'_> {
         .expect("write to String is infallible");
         writeln!(
             self.out,
-            "    fn hdl_sel_string(&self, inner: u128, msb: u128, lsb: u128, inner_width: usize) -> String {{"
+            "    fn hdl_sel_string(inner: u128, msb: u128, lsb: u128, inner_width: usize) -> String {{"
         )
         .expect("write to String is infallible");
         writeln!(
@@ -337,7 +337,7 @@ impl Codegen<'_> {
         .expect("write to String is infallible");
         writeln!(self.out, "        let value = shifted & mask;")
             .expect("write to String is infallible");
-        writeln!(self.out, "        self.hdl_string(value, len)")
+        writeln!(self.out, "        Self::hdl_string(value, len)")
             .expect("write to String is infallible");
         writeln!(self.out, "    }}").expect("write to String is infallible");
     }

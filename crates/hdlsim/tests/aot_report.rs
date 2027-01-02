@@ -2,13 +2,22 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 fn run_fixture(file: &str, top: &str, aot: bool) -> Output {
+    run_fixture_flag(file, top, (!aot).then_some("--no-aot"))
+}
+
+fn run_fixture_4state(file: &str, top: &str, aot: bool) -> Output {
+    let flag = if aot { "--aot-4state" } else { "--no-aot" };
+    run_fixture_flag(file, top, Some(flag))
+}
+
+fn run_fixture_flag(file: &str, top: &str, flag: Option<&str>) -> Output {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/aot_report")
         .join(file);
     let mut command = Command::new(env!("CARGO_BIN_EXE_hdlsim"));
-    command.arg("--no-cache").arg("run");
-    if !aot {
-        command.arg("--no-aot");
+    command.arg("--no-cache").arg("--no-color").arg("run");
+    if let Some(flag) = flag {
+        command.arg(flag);
     }
     command
         .args(["--top", top, "--max-wall", "30s"])
@@ -22,6 +31,14 @@ fn text(output: &Output) -> (String, String) {
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+fn notes(output: &Output) -> Vec<String> {
+    let (stdout, _) = text(output);
+    stdout
+        .lines()
+        .filter_map(|line| line.find("[note]").map(|index| line[index..].to_string()))
+        .collect()
 }
 
 #[test]
@@ -361,4 +378,77 @@ fn dynamic_failure_severity_exits_and_stops() {
         compiled_err.contains("AOT run") && !compiled_err.contains("falling back to interpreter"),
         "dynamic failure severity must execute through AOT\n{compiled_err}"
     );
+}
+
+#[test]
+fn nested_arithmetic_images_execute_through_aot_in_both_modes() {
+    let file = "report_nested_arithmetic_image.vhd";
+    let top = "report_nested_arithmetic_image";
+    let interpreted = run_fixture(file, top, false);
+    assert!(interpreted.status.success());
+    let interpreted_notes = notes(&interpreted);
+    for expected in ["rem=-2", "mod=1", "div=-2"] {
+        assert!(interpreted_notes.iter().any(|note| note.contains(expected)));
+    }
+    for compiled in [
+        run_fixture(file, top, true),
+        run_fixture_4state(file, top, true),
+    ] {
+        let (stdout, stderr) = text(&compiled);
+        assert!(
+            compiled.status.success()
+                && stderr.contains("AOT run")
+                && !stderr.contains("falling back to interpreter"),
+            "nested arithmetic image failed\n{stdout}{stderr}"
+        );
+        assert_eq!(notes(&compiled), interpreted_notes, "{stdout}{stderr}");
+    }
+}
+
+#[test]
+fn unknown_direct_image_guard_matches_interpreter() {
+    let file = "report_unknown_image.vhd";
+    let top = "report_unknown_image";
+    let interpreted = run_fixture(file, top, false);
+    assert!(interpreted.status.success());
+    let interpreted_notes = notes(&interpreted);
+    let compiled = run_fixture(file, top, true);
+    let (stdout, stderr) = text(&compiled);
+    assert!(
+        compiled.status.success()
+            && stderr.contains("dynamic report message")
+            && stderr.contains("falling back to interpreter"),
+        "unknown default image must fall back\n{stdout}{stderr}"
+    );
+    assert_eq!(notes(&compiled), interpreted_notes);
+    let compiled = run_fixture_4state(file, top, true);
+    let (stdout, stderr) = text(&compiled);
+    assert!(
+        compiled.status.success()
+            && stderr.contains("AOT run")
+            && !stderr.contains("falling back to interpreter"),
+        "known-mask unknown image must execute through 4-state AOT\n{stdout}{stderr}"
+    );
+    assert_eq!(notes(&compiled), interpreted_notes, "{stdout}{stderr}");
+}
+
+#[test]
+fn unknown_nested_image_keeps_unproven_fallback() {
+    let file = "report_unknown_nested_image.vhd";
+    let top = "report_unknown_nested_image";
+    let interpreted = run_fixture(file, top, false);
+    assert!(interpreted.status.success());
+    for compiled in [
+        run_fixture(file, top, true),
+        run_fixture_4state(file, top, true),
+    ] {
+        let (stdout, stderr) = text(&compiled);
+        assert!(
+            compiled.status.success()
+                && stderr.contains("dynamic report message")
+                && stderr.contains("falling back to interpreter"),
+            "unproven nested unknown image must fall back\n{stdout}{stderr}"
+        );
+        assert_eq!(notes(&compiled), notes(&interpreted), "{stdout}{stderr}");
+    }
 }
