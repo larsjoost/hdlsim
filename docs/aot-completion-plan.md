@@ -1335,3 +1335,16 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   sweep compiles **all 40 of those 40** bit-identically, leaves **0** unsupported, and
   finds **no transcript mismatches**. PR #720 passed the full local suite (380 suite
   results) and all seven CI checks before merge.
+- (this session, continued) **PR #722 merged** (direct arithmetic-shift volatile PCA
+  wrappers — one-argument `value >>> known_literal` returns now execute through the
+  existing `Sar` code generator). A proven volatile actual, exact actual/formal
+  widths, equal operand widths, and a formal width of at most 64 bits are required.
+  Permanent zero, narrow, width-sized, modulo-64, huge-amount, and signed cases match
+  active, settled, and following-RNG transcripts in both modes; an exact-64-bit
+  amount-63/64 probe also matches. Top-level, zero-argument callee, nested, two-formal,
+  volatile-amount, literal-left, mixed/wide/invalid actual, wide-formal, and explicit
+  `$signed` forms retain fallback. The rebuilt-`main` census remains **434/474 designs
+  compiled in 2-state mode (91.6%)**, with 40 fallbacks and 20 distinct reasons. The
+  4-state sweep compiles **all 40 of those 40** bit-identically, leaves **0**
+  unsupported, and finds **no transcript mismatches**. PR #722 passed the full local
+  suite (380 suite results) and all seven CI checks before merge.
