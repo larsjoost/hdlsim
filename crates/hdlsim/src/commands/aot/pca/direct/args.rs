@@ -125,7 +125,7 @@ pub(super) fn known_two_arg_binary_return(
     known_total_arg_tree(flat, caller, index, args, rhs, visiting)
 }
 
-fn known_total_arg_tree(
+pub(super) fn known_total_arg_tree(
     flat: &Flat,
     caller: Option<usize>,
     index: usize,
@@ -134,17 +134,16 @@ fn known_total_arg_tree(
     visiting: &mut BTreeSet<usize>,
 ) -> bool {
     let arity = args.len();
-    if !matches!(arity, 1 | 2) {
+    if arity == 0 {
         return false;
     }
-    let mut used = 0;
-    if !known_total_tree(flat, index, arity, rhs, &mut used, visiting)
-        || used != (1u32 << arity) - 1
-    {
+    let mut used = BTreeSet::new();
+    if !known_total_tree(flat, index, arity, rhs, &mut used, visiting) {
         return false;
     }
     for slot in 1..=arity {
-        if !known_indexed_actual_width(flat, caller, index, args, slot)
+        if !used.contains(&slot)
+            || !known_indexed_actual_width(flat, caller, index, args, slot)
             || !known_indexed_actual(flat, caller, index, args, slot, visiting)
         {
             return false;
@@ -158,13 +157,13 @@ fn known_total_tree(
     index: usize,
     arity: usize,
     e: &Expr,
-    used: &mut u32,
+    used: &mut BTreeSet<usize>,
     visiting: &mut BTreeSet<usize>,
 ) -> bool {
     match e {
         Expr::Lit(value) => value.is_known() && !value.real,
         Expr::Sig(slot) if *slot > 0 && *slot as usize <= arity => {
-            *used |= 1u32 << (slot - 1);
+            used.insert(*slot as usize);
             true
         }
         Expr::Call { args, .. } if args.is_empty() => {
