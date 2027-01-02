@@ -1,6 +1,6 @@
 use super::{known_binary_literal, known_two_sided, known_volatile_expr, volatile_width};
 use hdl_ir::elab::Flat;
-use hdl_ir::value::BinOp;
+use hdl_ir::value::{BinOp, UnOp};
 use hdl_ir::Expr;
 use std::collections::BTreeSet;
 
@@ -184,6 +184,14 @@ fn known_tree(
             } else {
                 false
             }
+        }
+        Expr::Un {
+            op: UnOp::BNot | UnOp::Neg | UnOp::Pos,
+            e,
+        } => {
+            let before = *volatile_leaves;
+            known_tree(flat, index, arity, e, used, volatile_leaves, visiting)
+                && *volatile_leaves > before
         }
         Expr::Bin { op, l, r }
             if matches!(*op, BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr) =>
