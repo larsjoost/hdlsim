@@ -1,7 +1,7 @@
 //! Expression width, constant folding, and signed code generation.
 
 use super::codegen::Codegen;
-use super::funcall::is_reduction;
+use super::funcall::is_unit_result;
 use hdl_ir::elab::Flat;
 use hdl_ir::internal_names::{FUNC_CONST_IDX, FUNC_NOW};
 use hdl_ir::value::BinOp;
@@ -63,7 +63,7 @@ pub(super) fn expr_width(flat: &Flat, e: &Expr) -> usize {
         Expr::Lit(v) => v.width(),
         Expr::Signed(e) | Expr::Prev(e) => expr_width(flat, e),
         Expr::Rising(_) | Expr::Falling(_) => 1,
-        Expr::Un { op, .. } if is_reduction(*op) => 1,
+        Expr::Un { op, .. } if is_unit_result(*op) => 1,
         Expr::Un { e, .. } => expr_width(flat, e),
         Expr::Bin { op, l, r } => {
             let wl = expr_width(flat, l);

@@ -39,11 +39,15 @@ pub(super) use check::{
 pub(super) use lookup::find_function;
 pub(super) use reject::take_cause;
 
-pub(super) fn is_reduction(op: UnOp) -> bool {
+fn is_reduction(op: UnOp) -> bool {
     matches!(
         op,
         UnOp::RedAnd | UnOp::RedOr | UnOp::RedXor | UnOp::RedNand | UnOp::RedNor | UnOp::RedXnor
     )
+}
+
+pub(super) fn is_unit_result(op: UnOp) -> bool {
+    op == UnOp::Not || is_reduction(op)
 }
 
 /// Emit all supported function definitions as `impl Sim` methods.
@@ -372,7 +376,7 @@ pub(super) fn func_expr_width(e: &Expr, widths: &[usize], flat: Option<(&Flat, u
         Expr::Sig(slot) => widths.get(*slot as usize).copied().unwrap_or(1).max(1),
         Expr::Signed(e) | Expr::Prev(e) => func_expr_width(e, widths, flat),
         Expr::Rising(_) | Expr::Falling(_) => 1,
-        Expr::Un { op, .. } if is_reduction(*op) => 1,
+        Expr::Un { op, .. } if is_unit_result(*op) => 1,
         Expr::Un { e, .. } => func_expr_width(e, widths, flat),
         Expr::Bin { op, l, r } => bin_width(*op, l, r, widths, flat),
         Expr::Cond { t, e, .. } => {

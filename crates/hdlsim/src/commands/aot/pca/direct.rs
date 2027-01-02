@@ -65,7 +65,7 @@ fn known_volatile_expr(
             op: UnOp::BNot | UnOp::Neg | UnOp::Pos,
             e,
         } => known_volatile_expr(flat, caller, e, visiting),
-        Expr::Un { op, e } if funcall::is_reduction(*op) => {
+        Expr::Un { op, e } if funcall::is_unit_result(*op) => {
             volatile_width(flat, caller, e) <= 64 && known_volatile_expr(flat, caller, e, visiting)
         }
         Expr::Bin { op, l, r } => known_binary_expr(flat, caller, *op, l, r, visiting),
@@ -297,7 +297,7 @@ fn known_return(
                 e,
             },
         ) => known_return(flat, caller, index, arity, args, e, visiting),
-        (_, Expr::Un { op, e }) if funcall::is_reduction(*op) => {
+        (_, Expr::Un { op, e }) if funcall::is_unit_result(*op) => {
             let function = &flat.functions[index];
             (arity != 1 || volatile_width(flat, caller, &args[0]) == function.slots[1])
                 && funcall::func_expr_width(e, &function.slots, Some((flat, index))) <= 64
