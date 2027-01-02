@@ -43,12 +43,12 @@ fn known_binary_actual_width(
     args: &[Expr],
     op: BinOp,
 ) -> bool {
-    if op == BinOp::Sar && flat.functions[index].slots[1] > 64 {
+    if matches!(op, BinOp::Pow | BinOp::Sar) && flat.functions[index].slots[1] > 64 {
         return false;
     }
     !matches!(
         op,
-        BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr | BinOp::Sar
+        BinOp::Div | BinOp::Mod | BinOp::Pow | BinOp::Shl | BinOp::Shr | BinOp::Sar
     ) || known_exact_actual_width(flat, caller, index, args)
 }
 
@@ -201,7 +201,7 @@ fn known_tree(
         Expr::Bin { op, l, r }
             if matches!(
                 *op,
-                BinOp::Div | BinOp::Mod | BinOp::Shl | BinOp::Shr | BinOp::Sar
+                BinOp::Div | BinOp::Mod | BinOp::Pow | BinOp::Shl | BinOp::Shr | BinOp::Sar
             ) =>
         {
             let before = *volatile_leaves;
@@ -221,7 +221,8 @@ fn known_tree(
 
 fn known_tree_width(flat: &Flat, index: usize, op: BinOp, l: &Expr, r: &Expr) -> bool {
     let left = volatile_width(flat, Some(index), l);
-    left == volatile_width(flat, Some(index), r) && (op != BinOp::Sar || left <= 64)
+    left == volatile_width(flat, Some(index), r)
+        && (!matches!(op, BinOp::Pow | BinOp::Sar) || left <= 64)
 }
 
 fn known_literal_right(op: BinOp, e: &Expr) -> bool {

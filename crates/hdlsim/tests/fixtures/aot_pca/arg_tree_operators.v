@@ -78,6 +78,40 @@ module aot_pca_arg_tree_operators;
     function [7:0] sar_tree_nested_64(input [7:0] value);
         sar_tree_nested_64 = (value + 8'h01) >>> 8'h40;
     endfunction
+    function [7:0] pow_zero(input [7:0] value);
+        pow_zero = value ** 8'h00;
+    endfunction
+    function [7:0] pow_one(input [7:0] value);
+        pow_one = value ** 8'h01;
+    endfunction
+    function [7:0] pow_two(input [7:0] value);
+        pow_two = value ** 8'h02;
+    endfunction
+    function [7:0] pow_big(input [7:0] value);
+        pow_big = value ** 8'hff;
+    endfunction
+    function [63:0] random64;
+        begin
+            random64 = $random;
+        end
+    endfunction
+    function [63:0] pow64_two(input [63:0] value);
+        pow64_two = value ** 64'd2;
+    endfunction
+    function [63:0] pow64_huge(input [63:0] value);
+        pow64_huge = value ** 64'hffffffffffffffff;
+    endfunction
+    function [7:0] random_pow;
+        begin
+            random_pow = random8() ** 8'h03;
+        end
+    endfunction
+    function [7:0] pow_nested(input [7:0] a, input [7:0] b);
+        pow_nested = (a - b) ** 8'h02;
+    endfunction
+    function signed [7:0] pow_signed(input signed [7:0] value);
+        pow_signed = value ** 8'sh02;
+    endfunction
     initial begin
         #1 assign y = calc_div(random1(), random2());
         $display("arg_div_active=%b", y);
@@ -267,6 +301,90 @@ module aot_pca_arg_tree_operators;
         #1 deassign sar_y;
         #1 assign sar_following = $random;
         #1 $display("sign65_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = pow_zero(random8());
+        $display("pow_zero_active=%h", sar_y);
+        #1 $display("pow_zero=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("pow_zero_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = pow_one(random8());
+        $display("pow_one_active=%h", sar_y);
+        #1 $display("pow_one=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("pow_one_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = pow_two(random8());
+        $display("pow_two_active=%h", sar_y);
+        #1 $display("pow_two=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("pow_two_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = pow_big(random8());
+        $display("pow_big_active=%h", sar_y);
+        #1 $display("pow_big=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("pow_big_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = random_pow();
+        $display("callee_pow_active=%h", sar_y);
+        #1 $display("callee_pow=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("callee_pow_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = pow_nested(random8(), random8());
+        $display("nested_pow_active=%h", sar_y);
+        #1 $display("nested_pow=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("nested_pow_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = pow_signed(random8());
+        $display("signed_pow_active=%h", sar_y);
+        #1 $display("signed_pow=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("signed_pow_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = $random ** 32'd2;
+        $display("top_pow_active=%h", sar_y);
+        #1 $display("top_pow=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("top_pow_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = pow64_two(random64());
+        $display("pow64_two_active=%h", sar_y);
+        #1 $display("pow64_two=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("pow64_two_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = pow64_huge(random64());
+        $display("pow64_huge_active=%h", sar_y);
+        #1 $display("pow64_huge=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("pow64_huge_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = random64() ** 64'd2;
+        $display("top64_pow_active=%h", sar_y);
+        #1 $display("top64_pow=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("top64_pow_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = $random ** 32'hffffffff;
+        $display("top_huge_pow_active=%h", sar_y);
+        #1 $display("top_huge_pow=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("top_huge_pow_following=%h", sar_following);
         #1 deassign sar_following;
         $display("PASS pca arg tree operators");
         $finish;
