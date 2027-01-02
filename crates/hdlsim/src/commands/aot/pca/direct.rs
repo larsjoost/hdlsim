@@ -144,12 +144,20 @@ fn known_binary_expr(
         (_, Expr::Lit(value)) if known_binary_literal(op, value, true) => {
             known_volatile_expr(flat, caller, l, visiting)
         }
-        _ if known_two_sided(op) => {
+        _ if known_binary_sides(flat, caller, op, l, r) => {
             known_volatile_expr(flat, caller, l, visiting)
                 && known_volatile_expr(flat, caller, r, visiting)
         }
         _ => false,
     }
+}
+
+fn known_binary_sides(flat: &Flat, caller: Option<usize>, op: BinOp, l: &Expr, r: &Expr) -> bool {
+    known_two_sided(op)
+        || (matches!(op, BinOp::Shl | BinOp::Shr)
+            && !matches!(l, Expr::Lit(_))
+            && !matches!(r, Expr::Lit(_))
+            && volatile_width(flat, caller, l) <= 64)
 }
 
 fn known_two_sided(op: BinOp) -> bool {

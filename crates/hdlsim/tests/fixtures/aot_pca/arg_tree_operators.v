@@ -112,6 +112,31 @@ module aot_pca_arg_tree_operators;
     function signed [7:0] pow_signed(input signed [7:0] value);
         pow_signed = value ** 8'sh02;
     endfunction
+    function [7:0] callee_shl;
+        begin
+            callee_shl = random8() << random8();
+        end
+    endfunction
+    function [7:0] callee_shr;
+        begin
+            callee_shr = random8() >> random8();
+        end
+    endfunction
+    function [7:0] callee_nested_shr;
+        begin
+            callee_nested_shr = (random8() + 8'd1) >> (random8() ^ 8'd1);
+        end
+    endfunction
+    function [7:0] callee_shl64;
+        begin
+            callee_shl64 = random64() << (random64() & 64'd7);
+        end
+    endfunction
+    function [7:0] callee_shr64;
+        begin
+            callee_shr64 = random64() >> (random64() & 64'd7);
+        end
+    endfunction
     initial begin
         #1 assign y = calc_div(random1(), random2());
         $display("arg_div_active=%b", y);
@@ -385,6 +410,55 @@ module aot_pca_arg_tree_operators;
         #1 deassign sar_y;
         #1 assign sar_following = $random;
         #1 $display("top_huge_pow_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = $random << $random;
+        $display("top_shl_two_active=%h", sar_y);
+        #1 $display("top_shl_two=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("top_shl_two_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = $random >> $random;
+        $display("top_shr_two_active=%h", sar_y);
+        #1 $display("top_shr_two=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("top_shr_two_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = callee_shl();
+        $display("callee_shl_active=%h", sar_y);
+        #1 $display("callee_shl=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("callee_shl_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = callee_shr();
+        $display("callee_shr_active=%h", sar_y);
+        #1 $display("callee_shr=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("callee_shr_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = callee_nested_shr();
+        $display("callee_nested_shr_active=%h", sar_y);
+        #1 $display("callee_nested_shr=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("callee_nested_shr_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = callee_shl64();
+        $display("callee_shl64_active=%h", sar_y);
+        #1 $display("callee_shl64=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("callee_shl64_following=%h", sar_following);
+        #1 deassign sar_following;
+        #1 assign sar_y = callee_shr64();
+        $display("callee_shr64_active=%h", sar_y);
+        #1 $display("callee_shr64=%h", sar_y);
+        #1 deassign sar_y;
+        #1 assign sar_following = $random;
+        #1 $display("callee_shr64_following=%h", sar_following);
         #1 deassign sar_following;
         $display("PASS pca arg tree operators");
         $finish;
