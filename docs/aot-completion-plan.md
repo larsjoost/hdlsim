@@ -1437,3 +1437,14 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   (91.6%)**, with 40 fallbacks and 20 distinct reasons. The 4-state sweep compiles
   **all 40 of those 40** bit-identically, leaves **0** unsupported, and finds **no
   transcript mismatches**.
+- (this session, continued) **PR #734** (two-volatile logical-shift PCA expressions —
+  top-level and zero-argument callee `Shl`/`Shr` trees now admit two proven volatile,
+  non-literal operands with equal widths of at most 64 bits). Function-argument
+  forms, literal-left shifts, arithmetic shifts, and volatile division remain outside
+  this proof. Seven permanent active, settled, and following-RNG cases cover direct,
+  callee, nested, and exact-64-bit forms in both modes. All 14 negative controls
+  retain fallback, including exact-width function-argument forms. The pre-merge
+  census remains **434/474 designs compiled in 2-state mode (91.6%)**, with 40
+  fallbacks and 20 distinct reasons. The 4-state sweep compiles **all 40 of those
+  40** bit-identically, leaves **0** unsupported, and finds **no transcript
+  mismatches**.
