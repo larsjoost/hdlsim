@@ -72,6 +72,7 @@ pub(super) fn build<'a>(
         uses_string: std::cell::Cell::new(false),
         uses_sel_string: std::cell::Cell::new(false),
         uses_image: std::cell::Cell::new(false),
+        uses_radix: std::cell::Cell::new(false),
         uses_dynamic_sel: std::cell::Cell::new(false),
         uses_dynamic_sel_write: std::cell::Cell::new(false),
         uses_stream: std::cell::Cell::new(false),

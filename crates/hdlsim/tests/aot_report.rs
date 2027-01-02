@@ -452,3 +452,99 @@ fn unknown_nested_image_keeps_unproven_fallback() {
         assert_eq!(notes(&compiled), notes(&interpreted), "{stdout}{stderr}");
     }
 }
+
+#[test]
+fn known_radix_messages_execute_through_aot_in_both_modes() {
+    let file = "report_radix_known.vhd";
+    let top = "report_radix_known";
+    let interpreted = run_fixture(file, top, false);
+    assert!(interpreted.status.success());
+    let interpreted_notes = notes(&interpreted);
+    for expected in [
+        "h8=B2",
+        "o8=262",
+        "h5=15",
+        "h9=1AB",
+        "rol=CA",
+        "ror=AC",
+        "h128=0123456789ABCDEF",
+        "o128=001106425474",
+        "b128=000000010010",
+    ] {
+        assert!(interpreted_notes.iter().any(|note| note.contains(expected)));
+    }
+    for compiled in [
+        run_fixture(file, top, true),
+        run_fixture_4state(file, top, true),
+    ] {
+        let (stdout, stderr) = text(&compiled);
+        assert!(
+            compiled.status.success()
+                && stderr.contains("AOT run")
+                && !stderr.contains("falling back to interpreter"),
+            "known radix message failed\n{stdout}{stderr}"
+        );
+        assert_eq!(notes(&compiled), interpreted_notes, "{stdout}{stderr}");
+    }
+}
+
+#[test]
+fn unknown_radix_messages_use_guarded_modes() {
+    let file = "report_radix_unknown.vhd";
+    let top = "report_radix_unknown";
+    let interpreted = run_fixture(file, top, false);
+    assert!(interpreted.status.success());
+    let interpreted_notes = notes(&interpreted);
+    let compiled = run_fixture(file, top, true);
+    let (stdout, stderr) = text(&compiled);
+    assert!(
+        compiled.status.success()
+            && stderr.contains("dynamic report message")
+            && stderr.contains("falling back to interpreter"),
+        "unknown default radix message must fall back\n{stdout}{stderr}"
+    );
+    assert_eq!(notes(&compiled), interpreted_notes);
+    let compiled = run_fixture_4state(file, top, true);
+    let (stdout, stderr) = text(&compiled);
+    assert!(
+        compiled.status.success()
+            && stderr.contains("AOT run")
+            && !stderr.contains("falling back to interpreter"),
+        "exact-mask radix message must execute through 4-state AOT\n{stdout}{stderr}"
+    );
+    assert_eq!(notes(&compiled), interpreted_notes, "{stdout}{stderr}");
+}
+
+fn assert_radix_fallback(file: &str, top: &str) {
+    let interpreted = run_fixture(file, top, false);
+    assert!(interpreted.status.success(), "{file}");
+    for compiled in [
+        run_fixture(file, top, true),
+        run_fixture_4state(file, top, true),
+    ] {
+        let (stdout, stderr) = text(&compiled);
+        assert!(
+            compiled.status.success()
+                && stderr.contains("falling back to interpreter")
+                && !stderr.contains("AOT run"),
+            "radix negative control {file} must fall back\n{stdout}{stderr}"
+        );
+        assert_eq!(notes(&compiled), notes(&interpreted), "{file}");
+    }
+}
+
+#[test]
+fn radix_negative_controls_keep_fallback() {
+    let file = "report_radix_unknown_rotate.vhd";
+    let top = "report_radix_unknown_rotate";
+    assert_radix_fallback(file, top);
+    let file = "report_radix_comparison_fallback.vhd";
+    let top = "report_radix_comparison_fallback";
+    assert_radix_fallback(file, top);
+    let file = "report_radix_to_string_fallback.vhd";
+    let top = "report_radix_to_string_fallback";
+    assert_radix_fallback(file, top);
+    let file = "report_radix_overload_fallback.vhd";
+    let top = "report_radix_overload_fallback";
+    assert_radix_fallback(file, top);
+}

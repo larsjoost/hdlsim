@@ -42,6 +42,19 @@ pub(super) fn is_image_call(name: &str) -> bool {
     name == FUNC_REAL_IMAGE
 }
 
+fn radix(name: &str) -> Option<u32> {
+    match name {
+        "to_hstring" => Some(16),
+        "to_ostring" => Some(8),
+        "to_bstring" => Some(2),
+        _ => None,
+    }
+}
+
+pub(super) fn is_radix_call(name: &str) -> bool {
+    radix(name).is_some()
+}
+
 pub(super) fn string_shape(e: &Expr) -> bool {
     match e {
         Expr::Lit(_) => super::expr::lit_string(e).is_some(),
@@ -185,6 +198,7 @@ fn known_2state_bin(flat: &Flat, op: BinOp, l: &Expr, r: &Expr) -> bool {
         BinOp::Div | BinOp::Mod | BinOp::Rem => {
             super::expr::const_eval(r).is_some_and(|value| value != 0)
         }
+        BinOp::Rol | BinOp::Ror => super::expr::const_eval(r).is_some(),
         BinOp::Add
         | BinOp::Sub
         | BinOp::Mul
@@ -233,6 +247,16 @@ pub(super) fn check_report_operand(flat: &Flat, e: &Expr) -> Result<(), String> 
 
 pub(super) fn check_image_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
     if !is_image_call(name) || args.len() != 1 {
+        return Err("unsupported tostring expr".into());
+    }
+    check_report_operand(flat, &args[0])
+}
+
+pub(super) fn check_report_call(flat: &Flat, name: &str, args: &[Expr]) -> Result<(), String> {
+    if is_image_call(name) {
+        return check_image_call(flat, name, args);
+    }
+    if !is_radix_call(name) || args.len() != 1 {
         return Err("unsupported tostring expr".into());
     }
     check_report_operand(flat, &args[0])
@@ -297,5 +321,20 @@ impl Codegen<'_> {
         };
         self.uses_image.set(true);
         format!("Self::hdl_real_image(({value}) as u128, ({x_mask}) as u128)")
+    }
+
+    pub(super) fn gen_radix_call(&self, name: &str, args: &[Expr]) -> String {
+        let (Some(arg), Some(radix)) = (args.first(), radix(name)) else {
+            return "\"x\".to_string()".to_string();
+        };
+        let value = self.gen_expr(arg);
+        let x_mask = if self.aot_4state() {
+            self.gen_expr_x(arg)
+        } else {
+            format!("0{}", self.ty)
+        };
+        let width = self.expr_width(arg);
+        self.uses_radix.set(true);
+        format!("Self::hdl_radix_string(({value}) as u128, ({x_mask}) as u128, {width}, {radix})")
     }
 }

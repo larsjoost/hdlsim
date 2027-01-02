@@ -25,7 +25,7 @@ pub(super) fn message_supported(flat: &Flat, e: &Expr) -> bool {
     match e {
         Expr::ToString { e: inner, .. } => operand_supported(flat, inner),
         Expr::Call { name, args, .. } => {
-            super::tostring::check_image_call(flat, name, args).is_ok()
+            super::tostring::check_report_call(flat, name, args).is_ok()
         }
         Expr::Concat(parts) => parts.iter().all(|p| message_supported(flat, p)),
         Expr::Signed(inner) => message_supported(flat, inner),
@@ -114,6 +114,41 @@ impl Codegen<'_> {
         );
     }
 
+    pub(super) fn emit_radix_helper(&mut self) {
+        if !self.uses_radix.get() {
+            return;
+        }
+        self.out.push_str(
+            r#"impl Sim {
+    fn hdl_radix_string(value: u128, x_mask: u128, width: usize, radix: u32) -> String {
+        let bits_per = match radix { 16 => 4, 8 => 3, _ => 1 };
+        let pad = (bits_per - (width % bits_per)) % bits_per;
+        let mut out = String::new();
+        let mut i = width + pad;
+        while i > 0 {
+            i -= bits_per;
+            let mut digit = 0u32;
+            let mut known = true;
+            for j in 0..bits_per {
+                let idx = i + j;
+                if idx < width {
+                    if (x_mask >> idx) & 1 != 0 { known = false; }
+                    else if (value >> idx) & 1 != 0 { digit |= 1 << j; }
+                }
+            }
+            if known {
+                out.push(char::from_digit(digit, radix).unwrap_or('X').to_ascii_uppercase());
+            } else {
+                out.push('X');
+            }
+        }
+        out
+    }
+}
+"#,
+        );
+    }
+
     /// Build a Rust expression evaluating to a String for a report
     /// message. Handles literal strings, ToString ('image) nodes, and
     /// Concat trees mixing literals, 'image, and fixed-width values.
@@ -129,6 +164,9 @@ impl Codegen<'_> {
             } => self.gen_image_call(e, *boolean, enum_lits),
             Expr::Call { name, args, .. } if super::tostring::is_image_call(name) => {
                 self.gen_real_image_call(args)
+            }
+            Expr::Call { name, args, .. } if super::tostring::is_radix_call(name) => {
+                self.gen_radix_call(name, args)
             }
             Expr::Concat(parts) => {
                 let codes: Vec<String> =
