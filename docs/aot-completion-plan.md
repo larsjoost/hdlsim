@@ -1244,3 +1244,15 @@ UX honest so "no surprising fallbacks" is achievable and enforceable:
   sweep compiles **all 40 of those 40** bit-identically, leaves **0** unsupported,
   and finds **no transcript mismatches**. PR #706 passed the full local suite (380
   suite results) and all seven CI checks before merge.
+- (this session, continued) **PR #708 merged** (nested volatile PCA callee trees —
+  otherwise-unmatched zero-argument callee binary returns now delegate to the
+  recursive volatile-expression proof). Nested top-level and callee XOR/add/shift
+  cases match active, settled, and following-RNG transcripts in both modes,
+  including three-draw expressions. One-argument mixed-draw wrappers and volatile
+  divisors retain fallback. The explicit transcript label list was compacted without
+  dropping any existing label, keeping the test below the module-line ratchet. The
+  census remains **434/474 designs compiled in 2-state mode (91.6%)**, with 40
+  fallbacks and 20 distinct reasons. The rebuilt-`main` 4-state sweep compiles **all
+  40 of those 40** bit-identically, leaves **0** unsupported, and finds **no transcript
+  mismatches**. PR #708 passed the full local suite (380 suite results) and all seven
+  CI checks before merge.
